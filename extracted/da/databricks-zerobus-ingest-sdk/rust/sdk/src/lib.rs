@@ -59,6 +59,7 @@ mod client_warnings;
 mod default_token_factory;
 mod dynamic_proto;
 mod errors;
+mod grpc_channel;
 mod grpc_status;
 mod headers_provider;
 mod landing_zone;
@@ -77,11 +78,13 @@ mod stream_configuration;
 pub mod stream_options;
 mod tls_config;
 mod token_cache;
+mod unary_client;
 
 #[cfg(feature = "avro")]
 pub use apache_avro::types::Value as AvroValue;
 #[cfg(feature = "eos")]
 pub use builder::PersistentStreamBuilder;
+pub use builder::UnaryClientBuilder;
 pub use builder::{MultiplexedStreamBuilder, StreamBuilder, ZerobusSdkBuilder};
 pub use callbacks::AckCallback;
 pub use default_token_factory::DefaultTokenFactory;
@@ -93,6 +96,8 @@ pub use errors::{SchemaValidationCause, ZerobusError};
 pub use grpc_status::{GrpcCode, GrpcStatus};
 #[cfg(feature = "testing")]
 pub use headers_provider::NoAuthHeadersProvider;
+#[cfg(feature = "pat-auth")]
+pub use headers_provider::PatHeadersProvider;
 pub use headers_provider::{
     FederatedTokenProvider, HeadersProvider, IdpTokenCallback, IdpTokenSupplier,
     OAuthHeadersProvider,
@@ -122,13 +127,14 @@ pub use stream::CallbackHandlerHarness;
 pub use stream::ZerobusStream;
 #[cfg(feature = "arrow-flight")]
 pub use stream::{
-    ArrowCompression, ArrowSchema, ArrowStreamConfigurationOptions, DataType, Field, RecordBatch,
-    TimeUnit, ZerobusArrowStream,
+    ArrowCompression, ArrowDictionaryHandling, ArrowSchema, ArrowStreamConfigurationOptions,
+    DataType, Field, RecordBatch, TimeUnit, ZerobusArrowStream,
 };
 pub use stream_configuration::{RecordType, StreamConfigurationOptions};
 #[cfg(feature = "testing")]
 pub use tls_config::NoTlsConfig;
 pub use tls_config::{SecureTlsConfig, TlsConfig, TlsSettings};
+pub use unary_client::{UnaryClient, UnaryIngestResult};
 
 #[cfg(feature = "zeroparser")]
 pub mod zeroparser;

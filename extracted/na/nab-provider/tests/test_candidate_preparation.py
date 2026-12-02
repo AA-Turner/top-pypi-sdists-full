@@ -5,6 +5,8 @@ from __future__ import annotations
 import gc
 import weakref
 from collections.abc import Callable, Sequence
+from functools import partial
+from unittest.mock import patch
 
 import pytest
 from packaging.ranges import VersionRange
@@ -13,15 +15,24 @@ from packaging.version import Version
 
 from nab_provider._provider import candidate_views
 from nab_provider._provider.candidate_views import CandidatePreparation
+from nab_provider._provider.record_counts import RecordCounter
 from nab_provider.errors import (
     MetadataHashMismatchError,
     SiblingMetadataDivergenceError,
 )
+from nab_provider.policy import DistPolicy
 from nab_provider.provider import ListingFilterCache, Provider, ProviderStats
 from nab_provider.records import DistFile, SdistFile, WheelFile
+from nab_provider.store import ListingSnapshot
 from nab_provider.tags import PlatformSpec, TagSet, wheel_tag_set
 from nab_provider.target import ResolveTarget
-from nab_provider.testing import make_coordinator, make_metadata, make_sdist, make_wheel
+from nab_provider.testing import (
+    make_coordinator,
+    make_metadata,
+    make_sdist,
+    make_wheel,
+    pkg_override,
+)
 
 from .declared_target import target
 
@@ -277,6 +288,42 @@ def test_custom_provider_filter_keeps_its_matching_semantics() -> None:
     assert provider.count_matching_records("pkg", VersionRange.full(), filtered) == 1
 
 
+@pytest.mark.parametrize("target_count", [1, 2], ids=["direct", "prepared"])
+def test_record_counts_index_only_queries_needing_bounds(
+    target_count: int,
+) -> None:
+    files = [
+        make_wheel("1.0"),
+        make_wheel("1.0", tag="py2.py3-none-any"),
+        make_wheel("2.0"),
+    ]
+    provider = Provider(
+        make_coordinator(files),
+        target(),
+        listing_filter_cache=ListingFilterCache(target_count=target_count),
+    )
+    versions = provider.filter_distributions("pkg", files)
+    assert ("pkg" in provider.prepared_listings) == (target_count == 2)
+
+    count = partial(provider.count_matching_records, "pkg", versions=versions)
+    with patch.object(
+        RecordCounter,
+        "_build_index",
+        autospec=True,
+        side_effect=RecordCounter._build_index,
+    ) as build_index:
+        assert count(VersionRange.full()) == 3
+        assert count(VersionRange.full(admit_arbitrary=False)) == 3
+        assert count(VersionRange.empty()) == 0
+        assert count(version_range("===1.0")) == 2
+        build_index.assert_not_called()
+
+        assert count(version_range("<2")) == 2
+        assert count(version_range(">=2")) == 1
+        assert count(version_range("===1.0")) == 2
+        build_index.assert_called_once()
+
+
 def test_custom_cache_can_filter_without_populating_native_entries() -> None:
     class Uncached(ListingFilterCache):
         def filtered(
@@ -458,3 +505,156 @@ def test_preparation_preserves_declared_tag_rules(
     )
     assert cached.stats == fresh.stats
     assert cached.tag_excluded_wheels_by_version == fresh.tag_excluded_wheels_by_version
+
+
+@pytest.mark.parametrize(
+    ("wheel_tag", "python", "rebuilt"),
+    [
+        ("py2.py3-none-any", "3.12", False),
+        ("cp312-cp312-manylinux_2_17_x86_64", "3.12", True),
+        ("cp312-cp312-win_amd64", "3.12", True),
+        ("py3-none-any", "3.13", True),
+    ],
+)
+def test_saved_linux_filter_for_windows(
+    wheel_tag: str, python: str, *, rebuilt: bool
+) -> None:
+    files: list[DistFile] = [
+        make_wheel("1", tag=wheel_tag),
+        make_sdist("2"),
+        make_wheel("3", requires_python=">=3.13"),
+    ]
+    port = make_coordinator(files)
+    linux = Provider(
+        port, target(), defer_yanked=True, listing_filter_cache=ListingFilterCache()
+    )
+    original = ListingSnapshot(lambda: files)
+    linux.filter_listing_source("pkg", original)
+
+    snapshot = ListingSnapshot(lambda: files, filters=original.used_filters())
+    windows = target(python, "windows_amd64")
+    cached = Provider(
+        port, windows, defer_yanked=True, listing_filter_cache=ListingFilterCache()
+    )
+    fresh = Provider(port, windows, defer_yanked=True)
+
+    assert cached.filter_listing_source("pkg", snapshot) == fresh.filter_distributions(
+        "pkg", files
+    )
+    assert cached.stats == fresh.stats
+    assert cached.tag_excluded_wheels_by_version == fresh.tag_excluded_wheels_by_version
+    assert snapshot.changed is rebuilt
+
+
+@pytest.mark.parametrize(("page_size", "retained"), [(5, 2), (6, 3), (7, 3)])
+def test_saved_platform_filters_fit_the_source_page(
+    page_size: int, retained: int
+) -> None:
+    platforms = (
+        "manylinux_2_17_x86_64",
+        "win_amd64",
+        "macosx_11_0_arm64",
+        "manylinux_2_17_aarch64",
+        "win32",
+        "win_arm64",
+        "macosx_11_0_x86_64",
+    )
+    files: list[DistFile] = [
+        make_wheel("1", tag=f"py3-none-{platform}")
+        for platform in platforms[:page_size]
+    ]
+    port = make_coordinator(files)
+    saved = {}
+    keys = []
+    for environment in (
+        target("3.11", "linux_x86_64"),
+        target("3.12", "windows_amd64"),
+        target("3.11", "macos_arm64"),
+        target("3.12", "linux_aarch64"),
+    ):
+        snapshot = ListingSnapshot(lambda: files, filters=saved)
+        provider = Provider(
+            port,
+            environment,
+            defer_yanked=True,
+            listing_filter_cache=ListingFilterCache(),
+        )
+        choices = provider.filter_listing_source("pkg", snapshot)
+        assert len(choices) == 1
+        (key,) = snapshot.used_filters()
+        keys.append(key)
+        saved = snapshot.filters_for_storage()
+
+    # Each target admits one wheel and records rejections for one version.
+    assert list(saved) == keys[-retained:]
+    restored = ListingSnapshot(lambda: files, filters=saved)
+    assert restored.lookup(keys[-1]) == saved[keys[-1]]
+    assert list(restored.filters_for_storage()) == [keys[-1]]
+
+    changed_policy = keys[-1]._replace(release="1")
+    changed = ListingSnapshot(lambda: files, filters=saved)
+    changed.complete()
+    changed.remember(changed_policy, saved[keys[-1]])
+    assert list(changed.filters_for_storage()) == [changed_policy]
+
+
+def test_snapshot_filter_rechecks_custom_tags_and_unknown_preferences() -> None:
+    class RejectingTags(TagSet):
+        def accepts(self, wheel_filename: str) -> bool:
+            return False
+
+    wheel = make_wheel("1")
+    snapshot = ListingSnapshot(lambda: [wheel])
+    port = make_coordinator([], package="pkg")
+    port.index.store_listing("pkg", snapshot)
+    cache = ListingFilterCache(target_count=2)
+    first = Provider(port, target(), defer_yanked=True, listing_filter_cache=cache)
+    assert first.fetch_versions("pkg") == [(Version("1"), wheel)]
+
+    custom = Provider(
+        port,
+        target(),
+        defer_yanked=True,
+        listing_filter_cache=ListingFilterCache(),
+        release_refused_wheels=True,
+    )
+    custom.wheel_tags = RejectingTags((("py3", "none", "any"),))
+    original_url = wheel.url
+
+    assert custom.fetch_versions("pkg") == []
+    assert wheel.url == original_url
+
+    restricted = Provider(
+        port,
+        target(),
+        defer_yanked=True,
+        listing_filter_cache=ListingFilterCache(target_count=2),
+    )
+    restricted.prepare_preferred_releases({"other": Version("1")})
+    assert restricted.fetch_versions("pkg") == []
+
+    ordinary = Provider(port, target())
+    assert ordinary.fetch_versions("pkg") == [(Version("1"), wheel)]
+
+
+def test_snapshot_filter_honors_a_new_package_rule() -> None:
+    wheel = make_wheel("1")
+    snapshot = ListingSnapshot(lambda: [wheel])
+    port = make_coordinator([], package="pkg")
+    port.index.store_listing("pkg", snapshot)
+    provider = Provider(
+        port,
+        target(),
+        defer_yanked=True,
+        listing_filter_cache=ListingFilterCache(target_count=2),
+    )
+    assert provider.fetch_versions("pkg") == [(Version("1"), wheel)]
+
+    overridden = Provider(
+        port,
+        target(),
+        defer_yanked=True,
+        listing_filter_cache=ListingFilterCache(target_count=2),
+        package_overrides=(pkg_override("pkg", dist_policy=DistPolicy.SDIST_ONLY),),
+    )
+    assert overridden.fetch_versions("pkg") == []

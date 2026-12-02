@@ -29,26 +29,14 @@ fn build_full_user() -> StatsigUser {
         .build()
 }
 
-async fn setup(options_overrides: Option<StatsigOptions>) -> Statsig {
-    let options = StatsigOptions {
-        specs_adapter: Some(Arc::new(MockSpecsAdapter::with_data(
-            "tests/data/eval_proj_dcs.json",
-        ))),
-        event_logging_adapter: Some(Arc::new(MockEventLoggingAdapter::new())),
-        ..options_overrides.unwrap_or_default()
-    };
-
-    let statsig = Statsig::new("secret-key", Some(Arc::new(options)));
-    statsig.initialize().await.unwrap();
-    statsig
+async fn setup() -> Statsig {
+    setup_with_dcs_file("tests/data/eval_proj_dcs.json").await
 }
 
 async fn setup_with_dcs_file(dcs_file: &str) -> Statsig {
     let options = StatsigOptions {
         specs_adapter: Some(Arc::new(MockSpecsAdapter::with_data(dcs_file))),
         event_logging_adapter: Some(Arc::new(MockEventLoggingAdapter::new())),
-        // wait_for_user_agent_init: Some(true),
-        // use_third_party_ua_parser: Some(true),
         ..StatsigOptions::default()
     };
 
@@ -59,7 +47,7 @@ async fn setup_with_dcs_file(dcs_file: &str) -> Statsig {
 
 #[tokio::test]
 async fn test_string_comparisons_passes() {
-    let statsig = setup(None).await;
+    let statsig = setup().await;
 
     let user = build_full_user();
 
@@ -73,7 +61,7 @@ async fn test_string_comparisons_passes() {
 
 #[tokio::test]
 async fn test_nested_gate_condition_passes() {
-    let statsig = setup(None).await;
+    let statsig = setup().await;
 
     let user = StatsigUser::with_custom_ids(HashMap::from([
         ("companyID".to_string(), "123".into()),
@@ -90,7 +78,7 @@ async fn test_nested_gate_condition_passes() {
 
 #[tokio::test]
 async fn test_time_before_passes() {
-    let statsig = setup(None).await;
+    let statsig = setup().await;
 
     let user = StatsigUser::with_custom_ids(HashMap::from([
         ("companyID".to_string(), "123".into()),
@@ -107,7 +95,7 @@ async fn test_time_before_passes() {
 
 #[tokio::test]
 async fn test_segment_condition_fails() {
-    let statsig = setup(None).await;
+    let statsig = setup().await;
 
     let user = StatsigUser::with_custom_ids(HashMap::from([
         ("companyID".to_string(), "123".into()),
@@ -124,7 +112,7 @@ async fn test_segment_condition_fails() {
 
 #[tokio::test]
 async fn test_holdout_default_value_gate_fails() {
-    let statsig = setup(None).await;
+    let statsig = setup().await;
 
     let user = StatsigUser::with_custom_ids(HashMap::from([
         ("companyID".to_string(), "123".into()),
@@ -141,7 +129,7 @@ async fn test_holdout_default_value_gate_fails() {
 
 #[tokio::test]
 async fn test_app_version() {
-    let statsig = setup(None).await;
+    let statsig = setup().await;
 
     let user = StatsigUserBuilder::new_with_user_id("a_user".to_string())
         .app_version(Some("1.3".to_string()))
@@ -157,7 +145,7 @@ async fn test_app_version() {
 
 #[tokio::test]
 async fn test_custom_number_value_passes() {
-    let statsig = setup(None).await;
+    let statsig = setup().await;
 
     let user = StatsigUserBuilder::new_with_user_id("a_user".to_string())
         .custom(Some(StatsigUserDataMap::from([(
@@ -176,7 +164,7 @@ async fn test_custom_number_value_passes() {
 
 #[tokio::test]
 async fn test_experiment_gets_layer_assignment() {
-    let statsig = setup(None).await;
+    let statsig = setup().await;
 
     let user =
         StatsigUserBuilder::new_with_user_id("user-not-in-layer-holdout".to_string()).build();
@@ -191,7 +179,7 @@ async fn test_experiment_gets_layer_assignment() {
 
 #[tokio::test]
 async fn test_layer_is_experiment_active() {
-    let statsig = setup(None).await;
+    let statsig = setup().await;
 
     let user =
         StatsigUserBuilder::new_with_user_id("user-not-in-layer-holdout".to_string()).build();
@@ -207,7 +195,7 @@ async fn test_layer_is_experiment_active() {
 
 #[tokio::test]
 async fn test_layer_with_many_params() {
-    let statsig = setup(None).await;
+    let statsig = setup().await;
 
     let user = StatsigUserBuilder::new_with_user_id("random_user_99".to_string()).build();
 
@@ -225,7 +213,7 @@ async fn test_layer_with_many_params() {
 
 #[tokio::test]
 async fn test_targeted_exp_in_layer_with_holdout() {
-    let statsig = setup(None).await;
+    let statsig = setup().await;
 
     let user = StatsigUserBuilder::new_with_user_id("9".to_string())
         .app_version(Some("1.3".into()))
@@ -244,7 +232,7 @@ async fn test_targeted_exp_in_layer_with_holdout() {
 
 #[tokio::test]
 async fn test_exp_5050_targeting() {
-    let statsig = setup(None).await;
+    let statsig = setup().await;
 
     let user = StatsigUserBuilder::new_with_user_id("9".to_string())
         .app_version(Some("1.3".into()))
@@ -263,13 +251,8 @@ async fn test_exp_5050_targeting() {
 }
 
 #[tokio::test]
-async fn test_many_rules_ua_parser() {
-    let options = StatsigOptions {
-        wait_for_user_agent_init: Some(true),
-        // wait_for_country_lookup_init: Some(true),
-        ..StatsigOptions::default()
-    };
-    let statsig = setup(Some(options)).await;
+async fn test_ua_based_browser_and_os_names() {
+    let statsig = setup().await;
 
     let user = StatsigUserBuilder::new_with_user_id("123".to_string())
         .app_version(Some("1.3".into()))
@@ -284,12 +267,16 @@ async fn test_many_rules_ua_parser() {
     assert!(gate.value);
     assert_eq!(gate.rule_id, "6p3sVhzePA0Ybcf5r9fwDl");
 
+    let ios_gate = statsig.get_feature_gate(&build_full_user(), "test_ua");
+    assert!(ios_gate.value);
+    assert_eq!(ios_gate.rule_id, "7CRdApC3iHXzDFisD1d4bH");
+
     statsig.shutdown().await.unwrap();
 }
 
 #[tokio::test]
 async fn test_null_operator() {
-    let statsig = setup(None).await;
+    let statsig = setup().await;
 
     let user = StatsigUser::with_user_id("9");
 

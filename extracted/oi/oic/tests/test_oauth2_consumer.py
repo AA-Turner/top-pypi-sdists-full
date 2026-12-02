@@ -1,22 +1,20 @@
-from urllib.parse import parse_qs
-from urllib.parse import urlencode
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import pytest
 import responses
 
 from oic import rndstr
 from oic.exception import AuthzError
-from oic.oauth2.consumer import Consumer
-from oic.oauth2.consumer import factory
-from oic.oauth2.consumer import stateID
-from oic.oauth2.message import SINGLE_OPTIONAL_INT
-from oic.oauth2.message import AccessTokenResponse
-from oic.oauth2.message import ASConfigurationResponse
-from oic.oauth2.message import AuthorizationErrorResponse
-from oic.oauth2.message import AuthorizationResponse
-from oic.oauth2.message import MissingRequiredAttribute
-from oic.oauth2.message import TokenErrorResponse
+from oic.oauth2.consumer import Consumer, factory, stateID
+from oic.oauth2.message import (
+    SINGLE_OPTIONAL_INT,
+    AccessTokenResponse,
+    ASConfigurationResponse,
+    AuthorizationErrorResponse,
+    AuthorizationResponse,
+    MissingRequiredAttribute,
+    TokenErrorResponse,
+)
 from oic.utils import time_util
 from oic.utils.http_util import make_cookie
 from oic.utils.session_backend import DictSessionBackend
@@ -54,7 +52,7 @@ BASE_ENVIRON = {
     "SERVER_PORT": "8087",
     "PATH_INFO": "/register",
     "HTTP_HOST": "localhost:8087",
-    "HTTP_ACCEPT": "text/html,application/xhtml+xml," "application/xml;q=0.9,*/*;q=0.8",
+    "HTTP_ACCEPT": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "HTTP_ACCEPT_LANGUAGE": "sv-se",
     "CONTENT_TYPE": "text/plain",
     "REMOTE_HOST": "1.0.0.127.in-addr.arpa",
@@ -110,11 +108,9 @@ def test_factory():
     sid = stateID("https://example.org/", consumer.seed)
     _state = sid
     consumer._backup(sid)
-    consumer.sdb["seed:%s" % consumer.seed] = sid
+    consumer.sdb["seed:{}".format(consumer.seed)] = sid
 
-    kaka = make_cookie(
-        CLIENT_CONFIG["client_id"], _state, consumer.seed, expire=360, path="/"
-    )
+    kaka = make_cookie(CLIENT_CONFIG["client_id"], _state, consumer.seed, expire=360, path="/")
 
     _oac = factory(
         kaka[1],
@@ -129,7 +125,7 @@ def test_factory():
     assert _oac.seed == consumer.seed
 
 
-class TestConsumer(object):
+class TestConsumer:
     @pytest.fixture(autouse=True)
     def create_consumer(self):
         self.consumer = Consumer(
@@ -163,9 +159,7 @@ class TestConsumer(object):
         assert cons.authorization_endpoint is None
 
     def test_begin(self):
-        sid, loc = self.consumer.begin(
-            "http://localhost:8087", "http://localhost:8088/authorization"
-        )
+        sid, loc = self.consumer.begin("http://localhost:8087", "http://localhost:8088/authorization")
 
         # state is dynamic
         params = {
@@ -180,9 +174,7 @@ class TestConsumer(object):
         assert url_compare(loc, url)
 
     def test_handle_authorization_response(self):
-        sid, loc = self.consumer.begin(
-            "http://localhost:8087", "http://localhost:8088/authorization"
-        )
+        sid, loc = self.consumer.begin("http://localhost:8087", "http://localhost:8088/authorization")
 
         atr = AuthorizationResponse(code="SplxlOBeZQQYbYS6WxSbIA", state=sid)
 
@@ -192,9 +184,7 @@ class TestConsumer(object):
         assert self.consumer.grant[sid].code == "SplxlOBeZQQYbYS6WxSbIA"
 
     def test_parse_authz_without_code(self):
-        sid, loc = self.consumer.begin(
-            "http://localhost:8087", "http://localhost:8088/authorization"
-        )
+        sid, loc = self.consumer.begin("http://localhost:8087", "http://localhost:8088/authorization")
 
         atr = AuthorizationResponse(code="SplxlOBeZQQYbYS6WxSbIA", state=sid)
 
@@ -205,9 +195,7 @@ class TestConsumer(object):
             self.consumer.handle_authorization_response(query=urlencode(adict))
 
     def test_parse_authz_access_denied(self):
-        sid, loc = self.consumer.begin(
-            "http://localhost:8087", "http://localhost:8088/authorization"
-        )
+        sid, loc = self.consumer.begin("http://localhost:8087", "http://localhost:8088/authorization")
 
         atr = AuthorizationErrorResponse(error="access_denied", state=sid)
 
@@ -217,9 +205,7 @@ class TestConsumer(object):
     def test_parse_access_token(self):
         # implicit flow test
         self.consumer.response_type = ["token"]
-        sid, loc = self.consumer.begin(
-            "http://localhost:8087", "http://localhost:8088/authorization"
-        )
+        sid, loc = self.consumer.begin("http://localhost:8087", "http://localhost:8088/authorization")
 
         atr = AccessTokenResponse(
             access_token="2YotnFZFEjr1zCsicMWpAA",
@@ -238,9 +224,7 @@ class TestConsumer(object):
         assert token.access_token == "2YotnFZFEjr1zCsicMWpAA"
 
     def test_parse_authz_invalid_client(self):
-        self.consumer.begin(
-            "http://localhost:8087", "http://localhost:8088/authorization"
-        )
+        self.consumer.begin("http://localhost:8087", "http://localhost:8088/authorization")
 
         atr = TokenErrorResponse(error="invalid_client")
 
@@ -279,15 +263,9 @@ class TestConsumer(object):
         self.consumer.redirect_uris = ["https://www.example.com/oic/cb"]
 
         resp1 = AuthorizationResponse(code="auth_grant", state=_state)
-        self.consumer.parse_response(
-            AuthorizationResponse, resp1.to_urlencoded(), "urlencoded"
-        )
-        resp2 = AccessTokenResponse(
-            access_token="token1", token_type="Bearer", expires_in=0, state=_state
-        )
-        self.consumer.parse_response(
-            AccessTokenResponse, resp2.to_urlencoded(), "urlencoded"
-        )
+        self.consumer.parse_response(AuthorizationResponse, resp1.to_urlencoded(), "urlencoded")
+        resp2 = AccessTokenResponse(access_token="token1", token_type="Bearer", expires_in=0, state=_state)
+        self.consumer.parse_response(AccessTokenResponse, resp2.to_urlencoded(), "urlencoded")
 
         url, body, http_args = self.consumer.get_access_token_request(_state)
         assert url_compare(url, "http://localhost:8088/token")
@@ -297,9 +275,7 @@ class TestConsumer(object):
         )
 
         assert query_string_compare(body, expected_params)
-        assert http_args == {
-            "headers": {"Content-Type": "application/x-www-form-urlencoded"}
-        }
+        assert http_args == {"headers": {"Content-Type": "application/x-www-form-urlencoded"}}
 
     def test_access_token_storage_with_custom_response_class(self):
         _state = "state"
@@ -312,7 +288,7 @@ class TestConsumer(object):
             c_param.update({"expires_in_hours": SINGLE_OPTIONAL_INT})
 
             def __init__(self, **kwargs):
-                super(AccessTokenResponseWrapper, self).__init__(**kwargs)
+                super().__init__(**kwargs)
                 if "expires_in" in self and self["expires_in"]:
                     self["expires_in_hours"] = self["expires_in"] // 3600
 
@@ -322,9 +298,7 @@ class TestConsumer(object):
             expires_in=3600,
             state=_state,
         )
-        self.consumer.parse_response(
-            AccessTokenResponseWrapper, resp.to_urlencoded(), "urlencoded"
-        )
+        self.consumer.parse_response(AccessTokenResponseWrapper, resp.to_urlencoded(), "urlencoded")
 
         grant = self.consumer.grant[_state]
         assert len(grant.tokens) == 1

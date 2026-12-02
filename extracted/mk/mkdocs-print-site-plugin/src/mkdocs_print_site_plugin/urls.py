@@ -1,65 +1,57 @@
 """
-Deal with URLs.
+Rewrite the URLs and ids in the HTML of a page, so it works when combined into the print page.
 
-Some brainstorming:
+Within the HTML of a page with page key 'pagename':
+    id="anchor"       --> id="pagename-anchor"
+    href="#anchor"    --> href="#pagename-anchor"
+    href="a/"         --> href="#a"
+    href="a/#anchor"  --> href="#a-anchor", or relative to the print page if page 'a' is not on it
+    src="img.png"     --> src relative to the print page, also for srcset and of video and audio
 
-Links to other external pages --> Do nothing
-Links to other internal pages
-  Translate: Direct links with pages to anchor links
-  Translate: link+anchor to anchor links
-Links to anchors
-    Translate: from #anchor to #page+anchor
-
-So within a page:
-    Add a new anchor at the start of the page with a id="#pagename"
-    id="#anchor" to id="#pagename-anchor"
-    href="#anchor" to href="#pagename-anchor"
-    href="a/" to href="#a"
-    href="a/#anchor" to href="#a-anchor"`
-
-
-# with use_directory_urls = True
-[p.url for p in self.pages]
-['', 'z/', 'a/']
-
-# use_directory_urls = False
-[p.url for p in self.pages]
-['index.html', 'z.html', 'a.html']
+MkDocs page URLs have no leading slash, for example 'a/' or 'a.html' (see 'use_directory_urls').
 """
 
 import html
-import os
+import itertools
+import posixpath
 import re
 from os.path import splitext
 from urllib.parse import urlparse
 
+from mkdocs.utils import get_relative_url
 
-def is_external(url):
+# A URL scheme (like 'https:', 'mailto:' or 'data:'), a protocol-relative URL, or a bare domain
+EXTERNAL_URL = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//|www\.)", flags=re.IGNORECASE)
+
+# Example in https://regex101.com/r/rMAHrE/520
+HREF_LINK = re.compile(r"<a\s+([^>]*?\s+)?href=\"(.*?)\"", flags=re.IGNORECASE)
+ELEMENT_ID = re.compile(r"(<[a-z][a-z0-9-]*\b[^>]*?\sid=\")([^\"]*)(\")", flags=re.IGNORECASE)
+INPUT_NAME = re.compile(r"(<input\b[^>]*?\sname=\")([^\"]*)(\")", flags=re.IGNORECASE)
+CODE_BLOCK_WITHOUT_ID = re.compile(r"<div class=\"([^\"]*\bhighlight\b[^\"]*)\">", flags=re.IGNORECASE)
+LABEL_FOR = re.compile(r"(<label\b[^>]*?\sfor=\")([^\"]*)(\")", flags=re.IGNORECASE)
+MEDIA_TAG = re.compile(r"<(?:img|video|audio|source)\b[^>]*>", flags=re.IGNORECASE)
+MEDIA_URL_ATTRIBUTE = re.compile(r"(\s(src|srcset|poster)=\")([^\"]*)(\")", flags=re.IGNORECASE)
+# A candidate URL in a srcset: it does not start or end with a comma, which separate the candidates.
+# See https://html.spec.whatwg.org/multipage/images.html#srcset-attributes
+SRCSET_URL = re.compile(r"(^|,)(\s*)([^\s,](?:\S*[^\s,])?)")
+
+
+def is_external(url: str) -> bool:
     """
-    Test if a url is external.
+    Test if a url points outside of the site, or embeds its content (like 'data:image/png;base64,...').
     """
-    prefixes = ("http", "www", "mailto:", "tel:", "skype:", "ftp:")
-    return url.startswith(prefixes)
+    return bool(EXTERNAL_URL.match(url))
 
 
-def is_base64_image(url):
-    """
-    Test if a url is a base64 data image.
-    """
-    prefixes = "data:image"
-    return url.startswith(prefixes)
-
-
-def is_attachment(url):
+def is_attachment(url: str) -> bool:
     """
     If URL points to an attachment.
     """
-    path = urlparse(url).path
-    ext = splitext(path)[1]
+    ext = splitext(urlparse(url).path)[1]
     return ext not in ["", ".html", ".md"]
 
 
-def get_page_key(page_url):
+def get_page_key(page_url: str) -> str:
     """
     Get the page key.
 
@@ -73,211 +65,192 @@ def get_page_key(page_url):
         get_page_key('/') --> 'index'
         get_page_key('abc/') --> 'abc'
         get_page_key('abc.html') --> 'abc'
-
-    Args:
-        page_url (str): The MkDocs url of the page
+        get_page_key('.') --> 'index'
     """
     page_key = page_url.lower().strip().rstrip("/").replace(".html", "").replace("/", "-").lstrip("-")
-    if len(page_key) > 0:
-        return page_key
-    else:
+    # '.' is the site root, for example a '../' link from a page at 'abc/'
+    if page_key in ("", "."):
         return "index"
+    return page_key
 
 
-def fix_href_links(page_html, page_key, page_url, directory_urls=False):
+def get_url_from_root(target_link: str, current_page_url: str) -> str:
+    """
+    Updates a URL relative to the current page to be relative to the root of the site instead.
+    """
+    return posixpath.normpath(posixpath.join(posixpath.dirname(current_page_url), target_link))
+
+
+def get_url_from_print_page(url_from_root: str, print_page_url: str) -> str:
+    """
+    Updates a URL relative to the root of the site to be relative to the print page instead.
+
+    Examples
+        get_url_from_print_page('img.png', 'print_page.html') --> 'img.png'
+        get_url_from_print_page('img.png', 'print_page/') --> '../img.png'
+        get_url_from_print_page('img.png', 'fr/print_page/') --> '../../img.png'
+    """
+    if url_from_root.startswith("/"):
+        return url_from_root
+    root_from_print_page = posixpath.relpath(".", posixpath.dirname(print_page_url) or ".")
+    if root_from_print_page == ".":
+        return url_from_root
+    return posixpath.join(root_from_print_page, url_from_root)
+
+
+def _prefix_attribute_value(regex: re.Pattern, page_html: str, prefix: str) -> str:
+    """
+    Prefix the attribute value captured as the second group of `regex`.
+    """
+    return regex.sub(lambda m: f"{m.group(1)}{prefix}{m.group(2)}{m.group(3)}", page_html)
+
+
+def get_page_url_from_print_page(url: str, page_url: str, print_page_url: str) -> str:
+    """
+    Updates a link to another page, relative to the current page, to be relative to the print page instead.
+
+    Examples
+        get_page_url_from_print_page('../z/#x', 'a/', 'print_page/') --> '../z/#x'
+        get_page_url_from_print_page('../', 'a/', 'print_page/') --> '..'
+    """
+    if url.startswith("/"):
+        return url
+    path, hash_sign, anchor = url.partition("#")
+    target = get_url_from_root(path, page_url)
+    if target == ".":
+        target = ""
+    elif path.endswith("/"):
+        target += "/"
+    return get_relative_url(target, print_page_url) + hash_sign + anchor
+
+
+def fix_href_links(
+    page_html: str,
+    page_key: str,
+    page_url: str,
+    print_page_url: str = "print_page.html",
+    printed_keys: set[str] | None = None,
+) -> str:
     """
     Changes internal href HTML links to (anchor) links within the print page.
+
+    Links to pages that are not on the print page (see `printed_keys`, by default all pages are)
+    keep pointing to that page.
     """
-    # Loop over href links (example in https://regex101.com/r/rMAHrE/520)
-    href_regex = re.compile(r"<a\s+([^>]*?\s+)?href=\"(.*?)\"", flags=re.IGNORECASE)
-    matches = re.finditer(href_regex, page_html)
 
-    for m in matches:
-        url = m.group(2)
-        url = html.unescape(url)
+    def replace(m: re.Match) -> str:
+        url = html.unescape(m.group(2))
 
-        if is_external(url):
-            continue
+        if is_external(url) or url == "#":
+            return m.group()
         elif is_attachment(url):
-            url = get_url_from_root(url, page_url)
-            if directory_urls:
-                url = os.path.join("..", url)
-            if os.sep != "/":
-                # For windows compat
-                url = url.replace(os.sep, "/")
+            url = get_url_from_print_page(get_url_from_root(url, page_url), print_page_url)
         elif url.startswith("#"):
             # This is an anchor link within a mkdocs page
-            url = "#" + page_key + "-" + url[1:]
+            url = f"#{page_key}-{url[1:]}"
         else:
             # This is a link to another mkdocs page
             # url 'a/#anchor-link' becomes '#a-anchor-link'
-            # url '../Section2' with page_url '/Chapter1/Section1/ becomes '/Chapter1/Section2/'
-
-            url_from_root = get_url_from_root(url, page_url)
-
-            # If there is an anchor appended, fix that also
-            url_paths = url_from_root.split("#")
-            assert len(url_paths) <= 2
-            page_url_1 = url_paths[0]
-            url = "#" + get_page_key(page_url_1)
-            if len(url_paths) == 2:
-                url += "-" + url_paths[1]
+            # url '../Section2' with page_url 'Chapter1/Section1/' becomes '#chapter1-section2'
+            target_page, _, anchor = get_url_from_root(url, page_url).partition("#")
+            target_key = get_page_key(target_page)
+            if target_key == get_page_key(print_page_url):
+                # A link to the print page goes to the start of its content
+                url = "#print-site-page"
+            elif printed_keys is not None and target_key not in printed_keys:
+                url = get_page_url_from_print_page(url, page_url, print_page_url)
+            else:
+                url = f"#{target_key}-{anchor}" if anchor else f"#{target_key}"
 
         # Insert back any HTML between '<a' and 'href=', like "class='id'"
         other_html = m.group(1)
         if other_html is None:
-            new_string = '<a href="%s"' % (url)
-        else:
-            new_string = '<a %s href="%s"' % (other_html.rstrip(), url)
+            return f'<a href="{url}"'
+        return f'<a {other_html.rstrip()} href="{url}"'
 
-        page_html = page_html.replace(m.group(), new_string)
-
-    return page_html
+    return HREF_LINK.sub(replace, page_html)
 
 
-def update_anchor_ids(page_html, page_key):
+def update_anchor_ids(page_html: str, page_key: str) -> str:
     """
-    Changes internal anchors to make sure they are unique within the print page.
+    Changes ids to make sure they are unique within the print page, like links to them (see `fix_href_links`).
 
-    For example, changes all instances in pagename.html of id="#anchor" to id="#pagename-anchor"
-
-    It does this only for the h1-h6 tags.
+    For example, changes id="anchor" to id="pagename-anchor".
     """
-    # Regex demo / tests: https://regex101.com/r/mlAPNH/3
-    href_regex = re.compile(
-        r"<([^\s]+).*?id=\"([^\"]*?)\".*?>",
-        flags=re.IGNORECASE,
+    return _prefix_attribute_value(ELEMENT_ID, page_html, f"{page_key}-")
+
+
+def add_code_block_ids(page_html: str, page_key: str) -> str:
+    """
+    Give each code block a unique id.
+
+    mkdocs-material's copy button and code annotations find a code block by the id of its closest parent,
+    which on the print page is the section of the page, shared by all code blocks of a page.
+    """
+    counter = itertools.count(1)
+    return CODE_BLOCK_WITHOUT_ID.sub(
+        lambda m: f'<div class="{m.group(1)}" id="{page_key}-__highlight_{next(counter)}">', page_html
     )
-    matches = re.finditer(href_regex, page_html)
-
-    change_tags = ["h1", "h2", "h3", "h4", "h5", "h6", "sup", "li"]
-    for m in matches:
-        tag_text = m.group(1)
-        if tag_text not in change_tags:
-            continue
-        id_text = m.group(2)
-        match_text = m.group()
-        new_text = match_text.replace(id_text, page_key + "-" + id_text)
-
-        page_html = page_html.replace(match_text, new_text)
-
-    return page_html
 
 
-def fix_tabbed_content(page_html, page_key):
+def fix_tabbed_content(page_html: str, page_key: str) -> str:
     """
-    Tabbed content have <input> and <label> that are linked.
+    Make the linked <input> and <label> elements of tabbed content unique within the print page.
 
-    When combining multiple pages into one, name duplicates occur.
-
-    So in the example:
+    The id of the <input> is changed by `update_anchor_ids`.
 
     <input checked="checked" id="__tabbed_1_1" name="__tabbed_1" type="radio">
     <label for="__tabbed_1_1">C</label>
 
-    we should change:
-    - <input> id, and <label> for attribute, to contain the pagekey.
-    - <input> name, to make sure it's unique on print site
+    becomes:
 
-    So basically:
-    <input checked="checked" id="{page_key}__tabbed_1_1" name="{page_key}__tabbed_1" type="radio">
-    <label for="{page_key}__tabbed_1_1">C</label>
+    <input checked="checked" id="{page_key}-__tabbed_1_1" name="{page_key}-__tabbed_1" type="radio">
+    <label for="{page_key}-__tabbed_1_1">C</label>
     """
-    regex = re.compile(r"(\<input.*?name=\")([^\"]*?)(\".*?\>)", re.I)
-    page_html = re.sub(regex, rf"\g<1>{page_key}-\g<2>\g<3>", page_html)
-
-    regex = re.compile(r"(\<input.*?id=\")([^\"]*?)(\".*?\>)", re.I)
-    page_html = re.sub(regex, rf"\g<1>{page_key}-\g<2>\g<3>", page_html)
-
-    regex = re.compile(r"(\<label.*?for=\")([^\"]*?)(\".*?\>)", re.I)
-    page_html = re.sub(regex, rf"\g<1>{page_key}-\g<2>\g<3>", page_html)
-
-    return page_html
+    page_html = _prefix_attribute_value(INPUT_NAME, page_html, f"{page_key}-")
+    return _prefix_attribute_value(LABEL_FOR, page_html, f"{page_key}-")
 
 
-def fix_image_src(page_html, page_url, directory_urls):
+def fix_image_src(page_html: str, page_url: str, print_page_url: str) -> str:
     """
-    Update img src path for images displayed in print page.
+    Update the src, srcset and poster URLs of images, video and audio to be relative to the print page.
 
     This is because flattening all pages into 1 print page will break any relative links.
     """
-    # Loop over all images src attributes
-    # Example regex https://regex101.com/r/PLUmZ7/2
-    img_regex = re.compile(r"<img[^>]+src=\"([^\">]+)\"", flags=re.IGNORECASE)
-    matches = re.finditer(img_regex, page_html)
 
-    for m in matches:
-        img_src = m.group(1)
-        if is_external(img_src):
-            continue
-        elif is_base64_image(img_src):
-            continue
+    def fix_url(url: str) -> str:
+        if not url or is_external(url):
+            return url
+        return get_url_from_print_page(get_url_from_root(url, page_url), print_page_url)
 
-        img_text = m.group()
+    def fix_attribute(m: re.Match) -> str:
+        value = m.group(3)
+        if m.group(2).lower() == "srcset":
+            value = SRCSET_URL.sub(lambda c: f"{c.group(1)}{c.group(2)}{fix_url(c.group(3))}", value)
+        else:
+            value = fix_url(value)
+        return f"{m.group(1)}{value}{m.group(4)}"
 
-        new_url = get_url_from_root(img_src, page_url)
-
-        if directory_urls:
-            new_url = os.path.join("..", new_url)
-
-        # For windows compat
-        if os.sep != "/":
-            new_url = new_url.replace(os.sep, "/")
-
-        new_text = img_text.replace(img_src, new_url)
-
-        page_html = page_html.replace(img_text, new_text)
-
-    return page_html
+    return MEDIA_TAG.sub(lambda m: MEDIA_URL_ATTRIBUTE.sub(fix_attribute, m.group()), page_html)
 
 
-def get_url_from_root(target_link, current_page_url):
+def fix_internal_links(
+    page_html: str, page_url: str, print_page_url: str, heading_number: str, printed_keys: set[str] | None = None
+) -> str:
     """
-    Updates a relative URL to be relative to the print-site page instead.
+    Make the HTML of a page work inside the print page, and wrap it in a section with the page key as id.
 
-    The print-site page is located at the root of the site.
-    """
-    current_page_rootdir = os.path.dirname(current_page_url)
-    new_url = os.path.normpath(os.path.join(current_page_rootdir, target_link))
-
-    # For windows compat
-    if os.sep != "/":
-        new_url = new_url.replace(os.sep, "/")
-
-    return new_url
-
-
-def fix_internal_links(page_html, page_url, directory_urls, heading_number):
-    """
-    Updates links to internal pages to anchor links.
+    `printed_keys` are the keys of the pages on the print page (see `fix_href_links`).
 
     This ensures internal links all point to locations inside the print page.
     See also https://www.mkdocs.org/user-guide/configuration/?#use_directory_urls
-
-    Args:
-        page_html (str): HTML of page
-        page_url (str): URL of the page
-        directory_urls (bool): Whether the mkdocs sites is using directory urls
-
-    Returns:
-        html (str): HTML of part of the print page with working internal links
     """
     page_key = get_page_key(page_url)
 
-    try:
-        page_html = fix_href_links(page_html, page_key, page_url, directory_urls)
-        page_html = update_anchor_ids(page_html, page_key)
-        page_html = fix_tabbed_content(page_html, page_key)
-        page_html = fix_image_src(page_html, page_url, directory_urls)
-    except:
-        print(f"Could not fix page '{page_url}', please report an issue on github")
-        raise
+    page_html = fix_href_links(page_html, page_key, page_url, print_page_url, printed_keys)
+    page_html = update_anchor_ids(page_html, page_key)
+    page_html = fix_tabbed_content(page_html, page_key)
+    page_html = add_code_block_ids(page_html, page_key)
+    page_html = fix_image_src(page_html, page_url, print_page_url)
 
-    # Finally, wrap the entire page in a section with an anchor ID
-    page_html = (
-        ('<section class="print-page" id="%s" heading-number="%s">' % (page_key, heading_number))
-        + page_html
-        + "</section>"
-    )
-
-    return page_html
+    return f'<section class="print-page" id="{page_key}" heading-number="{heading_number}">{page_html}</section>'

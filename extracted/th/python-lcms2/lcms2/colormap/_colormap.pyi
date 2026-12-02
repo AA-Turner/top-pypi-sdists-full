@@ -1,0 +1,53 @@
+import numpy as np
+from typing import Any
+from ._diagnostics import DiagnosticsMixin
+from ._export import ExportMixin
+from ._generators import GeneratorsMixin
+
+__all__ = ["Colormap"]
+
+class Colormap(GeneratorsMixin, DiagnosticsMixin, ExportMixin):
+    def __init__(
+        self,
+        colors: Any,
+        name: str | None = None,
+        space: Any = 'oklab',
+    ) -> None: ...
+    def __setattr__(self, key: str, value: Any) -> None: ...
+    @classmethod
+    def from_colors(
+        cls,
+        colors: Any,
+        *,
+        space: Any = 'oklab',
+        n: int = 256,
+        positions: Any = None,
+        name: str | None = None,
+        gamut: str = 'chroma',
+    ) -> Colormap: ...
+    @classmethod
+    def get(cls, name: str) -> Colormap: ...
+    @property
+    def colors(self) -> np.ndarray: ...
+    @property
+    def name(self) -> str: ...
+    @property
+    def space(self) -> str: ...
+    def __len__(self) -> int: ...
+    def __repr__(self) -> str: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __hash__(self) -> int: ...
+    def hex(self) -> list[str]: ...
+    def reversed(self) -> Colormap: ...
+    def resampled(self, n: int) -> Colormap: ...
+    def __getitem__(self, key: Any) -> Colormap: ...
+    def __call__(
+        self,
+        values: Any,
+        *,
+        vmin: float | None = None,
+        vmax: float | None = None,
+        bytes: bool = False,
+        alpha: Any = None,
+        nan_color: Any = None,
+    ) -> np.ndarray: ...

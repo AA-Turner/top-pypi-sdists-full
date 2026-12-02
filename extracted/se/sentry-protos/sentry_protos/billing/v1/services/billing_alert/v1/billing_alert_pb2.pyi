@@ -29,12 +29,14 @@ class _BillingAlertBudgetTypeEnumTypeWrapper(google.protobuf.internal.enum_type_
     BILLING_ALERT_BUDGET_TYPE_UNSPECIFIED: _BillingAlertBudgetType.ValueType  # 0
     BILLING_ALERT_BUDGET_TYPE_RESERVED: _BillingAlertBudgetType.ValueType  # 1
     BILLING_ALERT_BUDGET_TYPE_PAYG: _BillingAlertBudgetType.ValueType  # 2
+    BILLING_ALERT_BUDGET_TYPE_CREDIT_BALANCE: _BillingAlertBudgetType.ValueType  # 3
 
 class BillingAlertBudgetType(_BillingAlertBudgetType, metaclass=_BillingAlertBudgetTypeEnumTypeWrapper): ...
 
 BILLING_ALERT_BUDGET_TYPE_UNSPECIFIED: BillingAlertBudgetType.ValueType  # 0
 BILLING_ALERT_BUDGET_TYPE_RESERVED: BillingAlertBudgetType.ValueType  # 1
 BILLING_ALERT_BUDGET_TYPE_PAYG: BillingAlertBudgetType.ValueType  # 2
+BILLING_ALERT_BUDGET_TYPE_CREDIT_BALANCE: BillingAlertBudgetType.ValueType  # 3
 global___BillingAlertBudgetType = BillingAlertBudgetType
 
 @typing.final
@@ -47,8 +49,14 @@ class BillingAlertConfig(google.protobuf.message.Message):
     BUDGET_TYPE_FIELD_NUMBER: builtins.int
     SPECIFIC_ITEMS_FIELD_NUMBER: builtins.int
     ALL_ITEMS_FIELD_NUMBER: builtins.int
+    THRESHOLD_CREDITS_FIELD_NUMBER: builtins.int
     threshold_percent: builtins.int
+    """Used by reserved-volume and pay-as-you-go alerts."""
     budget_type: global___BillingAlertBudgetType.ValueType
+    threshold_credits: builtins.int
+    """Used by credit-balance alerts. The alert is crossed when the remaining
+    prepaid credit balance is below this value.
+    """
     @property
     def specific_items(self) -> global___LineItemUids: ...
     @property
@@ -60,9 +68,10 @@ class BillingAlertConfig(google.protobuf.message.Message):
         budget_type: global___BillingAlertBudgetType.ValueType = ...,
         specific_items: global___LineItemUids | None = ...,
         all_items: google.protobuf.empty_pb2.Empty | None = ...,
+        threshold_credits: builtins.int = ...,
     ) -> None: ...
     def HasField(self, field_name: typing.Literal["all_items", b"all_items", "line_items", b"line_items", "specific_items", b"specific_items"]) -> builtins.bool: ...
-    def ClearField(self, field_name: typing.Literal["all_items", b"all_items", "budget_type", b"budget_type", "line_items", b"line_items", "specific_items", b"specific_items", "threshold_percent", b"threshold_percent"]) -> None: ...
+    def ClearField(self, field_name: typing.Literal["all_items", b"all_items", "budget_type", b"budget_type", "line_items", b"line_items", "specific_items", b"specific_items", "threshold_credits", b"threshold_credits", "threshold_percent", b"threshold_percent"]) -> None: ...
     def WhichOneof(self, oneof_group: typing.Literal["line_items", b"line_items"]) -> typing.Literal["specific_items", "all_items"] | None: ...
 
 global___BillingAlertConfig = BillingAlertConfig

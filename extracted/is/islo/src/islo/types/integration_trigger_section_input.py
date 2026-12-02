@@ -11,11 +11,13 @@ from .trigger_path_binding import TriggerPathBinding
 
 
 class IntegrationTriggerSectionInput(UniversalBaseModel):
-    provider: str
-    name: str
-    selector: IntegrationTriggerSectionInputSelector
     filters: typing.Optional[typing.List["LineConditionInput"]] = None
+    id: typing.Optional[str] = None
+    name: str
+    origin_param: typing.Optional[str] = None
     outputs: typing.Optional[typing.Dict[str, TriggerPathBinding]] = None
+    provider: str
+    selector: IntegrationTriggerSectionInputSelector
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
 

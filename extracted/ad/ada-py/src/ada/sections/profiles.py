@@ -1,0 +1,401 @@
+from dataclasses import dataclass
+from functools import lru_cache
+
+from ada.api.curves import CurveOpen2d, CurvePoly2d
+from ada.config import get_logger
+from ada.core.utils import roundoff as rd
+from ada.sections.categories import BaseTypes
+
+from .concept import Section, SectionParts
+
+logger = get_logger()
+
+
+@dataclass
+class SectionProfile:
+    sec: Section
+    is_solid: bool
+    outer_curve: CurvePoly2d = None
+    inner_curve: CurvePoly2d = None
+    outer_curve_disconnected: list[CurveOpen2d] = None
+    inner_curve_disconnected: list[CurveOpen2d] = None
+    disconnected: bool = None
+    shell_thickness_map: list[tuple[str, float]] = None
+
+
+def build_section_profile(sec: Section, is_solid) -> SectionProfile:
+    if sec.type in [BaseTypes.TUBULAR, BaseTypes.CIRCULAR, BaseTypes.GENERAL]:
+        logger.info("Tubular profiles do not need curve representations")
+        return SectionProfile(sec, is_solid)
+
+    build_map = {
+        BaseTypes.ANGULAR: angular,
+        BaseTypes.IPROFILE: iprofiles,
+        BaseTypes.TPROFILE: tprofiles,
+        BaseTypes.BOX: box,
+        BaseTypes.FLATBAR: flatbar,
+        BaseTypes.CHANNEL: channel,
+    }
+
+    section_builder = build_map.get(sec.type, None)
+
+    if section_builder is None and sec.poly_outer is None:
+        raise ValueError("Currently geometry build is unsupported for profile type {ptype}".format(ptype=sec.type))
+
+    if section_builder is not None:
+        section_profile = section_builder(sec, is_solid)
+    else:
+        section_profile = SectionProfile(
+            sec,
+            outer_curve=sec.poly_outer,
+            inner_curve=sec.poly_inner,
+            is_solid=is_solid,
+            disconnected=False,
+        )
+
+    return section_profile
+
+
+build_props = dict(origin=(0, 0, 0), xdir=(1, 0, 0), normal=(0, 0, 1))
+
+
+def clear_profile_caches() -> None:
+    """Forget every cached outline. They are cached per section OBJECT (its guid), so one built before
+    a dimension of that section changed would otherwise be handed back as it was."""
+    for builder in (angular, iprofiles, tprofiles, box, flatbar, channel):
+        builder.cache_clear()
+
+
+def build_disconnected(input_curve: list[tuple[tuple, tuple]]) -> list[CurveOpen2d]:
+    return [CurveOpen2d(x, **build_props) for x in input_curve]
+
+
+def build_joined(input_curve: list[tuple]) -> CurvePoly2d:
+    return CurvePoly2d(input_curve, **build_props)
+
+
+@lru_cache
+def angular(sec: Section, return_solid) -> SectionProfile:
+    h = sec.h
+    wbtn = sec.w_btn
+    p1 = (0.0, 0.0)
+    p2 = (0.0, -h)
+    p3 = (wbtn, -h)
+
+    outer_curve_disconnected = None
+    outer_curve = None
+    shell_thick_map = None
+
+    if return_solid is False:
+        disconnected = True
+        outer_curve_disconnected = build_disconnected([(p1, p2), (p2, p3)])
+        shell_thick_map = [(SectionParts.WEB, sec.t_w), (SectionParts.BTN_FLANGE, sec.t_fbtn)]
+    else:
+        disconnected = False
+        tf = sec.t_fbtn
+        tw = sec.t_w
+        p4 = (wbtn, -h + tf)
+        p5 = (tw, -h + tf)
+        p6 = (tw, 0.0)
+        outer_curve = build_joined([p1, p2, p3, p4, p5, p6])
+
+    return SectionProfile(
+        sec,
+        return_solid,
+        outer_curve=outer_curve,
+        outer_curve_disconnected=outer_curve_disconnected,
+        disconnected=disconnected,
+        shell_thickness_map=shell_thick_map,
+    )
+
+
+#: Shortest segment `CurvePoly2d` will keep (its `_points_to_segments` default).
+#: A feature smaller than this cannot survive into the curve at all, so a flange
+#: thinner than it is not geometry — it is a placeholder for "no flange".
+CURVE_SEGMENT_TOL = 1e-3
+
+
+def _top_flange_is_absent(wtop, tw, tftop) -> bool:
+    """Is this I-section's top flange a placeholder rather than a flange?
+
+    True only when it contributes nothing that could be built: no overhang
+    beyond the web on either side, AND a thickness below the curve tolerance.
+    A genuinely thin but wide flange keeps both tests from firing, so it is
+    still drawn.
+    """
+    if wtop is None or tw is None or tftop is None:
+        return False
+    return (wtop - tw) / 2 <= CURVE_SEGMENT_TOL and tftop <= CURVE_SEGMENT_TOL
+
+
+def drop_coincident(points, tol=1e-9):
+    """Drop consecutive duplicate vertices from a closed outline.
+
+    A zero-length edge is not something OCCT will build a face from: it fails
+    the whole profile with ``StdFail_NotDone: BRep_API: command not done``, and
+    since the profile is what a beam is swept from, one degenerate vertex pair
+    costs the entire member rather than the millimetre it describes.
+
+    This is reachable from real data. Sesam's ``GIORH`` card has no T variant,
+    so a T-bar is written as an I-section whose top flange IS the web: flange
+    width equal to the web thickness, flange thickness a near-zero sentinel. The
+    two upper web/flange junctions then land exactly on the two top-flange
+    corners, and the outline carries two zero-length edges.
+
+    Points may be ``(x, y)`` or ``(x, y, fillet_radius)``; only the position
+    decides coincidence, and the first of a coincident run is the one kept, so
+    a fillet radius on the survivor is preserved.
+    """
+    kept = []
+    for point in points:
+        if kept and abs(point[0] - kept[-1][0]) <= tol and abs(point[1] - kept[-1][1]) <= tol:
+            continue
+        kept.append(point)
+    # Closed outline: the last point may also coincide with the first.
+    while len(kept) > 1 and abs(kept[-1][0] - kept[0][0]) <= tol and abs(kept[-1][1] - kept[0][1]) <= tol:
+        kept.pop()
+    return kept
+
+
+@lru_cache
+def iprofiles(sec: Section, return_solid) -> SectionProfile:
+    h = sec.h
+    wbtn = sec.w_btn
+    wtop = sec.w_top
+
+    # top flange
+    c1 = (-wtop / 2, h / 2)
+    c2 = (wtop / 2, h / 2)
+    # web
+    p3 = (0.0, h / 2)
+    p4 = (0.0, -h / 2)
+    # bottom flange
+    c3 = (-wbtn / 2, -h / 2)
+    c4 = (wbtn / 2, -h / 2)
+
+    outer_curve = None
+    outer_curve_disconnected = None
+    shell_thick_map = None
+    if return_solid is False:
+        disconnected = True
+        input_curve = [(c1, c2), (p3, p4), (c3, c4)]
+        outer_curve_disconnected = build_disconnected(input_curve)
+        shell_thick_map = [
+            (SectionParts.TOP_FLANGE, sec.t_ftop),
+            (SectionParts.WEB, sec.t_w),
+            (SectionParts.BTN_FLANGE, sec.t_fbtn),
+        ]
+    else:
+        disconnected = False
+        tfbtn = sec.t_fbtn
+        tftop = sec.t_ftop
+        tw = sec.t_w
+        if _top_flange_is_absent(wtop, tw, tftop):
+            # Sesam's GIORH card has no T variant, so a T-bar is written as an
+            # I-section whose "top flange" is a placeholder: width equal to the
+            # web thickness and thickness a near-zero sentinel. Building that
+            # literally produces two zero-length edges (the flange corners land
+            # on the web/flange junctions) and two sub-tolerance segments, and
+            # the profile fails outright — costing the whole member to render a
+            # flange that was never there.
+            #
+            # It is a T, so build a T: the web runs to full height and there is
+            # no cap. Only the swept geometry is affected; section properties
+            # come from the parameters, not from this outline.
+            wtop = tw
+            tftop = 0.0
+        p3 = (wtop / 2, h / 2 - tftop)
+        p4 = (tw / 2, h / 2 - tftop)
+        p5 = (tw / 2, -h / 2 + tfbtn)
+        p6 = (wbtn / 2, -h / 2 + tfbtn)
+        p7 = (-wbtn / 2, -h / 2 + tfbtn)
+        p8 = (-tw / 2, -h / 2 + tfbtn)
+        p9 = (-tw / 2, h / 2 - tftop)
+        p10 = (-wtop / 2, h / 2 - tftop)
+        # Round the four web/flange junctions (p4,p5,p8,p9) when the section carries a fillet
+        # radius (IfcIShapeProfileDef.FilletRadius, stored in ``r``). CurvePoly2d reads the 3rd
+        # tuple element as a per-vertex fillet radius and inserts the arc. A radius that won't
+        # fit (>= the flange overhang or half the web depth) is skipped — it would self-
+        # intersect the outline.
+        r = getattr(sec, "r", None)
+        overhang = (wtop - tw) / 2
+        web_half = h / 2 - max(tftop, tfbtn)
+        if r and 0 < r < min(overhang, web_half):
+
+            def _fil(pt):
+                return (pt[0], pt[1], r)
+
+            p4, p5, p8, p9 = _fil(p4), _fil(p5), _fil(p8), _fil(p9)
+        input_curve = drop_coincident([c1, c2, p3, p4, p5, p6, c4, c3, p7, p8, p9, p10])
+        outer_curve = build_joined(input_curve)
+
+    return SectionProfile(
+        sec,
+        return_solid,
+        outer_curve=outer_curve,
+        outer_curve_disconnected=outer_curve_disconnected,
+        disconnected=disconnected,
+        shell_thickness_map=shell_thick_map,
+    )
+
+
+@lru_cache
+def tprofiles(sec: Section, return_solid) -> SectionProfile:
+    h = sec.h
+    wtop = sec.w_top
+
+    # top flange
+    c1 = (-wtop / 2, h / 2)
+    c2 = (wtop / 2, h / 2)
+    # web
+    p3 = (0.0, h / 2)
+    p4 = (0.0, -h / 2)
+
+    outer_curve = None
+    outer_curve_disconnected = None
+    shell_thick_map = None
+    if return_solid is False:
+        disconnected = True
+        input_curve = [(c1, c2), (p3, p4)]
+        outer_curve_disconnected = build_disconnected(input_curve)
+        shell_thick_map = [(SectionParts.TOP_FLANGE, sec.t_ftop), (SectionParts.WEB, sec.t_w)]
+    else:
+        disconnected = False
+        tftop = sec.t_ftop
+        tw = sec.t_w
+        p3 = (wtop / 2, h / 2 - tftop)
+        p4 = (tw / 2, h / 2 - tftop)
+        p5 = (tw / 2, -h / 2)
+        p8 = (-tw / 2, -h / 2)
+        p9 = (-tw / 2, h / 2 - tftop)
+        p10 = (-wtop / 2, h / 2 - tftop)
+        input_curve = [c1, c2, p3, p4, p5, p8, p9, p10]
+        outer_curve = build_joined(input_curve)
+
+    return SectionProfile(
+        sec,
+        return_solid,
+        outer_curve=outer_curve,
+        outer_curve_disconnected=outer_curve_disconnected,
+        disconnected=disconnected,
+        shell_thickness_map=shell_thick_map,
+    )
+
+
+@lru_cache
+def box(sec: Section, return_solid) -> SectionProfile:
+    h = sec.h
+    wtop = sec.w_top
+    wbtn = sec.w_btn
+
+    p1 = (rd(-wtop / 2), rd(h / 2))
+    p2 = (rd(wtop / 2), rd(h / 2))
+    p3 = (rd(wbtn / 2), rd(-h / 2))
+    p4 = (rd(-wbtn / 2), rd(-h / 2))
+
+    inner_curve = None
+    if return_solid is False:
+        outer_curve = build_joined([p1, p2, p3, p4])
+    else:
+        # t_ftop, not t_fbtn. Read from the bottom, an asymmetric box came back
+        # with its BOTTOM flange thickness on both faces -- invisible on every
+        # RHS/SHS, where the wall is uniform, and wrong by the difference on a
+        # welded box girder, whose flanges are separate plates: a 35 mm top over
+        # a 25 mm bottom came out 25/25.
+        tftop = sec.t_ftop
+        tfbtn = sec.t_fbtn
+        tw = sec.t_w
+        p5 = (rd(-wtop / 2 + tw), rd(h / 2 - tftop))
+        p6 = (rd(wtop / 2 - tw), rd(h / 2 - tftop))
+        p7 = (rd(wbtn / 2 - tw), rd(-h / 2 + tfbtn))
+        p8 = (rd(-wbtn / 2 + tw), rd(-h / 2 + tfbtn))
+
+        # Rounded corners when the section carries a corner radius in ``r`` -- the outer one, as
+        # IfcRectangleHollowProfileDef.OuterFilletRadius (and as ``r`` is the I-section's fillet
+        # radius). The inner one is ``r_inner`` (InnerFilletRadius) where given -- a hot-finished
+        # section (EN 10210) is 1.5 t outside, 1.0 t inside -- else the outer radius less the wall,
+        # as on a cold-formed one (EN 10219). A radius that won't fit (>= half its outline) is
+        # skipped, and an inner one that comes to nothing leaves the inside sharp.
+        r = getattr(sec, "r", None)
+        wall = max(tw, tftop, tfbtn)
+        if r and 0 < r < min(wtop, wbtn, h) / 2:
+            p1, p2, p3, p4 = ((x, y, r) for x, y in (p1, p2, p3, p4))
+            r_inner = sec.r_inner if sec.r_inner is not None else r - wall
+            if 0 < r_inner < min(wtop - 2 * tw, h - tftop - tfbtn) / 2:
+                p5, p6, p7, p8 = ((x, y, r_inner) for x, y in (p5, p6, p7, p8))
+
+        outer_curve = build_joined([p1, p2, p3, p4])
+        inner_curve = build_joined([p5, p6, p7, p8])
+
+    return SectionProfile(
+        sec,
+        return_solid,
+        outer_curve=outer_curve,
+        inner_curve=inner_curve,
+        disconnected=False,
+    )
+
+
+@lru_cache
+def flatbar(sec: Section, return_solid=False) -> SectionProfile:
+    if return_solid is False:
+        outer_curve = build_disconnected([((0, sec.h / 2), (sec.w_top / 2, -sec.h / 2))])
+        return SectionProfile(
+            sec,
+            return_solid,
+            outer_curve_disconnected=outer_curve,
+            disconnected=True,
+        )
+
+    input_curve = [
+        (-sec.w_top / 2, sec.h / 2),
+        (sec.w_top / 2, sec.h / 2),
+        (sec.w_top / 2, -sec.h / 2),
+        (-sec.w_top / 2, -sec.h / 2),
+    ]
+    outer_curve = build_joined(input_curve)
+    return SectionProfile(
+        sec,
+        return_solid,
+        outer_curve=outer_curve,
+        disconnected=False,
+    )
+
+
+@lru_cache
+def channel(sec: Section, return_solid=False) -> SectionProfile:
+    # top flange outer
+    p1 = (sec.w_top, sec.h / 2)  # right corner
+    # web
+    p2 = (0, sec.h / 2)  # top of web
+    p3 = (0, -sec.h / 2)  # bottom of web
+    # bottom flange outer
+    p4 = (sec.w_top, -sec.h / 2)  # right corner
+
+    if return_solid is False:
+        input_curve = [(p1, p2), (p2, p3), (p3, p4)]
+        outer_curve = build_disconnected(input_curve)
+        return SectionProfile(
+            sec,
+            return_solid,
+            outer_curve_disconnected=outer_curve,
+            disconnected=True,
+        )
+
+    input_curve = [
+        p1,
+        p2,
+        p3,
+        p4,
+        (sec.w_top, -sec.h / 2 + sec.t_fbtn),
+        (sec.t_w, -sec.h / 2 + sec.t_fbtn),
+        (sec.t_w, sec.h / 2 - sec.t_fbtn),
+        (sec.w_top, sec.h / 2 - sec.t_ftop),
+    ]
+    outer_curve = build_joined(input_curve)
+    return SectionProfile(
+        sec,
+        return_solid,
+        outer_curve=outer_curve,
+        disconnected=False,
+    )

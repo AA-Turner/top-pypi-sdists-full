@@ -1,0 +1,20 @@
+# Adopter-side consumer workflow for the advisory story lint.
+#
+# This file is materialized and managed by Flywheel; do not edit it by hand.
+#
+# It runs on every pull request and delegates to the local Flywheel wrapper at
+# .github/workflows/flywheel-story-lint.yml, which forwards to the pinned
+# reusable lint. The lint reports violations of the lintable story-format
+# authoring rules and runs advisory: the job stays green while the violations
+# land in the run summary. Promotion to enforcing is an operator decision.
+
+name: Story lint (caller)
+
+on:
+  pull_request:
+
+jobs:
+  story-lint:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/flywheel-story-lint.yml

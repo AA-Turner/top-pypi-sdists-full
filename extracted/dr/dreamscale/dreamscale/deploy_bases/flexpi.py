@@ -59,6 +59,14 @@ class FlexpiUnits(PresetUnits):
                      f"{detected.get('action_dim')} actions; views {views}; declare --hz)")
         return lines
 
+    def _preset_robot(self, camera, joint_unit) -> dict | None:
+        """The YAM preset named by its own cameras, in any order, which its fixed preset keeps;
+        None for other cameras or a joint unit (its server refuses them)."""
+        if joint_unit is not None or sorted(camera) != sorted(
+                f"{key}={view}" for key, view in C.CAMERAS):
+            return None
+        return {"preset": C.PRESET, "cameras": _views(camera)}
+
     def create(self, *, repo, given, preset, camera, hz, path, executed, steps, joint_unit, rtc,
                rtc_prefix, revision, name, hf_token, region, wait, keep_warm, slug,
                region_fallback=None) -> None:

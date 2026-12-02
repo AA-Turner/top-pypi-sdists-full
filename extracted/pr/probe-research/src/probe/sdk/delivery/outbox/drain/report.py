@@ -149,6 +149,9 @@ class DrainReport:
     #: kept in ``dead_letters.json`` (`Journal.recent_dead_letters`) so a
     #: training process can say so while it runs (plan 1.7).
     dead_letter_records: list = field(default_factory=list)
+    #: The same records for dead letters an automatic retry sent again and the server refused
+    #: again (`auto_retries`): kept in ``dead_letters.json``, never counted as a new loss.
+    retried_letter_records: list = field(default_factory=list)
     #: Ops a drainer's collect window held this pass (`window.CollectWindow`): queued until
     #: their run's `send_after`, never attempted, never failed. Counted in ``remaining``.
     deferred: int = 0

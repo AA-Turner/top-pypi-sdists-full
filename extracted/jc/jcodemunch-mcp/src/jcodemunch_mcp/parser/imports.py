@@ -140,8 +140,28 @@ _JVM_DECLARED_TYPE = re.compile(
 # indented `use` (inside a `mod` block or a function) are imports too. Group 1
 # is the indent: an indented `self::`/`super::` path is relative to an inline
 # module the resolver cannot see, so the extractor drops it.
+#
+# A `//` or `/* */` comment inside a brace group (`use a::{b, // note` then
+# `c};`) is part of the statement: the group text may hold one, and
+# `_RUST_COMMENT` blanks it before the group is read. Before, the first `/`
+# ended the match and the whole statement made no edge.
+#
+# Each comment is matched through a lookahead and a back-reference, so it is
+# taken whole or not at all: a plain `//[^\n]*` or `/\*.*?\*/` can end early
+# and the match then retries every split of every comment (exponential). The
+# body stops at the next `use` keyword, which no statement holds, so a run of
+# lines with no `;` costs one pass and not one pass per `use`.
+#
+# Two limits. A nested block comment (`/* a /* b */ c */`, legal Rust) is
+# not read as one: the inner `*/` closes it, so text after it can become
+# a path (`use crate::{a, /* x /* y */ tax::rate}; */ b};` gives
+# `crate::tax::rate`). A block comment longer than 1000 characters is not
+# matched, and that statement makes no edge, as before.
+_RUST_COMMENT = re.compile(r"""//[^\n]*|/\*(?:[^*]|\*(?!/)){0,1000}\*/""")
 _RUST_USE = re.compile(
-    r"""^([ \t]*)(?:pub(?:\([^)]*\))?[ \t]+)?use\s+([\w::{},\s*]+)\s*;""", re.MULTILINE
+    r"""^([ \t]*)(?:pub(?:\([^)]*\))?[ \t]+)?use\s+"""
+    r"""((?:(?!(?<!\w)use\b)[\w::{},\s*]|(?=(//[^\n]*))\3|(?=(/\*(?:[^*]|\*(?!/)){0,1000}\*/))\4)+)\s*;""",
+    re.MULTILINE,
 )
 
 # C/C++/ObjC: #include <foo>  or  #include "foo"
@@ -185,7 +205,16 @@ _SWIFT_IMPORT = re.compile(r"""^import\s+(\w+)""", re.MULTILINE)
 # Scala: import scala.collection.mutable  /  import a.b.{C, D => E}
 # (L-177) The selector body may span lines; `[^{}]` stops a brace that never
 # closes at the next one, so it matches only the path.
-_SCALA_IMPORT = re.compile(r"""^import\s+([\w.]+)(?:\{([^{}]*)\})?""", re.MULTILINE)
+# (L-386) Indentation is allowed: Scala imports inside a nested `package`
+# block, an `object`, a `class` or a method. The extractor matches against the
+# text with comments and strings removed (`_scala_code_only`, which follows
+# nested block comments), so an indented `import` line in a comment or a
+# multi-line string is not taken for one.
+_SCALA_IMPORT = re.compile(r"""^[ \t]*import\s+([\w.]+)(?:\{([^{}]*)\})?""", re.MULTILINE)
+# Where a comment, a string, a char literal or a backticked name can start.
+_SCALA_SPECIAL = re.compile(r"""[/"'`]""")
+# (L-377) Scala 3 renames one member without braces: `import a.b.C as D`.
+_SCALA_BARE_RENAME = re.compile(r"""[ \t]+as[ \t]+(\w+)""")
 # One selector: `C`, `C => D`, `C as D` (Scala 3). `C => _` hides C, and `_`,
 # `*` and `given` select no name.
 _SCALA_SELECTOR = re.compile(r"""^(\w+)(?:\s*(?:=>|as)\s*(\w+))?$""")
@@ -511,6 +540,25 @@ def _py_from_clause(content: str, first: str, pos: int, item: re.Pattern = _PY_C
     if not all(item.match(part) for part in items if part):
         return opening
     return clause
+
+
+def python_star_modules(content: str) -> frozenset[str]:
+    """(L-380) The modules a Python file imports with `from m import *`.
+
+    The stored record of `from m import *` is `{specifier: m, names: []}`,
+    the same as `import m`, so a reader that must tell them apart asks the
+    file. It reads with the extractor's own `_PY_FROM` and
+    `_py_from_clause`, so a line counts here exactly when it is an edge there.
+    """
+    out: set[str] = set()
+    for m in _PY_FROM.finditer(content):
+        module = m.group(1).strip()
+        if module == "__future__":
+            continue
+        clause = _py_from_clause(content, m.group(2), m.end())
+        if any(n.strip("()") == "*" for n in _clean_names(clause)):
+            out.add(module)
+    return frozenset(out)
 
 
 def _extract_python_imports(content: str) -> list[dict]:
@@ -1102,6 +1150,27 @@ def _extract_go_imports(content: str) -> list[dict]:
     return edges
 
 
+_JAVA_STATIC_PREFIX = re.compile(r"""import\s+static\s""")
+
+
+def java_static_imports(content: str) -> tuple[frozenset[str], frozenset[str]]:
+    """(L-379) The specifiers a Java file imports with `import static`.
+
+    Returns ``(named, wildcard)``: ``named`` holds `a.b.C.m` for each
+    `import static a.b.C.m;`, ``wildcard`` holds `a.b.C` for each
+    `import static a.b.C.*;`. Both are read with the extractor's own regexes,
+    so a line counts here exactly when it is an edge there. The stored import
+    record carries no `static` flag; resolution does not need one (a member
+    after the class resolves to the class's file), and a writer that does can
+    read it from the file without a re-parse of every index.
+    """
+    named = frozenset(
+        m.group(1) for m in _JAVA_IMPORT.finditer(content) if _JAVA_STATIC_PREFIX.match(m.group(0))
+    )
+    wildcard = frozenset(m.group(2) for m in _JAVA_WILDCARD_IMPORT.finditer(content) if m.group(1))
+    return named, wildcard
+
+
 def _extract_java_imports(content: str, language: str) -> list[dict]:
     edges = []
     for m in _JAVA_IMPORT.finditer(content):
@@ -1326,7 +1395,7 @@ def _extract_rust_imports(content: str) -> list[dict]:
 
     for m in _RUST_USE.finditer(content):
         indented = bool(m.group(1))
-        tree("", re.sub(r"\s+", " ", m.group(2)).strip())
+        tree("", re.sub(r"\s+", " ", _RUST_COMMENT.sub(" ", m.group(2))).strip())
     return edges
 
 
@@ -1405,33 +1474,211 @@ def _extract_swift_imports(content: str) -> list[dict]:
     return [{"specifier": m.group(1), "names": []} for m in _SWIFT_IMPORT.finditer(content)]
 
 
-def _scala_selector_names(body: str) -> list[str]:
+def _scala_selector_names(body: str) -> tuple[list[str], dict[str, str]]:
     """The names a Scala selector `{...}` imports, or [] when it is not whole (LEDGER L-177).
 
     The old pattern stopped at the first space or comma, so `import a.b.{C, D}`
     never reached its closing brace and recorded `a.b` with no names, on one
     line or several. `C => _` hides `C`; `_`, `*` and `given ...` select
     everything, which [] already means for the names that are left.
+    (L-377) `C => D` and `C as D` also return `{D: C}` as aliases, the
+    `{local: imported}` shape every other extractor records (L-360).
     """
     body = re.sub(r"//[^\n]*", " ", body)
     names: list[str] = []
+    aliases: dict[str, str] = {}
     for part in body.split(","):
         part = part.strip()
         if not part or part in ("_", "*", "given") or re.match(r"given\s", part):
             continue
         m = _SCALA_SELECTOR.match(part)
         if not m:
-            return []
+            return [], {}
         if m.group(2) != "_":
             names.append(m.group(1))
-    return names
+            if m.group(2) and m.group(2) != m.group(1):
+                aliases[m.group(2)] = m.group(1)
+    return names, aliases
+
+
+_SCALA_COMMENT_MARK = re.compile(r"/\*|\*/")
+
+
+def _scala_comment_end(content: str, start: int, ends: dict[int, int]) -> int:
+    """(L-386) Where the nested block comment opened at `start` ends, or -1.
+
+    -1 means it never closes. `ends` remembers every opener this scan settles,
+    so a later scan jumps over a closed comment and stops at once on an
+    unclosed one. A file of N unclosed `/*` costs one pass, not N: the
+    character-by-character walk this replaced took 13 s on 103 KB of XML
+    text holding one `/*` a line (review round 3).
+    """
+    known = ends.get(start)
+    if known is not None:
+        return known
+    stack, j = [start], start + 2
+    while True:
+        m = _SCALA_COMMENT_MARK.search(content, j)
+        if m is None:
+            for p in stack:
+                ends[p] = -1
+            return -1
+        p = m.start()
+        if m.group() == "/*":
+            hit = ends.get(p)
+            if hit is None:
+                stack.append(p)
+                j = p + 2
+            elif hit == -1:
+                # An unclosed comment inside this one: this one never closes.
+                for q in stack:
+                    ends[q] = -1
+                return -1
+            else:
+                j = hit
+        else:
+            ends[stack.pop()] = p + 2
+            if not stack:
+                return p + 2
+            j = p + 2
+
+
+def _scala_code_only(content: str) -> str:
+    """(L-386) Scala source with each comment and string literal replaced by one space.
+
+    A replacement keeps no newline, so a multi-line comment or string cannot
+    leave an `import` at the start of a line it did not start. Block
+    comments NEST in Scala (`/* a /* b */ still a comment */`), which a
+    regex cannot follow: `_JVM_NOISE` stopped at the first `*/` and left the
+    rest of the comment as code. A `"` string ends at its closing quote or
+    the line's end, a triple-quoted one at the next triple quote; a char literal is `'x'` or a
+    short escape (`'\\n'`, `'\\u0041'`); any other `'` (a Scala 2 symbol,
+    `'foo`) and a backticked name pass through as code. An XML literal is not
+    recognised (L-389).
+    """
+    out: list[str] = []
+    i, n = 0, len(content)
+    comment_ends: dict[int, int] = {}
+    while i < n:
+        nxt = _SCALA_SPECIAL.search(content, i)
+        if nxt is None:
+            out.append(content[i:])
+            break
+        if nxt.start() > i:
+            out.append(content[i : nxt.start()])
+            i = nxt.start()
+        ch = content[i]
+        two = content[i : i + 2]
+        if two == "//":
+            j = content.find("\n", i)
+            i = n if j == -1 else j
+            out.append(" ")
+            continue
+        if two == "/*":
+            j = _scala_comment_end(content, i, comment_ends)
+            if j == -1:
+                # Never closed: not a comment this scanner can bound (a `/*`
+                # inside a string it misread, or XML text). Read the `/` as
+                # code and go on, so no import after it is lost (review 2).
+                out.append(ch)
+                i += 1
+                continue
+            i = j
+            out.append(" ")
+            continue
+        if content.startswith('"""', i):
+            # Unclosed only when no `"""` starts 3 or more characters later,
+            # which holds for at most the last 3 quote positions of a file,
+            # so this search cannot repeat per opener the way `/*` did.
+            j = content.find('"""', i + 3)
+            if j == -1:
+                out.append(ch)  # never closed: read as code, as above
+                i += 1
+                continue
+            j += 3
+            while j < n and content[j] == '"':
+                j += 1
+            i = j
+            out.append(" ")
+            continue
+        if ch == '"':
+            # An interpolated string (`s"..."`, `f"..."`, `raw"..."`) may hold
+            # `${...}` with strings of its own; its braces are followed so an
+            # inner quote does not end the outer string.
+            interpolated = i > 0 and (content[i - 1].isalnum() or content[i - 1] == "_")
+            j, braces = i + 1, 0
+            while j < n and content[j] != "\n":
+                c = content[j]
+                if braces:
+                    if c == "{":
+                        braces += 1
+                    elif c == "}":
+                        braces -= 1
+                    elif c == '"':
+                        k = content.find('"', j + 1)
+                        if k == -1 or "\n" in content[j:k]:
+                            break
+                        j = k
+                    j += 1
+                    continue
+                if c == '"':
+                    break
+                if c == "\\":
+                    if content[j + 1 : j + 2] == "\n":
+                        break
+                    j += 2
+                    continue
+                if interpolated and content.startswith("${", j):
+                    braces, j = 1, j + 2
+                    continue
+                j += 1
+            i = j + 1 if j < n and content[j] == '"' else j
+            out.append(" ")
+            continue
+        if ch == "'":
+            if i + 2 < n and content[i + 1] != "\\" and content[i + 2] == "'":
+                i += 3
+                out.append(" ")
+                continue
+            if content[i + 1 : i + 2] == "\\":
+                j = content.find("'", i + 2, i + 9)
+                if j != -1 and "\n" not in content[i:j]:
+                    i = j + 1
+                    out.append(" ")
+                    continue
+        if ch == "`":
+            j = content.find("`", i + 1)
+            if j != -1 and "\n" not in content[i:j]:
+                out.append(content[i : j + 1])
+                i = j + 1
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def _extract_scala_imports(content: str) -> list[dict]:
     edges = []
+    content = _scala_code_only(content)
     for m in _SCALA_IMPORT.finditer(content):
-        names = _scala_selector_names(m.group(2)) if m.group(2) is not None else []
-        edges.append({"specifier": m.group(1).rstrip(".").strip(), "names": names})
+        spec = m.group(1).rstrip(".").strip()
+        if m.group(2) is not None:
+            names, aliases = _scala_selector_names(m.group(2))
+        else:
+            names, aliases = [], {}
+            bare = _SCALA_BARE_RENAME.match(content, m.end())
+            if bare and "." in spec and spec.rsplit(".", 1)[1] != "given":
+                # (L-377) `import a.b.C as D` means `import a.b.{C as D}`,
+                # so it is recorded the same way: `as _` hides C and
+                # binds nothing, as `{C => _}` does.
+                spec, member = spec.rsplit(".", 1)
+                names = [] if bare.group(1) == "_" else [member]
+                if bare.group(1) not in (member, "_"):
+                    aliases = {bare.group(1): member}
+        edge = {"specifier": spec, "names": names}
+        if aliases:
+            edge["aliases"] = aliases
+        edges.append(edge)
     return edges
 
 
@@ -2493,6 +2740,18 @@ _JS_SPECIFIER_REWRITES = {
     ".cjs": (".cts",),
 }
 
+# (#1638) Svelte rune modules are `.svelte.js` / `.svelte.ts` files, and Vite's
+# default extension lookup loads one for a specifier that names `./x.svelte`
+# when no `x.svelte` component exists. These are tried AFTER the exact path, in
+# the order Vite picks them, so a component still wins and a missing module is
+# no edge. Unlike `_JS_SPECIFIER_REWRITES` the specifier's own file is a real
+# candidate (a component), so the suffix is appended, never swapped. Skipped
+# for an importer with its own forms (Python, Ruby), whose language never
+# loads a Svelte module.
+_SPECIFIER_SUFFIX_FALLBACKS = {
+    ".svelte": (".js", ".ts"),
+}
+
 # ---------------------------------------------------------------------------
 # PSR-4 namespace resolution (PHP / Composer)
 # ---------------------------------------------------------------------------
@@ -2653,6 +2912,9 @@ def _candidates(base: str, own: tuple[str, ...] = ()) -> list[str]:
         stem = base[: -len(ext)]
         for e in _JS_SPECIFIER_REWRITES[ext]:
             cands.append(stem + e)
+    elif ext in _SPECIFIER_SUFFIX_FALLBACKS:
+        if not own:
+            cands.extend(base + e for e in _SPECIFIER_SUFFIX_FALLBACKS[ext])
     elif ext not in _ALL_EXTENSIONS:
         # Dotted basename: TS/JS convention (`*.service`, `*.decorator`,
         # `*.module`, `*.spec`, etc.). Treat the whole `base` as a stem.
@@ -2768,9 +3030,13 @@ def _gleam_source_roots(source_files) -> tuple[str, ...]:
 # (#1374) JVM imports. A `.kts` file (a Gradle script) imports classes but is
 # not one, so it is an importer and never a target. Java and Kotlin import each
 # other freely, so both target extensions are tried for every JVM importer.
-_JVM_IMPORTER_EXTENSIONS = (".java", ".kt", ".kts")
-_JVM_TARGET_EXTENSIONS = (".java", ".kt")
-_JVM_SOURCE_DIRS = ("java", "kotlin")
+# (L-382) Scala too: `.scala` is importer and target, a `.sc` script only an
+# importer, and sbt's source root is `src/<sourceSet>/scala`. Before this a
+# Scala import took no JVM step and resolved to nothing.
+_JVM_IMPORTER_EXTENSIONS = (".java", ".kt", ".kts", ".scala", ".sc")
+_JVM_TARGET_EXTENSIONS = (".java", ".kt", ".scala")
+_JVM_SOURCE_DIRS = ("java", "kotlin", "scala")
+_SCALA_IMPORTER_EXTENSIONS = (".scala", ".sc")
 
 # Cache: frozenset(source_files) -> {class path: ((file, module), ...)}.
 # Same keying rationale as _python_roots_cache, bounded like the specifier memo
@@ -2996,9 +3262,43 @@ def _resolve_jvm_import(specifier: str, importer_path: str, source_files) -> Opt
     also a package: ``a.b.util.String`` names something IN the ``a/b/util/``
     package, never in a sibling file ``a/b/util.kt``. Without this a wildcard
     or same-package edge to a JDK name resolved to that file.
+
+    (L-382) A Scala import is relative to the enclosing package first:
+    inside ``package shop``, ``import util.Helper`` names ``shop.util.Helper``
+    when that exists, and only otherwise the root ``util.Helper``. The
+    enclosing package is read from the importer's class path, the same
+    path rule every JVM name here uses. ``_root_.a.b`` is always absolute.
+    ⚠ The relative attempt drops trailing segments only while one segment
+    of the import itself remains: dropping into the enclosing package's own
+    prefix bound every unresolvable import (``scala.util.Try``) to a sibling
+    ``models.scala`` beside the ``models/`` package (L-382 review round 2).
     """
     if not specifier or "/" in specifier or "\\" in specifier:
         return None
+    if importer_path.endswith(_SCALA_IMPORTER_EXTENSIONS):
+        if specifier.startswith("_root_."):
+            specifier = specifier[len("_root_."):]
+        else:
+            own_package = posixpath.dirname(_jvm_split(importer_path)[2]).replace("/", ".")
+            if own_package and not specifier.startswith(own_package + "."):
+                found = _resolve_jvm_name(
+                    own_package + "." + specifier,
+                    importer_path,
+                    source_files,
+                    min_segments=own_package.count(".") + 2,
+                )
+                if found is not None:
+                    return found
+    return _resolve_jvm_name(specifier, importer_path, source_files)
+
+
+def _resolve_jvm_name(
+    specifier: str, importer_path: str, source_files, min_segments: int = 2
+) -> Optional[str]:
+    """`_resolve_jvm_import` for a name read as absolute.
+
+    Trailing segments are dropped down to ``min_segments`` and no further.
+    """
     segments = specifier.split(".")
     if not all(segments):
         return None
@@ -3006,9 +3306,12 @@ def _resolve_jvm_import(specifier: str, importer_path: str, source_files) -> Opt
     _, own_module, _ = _jvm_split(importer_path)
     if own_module is None:
         own_module = posixpath.dirname(importer_path)
-    own_ext = ".java" if importer_path.endswith(".java") else ".kt"
+    own_ext = next(
+        (x for x in _JVM_TARGET_EXTENSIONS if importer_path.endswith(x)),
+        ".scala" if importer_path.endswith(".sc") else ".kt",
+    )
     packages: Optional[frozenset] = None
-    for n in range(len(segments), 1, -1):
+    for n in range(len(segments), max(min_segments, 2) - 1, -1):
         path = "/".join(segments[:n])
         hits = classes.get(path)
         if hits and n < len(segments):

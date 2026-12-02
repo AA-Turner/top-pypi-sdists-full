@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: structlog-sentry
-Version: 2.2.2
+Version: 2.3.0
 Summary: Sentry integration for structlog
 License: MIT
 License-File: LICENSE
@@ -23,7 +23,7 @@ Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
-Requires-Dist: sentry-sdk (>=2.15.0,<3.0.0)
+Requires-Dist: sentry-sdk (>=2.15.0,<4.0.0)
 Requires-Dist: structlog
 Project-URL: Homepage, https://github.com/kiwicom/structlog-sentry
 Project-URL: Repository, https://github.com/kiwicom/structlog-sentry

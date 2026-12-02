@@ -29,6 +29,7 @@ __all__ = (
     "AIRecommendationJobStatusType",
     "AIRecommendationMetricType",
     "AIRecommendationOptimizationTypeType",
+    "AccessControlStatusType",
     "AccountDefaultStatusType",
     "ActionStatusType",
     "ActivationStateType",
@@ -226,6 +227,10 @@ __all__ = (
     "JoinSourceType",
     "LabelingJobStatusType",
     "LastUpdateStatusValueType",
+    "LeaderboardCandidateProducerType",
+    "LeaderboardSortByType",
+    "LeaderboardSortOrderType",
+    "LeaderboardTypeType",
     "LifecycleManagementType",
     "LineageTypeType",
     "ListAIBenchmarkJobsPaginatorName",
@@ -243,6 +248,7 @@ __all__ = (
     "ListAssociationsPaginatorName",
     "ListAutoMLJobsPaginatorName",
     "ListCandidatesForAutoMLJobPaginatorName",
+    "ListCandidatesPaginatorName",
     "ListCapacityReservationsPaginatorName",
     "ListClusterEventsPaginatorName",
     "ListClusterExtensionVersionsPaginatorName",
@@ -287,6 +293,7 @@ __all__ = (
     "ListLabelingJobsForWorkteamPaginatorName",
     "ListLabelingJobsForWorkteamSortByOptionsType",
     "ListLabelingJobsPaginatorName",
+    "ListLeaderboardsPaginatorName",
     "ListLineageGroupsPaginatorName",
     "ListMlflowAppsPaginatorName",
     "ListMlflowTrackingServersPaginatorName",
@@ -296,6 +303,8 @@ __all__ = (
     "ListModelCardsPaginatorName",
     "ListModelExplainabilityJobDefinitionsPaginatorName",
     "ListModelMetadataPaginatorName",
+    "ListModelMonitorConfigsPaginatorName",
+    "ListModelMonitorExecutionsPaginatorName",
     "ListModelPackageGroupsPaginatorName",
     "ListModelPackagesPaginatorName",
     "ListModelQualityJobDefinitionsPaginatorName",
@@ -356,6 +365,10 @@ __all__ = (
     "ModelCompressionTypeType",
     "ModelInfrastructureTypeType",
     "ModelMetadataFilterTypeType",
+    "ModelMonitorConfigStatusType",
+    "ModelMonitorExecutionReasonCodeType",
+    "ModelMonitorExecutionStatusType",
+    "ModelMonitorTargetTypeType",
     "ModelPackageGroupSortByType",
     "ModelPackageGroupStatusType",
     "ModelPackageRegistrationTypeType",
@@ -421,6 +434,7 @@ __all__ = (
     "ProjectSortByType",
     "ProjectSortOrderType",
     "ProjectStatusType",
+    "ProjectTypeType",
     "RStudioServerProAccessStatusType",
     "RStudioServerProUserGroupType",
     "RecommendationJobStatusType",
@@ -591,6 +605,7 @@ AIRecommendationInstanceTypeType = Literal[
 AIRecommendationJobStatusType = Literal["Completed", "Failed", "InProgress", "Stopped", "Stopping"]
 AIRecommendationMetricType = Literal["cost", "throughput", "ttft-ms"]
 AIRecommendationOptimizationTypeType = Literal["KernelTuning", "SpeculativeDecoding"]
+AccessControlStatusType = Literal["DISABLED", "ENABLED"]
 AccountDefaultStatusType = Literal["DISABLED", "ENABLED"]
 ActionStatusType = Literal["Completed", "Failed", "InProgress", "Stopped", "Stopping", "Unknown"]
 ActivationStateType = Literal["Disabled", "Enabled"]
@@ -1623,6 +1638,8 @@ JobCategoryType = Literal[
     "AgentRFTEvaluation",
     "DataQualityEvaluation",
     "DataTransformation",
+    "GapAnalysis",
+    "GenAIEvaluation",
     "SyntheticDataGeneration",
 ]
 JobSecondaryStatusType = Literal[
@@ -1659,6 +1676,10 @@ LabelingJobStatusType = Literal[
     "Completed", "Failed", "InProgress", "Initializing", "Stopped", "Stopping"
 ]
 LastUpdateStatusValueType = Literal["Failed", "InProgress", "Successful"]
+LeaderboardCandidateProducerType = Literal["EXTERNAL", "MLFLOW"]
+LeaderboardSortByType = Literal["CREATION_TIME", "METRIC"]
+LeaderboardSortOrderType = Literal["ASCENDING", "DESCENDING"]
+LeaderboardTypeType = Literal["CUSTOMER_MODEL"]
 LifecycleManagementType = Literal["DISABLED", "ENABLED"]
 LineageTypeType = Literal["Action", "Artifact", "Context", "TrialComponent"]
 ListAIBenchmarkJobsPaginatorName = Literal["list_ai_benchmark_jobs"]
@@ -1676,6 +1697,7 @@ ListArtifactsPaginatorName = Literal["list_artifacts"]
 ListAssociationsPaginatorName = Literal["list_associations"]
 ListAutoMLJobsPaginatorName = Literal["list_auto_ml_jobs"]
 ListCandidatesForAutoMLJobPaginatorName = Literal["list_candidates_for_auto_ml_job"]
+ListCandidatesPaginatorName = Literal["list_candidates"]
 ListCapacityReservationsPaginatorName = Literal["list_capacity_reservations"]
 ListClusterEventsPaginatorName = Literal["list_cluster_events"]
 ListClusterExtensionVersionsPaginatorName = Literal["list_cluster_extension_versions"]
@@ -1726,6 +1748,7 @@ ListJobsPaginatorName = Literal["list_jobs"]
 ListLabelingJobsForWorkteamPaginatorName = Literal["list_labeling_jobs_for_workteam"]
 ListLabelingJobsForWorkteamSortByOptionsType = Literal["CreationTime"]
 ListLabelingJobsPaginatorName = Literal["list_labeling_jobs"]
+ListLeaderboardsPaginatorName = Literal["list_leaderboards"]
 ListLineageGroupsPaginatorName = Literal["list_lineage_groups"]
 ListMlflowAppsPaginatorName = Literal["list_mlflow_apps"]
 ListMlflowTrackingServersPaginatorName = Literal["list_mlflow_tracking_servers"]
@@ -1737,6 +1760,8 @@ ListModelExplainabilityJobDefinitionsPaginatorName = Literal[
     "list_model_explainability_job_definitions"
 ]
 ListModelMetadataPaginatorName = Literal["list_model_metadata"]
+ListModelMonitorConfigsPaginatorName = Literal["list_model_monitor_configs"]
+ListModelMonitorExecutionsPaginatorName = Literal["list_model_monitor_executions"]
 ListModelPackageGroupsPaginatorName = Literal["list_model_package_groups"]
 ListModelPackagesPaginatorName = Literal["list_model_packages"]
 ListModelQualityJobDefinitionsPaginatorName = Literal["list_model_quality_job_definitions"]
@@ -1834,6 +1859,7 @@ MlToolsType = Literal[
     "LakeraGuard",
     "ModelEvaluation",
     "Models",
+    "Optimizer",
     "PerformanceEvaluation",
     "Pipelines",
     "Projects",
@@ -1871,6 +1897,23 @@ ModelCardVersionSortByType = Literal["Version"]
 ModelCompressionTypeType = Literal["Gzip", "None"]
 ModelInfrastructureTypeType = Literal["RealTimeInference"]
 ModelMetadataFilterTypeType = Literal["Domain", "Framework", "FrameworkVersion", "Task"]
+ModelMonitorConfigStatusType = Literal[
+    "Active", "Creating", "DeleteFailed", "Deleting", "Failed", "Inactive", "Updating"
+]
+ModelMonitorExecutionReasonCodeType = Literal[
+    "AllUnevaluable",
+    "MostlyUnparsable",
+    "NoTraffic",
+    "NoUsableSpans",
+    "SamplingExcludedAll",
+    "SpansMissingTraceId",
+    "TraceFormatNotSupported",
+    "TracesIncomplete",
+]
+ModelMonitorExecutionStatusType = Literal[
+    "Completed", "Failed", "InProgress", "Pending", "Stopped", "Stopping"
+]
+ModelMonitorTargetTypeType = Literal["BedrockModel", "SageMakerEndpoint"]
 ModelPackageGroupSortByType = Literal["CreationTime", "Name"]
 ModelPackageGroupStatusType = Literal[
     "Completed", "DeleteFailed", "Deleting", "Failed", "InProgress", "Pending"
@@ -2541,6 +2584,7 @@ ProjectStatusType = Literal[
     "UpdateFailed",
     "UpdateInProgress",
 ]
+ProjectTypeType = Literal["CLASSIC", "STANDARD"]
 RStudioServerProAccessStatusType = Literal["DISABLED", "ENABLED"]
 RStudioServerProUserGroupType = Literal["R_STUDIO_ADMIN", "R_STUDIO_USER"]
 RecommendationJobStatusType = Literal[
@@ -3177,12 +3221,14 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
     "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -3192,6 +3238,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -3204,6 +3251,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -3236,6 +3284,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -3279,6 +3328,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -3628,6 +3679,7 @@ PaginatorName = Literal[
     "list_artifacts",
     "list_associations",
     "list_auto_ml_jobs",
+    "list_candidates",
     "list_candidates_for_auto_ml_job",
     "list_capacity_reservations",
     "list_cluster_events",
@@ -3667,6 +3719,7 @@ PaginatorName = Literal[
     "list_jobs",
     "list_labeling_jobs",
     "list_labeling_jobs_for_workteam",
+    "list_leaderboards",
     "list_lineage_groups",
     "list_mlflow_apps",
     "list_mlflow_tracking_servers",
@@ -3676,6 +3729,8 @@ PaginatorName = Literal[
     "list_model_cards",
     "list_model_explainability_job_definitions",
     "list_model_metadata",
+    "list_model_monitor_configs",
+    "list_model_monitor_executions",
     "list_model_package_groups",
     "list_model_packages",
     "list_model_quality_job_definitions",

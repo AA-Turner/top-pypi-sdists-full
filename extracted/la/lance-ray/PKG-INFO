@@ -1,0 +1,48 @@
+Metadata-Version: 2.4
+Name: lance-ray
+Version: 0.5.0
+Summary: Ray integration for Lance
+Author-email: LanceDB Devs <dev@lancedb.com>
+License-Expression: Apache-2.0
+Project-URL: Homepage, https://github.com/lancedb/lance-ray
+Project-URL: Repository, https://github.com/lancedb/lance-ray
+Keywords: ray,lance,distributed,columnar,data
+Classifier: Development Status :: 3 - Alpha
+Classifier: Intended Audience :: Developers
+Classifier: Operating System :: OS Independent
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Requires-Python: <3.14,>=3.10
+Description-Content-Type: text/markdown
+License-File: LICENSE
+Requires-Dist: ray[data]>=2.41.0
+Requires-Dist: pylance>=9.0.0
+Requires-Dist: lance-namespace
+Requires-Dist: packaging
+Requires-Dist: pyarrow>=17.0.0
+Requires-Dist: more_itertools>=2.6.0; python_version < "3.12"
+Provides-Extra: dev
+Requires-Dist: pytest>=8.4.0; extra == "dev"
+Requires-Dist: pytest-asyncio>=1.0.0; extra == "dev"
+Requires-Dist: pytest-cov>=5.0.0; extra == "dev"
+Requires-Dist: pytest-xdist>=3.6.0; extra == "dev"
+Requires-Dist: ruff>=0.8.0; extra == "dev"
+Provides-Extra: docs
+Requires-Dist: mkdocs>=1.5.0; extra == "docs"
+Requires-Dist: mkdocs-material>=9.0.0; extra == "docs"
+Requires-Dist: mkdocs-awesome-pages-plugin>=2.9.0; extra == "docs"
+Dynamic: license-file
+
+# Lance-Ray
+
+[![PyPI](https://img.shields.io/pypi/v/lance-ray.svg)](https://pypi.org/project/lance-ray/)
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
+[![Documentation](https://img.shields.io/badge/docs-latest-brightgreen.svg)](https://lance.org/integrations/ray/)
+
+A Python library that provides seamless integration between 
+[Ray](https://ray.io/) and [Lance](https://lance.org) for distributed data processing.
+
+- [User Guide and API Documentation](https://lance.org/integrations/ray/)
+- [Contributing Guide and Dev Setup](./CONTRIBUTING.md)

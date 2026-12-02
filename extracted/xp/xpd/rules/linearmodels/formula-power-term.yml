@@ -1,0 +1,21 @@
+id: formula-power-term
+language: python
+severity: error
+message: A linearmodels formula reads ** as a power of interactions, not of the values, so a term such as exper**2 in $F is exper itself. "lwage ~ 1 + exper + exper**2" gave a model with the columns Intercept and exper, with no error. Write I(exper**2) for the squared values.
+rule:
+  kind: string
+  pattern: $F
+  all:
+    - not: { has: { kind: interpolation } }
+    - regex: '[~+]\s*[A-Za-z_]\w*\s*\*\*\s*\d+\s*([+\[\]}"'']|$)'
+    - any:
+        - { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, inside: { kind: argument_list, inside: { kind: call, matches: { lm-from-formula: { CLASS: { matches: lm-class } } } } } }
+        - { inside: { kind: keyword_argument, has: { field: name, regex: '^formula$' }, inside: { kind: argument_list, inside: { kind: call, matches: { lm-from-formula: { CLASS: { matches: lm-class } } } } } } }
+        - { inside: { kind: pair, inside: { kind: dictionary, nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, inside: { kind: argument_list, inside: { kind: call, matches: { lm-from-formula: { CLASS: { matches: lm-class } } } } } } } }
+transform:
+  T1: { replace: { source: $F, replace: '([~+]\s*)([A-Za-z_]\w*\s*\*\*\s*\d+)(\s*([+\[\]}"'']|$))', by: '${1}I($2)$3' } }
+  NEW: { replace: { source: $T1, replace: '([~+]\s*)([A-Za-z_]\w*\s*\*\*\s*\d+)(\s*([+\[\]}"'']|$))', by: '${1}I($2)$3' } }
+fix: $NEW
+metadata: { fix: unsafe }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(PanelOLS|PooledOLS|RandomEffects|BetweenOLS|FirstDifferenceOLS|FamaMacBeth|IVLIML|IVGMMCUE|IVJIVE|AbsorbingLS|IV3SLS|IVSystemGMM|TradedFactorModel|LinearFactorModel|LinearFactorModelGMM)$' }, { all: [{ regex: '(^|\.)(OLS|IV2SLS|IVGMM|SUR)$' }, { matches: from-linearmodels }] }] }

@@ -74,10 +74,10 @@ class UpdateConfig:
 class AutoPruningConfig:
     enabled: bool = True
     turn_context_threshold: int = 50000
-    prune_failure_history: bool = True
     prune_validation_failures: bool = True
     preserve_message_turns: bool = True
     max_turns_retention: int = 10
+    retention_batch: int = 5
 
 
 @dataclass(frozen=True)
@@ -239,12 +239,6 @@ _SCHEMA_FIELDS: tuple[_FieldSpec, ...] = (
         int,
     ),
     _FieldSpec(
-        "auto_pruning.prune_failure_history",
-        "auto_pruning",
-        "prune_failure_history",
-        bool,
-    ),
-    _FieldSpec(
         "auto_pruning.prune_validation_failures",
         "auto_pruning",
         "prune_validation_failures",
@@ -261,6 +255,13 @@ _SCHEMA_FIELDS: tuple[_FieldSpec, ...] = (
         "auto_pruning",
         "max_turns_retention",
         int,
+    ),
+    _FieldSpec(
+        "auto_pruning.retention_batch",
+        "auto_pruning",
+        "retention_batch",
+        int,
+        minimum=1,
     ),
     _FieldSpec("guardrails.enabled", "guardrails", "enabled", bool),
     _FieldSpec("guardrails.max_turns", "guardrails", "max_turns", int),

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: opentelemetry-proto-json
-Version: 0.66b2
+Version: 0.66b3
 Summary: OpenTelemetry Python Json Proto
 Project-URL: Homepage, https://github.com/open-telemetry/opentelemetry-python/tree/main/opentelemetry-proto-json
 Project-URL: Repository, https://github.com/open-telemetry/opentelemetry-python

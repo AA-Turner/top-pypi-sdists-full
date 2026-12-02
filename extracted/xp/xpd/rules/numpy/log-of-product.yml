@@ -1,0 +1,9 @@
+id: log-of-product
+language: python
+severity: warning
+message: The product can overflow to inf or underflow to 0 before the log is taken. Write $NP.sum($NP.log($X)).
+rule: { pattern: $NP.log($NP.prod($X)) }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+fix: $NP.sum($NP.log($X))
+metadata: { fix: unsafe }

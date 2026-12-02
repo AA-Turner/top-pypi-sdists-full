@@ -33,14 +33,12 @@ from pivot.types import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from pivot.executor import ExecutionSummary
     from pivot.executor import core as executor_core
 
 _logger = logging.getLogger(__name__)
-
-# JSONL schema version for forward compatibility. 3: `stages_expanded` names the instances the
-# expansion removed (`removed`)
-_JSONL_SCHEMA_VERSION = 3
 
 
 def _configure_oneshot_source(
@@ -79,7 +77,7 @@ def _run_with_tui(
     resource_capacity: dict[str, int] | None = None,
     allow_uncached_incremental: bool = False,
     checkout_missing: bool = False,
-) -> dict[str, ExecutionSummary] | None:
+) -> dict[str, ExecutionSummary]:
     """Run pipeline with TUI display.
 
     Uses run_tui_with_engine helper: background thread for engine,
@@ -176,14 +174,20 @@ def _run_json_mode(
     resource_capacity: dict[str, int],
     allow_uncached_incremental: bool,
     checkout_missing: bool,
+    refused: Mapping[str, str],
 ) -> dict[str, ExecutionSummary]:
-    """Run pipeline in JSON streaming mode."""
+    """Run pipeline in JSON streaming mode. Each ``refused`` target is a failed
+    ``stage_complete`` event after the schema version and a failed result; an empty
+    ``stages_list`` runs nothing."""
     from pivot.executor import core as executor_core
 
     # Emit schema version first
     cli_helpers.emit_jsonl(
-        SchemaVersionEvent(type=RunEventType.SCHEMA_VERSION, version=_JSONL_SCHEMA_VERSION)
+        SchemaVersionEvent(
+            type=RunEventType.SCHEMA_VERSION, version=_run_common.JSONL_SCHEMA_VERSION
+        )
     )
+    _run_common.emit_refused(refused)
 
     start_time = time.perf_counter()
     pipeline = cli_decorators.get_pipeline_from_context()
@@ -212,7 +216,7 @@ def _run_json_mode(
             stage_results = await result_sink.get_results()
             return _run_common.convert_results(stage_results)
 
-    results = anyio.run(json_main)
+    results = (anyio.run(json_main) if stages_list else {}) | _run_common.refused_results(refused)
 
     # Emit execution result
     total_duration_ms = (time.perf_counter() - start_time) * 1000
@@ -252,8 +256,11 @@ def _run_plain_mode(
     checkout_missing: bool,
     quiet: bool,
     show_output: bool = False,
+    refused: Mapping[str, str],
 ) -> dict[str, ExecutionSummary]:
-    """Run pipeline in plain (non-TUI) mode with optional console output."""
+    """Run pipeline in plain (non-TUI) mode with optional console output. Each ``refused``
+    target joins the results as failed before the summary counts them; an empty
+    ``stages_list`` runs nothing."""
     from pivot.cli import console as tui_console
     from pivot.executor import core as executor_core
 
@@ -289,7 +296,7 @@ def _run_plain_mode(
             stage_results = await result_sink.get_results()
             return _run_common.convert_results(stage_results)
 
-    results = anyio.run(plain_main)
+    results = (anyio.run(plain_main) if stages_list else {}) | _run_common.refused_results(refused)
 
     if console and results:
         ran, cached, blocked, cancelled, failed = executor_core.count_results(results)
@@ -313,7 +320,7 @@ def _validate_stages_required(stages_list: list[str] | None) -> list[str]:
     return stages_list
 
 
-@cli_decorators.pivot_command(allow_all=True)
+@cli_decorators.pivot_command(allow_all=True, fail_on_partial_discovery=True)
 @click.argument("stages", nargs=-1, shell_complete=completion.complete_stages)
 @click.option(
     "--force",
@@ -420,7 +427,11 @@ def run(
     tui_log = _run_common.validate_tui_log(tui_log, as_json, tui_flag)
     on_error = _run_common.resolve_on_error(fail_fast, keep_going)
 
-    if tui_flag:
+    plan = _run_common.planned_run(stages_list, force=force, single_stage=True)
+    # A hook's plan for `run` names its targets (`planned_run`); an empty list runs nothing
+    stages_list, refused = plan.targets or [], plan.refused
+    results: dict[str, ExecutionSummary]
+    if tui_flag and stages_list:
         results = _run_with_tui(
             stages_list,
             force=force,
@@ -430,10 +441,7 @@ def run(
             resource_capacity=resource_capacity,
             allow_uncached_incremental=allow_uncached_incremental,
             checkout_missing=checkout_missing,
-        )
-        # TUI returns None if user quit early - don't show "No stages" message
-        if results is None:
-            return
+        ) | _run_common.refused_results(refused)
     elif as_json:
         results = _run_json_mode(
             stages_list,
@@ -443,6 +451,7 @@ def run(
             resource_capacity=resource_capacity,
             allow_uncached_incremental=allow_uncached_incremental,
             checkout_missing=checkout_missing,
+            refused=refused,
         )
     else:
         results = _run_plain_mode(
@@ -455,6 +464,7 @@ def run(
             checkout_missing=checkout_missing,
             quiet=quiet,
             show_output=show_output,
+            refused=refused,
         )
 
     if not results and show_human_output:

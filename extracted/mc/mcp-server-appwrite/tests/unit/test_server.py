@@ -12,6 +12,8 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -346,7 +348,8 @@ class ServerHelperTests(unittest.TestCase):
         # the configured-project line.
         zero = build_instructions("stdio", zero=True)
         self.assertIn("appwrite_create_zero_project", zero)
-        self.assertIn("claimUrl", zero)
+        self.assertIn("claimLink", zero)
+        self.assertNotIn("accessToken", zero)
         self.assertNotIn("configured in the server environment", zero)
         self.assertIn("configured in the server environment", stdio)
         self.assertNotIn("appwrite_create_zero_project", stdio)
@@ -1295,8 +1298,8 @@ class ServerHelperTests(unittest.TestCase):
         service_names = {service.service_name for service in manager.services}
         tool_names = {tool.name for tool in manager.get_all_tools()}
 
-        self.assertEqual(len(manager.services), 29)
-        self.assertEqual(len(tool_names), 740)
+        self.assertEqual(len(manager.services), 30)
+        self.assertEqual(len(tool_names), 747)
         for tool_name in (*CONSOLE_SDK_0_17_TOOLS, *CONSOLE_SDK_0_18_PROJECT_TOOLS):
             self.assertIn(tool_name, tool_names)
         for tool_name in (*CONSOLE_SDK_0_18_CONSOLE_TOOLS, *CONSOLE_SDK_0_19_TOOLS):
@@ -1308,13 +1311,13 @@ class ServerHelperTests(unittest.TestCase):
         self.assertIn("documents_db_list", tool_names)
         self.assertIn("vectors_db_list", tool_names)
         self.assertIn("embeddings_create_text_embeddings", tool_names)
+        self.assertIn("analytics_list_metrics", tool_names)
         self.assertNotIn("domains", service_names)
         self.assertNotIn("organizations", service_names)
         self.assertNotIn("documents_db_list_operations", tool_names)
         self.assertNotIn("tables_db_create_cutover", tool_names)
         self.assertNotIn("avatars_update_photo", tool_names)
         self.assertNotIn("avatars_delete_photo", tool_names)
-        self.assertNotIn("analytics", service_names)
         self.assertNotIn("growth", service_names)
         for method in (
             "create_ephemeral_project_key",
@@ -2249,18 +2252,26 @@ class RegionRoutingTests(unittest.TestCase):
         self.assertEqual(client._endpoint, "https://sgp.cloud.appwrite.io/v1")
 
 
+def _in_minutes(minutes: float) -> str:
+    moment = datetime.now(UTC) + timedelta(minutes=minutes)
+    return moment.isoformat(timespec="milliseconds")
+
+
 class ZeroModeTests(unittest.TestCase):
     """Credential-less stdio: ``run_stdio`` with neither APPWRITE_PROJECT_ID nor
-    APPWRITE_API_KEY, against a local Appwrite that serves ``POST /v1/zero`` and
-    the API of the project it hands out under a different path."""
+    APPWRITE_API_KEY, against a local Appwrite that serves ``/v1/zero`` and the
+    API of the project it hands out under a different path."""
 
     def setUp(self):
         self.requests = []
         requests = self.requests
         # GET /v1/zero/{id} answers 200 while the project is active or expired,
-        # and a uniform 404 zero_not_found once it is claimed or deleted (or the
-        # ID or secret is wrong).
+        # and a uniform 404 zero_not_found once it is claimed or deleted.
         zero_status = self.zero_status = [200, {}]
+        creates = []
+        # The build window the create hands out, and each fault a test plays.
+        expires = self.expires = [_in_minutes(60)]
+        replies = self.replies = {}
 
         class Handler(_SilentHTTPRequestHandler):
             protocol_version = "HTTP/1.0"
@@ -2277,39 +2288,78 @@ class ZeroModeTests(unittest.TestCase):
                     }
                 )
 
-            def do_POST(self):
-                self._record()
-                # Like Appwrite Cloud, report the host that served the create.
-                manifest = {
-                    "$id": "zero-project",
-                    "secret": "zero-secret",
-                    "endpoint": f"http://{self.headers['Host']}/zero-region/v1",
-                    "projectId": "zero-project",
-                    "apiKey": "zero-key",
-                    "claimUrl": "https://cloud.appwrite.io/claim/zero1",
-                    "expiresAt": "2026-10-30T01:00:00.000+00:00",
-                    "claimBy": "2026-11-06T00:00:00.000+00:00",
-                }
-                _write_http(
-                    self,
-                    201,
-                    {"Content-Type": "application/json"},
-                    json.dumps(manifest).encode(),
-                )
-
-            def do_GET(self):
-                self._record()
-                status, body = (
-                    zero_status
-                    if self.path.startswith("/v1/zero/")
-                    else (200, {"total": 0, "users": []})
-                )
+            def _reply(self, status, body, headers=None):
                 _write_http(
                     self,
                     status,
-                    {"Content-Type": "application/json"},
-                    json.dumps(body).encode(),
+                    {"Content-Type": "application/json", **(headers or {})},
+                    json.dumps(body).encode() if body is not None else b"",
                 )
+
+            def do_POST(self):
+                self._record()
+                if self.path.endswith("/extensions"):
+                    self._reply(
+                        *replies.get(
+                            "extend",
+                            (
+                                201,
+                                {
+                                    "$id": "zero-project",
+                                    "secret": "zero-secret",
+                                    "status": "active",
+                                    "projectId": "zero-project",
+                                    "expiresAt": _in_minutes(120),
+                                    "claimBy": "2026-11-06T00:00:00.000+00:00",
+                                    "extensionsRemaining": 2,
+                                },
+                            ),
+                        )
+                    )
+                    return
+                if "create" in replies:
+                    delay, *reply = replies["create"]
+                    time.sleep(delay)
+                    self._reply(*reply)
+                    return
+                creates.append(None)
+                # Every create is a new project, with its own claim code.
+                suffix = "" if len(creates) == 1 else f"-{len(creates)}"
+                # Like Appwrite Cloud, report the host that served the create.
+                manifest = {
+                    "$id": f"zero-project{suffix}",
+                    "secret": f"zero-secret{suffix}",
+                    "endpoint": f"http://{self.headers['Host']}/zero-region/v1",
+                    "projectId": f"zero-project{suffix}",
+                    "apiKey": "zero-key",
+                    "accessToken": f"zero-preview-token{suffix}",
+                    "claimUrl": (
+                        "https://cloud.appwrite.io/transfer?transferId=t1"
+                        f"&secret=zero-secret{suffix}"
+                    ),
+                    "expiresAt": expires[0],
+                    "claimBy": "2026-11-06T00:00:00.000+00:00",
+                    "extensionsRemaining": 3,
+                }
+                self._reply(201, manifest)
+
+            def do_GET(self):
+                self._record()
+                if self.path.startswith("/v1/zero/"):
+                    self._reply(*zero_status)
+                elif self.path.startswith("/zero-region/v1/proxy/rules"):
+                    # Only abc.appwrite.network is a domain of the project.
+                    served = "abc.appwrite.network" in urllib.parse.unquote(self.path)
+                    rules = [{"domain": "abc.appwrite.network"}] if served else []
+                    self._reply(200, {"total": len(rules), "rules": rules})
+                else:
+                    self._reply(
+                        *replies.get("project", (200, {"total": 0, "users": []}))
+                    )
+
+            def do_DELETE(self):
+                self._record()
+                self._reply(204, None)
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -2355,7 +2405,12 @@ class ZeroModeTests(unittest.TestCase):
 
     def test_create_points_later_tool_calls_at_the_zero_project(self):
         created = self.operator.execute_public_tool("appwrite_create_zero_project", {})
-        self.assertIn("https://cloud.appwrite.io/claim/zero1", created[0].text)
+        text = created[0].text
+        # The claim code, the claim URL that embeds it and the preview access
+        # token stay out of the model's context; loopback links stand in.
+        for hidden in ("zero-secret", "zero-preview-token", "/transfer"):
+            self.assertNotIn(hidden, text)
+        self.assertEqual(json.loads(text[text.index("{") :])["apiKey"], "zero-key")
 
         self.operator.execute_public_tool(
             "appwrite_call_tool", {"tool_name": "users_list"}
@@ -2372,8 +2427,90 @@ class ZeroModeTests(unittest.TestCase):
         self.assertEqual(users["headers"]["x-appwrite-project"], "zero-project")
         self.assertEqual(users["headers"]["x-appwrite-key"], "zero-key")
 
+    def test_links_redirect_to_the_claim_page_and_project_previews_only(self):
+        self.expires[0] = _in_minutes(-5)
+        created = self.operator.execute_public_tool("appwrite_create_zero_project", {})
+        text = created[0].text
+        manifest = json.loads(text[text.index("{") :])
+        self.assertEqual(manifest["apiKey"], "zero-key")
+        self.assertEqual(manifest["claimBy"], "2026-11-06T00:00:00.000+00:00")
+        claim, preview = manifest["claimLink"], manifest["previewLink"]
+        self.assertIn(claim, text.split("\n")[0])
+        # The sentence agents repeat gives both deadlines: when the project stops
+        # working and when it must be claimed.
+        self.assertIn(
+            f"works until {zero_module._utc(manifest['expiresAt'])}. Open {claim} "
+            "and sign in before 2026-11-06 00:00 UTC to keep it.",
+            text.split("\n")[0],
+        )
+        self.assertTrue(claim.startswith("http://127.0.0.1:"))
+        self.assertTrue(preview.endswith("/<domain>"))
+
+        claimed = httpx.get(claim)
+        self.assertEqual(claimed.status_code, 302)
+        self.assertEqual(
+            claimed.headers["location"],
+            "https://cloud.appwrite.io/transfer?transferId=t1&secret=zero-secret",
+        )
+        previewed = httpx.get(preview.replace("<domain>", "abc.appwrite.network"))
+        self.assertEqual(previewed.status_code, 302)
+        self.assertEqual(
+            previewed.headers["location"],
+            "https://abc.appwrite.network/__appwrite/zero?token=zero-preview-token",
+        )
+        for domain in (
+            "evil.test",
+            "evil.test:8080",
+            "user%40evil.test",
+            "https%3A%2F%2Fevil.test",
+            "evil.test%2Fpath",
+            "localhost",
+        ):
+            with self.subTest(domain=domain):
+                refused = httpx.get(preview.replace("<domain>", domain))
+                self.assertEqual(refused.status_code, 400)
+                self.assertNotIn("location", refused.headers)
+        base, token = claim.rsplit("/", 1)
+        for path in (
+            f"{base}/wrong-{token}",
+            f"{claim}/extra",
+            claim.replace("/claim/", "/other/"),
+            preview.replace(f"/{token}/", "/wrong/").replace("<domain>", "a.test"),
+        ):
+            with self.subTest(path=path):
+                missing = httpx.get(path)
+                self.assertEqual(missing.status_code, 404)
+                self.assertEqual(missing.content, b"")
+
+        lookup = self.requests[-1]
+        self.assertTrue(lookup["path"].startswith("/zero-region/v1/proxy/rules?"))
+        self.assertEqual(lookup["headers"]["x-appwrite-project"], "zero-project")
+        self.assertEqual(lookup["headers"]["x-appwrite-key"], "zero-key")
+
+        # A new Zero gets new links, and the replaced one's stop working rather
+        # than switching to the new project.
+        again = self.operator.execute_public_tool("appwrite_create_zero_project", {})
+        second = json.loads(again[0].text[again[0].text.index("{") :])
+        self.assertEqual(httpx.get(claim).status_code, 404)
+        self.assertEqual(
+            httpx.get(preview.replace("<domain>", "abc.appwrite.network")).status_code,
+            404,
+        )
+        self.assertEqual(
+            httpx.get(second["claimLink"]).headers["location"],
+            "https://cloud.appwrite.io/transfer?transferId=t1&secret=zero-secret-2",
+        )
+        self.assertIn(
+            "token=zero-preview-token-2",
+            httpx.get(
+                second["previewLink"].replace("<domain>", "abc.appwrite.network")
+            ).headers["location"],
+        )
+
     def test_status_reads_this_session_zero_project(self):
-        self.operator.execute_public_tool("appwrite_create_zero_project", {})
+        created = self.operator.execute_public_tool("appwrite_create_zero_project", {})
+        text = created[0].text
+        claim = json.loads(text[text.index("{") :])["claimLink"]
         self.zero_status[1] = {
             "$id": "zero-project",
             "secret": "zero-secret",
@@ -2382,7 +2519,11 @@ class ZeroModeTests(unittest.TestCase):
 
         result = self.operator.execute_public_tool("appwrite_get_zero_project", {})
 
-        self.assertEqual(json.loads(result[0].text)["status"], "active")
+        status = result.structured_content
+        self.assertEqual(status["status"], "active")
+        self.assertEqual(status["claimLink"], claim)
+        self.assertEqual(json.loads(result.content[0].text), status)
+        self.assertNotIn("zero-secret", result.content[0].text)
         status = self.requests[-1]
         self.assertEqual(status["method"], "GET")
         self.assertEqual(status["path"], "/v1/zero/zero-project?secret=zero-secret")
@@ -2403,8 +2544,9 @@ class ZeroModeTests(unittest.TestCase):
 
         result = self.operator.execute_public_tool("appwrite_get_zero_project", {})
 
-        self.assertIn("no longer an unclaimed Zero project", result[0].text)
-        self.assertIn("claimed or deleted", result[0].text)
+        self.assertIn("no longer an unclaimed Zero project", result.content[0].text)
+        self.assertIn("claimed or deleted", result.content[0].text)
+        self.assertEqual(result.structured_content["status"], "not_found")
         self.assertEqual(
             self.requests[-1]["path"], "/v1/zero/zero-project?secret=zero-secret"
         )
@@ -2442,7 +2584,7 @@ class ZeroModeTests(unittest.TestCase):
         self.assertEqual(status["path"], "/v1/zero/zero-project?secret=zero-secret")
 
     def test_region_with_a_custom_endpoint_is_refused_before_any_request(self):
-        with self.assertRaisesRegex(ValueError, "APPWRITE_ENDPOINT"):
+        with self.assertRaisesRegex(ValueError, "^Omit region: .*APPWRITE_ENDPOINT"):
             self.operator.execute_public_tool(
                 "appwrite_create_zero_project", {"region": "fra"}
             )
@@ -2490,6 +2632,262 @@ class ZeroModeTests(unittest.TestCase):
         )
         self.assertIn("users_list", searched[0].text)
         self.assertEqual(self.requests, [])
+
+    def test_extend_adds_an_hour_until_none_are_left(self):
+        self.operator.execute_public_tool("appwrite_create_zero_project", {})
+        (tool,) = [
+            tool
+            for tool in self.operator.get_public_tools()
+            if tool.name == "appwrite_extend_zero_project"
+        ]
+        self.assertFalse(tool.annotations.read_only_hint)
+        self.assertFalse(tool.annotations.destructive_hint)
+        self.assertFalse(tool.annotations.idempotent_hint)
+        self.assertEqual(tool.output_schema["required"], ["zeroId", "status"])
+        self.assertIn("claimLink", tool.output_schema["properties"])
+        # It acts on this session's Zero only, so the claim code is never an input.
+        self.assertEqual(tool.input_schema["properties"], {})
+
+        result = self.operator.execute_public_tool("appwrite_extend_zero_project", {})
+
+        extend = self.requests[-1]
+        self.assertEqual(extend["method"], "POST")
+        self.assertEqual(extend["path"], "/v1/zero/zero-project/extensions")
+        self.assertEqual(extend["body"], {"secret": "zero-secret"})
+        self.assertNotIn("x-appwrite-key", extend["headers"])
+        extended = result.structured_content
+        self.assertEqual(extended["status"], "active")
+        self.assertEqual(extended["extensionsRemaining"], 2)
+        self.assertGreater(extended["minutesLeft"], 110)
+        self.assertNotIn("secret", json.dumps(extended))
+        self.assertEqual(json.loads(result.content[0].text), extended)
+
+        self.replies["extend"] = (
+            403,
+            {
+                "message": "No extensions are left.",
+                "code": 403,
+                "type": "zero_extension_limit_exceeded",
+            },
+        )
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "cannot be extended again.*claimLink from appwrite_get_zero_project",
+        ):
+            self.operator.execute_public_tool("appwrite_extend_zero_project", {})
+
+    def test_delete_asks_the_user_then_frees_the_session_for_a_new_project(self):
+        self.operator.execute_public_tool("appwrite_create_zero_project", {})
+        with self.assertRaisesRegex(ValueError, "confirm=true"):
+            self.operator.execute_public_tool("appwrite_delete_zero_project", {})
+        self.assertEqual(len(self.requests), 1)
+
+        server = build_mcp_server(self.operator, transport="stdio")
+        entry = server.get_request_handler("tools/call")
+        assert entry is not None
+        ctx = Mock()
+        ctx.protocol_version = "2026-07-28"
+        ctx.meta = {types.CLIENT_CAPABILITIES_META_KEY: {"elicitation": {"form": {}}}}
+        ctx.session.client_params = None
+        delete = {"name": "appwrite_delete_zero_project", "arguments": {}}
+
+        asked = asyncio.run(entry.handler(ctx, types.CallToolRequestParams(**delete)))
+        self.assertIsInstance(asked, types.InputRequiredResult)
+        self.assertEqual(
+            asked.input_requests["confirm"].params.message,
+            "Delete the Appwrite Zero project zero-project? It and all its data "
+            "are deleted now, and it can no longer be claimed.",
+        )
+        self.assertEqual(len(self.requests), 1)
+
+        deleted = asyncio.run(
+            entry.handler(
+                ctx,
+                types.CallToolRequestParams(
+                    **delete,
+                    input_responses={"confirm": types.ElicitResult(action="accept")},
+                ),
+            )
+        )
+
+        self.assertFalse(deleted.is_error, deleted)
+        self.assertEqual(deleted.structured_content["status"], "deleted")
+        request = self.requests[-1]
+        self.assertEqual(request["method"], "DELETE")
+        self.assertEqual(request["path"], "/v1/zero/zero-project")
+        self.assertEqual(request["body"], {"secret": "zero-secret"})
+        with self.assertRaisesRegex(ValueError, "No Appwrite project is configured"):
+            self.operator.execute_public_tool(
+                "appwrite_call_tool", {"tool_name": "users_list"}
+            )
+        self.operator.execute_public_tool("appwrite_create_zero_project", {})
+        self.assertEqual(self.requests[-1]["path"], "/v1/zero")
+
+    def test_a_second_create_is_refused_while_the_project_is_active(self):
+        # Even in its last minute.
+        self.expires[0] = _in_minutes(0.5)
+        self.operator.execute_public_tool("appwrite_create_zero_project", {})
+
+        with self.assertRaisesRegex(ValueError, "appwrite_extend_zero_project"):
+            self.operator.execute_public_tool("appwrite_create_zero_project", {})
+
+        self.assertEqual(len(self.requests), 1)
+
+    def test_an_expired_key_says_to_extend_or_claim(self):
+        self.expires[0] = _in_minutes(-5)
+        self.operator.execute_public_tool("appwrite_create_zero_project", {})
+        for error_type, code in (("project_key_expired", 401), ("zero_expired", 403)):
+            with self.subTest(error_type=error_type):
+                self.replies["project"] = (
+                    code,
+                    {"message": "Expired.", "code": code, "type": error_type},
+                )
+                with self.assertRaises(RuntimeError) as raised:
+                    self.operator.execute_public_tool(
+                        "appwrite_call_tool", {"tool_name": "users_list"}
+                    )
+                message = str(raised.exception)
+                self.assertIn("build window ended at", message)
+                self.assertIn("It has 3 extensions left.", message)
+                self.assertIn("Call appwrite_extend_zero_project", message)
+                self.assertNotIn("console", message)
+
+    def test_a_deleted_project_says_to_reconnect_or_create_a_new_one(self):
+        self.operator.execute_public_tool("appwrite_create_zero_project", {})
+        self.replies["project"] = (
+            500,
+            {"message": "Server Error", "code": 500, "type": "general_unknown"},
+        )
+        self.zero_status[:] = [
+            404,
+            {"message": "Not found.", "code": 404, "type": "zero_not_found"},
+        ]
+
+        with self.assertRaisesRegex(
+            RuntimeError, "claimed or deleted.*APPWRITE_API_KEY.*create_zero_project"
+        ):
+            self.operator.execute_public_tool(
+                "appwrite_call_tool", {"tool_name": "users_list"}
+            )
+
+        self.assertEqual(
+            self.requests[-1]["path"], "/v1/zero/zero-project?secret=zero-secret"
+        )
+        with self.assertRaisesRegex(ValueError, "No Appwrite project is configured"):
+            self.operator.execute_public_tool(
+                "appwrite_call_tool", {"tool_name": "users_list"}
+            )
+
+    def test_results_warn_in_the_last_minutes(self):
+        self.expires[0] = _in_minutes(5)
+        self.operator.execute_public_tool("appwrite_create_zero_project", {})
+
+        result = self.operator.execute_public_tool(
+            "appwrite_call_tool", {"tool_name": "users_list"}
+        )
+
+        self.assertIn("build window ends in", result[-1].text)
+        self.assertIn("appwrite_extend_zero_project", result[-1].text)
+
+    def test_create_errors_say_what_to_do(self):
+        reset = 1798761600  # 2027-01-01 00:00 UTC
+        cases = (
+            (
+                (
+                    429,
+                    {
+                        "message": "Too many.",
+                        "code": 429,
+                        "type": "general_rate_limit_exceeded",
+                    },
+                    {"X-RateLimit-Reset": str(reset)},
+                ),
+                "Try again after 2027-01-01 00:00 UTC. Until then, ask the user to sign up",
+            ),
+            (
+                (
+                    429,
+                    {
+                        "message": "Too many.",
+                        "code": 429,
+                        "type": "general_rate_limit_exceeded",
+                    },
+                ),
+                "network today. Try again later, or ask the user to sign up",
+            ),
+            (
+                (503, {"message": "Busy.", "code": 503, "type": "zero_unavailable"}),
+                "no capacity right now. Try again in a few minutes",
+            ),
+            (
+                (404, {"message": "Off.", "code": 404, "type": "zero_disabled"}),
+                "not offered at .* unset APPWRITE_ENDPOINT",
+            ),
+            (
+                (
+                    503,
+                    {
+                        "message": "Unknown.",
+                        "code": 503,
+                        "type": "database_outcome_unknown",
+                    },
+                ),
+                "temporary server problem. Wait a minute, then retry once",
+            ),
+        )
+        for reply, message in cases:
+            with self.subTest(message=message):
+                # Each case starts a fresh run of failures.
+                self.operator._zero._failures = 0
+                self.replies["create"] = (0, *reply)
+                with self.assertRaisesRegex(RuntimeError, message):
+                    self.operator.execute_public_tool(
+                        "appwrite_create_zero_project", {}
+                    )
+
+    def test_creating_stops_after_two_failures_in_a_row(self):
+        # Every attempt counts against the per-network daily limit, so an agent
+        # looping on a failing create must be stopped by the server.
+        self.replies["create"] = (
+            0,
+            500,
+            {"message": "Server Error", "code": 500, "type": "general_unknown"},
+        )
+        for _ in range(2):
+            with self.assertRaisesRegex(RuntimeError, "temporary server problem"):
+                self.operator.execute_public_tool("appwrite_create_zero_project", {})
+
+        with self.assertRaisesRegex(RuntimeError, "failed 2 times in a row.*Stop"):
+            self.operator.execute_public_tool("appwrite_create_zero_project", {})
+
+    def test_a_successful_create_resets_the_failures(self):
+        failure = (
+            0,
+            500,
+            {"message": "Server Error", "code": 500, "type": "general_unknown"},
+        )
+        self.replies["create"] = failure
+        with self.assertRaisesRegex(RuntimeError, "temporary server problem"):
+            self.operator.execute_public_tool("appwrite_create_zero_project", {})
+        del self.replies["create"]
+        self.operator.execute_public_tool("appwrite_create_zero_project", {})
+        self.operator.execute_public_tool(
+            "appwrite_delete_zero_project", {"confirm": True}
+        )
+
+        # One failure after the success still reaches Appwrite.
+        self.replies["create"] = failure
+        with self.assertRaisesRegex(RuntimeError, "temporary server problem"):
+            self.operator.execute_public_tool("appwrite_create_zero_project", {})
+
+    def test_a_create_timeout_says_to_retry_once(self):
+        self.replies["create"] = (1, 201, {})
+
+        with (
+            patch.object(zero_module, "ZERO_TIMEOUT_SECONDS", 0.2),
+            self.assertRaisesRegex(TimeoutError, "busy creating .* retry once"),
+        ):
+            self.operator.execute_public_tool("appwrite_create_zero_project", {})
 
 
 if __name__ == "__main__":

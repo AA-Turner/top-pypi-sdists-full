@@ -10,7 +10,9 @@ import shutil
 import tempfile
 import typing
 import warnings
-from dataclasses import replace
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -18,12 +20,14 @@ import pandas as pd
 from wfdb.io import _header, _signal, _url, download, util
 from wfdb.io._cloud import check_cloud_write, is_cloud_path, staged_cloud_write
 from wfdb.io._coreio import (
-    CLOUD_PROTOCOLS,
+    READ_URI_PROTOCOLS,
     _check_source_pn_dir,
     _fsspec_open,
     _join_path,
     _split_path,
+    warn_deprecated_pn_dir,
 )
+from wfdb.io._deprecation import deprecated_legacy_name
 from wfdb.io.archive import WFDBArchive, archive_for_writing, is_archive_path
 from wfdb.io.headers import (
     MultiSegmentHeader,
@@ -198,6 +202,57 @@ class SourceSegment(typing.NamedTuple):
     start: int
     stop: int
 
+    @property
+    def n_frames(self) -> int:
+        """Return the number of frames contributed to the returned record."""
+        return self.stop - self.start
+
+    @property
+    def kind(self) -> typing.Literal["gap", "data"]:
+        """Distinguish a gap from a source segment with signal data."""
+        return "gap" if self.name == "~" else "data"
+
+
+@dataclass(frozen=True)
+class SegmentView:
+    """Describe one segment in a preserved multi-segment record view.
+
+    Frame offsets are relative to the returned ``MultiRecord``, with an
+    exclusive ``stop``. A layout header has kind ``"layout"``;
+    an empty ``"~"`` segment has kind ``"gap"``. A non-gap segment remains
+    kind ``"data"`` even if its ``Record`` was not loaded because the selected
+    channels are absent. The descriptor is a snapshot of the current segment
+    name and length fields; it does not load a segment or its samples.
+    """
+
+    index: int
+    name: str
+    start: int
+    stop: int
+    kind: typing.Literal["layout", "gap", "data"]
+
+    @property
+    def n_frames(self) -> int:
+        """Return the number of frames in this segment of the view."""
+        return self.stop - self.start
+
+
+@dataclass(frozen=True)
+class SourceSelection:
+    """Describe a loaded record's selection in source-header coordinates.
+
+    ``start`` is inclusive and ``stop`` is exclusive, in base sample frames
+    from the beginning of the source record. ``channels`` contains requested
+    indices into ``source_signal_header.signals``, in requested order. A
+    variable-layout read with ``force_channels=False`` may omit some of them
+    from the returned view. For a multi-segment source, the frame coordinates
+    refer to its main header, even when the returned record is combined.
+    """
+
+    start: int
+    stop: int
+    channels: tuple[int, ...]
+
 
 class _SegmentReadSelection(typing.NamedTuple):
     """Keep a segment's source range and selected channels together."""
@@ -206,6 +261,62 @@ class _SegmentReadSelection(typing.NamedTuple):
     start: int
     stop: int
     channels: tuple[int, ...]
+
+
+def _validated_count(value, name):
+    """Validate a count assigned through a readable record alias."""
+    if value is None:
+        return None
+    if isinstance(value, (bool, np.bool_)):
+        raise TypeError(f"{name} must be a non-negative integer")
+    try:
+        count = operator.index(value)
+    except TypeError as error:
+        raise TypeError(f"{name} must be a non-negative integer") from error
+    if count < 0:
+        raise ValueError(f"{name} must be a non-negative integer")
+    return count
+
+
+def _validated_signal_array(value, name, dimensions, kind):
+    """Check the shape and dtype of an array assigned through a readable alias."""
+    dtype_kinds = "f" if kind == "physical" else "iu"
+    if (
+        not isinstance(value, np.ndarray)
+        or value.ndim != dimensions
+        or value.dtype.kind not in dtype_kinds
+    ):
+        numeric_kind = "floating" if kind == "physical" else "integer"
+        raise TypeError(f"{name} must be a {dimensions}D {numeric_kind} NumPy array")
+
+
+def _validated_signal_alias(value, name, *, expanded, kind):
+    """Validate a readable signal alias without changing its array values."""
+    if value is None:
+        return None
+    if not expanded:
+        _validated_signal_array(value, name, 2, kind)
+        return value
+    if not isinstance(value, (list, tuple)):
+        raise TypeError(f"{name} must be a list or tuple of 1D arrays")
+    for channel, array in enumerate(value):
+        _validated_signal_array(array, f"{name}[{channel}]", 1, kind)
+    # The existing writer requires a list for expanded values.
+    return list(value) if isinstance(value, tuple) else value
+
+
+def _positive_samples_per_frame(value, channel):
+    """Return a channel's positive integer samples-per-frame value."""
+    message = f"samples_per_frame[{channel}] must be a positive integer"
+    if isinstance(value, (bool, np.bool_)):
+        raise TypeError(message)
+    try:
+        count = operator.index(value)
+    except TypeError as error:
+        raise TypeError(message) from error
+    if count < 1:
+        raise ValueError(message)
+    return count
 
 
 class BaseRecord:
@@ -228,7 +339,11 @@ class BaseRecord:
         `s3fs`, `gcsfs`, `adlfs`). `physionet://` URIs read from PhysioNet,
         including restricted databases after `physionet login`.
     n_sig : int, optional
-        Total number of signals.
+        Declared number of signal channels. Editing it does not resize loaded
+        arrays or per-channel fields; record writers check the relevant counts.
+    n_signals : int, optional
+        Readable alias for ``n_sig``. Both names use the same stored value. The
+        new name requires a non-negative integer or ``None`` on assignment.
     fs : int, float, optional
         The sampling frequency of the record.
     counter_freq : float, optional
@@ -236,7 +351,11 @@ class BaseRecord:
     base_counter : float, optional
         The counter used at the start of the file.
     sig_len : int, optional
-        The total length of the signal.
+        The number of base sample frames in the current record view.
+    n_frames : int, optional
+        Readable alias for ``sig_len``. Expanded channels may contain more
+        than one sample per frame. The new name requires a non-negative
+        integer or ``None`` on assignment.
     base_time : datetime.time, optional
         The time of day at the beginning of the record.
     base_date : datetime.date, optional
@@ -246,8 +365,10 @@ class BaseRecord:
         `datetime.combine(base_date, base_time)`.
     comments : list, optional
         A list of string comments to be written to the header file.
-    sig_name : str, optional
+    sig_name : list of str, optional
         A list of strings giving the signal name of each signal channel.
+    signal_names : list of str, optional
+        Readable alias for ``sig_name``. Both names refer to the same list.
 
     """
 
@@ -265,13 +386,31 @@ class BaseRecord:
         base_datetime=None,
         comments=None,
         sig_name=None,
+        *,
+        signal_names=None,
+        n_signals=None,
+        n_frames=None,
     ):
+        if signal_names is not None:
+            if sig_name is not None:
+                raise TypeError("cannot specify both sig_name and signal_names")
+            sig_name = signal_names
+        if n_signals is not None:
+            if n_sig is not None:
+                raise TypeError("cannot specify both n_sig and n_signals")
+        if n_frames is not None and sig_len is not None:
+            raise TypeError("cannot specify both sig_len and n_frames")
+
         self.record_name = record_name
         self.n_sig = n_sig
+        if n_signals is not None:
+            self.n_signals = n_signals
         self.fs = fs
         self.counter_freq = counter_freq
         self.base_counter = base_counter
         self.sig_len = sig_len
+        if n_frames is not None:
+            self.n_frames = n_frames
         if base_datetime is not None:
             if base_time is not None:
                 raise TypeError("cannot specify both base_time and base_datetime")
@@ -283,6 +422,33 @@ class BaseRecord:
             self.base_date = base_date
         self.comments = comments
         self.sig_name = sig_name
+
+    @property
+    def signal_names(self):
+        """Return the mutable name list, also available as ``sig_name``."""
+        return self.sig_name
+
+    @signal_names.setter
+    def signal_names(self, value):
+        self.sig_name = value
+
+    @property
+    def n_signals(self):
+        """Return the declared channel count, also available as ``n_sig``."""
+        return self.n_sig
+
+    @n_signals.setter
+    def n_signals(self, value):
+        self.n_sig = _validated_count(value, "n_signals")
+
+    @property
+    def n_frames(self):
+        """Return the base frame count, also available as ``sig_len``."""
+        return self.sig_len
+
+    @n_frames.setter
+    def n_frames(self, value):
+        self.sig_len = _validated_count(value, "n_frames")
 
     def __getstate__(self):
         """Serialize records without private read provenance."""
@@ -297,6 +463,72 @@ class BaseRecord:
             state = state.copy()
             state.pop("_read_source", None)
         return state
+
+    def __copy__(self):
+        """Copy a record while retaining its immutable read provenance."""
+        result = object.__new__(type(self))
+        result.__dict__.update(self.__dict__)
+        state = object.__getstate__(self)
+        if isinstance(state, tuple) and state[1] is not None:
+            for name, value in state[1].items():
+                setattr(result, name, value)
+        return result
+
+    def __deepcopy__(self, memo):
+        """Deep-copy a record while retaining its read provenance."""
+        result = object.__new__(type(self))
+        memo[id(self)] = result
+        result.__dict__.update(copy.deepcopy(self.__dict__, memo))
+        state = object.__getstate__(self)
+        if isinstance(state, tuple) and state[1] is not None:
+            for name, value in state[1].items():
+                setattr(result, name, copy.deepcopy(value, memo))
+        return result
+
+    @property
+    def source_header(self) -> SingleSegmentHeader | MultiSegmentHeader | None:
+        """Return the original immutable source header, if this object was read.
+
+        This describes the unselected source, including its file layout and
+        stored skew. An omitted source length remains ``None``. It is
+        independent of later edits to this record. In-memory records and
+        records restored from pickle have no retained source header.
+        """
+        source = getattr(self, "_read_source", None)
+        return None if source is None else _from_parsed_header(source.header)
+
+    @property
+    def source_signal_header(self) -> SingleSegmentHeader | None:
+        """Return the source header defining selected channel indices.
+
+        For a single-segment source, this is ``source_header``. For a
+        variable-layout source, this is its layout header; for a fixed-layout
+        source, it is a non-gap segment header already loaded by the read.
+        It is ``None`` when there is no retained source or no segment header
+        was loaded.
+        """
+        source = getattr(self, "_read_source", None)
+        if source is None:
+            return None
+        if isinstance(source.header, _header._ParsedSingleSegmentHeader):
+            return _from_parsed_header(source.header)
+        if source.signal_header is None:
+            return None
+        return _from_parsed_header(source.signal_header)
+
+    @property
+    def source_selection(self) -> SourceSelection | None:
+        """Return the frame and channel selection from the source, if known.
+
+        Frame coordinates refer to ``source_header``; channel indices refer
+        to ``source_signal_header``. Frame offsets differ from those in
+        ``source_segments``, which refer to the returned view.
+        In-memory records and records restored from pickle return ``None``.
+        """
+        source = getattr(self, "_read_source", None)
+        if source is None:
+            return None
+        return SourceSelection(source.start, source.stop, source.channels)
 
     @property
     def base_datetime(self):
@@ -742,22 +974,25 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
     ----------
     p_signal : ndarray, optional
         An (MxN) 2d numpy array, where M is the signal length. Gives the
-        physical signal values intended to be written. Either p_signal or
-        d_signal must be set, but not both. If p_signal is set, this method will
-        use it to perform analogue-digital conversion, writing the resultant
-        digital values to the dat file(s). If fmt is set, gain and baseline must
-        be set or unset together. If fmt is unset, gain and baseline must both
-        be unset.
+        physical signal values. When writing a uniform record, these values
+        are converted to digital if ``d_signal`` is absent. If fmt is set,
+        gain and baseline must be set or unset together. If fmt is unset, gain
+        and baseline must both be unset.
     d_signal : ndarray, optional
         An (MxN) 2d numpy array, where M is the signal length. Gives the
-        digital signal values intended to be directly written to the dat
-        file(s). The dtype must be an integer type. Either p_signal or d_signal
-        must be set, but not both. In addition, if d_signal is set, fmt, gain
-        and baseline must also all be set.
-    e_p_signal : ndarray, optional
+        digital signal values. The dtype must be an integer type. When both
+        uniform forms are present, the writer uses these digital values. The
+        arrays are independent; editing one does not update the other.
+    e_p_signal : list of ndarray, optional
         The expanded physical conversion of the signal as a list of 1d numpy arrays.
-    e_d_signal : ndarray, optional
+    e_d_signal : list of ndarray, optional
         The expanded digital conversion of the signal as a list of 1d numpy arrays.
+    physical_signals, digital_signals : ndarray, optional
+        Readable aliases for ``p_signal`` and ``d_signal``. Each is a 2D array
+        with one value per channel per base frame.
+    expanded_physical_signals, expanded_digital_signals : list of ndarray, optional
+        Readable aliases for ``e_p_signal`` and ``e_d_signal``. Each channel has
+        its own 1D array, retaining every sample in each base frame.
     record_name : str, optional
         The name of the WFDB record to be read, without any file
         extensions. If the argument contains any path delimiter
@@ -773,7 +1008,9 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
         `s3fs`, `gcsfs`, `adlfs`). `physionet://` URIs read from PhysioNet,
         including restricted databases after `physionet login`.
     n_sig : int, optional
-        Total number of signals.
+        Declared number of signal channels.
+    n_signals : int, optional
+        Readable alias for ``n_sig``.
     fs : float, optional
         The sampling frequency of the record.
     counter_freq : float, optional
@@ -781,7 +1018,9 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
     base_counter : float, optional
         The counter used at the start of the file.
     sig_len : int, optional
-        The total length of the signal.
+        The number of base sample frames in the current record view.
+    n_frames : int, optional
+        Readable alias for ``sig_len``.
     base_time : datetime.time, optional
         The time of day at the beginning of the record.
     base_date : datetime.date, optional
@@ -799,8 +1038,15 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
         other WFDB formats as specified by:
         https://www.physionet.org/physiotools/wag/signal-5.htm
         but this library will not write (though it will read) those file types.
-    samps_per_frame : int, optional
-        The total number of samples per frame.
+    formats : list of str, optional
+        Readable alias for ``fmt``. Both names refer to the same per-channel
+        list of known WFDB storage formats. Format ``0`` represents a null
+        channel in a layout header. Some readable formats cannot be written.
+    samps_per_frame : list of int, optional
+        The number of samples in one base frame for each channel.
+    samples_per_frame : list of int, optional
+        Readable alias for ``samps_per_frame``. Both names refer to the same
+        list. The new name accepts a list of positive integers or ``None``.
     skew : float, optional
         The offset used to allign signals.
     byte_offset : int, optional
@@ -823,6 +1069,8 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
         The dimensions of the field data.
     sig_name : list, optional
         A list of strings giving the signal name of each signal channel.
+    signal_names : list of str, optional
+        Readable alias for ``sig_name``.
     comments : list, optional
         A list of string comments to be written to the header file.
     source_segments : list of SourceSegment, optional
@@ -872,10 +1120,43 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
         sig_name=None,
         comments=None,
         source_segments=None,
+        *,
+        signal_names=None,
+        n_signals=None,
+        n_frames=None,
+        samples_per_frame=None,
+        formats=None,
+        physical_signals=None,
+        digital_signals=None,
+        expanded_physical_signals=None,
+        expanded_digital_signals=None,
     ):
         # Note the lack of the 'n_seg' field. Single segment records cannot
         # have this field. Even n_seg = 1 makes the header a multi-segment
         # header.
+        if samples_per_frame is not None and samps_per_frame is not None:
+            raise TypeError("cannot specify both samps_per_frame and samples_per_frame")
+        if formats is not None and fmt is not None:
+            raise TypeError("cannot specify both fmt and formats")
+        signal_aliases = (
+            ("p_signal", "physical_signals", p_signal, physical_signals),
+            ("d_signal", "digital_signals", d_signal, digital_signals),
+            (
+                "e_p_signal",
+                "expanded_physical_signals",
+                e_p_signal,
+                expanded_physical_signals,
+            ),
+            (
+                "e_d_signal",
+                "expanded_digital_signals",
+                e_d_signal,
+                expanded_digital_signals,
+            ),
+        )
+        for old_name, new_name, old_value, new_value in signal_aliases:
+            if old_value is not None and new_value is not None:
+                raise TypeError(f"cannot specify both {old_name} and {new_name}")
         super().__init__(
             record_name=record_name,
             n_sig=n_sig,
@@ -888,16 +1169,31 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
             base_datetime=base_datetime,
             comments=comments,
             sig_name=sig_name,
+            signal_names=signal_names,
+            n_signals=n_signals,
+            n_frames=n_frames,
         )
 
         self.p_signal = p_signal
         self.d_signal = d_signal
         self.e_p_signal = e_p_signal
         self.e_d_signal = e_d_signal
+        if physical_signals is not None:
+            self.physical_signals = physical_signals
+        if digital_signals is not None:
+            self.digital_signals = digital_signals
+        if expanded_physical_signals is not None:
+            self.expanded_physical_signals = expanded_physical_signals
+        if expanded_digital_signals is not None:
+            self.expanded_digital_signals = expanded_digital_signals
 
         self.file_name = file_name
         self.fmt = fmt
+        if formats is not None:
+            self.formats = formats
         self.samps_per_frame = samps_per_frame
+        if samples_per_frame is not None:
+            self.samples_per_frame = samples_per_frame
         self.skew = skew
         self.byte_offset = byte_offset
         self.adc_gain = adc_gain
@@ -911,6 +1207,83 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
         self.source_segments = source_segments
         # The skew already applied to the signals when they were read, if any
         self._applied_skew = None
+
+    @property
+    def physical_signals(self):
+        """Return the uniform physical values, also available as ``p_signal``."""
+        return self.p_signal
+
+    @physical_signals.setter
+    def physical_signals(self, value):
+        self.p_signal = _validated_signal_alias(
+            value, "physical_signals", expanded=False, kind="physical"
+        )
+
+    @property
+    def digital_signals(self):
+        """Return the uniform digital values, also available as ``d_signal``."""
+        return self.d_signal
+
+    @digital_signals.setter
+    def digital_signals(self, value):
+        self.d_signal = _validated_signal_alias(
+            value, "digital_signals", expanded=False, kind="digital"
+        )
+
+    @property
+    def expanded_physical_signals(self):
+        """Return expanded physical values, also available as ``e_p_signal``."""
+        return self.e_p_signal
+
+    @expanded_physical_signals.setter
+    def expanded_physical_signals(self, value):
+        self.e_p_signal = _validated_signal_alias(
+            value, "expanded_physical_signals", expanded=True, kind="physical"
+        )
+
+    @property
+    def expanded_digital_signals(self):
+        """Return expanded digital values, also available as ``e_d_signal``."""
+        return self.e_d_signal
+
+    @expanded_digital_signals.setter
+    def expanded_digital_signals(self, value):
+        self.e_d_signal = _validated_signal_alias(
+            value, "expanded_digital_signals", expanded=True, kind="digital"
+        )
+
+    @property
+    def formats(self):
+        """Return the per-channel storage formats, also available as ``fmt``."""
+        return self.fmt
+
+    @formats.setter
+    def formats(self, value):
+        if value is not None:
+            if not isinstance(value, list):
+                raise TypeError("formats must be a list of WFDB format codes or None")
+            for channel, fmt in enumerate(value):
+                if not isinstance(fmt, str):
+                    raise TypeError(f"formats[{channel}] must be a string format code")
+                if fmt != "0" and fmt not in _signal.DAT_FMTS:
+                    raise ValueError(
+                        f"formats[{channel}] must be a known WFDB format code"
+                    )
+        self.fmt = value
+
+    @property
+    def samples_per_frame(self):
+        """Return the per-channel header list as ``samps_per_frame`` does."""
+        return self.samps_per_frame
+
+    @samples_per_frame.setter
+    def samples_per_frame(self, value):
+        if value is not None:
+            if not isinstance(value, list):
+                raise TypeError("samples_per_frame must be a list of positive integers")
+            for channel, item in enumerate(value):
+                _positive_samples_per_frame(item, channel)
+        self.samps_per_frame = value
 
     @property
     def metadata(self) -> RecordMetadata:
@@ -990,6 +1363,38 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
 
         return True
 
+    def write(
+        self,
+        path: str | os.PathLike[str],
+        *,
+        kind: str | None = None,
+        layout: str | None = None,
+    ) -> None:
+        """Write this record's current signal values to a destination path.
+
+        This uses :func:`write_record` and leaves this object unchanged. A
+        local record stem, supported cloud URI, or local ``.wfdb`` archive
+        path may be used. If several signal forms are loaded, select one with
+        ``kind`` and/or ``layout``. The legacy ``wrsamp`` method retains its
+        existing signature and behavior.
+
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Destination record stem or local ``.wfdb`` archive path.
+        kind : {"physical", "digital"}, optional
+            Signal kind to write when needed to select a loaded form.
+        layout : {"uniform", "expanded"}, optional
+            Signal layout to write when needed to select a loaded form.
+
+        Returns
+        -------
+        None
+
+        """
+        write_record(path, self, kind=kind, layout=layout)
+
+    @deprecated_legacy_name("Record.wrsamp", "Record.write")
     def wrsamp(self, expanded=False, write_dir="", wfdb_archive=None):
         """Write a WFDB header file and any associated dat files from this object.
 
@@ -999,6 +1404,9 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
         ``e_p_signal``. If both forms are present, changing physical values
         does not update the digital values that will be written. Call
         ``set_d_features(do_adc=True, expanded=expanded)`` to refresh them.
+        The selected array must have the same channel count as `n_sig` and
+        retained per-channel header fields. Mismatches are reported before
+        conversion or writing any files.
 
         If the signals were read with their skew applied, they are already
         aligned, so the header is written without skew. Read the record with
@@ -1054,6 +1462,21 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
 
         """
         check_cloud_write(write_dir, wfdb_archive)
+        if self.n_sig is None:
+            raise ValueError(
+                "n_sig must be set before calling Record.wrsamp(); "
+                "write_record(path, record) can infer it from loaded signals"
+            )
+        field = "e_d_signal" if expanded else "d_signal"
+        if getattr(self, field) is None:
+            field = "e_p_signal" if expanded else "p_signal"
+        if getattr(self, field) is not None:
+            _validate_record_write_channels(
+                self,
+                field,
+                "expanded" if expanded else "uniform",
+                ignored_fields=("checksum",),
+            )
         if is_cloud_path(write_dir):
             if self.n_sig and self.file_name:
                 self._warn_about_replacing_other_files(write_dir)
@@ -1471,7 +1894,9 @@ class MultiRecord(BaseRecord, _header.MultiHeaderMixin):
         `s3fs`, `gcsfs`, `adlfs`). `physionet://` URIs read from PhysioNet,
         including restricted databases after `physionet login`.
     n_sig : int, optional
-        Total number of signals.
+        Declared number of signal channels.
+    n_signals : int, optional
+        Readable alias for ``n_sig``.
     fs : int, float, optional
         The sampling frequency of the record.
     counter_freq : float, optional
@@ -1479,7 +1904,9 @@ class MultiRecord(BaseRecord, _header.MultiHeaderMixin):
     base_counter : float, optional
         The counter used at the start of the file.
     sig_len : int, optional
-        The total length of the signal.
+        The total number of base sample frames across the segments.
+    n_frames : int, optional
+        Readable alias for ``sig_len``.
     base_time : datetime.time, optional
         The time of day at the beginning of the record.
     base_date : datetime.date, optional
@@ -1493,8 +1920,10 @@ class MultiRecord(BaseRecord, _header.MultiHeaderMixin):
         The length of each segment.
     comments : list, optional
         A list of string comments to be written to the header file.
-    sig_name : str, optional
+    sig_name : list of str, optional
         A list of strings giving the signal name of each signal channel.
+    signal_names : list of str, optional
+        Readable alias for ``sig_name``.
     sig_segments : list, optional
         The signal segments to be read.
 
@@ -1525,6 +1954,10 @@ class MultiRecord(BaseRecord, _header.MultiHeaderMixin):
         comments=None,
         sig_name=None,
         sig_segments=None,
+        *,
+        signal_names=None,
+        n_signals=None,
+        n_frames=None,
     ):
         super().__init__(
             record_name=record_name,
@@ -1538,6 +1971,9 @@ class MultiRecord(BaseRecord, _header.MultiHeaderMixin):
             base_datetime=base_datetime,
             comments=comments,
             sig_name=sig_name,
+            signal_names=signal_names,
+            n_signals=n_signals,
+            n_frames=n_frames,
         )
 
         self.layout = layout
@@ -1550,6 +1986,53 @@ class MultiRecord(BaseRecord, _header.MultiHeaderMixin):
             self.n_seg = len(segments)
             if not seg_len:
                 self.seg_len = [segment.sig_len for segment in segments]
+
+    @property
+    def segment_views(self) -> tuple[SegmentView, ...] | None:
+        """Return descriptors for the current preserved segment sequence.
+
+        Each descriptor gives a segment's name, kind, and frame range in this
+        ``MultiRecord``. The first segment is a layout header when the record
+        has variable layout; if layout is unknown, a zero-length first
+        segment is treated as a layout header. ``"~"`` denotes a gap. A data
+        segment remains kind ``"data"`` even when ``segments[index]`` is
+        ``None`` because no selected channel was loaded. The result is a
+        snapshot derived from ``seg_name`` and
+        ``seg_len`` and does not read files. It is ``None`` if those lists are
+        absent or temporarily inconsistent during an edit, so property access
+        remains safe for inspection tools. Check for ``None`` before iterating
+        when working with manually constructed records.
+        """
+        names, lengths = self.seg_name, self.seg_len
+        if names is None or lengths is None:
+            return None
+        if isinstance(names, (str, bytes)):
+            return None
+        try:
+            if len(names) != len(lengths):
+                return None
+            views = []
+            start = 0
+            for index, (name, raw_length) in enumerate(zip(names, lengths)):
+                length = operator.index(raw_length)
+                if not isinstance(name, str) or isinstance(raw_length, bool):
+                    return None
+                if length < 0:
+                    return None
+                if name == "~":
+                    kind = "gap"
+                elif index == 0 and (
+                    self.layout == "variable" or (self.layout is None and length == 0)
+                ):
+                    kind = "layout"
+                else:
+                    kind = "data"
+                stop = start + length
+                views.append(SegmentView(index, name, start, stop, kind))
+                start = stop
+        except (TypeError, ValueError):
+            return None
+        return tuple(views)
 
     def wrsamp(self, expanded=False, write_dir="", wfdb_archive=None):
         """Write a multi-segment header and the headers and dat files of its segments.
@@ -1689,6 +2172,23 @@ class MultiRecord(BaseRecord, _header.MultiHeaderMixin):
 
         if len(self.seg_len) != self.n_seg:
             raise ValueError("Length of seg_len must match the 'n_seg' field")
+
+        if self.layout == "variable":
+            # The zero-length layout header defines the master channel set.
+            layout_segment = self.segments[0] if self.segments else None
+            if layout_segment is not None and layout_segment.n_sig != self.n_sig:
+                raise ValueError(
+                    "n_sig (n_signals) must match the layout segment's channel count "
+                    f"({layout_segment.n_sig})"
+                )
+        else:
+            # Fixed-layout segments all use the master header's channels.
+            for seg_num, segment in enumerate(self.segments):
+                if segment is not None and segment.n_sig != self.n_sig:
+                    raise ValueError(
+                        "n_sig (n_signals) must match the channel count of fixed-layout "
+                        f"segment {seg_num} ({segment.n_sig})"
+                    )
 
         for seg_num, segment in enumerate(self.segments):
             # Empty segments ('~') have no Record to check
@@ -2336,7 +2836,7 @@ def _resolve_pn_dir(record_name, pn_dir):
 
     """
     _check_source_pn_dir(record_name, pn_dir)
-    if any(pn_dir.startswith(proto) for proto in CLOUD_PROTOCOLS):
+    if any(pn_dir.startswith(proto) for proto in READ_URI_PROTOCOLS):
         raise ValueError(
             "Cloud paths should be passed under record_name, not under pn_dir"
         )
@@ -2351,6 +2851,17 @@ def _resolve_pn_dir(record_name, pn_dir):
     return record_name, pn_dir
 
 
+def _normalize_header_filename(path: str | os.PathLike[str]) -> str:
+    """Accept a WFDB header filename as well as its record stem."""
+    path = os.fspath(path)
+    if path.endswith(".hea"):
+        return path[:-4]
+    if path.endswith(".dat"):
+        raise ValueError("path must be a record stem or .hea file, not a .dat file")
+    return path
+
+
+@warn_deprecated_pn_dir
 def read_header(
     path: str | os.PathLike[str],
     *,
@@ -2363,7 +2874,7 @@ def read_header(
     ``segments``. This function reads only the requested header file. It does
     not load signal samples or follow multi-segment references. Read a
     referenced segment header separately to obtain its signal metadata. For
-    a local ``.wfdb`` archive, pass the segment name in ``segment``. This
+    a ``.wfdb`` archive, pass the segment name in ``segment``. This
     function does not replace ``rdheader(..., rd_segments=True)``. Values
     include WFDB header defaults, but ``n_frames`` stays ``None`` if the
     header omits the signal length; it is not inferred from a signal file.
@@ -2371,14 +2882,14 @@ def read_header(
     Parameters
     ----------
     path : str or os.PathLike
-        Local record path or supported cloud or ``physionet://`` URI, without
-        the ``.hea`` extension. A local ``.wfdb`` archive path is also
-        accepted.
+        Local record path, HTTP URL, or supported cloud or ``physionet://`` URI, without
+        the ``.hea`` extension, or a complete ``.hea`` filename. A local
+        ``.wfdb`` archive path is also accepted.
     pn_dir : str, optional
         PhysioNet database directory, as for ``rdheader``. An explicit
         ``physionet://`` URI is preferred for new code.
     segment : str, optional
-        Name of a segment or layout header inside a local ``.wfdb`` archive,
+        Name of a segment or layout header inside a ``.wfdb`` archive,
         without the ``.hea`` extension. Requires an archive path. If omitted,
         the archive's main header is read.
 
@@ -2397,9 +2908,10 @@ def read_header(
     'MLII'
 
     """
+    path = _normalize_header_filename(path)
     if segment is not None:
         if not is_archive_path(path):
-            raise ValueError("segment requires a local .wfdb archive path")
+            raise ValueError("segment requires a .wfdb archive path")
         _check_archive_read_args(path, pn_dir)
         with WFDBArchive(path, mode="r") as archive:
             parsed = _header._parse_header_fields(archive.read_header(segment))
@@ -2408,6 +2920,36 @@ def read_header(
     return _from_parsed_header(parsed)
 
 
+def read_channel_header(path: str | os.PathLike[str]) -> SingleSegmentHeader | None:
+    """Read the source header that defines a record's signal channels.
+
+    For a single-segment record, return its header. For a variable-layout
+    multi-segment record, return its zero-length layout header. For a
+    fixed-layout record, return the first non-gap segment header. Return
+    ``None`` when all segments are gaps. Only the master and channel-defining
+    headers are read; signal samples are not loaded. Calibration and file
+    layout describe that one source header, not necessarily every segment.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        Local record path or ``.hea`` filename, HTTP URL, supported cloud or
+        ``physionet://`` URI, or ``.wfdb`` archive path or URI.
+
+    Returns
+    -------
+    SingleSegmentHeader or None
+        The channel-defining source header, or ``None`` if there is none.
+
+    """
+    path = _normalize_header_filename(path)
+    main = read_header(path)
+    if isinstance(main, SingleSegmentHeader):
+        return main
+    return _multi_segment_headers(path, main, None).signal_header
+
+
+@warn_deprecated_pn_dir
 def read_multi_segment_headers(
     path: str | os.PathLike[str], *, pn_dir: str | None = None
 ) -> MultiSegmentHeaderBundle:
@@ -2421,8 +2963,9 @@ def read_multi_segment_headers(
     Parameters
     ----------
     path : str or os.PathLike
-        Local record path, supported cloud or ``physionet://`` URI, or local
-        ``.wfdb`` archive path, as for ``read_header``.
+        Local record path or ``.hea`` filename, HTTP URL, supported cloud or
+        ``physionet://`` URI, or ``.wfdb`` archive path or URI, as for
+        ``read_header``.
     pn_dir : str, optional
         PhysioNet database directory, as for ``read_header``.
 
@@ -2441,9 +2984,15 @@ def read_multi_segment_headers(
         has no layout header.
 
     """
+    path = _normalize_header_filename(path)
     main = read_header(path, pn_dir=pn_dir)
     if not isinstance(main, MultiSegmentHeader):
         raise ValueError(f"{path!s} is not a multi-segment record")
+    return _multi_segment_headers(path, main, pn_dir)
+
+
+def _multi_segment_headers(path, main, pn_dir):
+    """Read one channel-defining header for an already parsed master header."""
     if main.layout == "variable" and main.segments[0].name == "~":
         raise ValueError("Variable-layout record has no layout header")
 
@@ -2462,6 +3011,7 @@ def read_multi_segment_headers(
     return MultiSegmentHeaderBundle(main, reference, signal)
 
 
+@warn_deprecated_pn_dir
 def rdheader(record_name, pn_dir=None, rd_segments=False):
     """Read a WFDB header file and return a `Record` or `MultiRecord`.
 
@@ -2544,7 +3094,7 @@ def _read_header_fields(record_name, pn_dir, wfdb_archive=None):
     file_name = f"{base_record_name}.hea"
 
     # If this is a cloud path, use fsspec to open the file
-    if any(dir_name.startswith(proto) for proto in CLOUD_PROTOCOLS):
+    if any(dir_name.startswith(proto) for proto in READ_URI_PROTOCOLS):
         with _fsspec_open(_join_path(dir_name, file_name), mode="r") as f:
             header_content = f.read()
 
@@ -2643,6 +3193,7 @@ class _ReadSource(typing.NamedTuple):
     start: int
     stop: int
     channels: tuple[int, ...]
+    signal_header: _header._ParsedSingleSegmentHeader | None
 
 
 def _record_from_single_segment_read(read: _SingleSegmentReadResult) -> Record:
@@ -2800,15 +3351,13 @@ def _record_from_header_fields(parsed):
 
 
 def _check_archive_read_args(record_name, pn_dir):
-    """Check that a .wfdb archive is read from a supported location."""
+    """Reject ambiguous legacy source arguments for a .wfdb archive."""
     if pn_dir is not None:
         raise ValueError("pn_dir cannot be used to read a .wfdb archive")
-    if any(os.fspath(record_name).startswith(p) for p in CLOUD_PROTOCOLS):
-        raise NotImplementedError(
-            "Reading .wfdb archives from cloud storage is not supported"
-        )
 
 
+@deprecated_legacy_name("rdrecord", "read_record")
+@warn_deprecated_pn_dir
 def rdrecord(
     record_name,
     sampfrom=0,
@@ -2939,6 +3488,41 @@ def rdrecord(
     ...                        sampto=900, channels=[0, 1])
 
     """
+    return _read_record_with_channel_policy(
+        record_name=record_name,
+        sampfrom=sampfrom,
+        sampto=sampto,
+        channels=channels,
+        physical=physical,
+        pn_dir=pn_dir,
+        m2s=m2s,
+        smooth_frames=smooth_frames,
+        ignore_skew=ignore_skew,
+        return_res=return_res,
+        force_channels=force_channels,
+        channel_names=channel_names,
+        warn_empty=warn_empty,
+        missing_channels="legacy",
+    )
+
+
+def _read_record_with_channel_policy(
+    record_name,
+    sampfrom,
+    sampto,
+    channels,
+    physical,
+    pn_dir,
+    m2s,
+    smooth_frames,
+    ignore_skew,
+    return_res,
+    force_channels,
+    channel_names,
+    warn_empty,
+    missing_channels,
+):
+    """Read a record with the requested unknown-channel-name policy."""
     if is_archive_path(record_name):
         _check_archive_read_args(record_name, pn_dir)
         archive = WFDBArchive(record_name, mode="r")
@@ -2961,15 +3545,17 @@ def rdrecord(
             channel_names=channel_names,
             warn_empty=warn_empty,
             wfdb_archive=wfdb_archive,
+            missing_channels=missing_channels,
         )
 
 
+@warn_deprecated_pn_dir
 def read_record(
     path: str | os.PathLike[str],
     *,
     start: int = 0,
     stop: int | None = None,
-    channels: list[int] | None = None,
+    channels: "Sequence[int] | np.ndarray | None" = None,
     kind: str = "physical",
     layout: str = "uniform",
     pn_dir: str | None = None,
@@ -2977,8 +3563,8 @@ def read_record(
     ignore_skew: bool = False,
     resolution: int = 64,
     force_channels: bool = True,
-    channel_names: list[str] | None = None,
-    warn_empty: bool = False,
+    channel_names: "Sequence[str] | np.ndarray | None" = None,
+    missing_channels: str = "error",
 ):
     """Read a WFDB record with explicit source, signal, and segment options.
 
@@ -2990,12 +3576,12 @@ def read_record(
     Parameters
     ----------
     path : str or os.PathLike
-        Local record stem, supported cloud or ``physionet://`` URI, or local
-        ``.wfdb`` archive path.
+        Local record stem or ``.hea`` filename, HTTP URL, supported cloud or
+        ``physionet://`` URI, or ``.wfdb`` archive path or URI.
     start, stop : int, optional
         First and exclusive final sample frame to read.
-    channels : list of int, optional
-        Channel indices to read. ``channel_names`` takes precedence.
+    channels : sequence of int or 1D ndarray, optional
+        Channel indices to read. Cannot be combined with ``channel_names``.
     kind : {"physical", "digital"}, optional
         Load physical values into ``p_signal`` or ``e_p_signal``, or digital
         values into ``d_signal`` or ``e_d_signal``.
@@ -3016,10 +3602,15 @@ def read_record(
     force_channels : bool, optional
         Retain requested channels in variable-layout multi-segment records
         even when no selected segment contains them.
-    channel_names : list of str, optional
-        Channel names to read, taking precedence over ``channels``.
-    warn_empty : bool, optional
-        Warn when no requested channel is present.
+    channel_names : sequence of str or 1D ndarray, optional
+        Channel names to read. Cannot be combined with ``channels``.
+    missing_channels : {"error", "ignore"}, optional
+        What to do when a requested channel name is absent from the source
+        header. By default, raise ``ValueError`` and list missing names.
+        Set to ``"ignore"`` to skip them, as ``rdrecord`` does. A channel
+        listed in a variable-layout header is valid even if it is absent
+        from the selected segments. If no requested names remain, both modes
+        raise an error.
 
     Returns
     -------
@@ -3030,9 +3621,43 @@ def read_record(
 
     """
     _check_new_read_options(kind, layout, resolution, start, stop)
+    if channels is not None and channel_names is not None:
+        raise ValueError("channels and channel_names cannot be combined")
+    if missing_channels not in ("error", "ignore"):
+        raise ValueError("missing_channels must be 'error' or 'ignore'")
+    if channel_names is not None:
+        if (
+            not isinstance(channel_names, (Sequence, np.ndarray))
+            or isinstance(channel_names, (str, bytes))
+            or (isinstance(channel_names, np.ndarray) and channel_names.ndim != 1)
+            or any(not isinstance(name, str) for name in channel_names)
+        ):
+            raise TypeError("channel_names must be a sequence of strings")
+        if len(channel_names) == 0:
+            raise ValueError("channel_names must not be empty")
+        if len(set(channel_names)) != len(channel_names):
+            raise ValueError("channel_names must not contain duplicates")
+        channel_names = list(channel_names)
+    if channels is not None:
+        if (
+            not isinstance(channels, (Sequence, np.ndarray))
+            or isinstance(channels, (str, bytes))
+            or (isinstance(channels, np.ndarray) and channels.ndim != 1)
+            or any(
+                isinstance(channel, bool) or not hasattr(channel, "__index__")
+                for channel in channels
+            )
+        ):
+            raise TypeError("channels must be a sequence of integer indices")
+        if len(channels) == 0:
+            raise ValueError("channels must not be empty")
+        if len(set(operator.index(channel) for channel in channels)) != len(channels):
+            raise ValueError("channels must not contain duplicates")
+        channels = [operator.index(channel) for channel in channels]
+    path = _normalize_header_filename(path)
     try:
-        return rdrecord(
-            path,
+        return _read_record_with_channel_policy(
+            record_name=path,
             sampfrom=start,
             sampto=stop,
             channels=channels,
@@ -3044,7 +3669,8 @@ def read_record(
             return_res=resolution,
             force_channels=force_channels,
             channel_names=channel_names,
-            warn_empty=warn_empty,
+            warn_empty=False,
+            missing_channels=missing_channels,
         )
     except (TypeError, ValueError) as error:
         message = str(error)
@@ -3082,7 +3708,8 @@ def _check_new_read_range(start, stop):
             raise ValueError("stop must be greater than start")
 
 
-def read_signal_values(
+@warn_deprecated_pn_dir
+def read_signals(
     path,
     *,
     layout,
@@ -3095,22 +3722,23 @@ def read_signal_values(
     resolution=64,
     force_channels=True,
     channel_names=None,
-    warn_empty=False,
+    missing_channels="error",
 ):
     """Read one explicit signal representation and its logical metadata.
 
-    This opt-in API uses the same file reader as ``rdrecord``. A multi-segment
-    source is combined into one returned view. The legacy ``Record`` fields
-    and reading and writing APIs remain available.
+    This reader uses the same file reader as ``rdrecord``. A multi-segment
+    source is combined into one returned view. The legacy ``rdsamp`` function
+    continues to return an array and fields dictionary.
 
     Parameters
     ----------
-    path : str
-        Record path, cloud URI, or local ``.wfdb`` archive path.
+    path : str or os.PathLike
+        Record stem or ``.hea`` filename, HTTP URL, cloud URI, or ``.wfdb``
+        archive path or URI.
     start, stop : int, optional
         First and exclusive final base frame to read.
-    channels : list of int, optional
-        Channel indices to read. ``channel_names`` takes precedence.
+    channels : sequence of int or 1D ndarray, optional
+        Channel indices to read. Cannot be combined with ``channel_names``.
     kind : {"physical", "digital"}, optional
         Return physical floating values or digital integer values.
     layout : {"uniform", "expanded"}
@@ -3124,10 +3752,11 @@ def read_signal_values(
         Numeric resolution, as for ``rdrecord``. Physical values cannot use 8.
     force_channels : bool, optional
         Retain requested channels in variable-layout multi-segment records.
-    channel_names : list of str, optional
-        Channel names to read, taking precedence over ``channels``.
-    warn_empty : bool, optional
-        Warn when no requested channel is present.
+    channel_names : sequence of str or 1D ndarray, optional
+        Channel names to read. Cannot be combined with ``channels``.
+    missing_channels : {"error", "ignore"}, optional
+        Raise for unknown channel names by default. Use ``"ignore"`` to skip
+        them, as ``rdrecord`` does.
 
     Returns
     -------
@@ -3150,7 +3779,7 @@ def read_signal_values(
         resolution=resolution,
         force_channels=force_channels,
         channel_names=channel_names,
-        warn_empty=warn_empty,
+        missing_channels=missing_channels,
     )
     return _from_record(record, kind, layout == "expanded")
 
@@ -3171,6 +3800,7 @@ def _rdrecord(
     warn_empty,
     wfdb_archive,
     header_cache=None,
+    missing_channels="legacy",
 ):
     """Read a WFDB record.
 
@@ -3182,9 +3812,12 @@ def _rdrecord(
     archive.
 
     """
+    if header_cache is None:
+        header_cache = {}
+
     dir_name, base_record_name = _split_path(record_name)
     # Update the dir_name using abspath unless it is a cloud path
-    if not any(dir_name.startswith(proto) for proto in CLOUD_PROTOCOLS):
+    if not any(dir_name.startswith(proto) for proto in READ_URI_PROTOCOLS):
         dir_name = os.path.abspath(dir_name)
 
     # Read the header fields
@@ -3240,10 +3873,22 @@ def _rdrecord(
                     header_cache,
                 )
 
+        if missing_channels == "error":
+            available = reference_record.sig_name or []
+            missing = list(
+                dict.fromkeys(name for name in channel_names if name not in available)
+            )
+            if missing:
+                raise ValueError(
+                    f"Unknown channel name(s): {missing!r}; "
+                    f"available channel names: {available!r}"
+                )
         channels = _get_wanted_channels(
             wanted_sig_names=channel_names,
             record_sig_names=reference_record.sig_name,
         )
+        if missing_channels == "ignore" and not channels:
+            raise ValueError("None of the requested channel names are present")
 
     elif channels is None:
         channels = list(range(record.n_sig))
@@ -3257,6 +3902,7 @@ def _rdrecord(
     # no signal. Recall that `rdsamp` is not called on segments of multi
     # segment records if the channels are not present, so this won't
     # break anything.
+    signal_header = None
     if not len(channels):
         old_record = record
         record = Record()
@@ -3389,6 +4035,20 @@ def _rdrecord(
                     header_cache=header_cache,
                 )
 
+        if record.layout == "variable":
+            layout_name = record.seg_name[0]
+            if wfdb_archive is None and pn_dir is None:
+                layout_name = _join_path(dir_name, layout_name)
+            signal_header = _cached_header_fields(
+                layout_name, pn_dir, wfdb_archive, header_cache
+            ).source
+        else:
+            first_loaded = next(
+                (segment for segment in record.segments if segment is not None), None
+            )
+            if first_loaded is not None:
+                signal_header = first_loaded._read_source.header
+
         # Arrange the fields of the layout specification segment, and
         # the overall object, to reflect user input.
         record._arrange_fields(
@@ -3410,7 +4070,9 @@ def _rdrecord(
     if isinstance(record, Record) and record.n_sig > 0:
         record.convert_dtype(physical, return_res, smooth_frames)
 
-    record._read_source = _ReadSource(source_header, sampfrom, sampto, tuple(channels))
+    record._read_source = _ReadSource(
+        source_header, sampfrom, sampto, tuple(channels), signal_header
+    )
 
     return record
 
@@ -3443,6 +4105,7 @@ def _record_sig_len(record, dir_name, pn_dir, wfdb_archive):
     )
 
 
+@warn_deprecated_pn_dir
 def iter_dataframes(
     record_name,
     chunk_size,
@@ -3472,7 +4135,7 @@ def iter_dataframes(
     ----------
     record_name : str
         Local path or cloud URI of the record, without a file extension.
-        A local .wfdb archive path is also accepted.
+        A local or remote .wfdb archive path is also accepted.
     chunk_size : int
         Maximum number of sample frames in each DataFrame.
     sampfrom : int, optional
@@ -3511,7 +4174,7 @@ def iter_dataframes(
     source_header = _read_header_fields(record_name, pn_dir)
     header = _record_from_header_fields(source_header)
     dir_name, _ = _split_path(record_name)
-    if not any(dir_name.startswith(proto) for proto in CLOUD_PROTOCOLS):
+    if not any(dir_name.startswith(proto) for proto in READ_URI_PROTOCOLS):
         dir_name = os.path.abspath(dir_name)
 
     if is_archive_path(record_name) and header.sig_len is None:
@@ -3614,6 +4277,8 @@ def iter_dataframes(
     return chunks()
 
 
+@deprecated_legacy_name("rdsamp", "read_signals")
+@warn_deprecated_pn_dir
 def rdsamp(
     record_name,
     sampfrom=0,
@@ -3708,7 +4373,7 @@ def rdsamp(
     _check_source_pn_dir(record_name, pn_dir)
     if pn_dir is not None:
         # check to make sure a cloud path isn't being passed under pn_dir
-        if any(pn_dir.startswith(proto) for proto in CLOUD_PROTOCOLS):
+        if any(pn_dir.startswith(proto) for proto in READ_URI_PROTOCOLS):
             raise ValueError(
                 "Cloud paths should be passed under record_name, not under pn_dir"
             )
@@ -3748,6 +4413,7 @@ def rdsamp(
     return signals, fields
 
 
+@warn_deprecated_pn_dir
 def sampfreq(record_name, pn_dir=None):
     """Read a WFDB header file and return the sampling frequency of each signal.
 
@@ -3803,6 +4469,7 @@ def sampfreq(record_name, pn_dir=None):
         print(f"{sig}\t{samp}")
 
 
+@warn_deprecated_pn_dir
 def signame(record_name, pn_dir=None, sig_nums=[]):
     """Read a WFDB record file and return the signal names.
 
@@ -3862,6 +4529,7 @@ def signame(record_name, pn_dir=None, sig_nums=[]):
         print(*record.sig_name, sep="\n")
 
 
+@warn_deprecated_pn_dir
 def wfdbdesc(record_name, pn_dir=None):
     """Reads specifications for the signals described in the header file for a record.
 
@@ -3989,6 +4657,7 @@ def wfdbdesc(record_name, pn_dir=None):
             print(f" Checksum: {record.checksum[i]}")
 
 
+@warn_deprecated_pn_dir
 def wfdbtime(record_name, input_times, pn_dir=None):
     """Convert times to sample numbers, elapsed times and absolute times.
 
@@ -4251,13 +4920,123 @@ def _destination_file_names(file_names, name: str, n_signals: int) -> list[str]:
     return ["~" if file == "~" else renamed[file] for file in file_names]
 
 
-def _prepare_record_for_write(record: Record, name: str) -> Record:
+def _validate_record_write_channels(
+    record: Record,
+    field: str,
+    layout: str,
+    *,
+    ignored_fields: tuple[str, ...] = ("byte_offset", "init_value", "checksum"),
+) -> int:
+    """Check retained channel metadata against the selected signal array."""
+    values = getattr(record, field)
+    if layout == "uniform":
+        if not isinstance(values, np.ndarray) or values.ndim != 2:
+            raise ValueError(f"{field} must be a two-dimensional array")
+        n_channels = values.shape[1]
+    else:
+        if not isinstance(values, (list, tuple)):
+            raise ValueError(f"{field} must be a sequence of channel arrays")
+        n_channels = len(values)
+
+    mismatches = []
+    if record.n_sig is not None:
+        if isinstance(record.n_sig, (bool, np.bool_)):
+            raise TypeError("n_sig must be an integer")
+        try:
+            declared = operator.index(record.n_sig)
+        except TypeError as error:
+            raise TypeError("n_sig must be an integer") from error
+        if declared < 0:
+            raise ValueError("n_sig must be a non-negative integer")
+        if declared != n_channels:
+            mismatches.append(f"n_sig={declared}")
+
+    for name in _header.SIGNAL_SPECS.index:
+        # Each writer supplies fields it will regenerate or clear.
+        if name in ignored_fields:
+            continue
+        item = getattr(record, name)
+        if item is None:
+            continue
+        if name == "skew" and getattr(record, "_applied_skew", None) is not None:
+            try:
+                if list(item) == record._applied_skew:
+                    continue
+            except TypeError:
+                pass
+        if isinstance(item, (str, bytes)):
+            mismatches.append(f"{name} is not a per-channel sequence")
+            continue
+        try:
+            count = len(item)
+        except TypeError:
+            mismatches.append(f"{name} is not a per-channel sequence")
+            continue
+        if count != n_channels:
+            mismatches.append(f"{name} length {count}")
+
+    if mismatches:
+        raise ValueError(
+            f"{field} channel count {n_channels} disagrees with: "
+            + ", ".join(mismatches)
+            + ". For a channel subset, use read_record(..., channels=[...]) "
+            "or update n_sig and per-channel fields together."
+        )
+
+    return n_channels
+
+
+def _validate_record_write_frames(record: Record, field: str, layout: str) -> None:
+    """Check a declared frame count before the writer recalculates it."""
+    samples_per_frame = None
+    if layout == "expanded" and record.samps_per_frame is not None:
+        samples_per_frame = [
+            1 if item is None else _positive_samples_per_frame(item, channel)
+            for channel, item in enumerate(record.samps_per_frame)
+        ]
+    if record.sig_len is None:
+        return
+    if isinstance(record.sig_len, (bool, np.bool_)):
+        raise TypeError("sig_len (n_frames) must be an integer")
+    try:
+        declared = operator.index(record.sig_len)
+    except TypeError as error:
+        raise TypeError("sig_len (n_frames) must be an integer") from error
+    if declared < 0:
+        raise ValueError("sig_len (n_frames) must be a non-negative integer")
+
+    values = getattr(record, field)
+    if layout == "uniform":
+        observed = values.shape[0]
+        if observed != declared:
+            raise ValueError(
+                f"sig_len (n_frames) is {declared}, but {field} has {observed} frames"
+            )
+        return
+
+    if samples_per_frame is None:
+        return  # Existing expanded-signal validation reports the missing field.
+    for channel, (array, factor) in enumerate(zip(values, samples_per_frame)):
+        expected = declared * factor
+        if len(array) != expected:
+            raise ValueError(
+                f"sig_len (n_frames) is {declared}, but {field}[{channel}] has "
+                f"{len(array)} samples; expected {expected} for "
+                f"samps_per_frame={record.samps_per_frame[channel]}"
+            )
+
+
+def _prepare_record_for_write(
+    record: Record, name: str, n_channels: int | None = None
+) -> Record:
     """Copy a record's metadata and assign destination file names."""
     writable = copy.copy(record)
     for field, value in vars(record).items():
         if isinstance(value, list):
             setattr(writable, field, value.copy())
     writable.record_name = name
+    if writable.n_sig is None and n_channels is not None:
+        writable.n_sig = n_channels
     writable.file_name = _destination_file_names(
         writable.file_name, name, writable.n_sig
     )
@@ -4303,7 +5082,15 @@ def write_record(
     Missing calibration and header defaults are calculated for physical values.
     Digital values require ``fmt``, ``adc_gain``, and ``baseline``. Source
     byte offsets are not copied to the new file. This function does not promise
-    byte-for-byte reproduction of source files.
+    byte-for-byte reproduction of source files. If ``n_sig`` is set, it must
+    match the selected signal array's channel count. Retained per-channel
+    header fields must have that same number of entries. A ``ValueError``
+    lists all mismatches before any files are written. ``byte_offset`` is
+    cleared, and ``init_value`` and ``checksum`` are regenerated, so their
+    input lengths are not checked. If ``n_sig`` is unset, the writer derives
+    it from the selected array on a copy of the record. If ``sig_len`` is set,
+    it must match the selected values' frame count; otherwise, the writer
+    derives it from those values.
 
     """
     if isinstance(record, MultiRecord):
@@ -4344,7 +5131,11 @@ def write_record(
         raise ValueError("path must be a record stem without a file extension")
     check_cloud_write(write_dir, archive_path)
 
-    writable = _prepare_record_for_write(record, record_name)
+    n_channels = _validate_record_write_channels(
+        record, selected_field, selected_layout
+    )
+    _validate_record_write_frames(record, selected_field, selected_layout)
+    writable = _prepare_record_for_write(record, record_name, n_channels)
     for field in forms.values():
         if field != selected_field:
             setattr(writable, field, None)
@@ -4597,6 +5388,7 @@ def wrsamp(
     record.wrsamp(write_dir=write_dir, expanded=expanded, wfdb_archive=wfdb_archive)
 
 
+@deprecated_legacy_name("dl_database", "download_records")
 def dl_database(
     db_dir,
     dl_dir,
@@ -4604,6 +5396,8 @@ def dl_database(
     annotators="all",
     keep_subdirs=True,
     overwrite=False,
+    version=None,
+    verbose=True,
 ):
     """Download WFDB record (and optionally annotation) files from a PhysioNet database.
 
@@ -4642,6 +5436,10 @@ def dl_database(
         database's checksum list) is skipped, a partly downloaded file is
         completed, and any other saved file is downloaded again in its place,
         which removes the saved file if the new download fails its checksum.
+    version : str, optional
+        PhysioNet database version. If None, use the latest version.
+    verbose : bool, optional
+        Print progress messages. Defaults to True for legacy callers.
 
     Returns
     -------
@@ -4668,14 +5466,26 @@ def dl_database(
     ...                      annotators=['atr'])
 
     """
-    # Full url PhysioNet database
-    if "/" in db_dir:
-        dir_list = db_dir.split("/")
-        db_dir = posixpath.join(
-            dir_list[0], download.get_version(dir_list[0]), *dir_list[1:]
-        )
-    else:
-        db_dir = posixpath.join(db_dir, download.get_version(db_dir))
+    _download_database(
+        db_dir, dl_dir, records, annotators, keep_subdirs, overwrite, version, verbose
+    )
+
+
+def _download_database(
+    db_dir, dl_dir, records, annotators, keep_subdirs, overwrite, version, verbose
+):
+    """Select and download the files of WFDB records in a PhysioNet database.
+
+    This does the work of `dl_database` and `download_records`, with the same
+    parameters as `dl_database`.
+
+    Returns
+    -------
+    list of str
+        The selected files, relative to the database directory.
+
+    """
+    db_dir = download._versioned_database_dir(db_dir, version)
     db_url = posixpath.join(download.PN_CONTENT_URL, db_dir) + "/"
     # Check if the database is valid
     _url.openurl(db_url, check_access=True)
@@ -4693,7 +5503,8 @@ def dl_database(
     nested_records = []
 
     for rec in record_list:
-        print("Generating record list for: " + rec)
+        if verbose:
+            print("Generating record list for: " + rec)
         # May be pointing to directory
         if rec.endswith("/"):
             nested_records += [
@@ -4704,7 +5515,8 @@ def dl_database(
             nested_records.append(rec)
 
     for rec in nested_records:
-        print("Generating list of all files for: " + rec)
+        if verbose:
+            print("Generating list of all files for: " + rec)
         # If MIT format, have to figure out all associated files
         all_files.append(rec + ".hea")
         dir_name, base_rec_name = os.path.split(rec)
@@ -4748,10 +5560,14 @@ def dl_database(
                     pass
 
     if download._physionet_uri(db_dir, "") is not None:
-        print("Downloading files...")
-        download._download_files(db_dir, dl_dir, all_files, keep_subdirs, overwrite)
-        print("Finished downloading files")
-        return
+        if verbose:
+            print("Downloading files...")
+        download._download_files(
+            db_dir, dl_dir, all_files, keep_subdirs, overwrite, verbose=verbose
+        )
+        if verbose:
+            print("Finished downloading files")
+        return all_files
 
     dl_inputs = [
         (
@@ -4761,16 +5577,126 @@ def dl_database(
             dl_dir,
             keep_subdirs,
             overwrite,
+            verbose,
         )
         for file in all_files
     ]
 
     # Make any required local directories
-    download.make_local_dirs(dl_dir, dl_inputs, keep_subdirs)
+    download.make_local_dirs(dl_dir, dl_inputs, keep_subdirs, verbose=verbose)
 
-    print("Downloading files...")
+    if verbose:
+        print("Downloading files...")
     # Create multiple processes to download files.
     # Limit to 2 connections to avoid overloading the server
     with multiprocessing.dummy.Pool(processes=2) as pool:
         pool.map(download.dl_pn_file, dl_inputs)
-    print("Finished downloading files")
+    if verbose:
+        print("Finished downloading files")
+    return all_files
+
+
+def download_records(
+    database: str,
+    destination: str | os.PathLike[str],
+    *,
+    version: str | None = None,
+    records: Sequence[str] | str = "all",
+    annotators: Sequence[str] | str | None = None,
+    keep_subdirs: bool = True,
+    overwrite: bool = False,
+    verbose: bool = False,
+) -> list[Path]:
+    """Download WFDB records and annotations from a PhysioNet database.
+
+    This selects record headers, their referenced signal and segment files,
+    and requested annotation files. The ``physionet`` package performs the
+    actual downloads and checksum checks. Use ``physionet.download`` to
+    download a whole project, including files unrelated to WFDB records.
+    The legacy ``dl_database`` function remains available.
+
+    Parameters
+    ----------
+    database : str
+        PhysioNet database slug, optionally followed by a subdirectory with
+        a ``RECORDS`` file.
+    destination : str or os.PathLike
+        Local directory in which to save the selected files.
+    version : str, optional
+        Database version. If None, use the latest version.
+    records : sequence of str or str, optional
+        Record names to download. A string names one record; ``"all"``
+        selects all names in ``RECORDS``. Folder names ending in ``/`` are
+        expanded recursively. Defaults to ``"all"``.
+    annotators : sequence of str, str, or None, optional
+        Annotation extensions to download. None (the default) skips
+        annotations; ``"all"`` selects every extension in ``ANNOTATORS``.
+    keep_subdirs : bool, optional
+        Keep the database's subdirectory layout. Defaults to True.
+    overwrite : bool, optional
+        Download files again even if the saved copy matches its checksum.
+        Defaults to False.
+    verbose : bool, optional
+        Print progress messages. Defaults to False.
+
+    Returns
+    -------
+    list of pathlib.Path
+        Absolute paths of the selected files, including files that were
+        already present and checked. The list is empty if no records were
+        selected. Files appear once, in selection order.
+
+    """
+    if isinstance(records, str):
+        records = (
+            download.list_records(database, version=version)
+            if records == "all"
+            else [records]
+        )
+    elif isinstance(records, Sequence) and all(
+        isinstance(name, str) for name in records
+    ):
+        records = list(records)
+    else:
+        raise TypeError("records must be a string or sequence of strings")
+    if annotators is None:
+        pass
+    elif isinstance(annotators, str):
+        annotators = "all" if annotators == "all" else [annotators]
+    elif isinstance(annotators, Sequence) and all(
+        isinstance(name, str) for name in annotators
+    ):
+        annotators = list(annotators) or None
+    else:
+        raise TypeError("annotators must be a string or sequence of strings")
+    if not records:
+        return []
+    expanded_records = []
+    for name in records:
+        if name.endswith("/"):
+            folder = name.rstrip("/")
+            nested = download.list_records(
+                posixpath.join(database, folder), version=version
+            )
+            expanded_records.extend(posixpath.join(folder, item) for item in nested)
+        else:
+            expanded_records.append(name)
+    if not expanded_records:
+        return []
+    selected_files = _download_database(
+        database,
+        os.fspath(destination),
+        list(dict.fromkeys(expanded_records)),
+        annotators,
+        keep_subdirs,
+        overwrite,
+        version,
+        verbose,
+    )
+    output_dir = Path(destination).resolve()
+    return list(
+        dict.fromkeys(
+            output_dir / (name if keep_subdirs else posixpath.basename(name))
+            for name in selected_files
+        )
+    )

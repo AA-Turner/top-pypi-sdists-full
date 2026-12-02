@@ -1,0 +1,976 @@
+"""UGRID topology detection and NetCDF I/O.
+
+Handles reading UGRID mesh topology from NetCDF files using the
+GDAL MDIM API, and writing UGRID-compliant NetCDF files.
+
+Depends on:
+    - cf.py: grid_mapping_to_srs() for CRS reconstruction
+    - utils.py: _read_attributes() for reading GDAL attributes
+"""
+
+from __future__ import annotations
+
+from typing import Any, cast
+
+import numpy as np
+from osgeo import gdal
+
+from pyramids.netcdf._mdim import open_mdarray
+from pyramids.netcdf.cf import (
+    build_coordinate_attrs,
+    grid_mapping_to_srs,
+    grid_mapping_var_attrs,
+    is_mesh_topology,
+    srs_from_wkt,
+    write_attributes_to_md_array,
+)
+from pyramids.netcdf.ugrid.connectivity import Connectivity
+from pyramids.netcdf.ugrid.mesh import Mesh2d
+from pyramids.netcdf.ugrid.models import (
+    ACTIVE_MASK_ATTR,
+    ACTIVE_MASK_PARENT_ATTR,
+    ACTIVE_MASK_ROLE,
+    ACTIVE_MASK_SUFFIX,
+    DEFAULT_MESH_NAME,
+    PYRAMIDS_ROLE_ATTR,
+    VOLUME_ROLE_INTERFACE_Z,
+    VOLUME_ROLE_LAYER_COUNT,
+    VOLUME_ROLE_LAYER_Z,
+    VOLUME_ROLE_VOLUME_OFFSET,
+    MeshTopologyInfo,
+    MeshVariable,
+    VolumeTopology,
+)
+from pyramids.netcdf.utils import _read_attributes
+
+
+class _MeshArrayScan:
+    """A one-pass scan of a root group's MDArrays for UGRID topology detection.
+
+    Opening an MDArray and reading its attributes is the inner-loop cost of topology
+    detection, and the old code paid it 5–6× by re-opening every array in each
+    ``_find_*`` / ``_detect_*`` / ``_collect_*`` / ``_lonlat_*`` helper. This scans the
+    group **once** up front — caching each opened array, its attributes, and its
+    dimension names — and the helpers read from the cache instead of re-opening.
+
+    Attributes:
+        rg: The root group (kept for opening names not in the initial listing, e.g.
+            externally-referenced meshes or scalar CRS variables GDAL filters out).
+        names: The MDArray names that opened successfully, in listing order.
+        attrs: ``{name: attribute dict}``.
+        dims: ``{name: [dimension name, ...]}``.
+    """
+
+    def __init__(self, rg: gdal.Group):
+        self.rg = rg
+        self._arrays: dict[str, gdal.MDArray] = {}
+        self.attrs: dict[str, dict] = {}
+        self.dims: dict[str, list[str]] = {}
+        for name in rg.GetMDArrayNames() or []:
+            arr = open_mdarray(rg, name)
+            if arr is None:
+                continue
+            self._arrays[name] = arr
+            self.attrs[name] = _read_attributes(arr)
+            self.dims[name] = [d.GetName() for d in arr.GetDimensions()]
+
+    @property
+    def names(self) -> list[str]:
+        """Names of the arrays captured by the scan, in listing order."""
+        return list(self._arrays)
+
+    def open(self, name: str) -> gdal.MDArray | None:
+        """Return a scanned array, falling back to a guarded open for names off the list."""
+        arr = self._arrays.get(name)
+        return arr if arr is not None else open_mdarray(self.rg, name)
+
+    def attrs_of(self, name: str) -> dict:
+        """Attributes of ``name`` from the scan, or a fresh read for off-list names."""
+        if name in self.attrs:
+            return self.attrs[name]
+        arr = self.open(name)
+        return _read_attributes(arr) if arr is not None else {}
+
+
+def _split_coord_pair(attrs: dict, key: str) -> tuple[str | None, str | None]:
+    """Split a UGRID ``"<x> <y>"`` coordinate-list attribute into its two variable names.
+
+    UGRID stores node/face/edge coordinate references as a space-separated pair in a
+    single attribute (e.g. ``node_coordinates = "mesh_node_lon mesh_node_lat"``). Returns
+    ``(None, None)`` when the attribute is missing or not a string, and pads with ``None``
+    when only one name is present.
+    """
+    value = attrs.get(key, "")
+    parts = value.split() if isinstance(value, str) else []
+    x = parts[0] if len(parts) > 0 else None
+    y = parts[1] if len(parts) > 1 else None
+    return x, y
+
+
+def parse_ugrid_topology(rg: gdal.Group) -> list[MeshTopologyInfo]:
+    """Detect and parse all UGRID mesh topologies from a GDAL root group.
+
+    Detection strategy (handles diverse real-world files):
+
+    1. Primary: Scan all MDArrays for `cf_role = "mesh_topology"` attribute.
+    2. Fallback: Scan for variables with `topology_dimension` AND
+       `node_coordinates` attributes (older files without cf_role).
+    3. Scalar check: GDAL may filter 0-dimensional arrays from
+       `GetMDArrayNames()`. Explicitly try `OpenMDArray(name)` for
+       variable names found in other variables' `mesh` attributes.
+
+    Args:
+        rg: GDAL root group from a multidimensional NetCDF file.
+
+    Returns:
+        List of MeshTopologyInfo, one per mesh found in the file.
+        Most files have exactly one mesh. Empty list if no UGRID topology.
+    """
+    topologies: list[MeshTopologyInfo] = []
+    scan = _MeshArrayScan(rg)
+
+    for name, md_arr in _find_mesh_topology_arrays(scan).items():
+        topo = _parse_single_topology(scan, name, md_arr)
+        if topo is not None:
+            topologies.append(topo)
+
+    # Fallback: UGRID-style files declare topology purely via cf_role on the connectivity variable
+    # (no central mesh_topology variable). Infer a face/node mesh from it (#589).
+    if not topologies:
+        inferred = _infer_topology_from_connectivity(scan)
+        if inferred is not None:
+            topologies.append(inferred)
+
+    return topologies
+
+
+def _find_mesh_topology_arrays(scan: _MeshArrayScan) -> dict[str, gdal.MDArray]:
+    """Mesh-topology variables mapped to their (already-opened) MDArrays.
+
+    Includes variables tagged ``cf_role=mesh_topology`` or carrying the ``topology_dimension`` +
+    ``node_coordinates`` pair, plus externally-referenced meshes. Returning the opened arrays lets
+    the caller parse them without re-opening each one.
+    """
+    mesh_arrays: dict[str, gdal.MDArray] = {}
+    referenced_meshes: set[str] = set()
+    scanned_names = scan.names
+    for name in scanned_names:
+        attrs = scan.attrs[name]
+        if is_mesh_topology(attrs):
+            mesh_arrays[name] = scan.open(name)
+        mesh_ref = attrs.get("mesh")
+        if isinstance(mesh_ref, str) and mesh_ref not in scanned_names:
+            referenced_meshes.add(mesh_ref)
+
+    for mesh_name in referenced_meshes - set(mesh_arrays):
+        md_arr = scan.open(mesh_name)
+        if md_arr is not None and "node_coordinates" in _read_attributes(md_arr):
+            mesh_arrays[mesh_name] = md_arr
+    return mesh_arrays
+
+
+def _find_array_by_cf_role(scan: _MeshArrayScan, role: str) -> str | None:
+    """Name of the first array whose ``cf_role`` attribute equals ``role`` (or None)."""
+    for name in scan.names:
+        if scan.attrs[name].get("cf_role") == role:
+            return name
+    return None
+
+
+def _lonlat_coord_vars(
+    scan: _MeshArrayScan, face_dim: str, *, on_face: bool
+) -> tuple[str | None, str | None]:
+    """The 1-D longitude/latitude coordinate variables on the face dim (``on_face``) or node dim."""
+    x_var = y_var = None
+    for name in scan.names:
+        dims = scan.dims[name]
+        if len(dims) != 1 or (dims[0] == face_dim) != on_face:
+            continue
+        standard_name = scan.attrs[name].get("standard_name")
+        if standard_name == "longitude":
+            x_var = name
+        elif standard_name == "latitude":
+            y_var = name
+    return x_var, y_var
+
+
+def _collect_mesh_data_variables(scan: _MeshArrayScan) -> dict[str, str]:
+    """Map each variable carrying a ``location`` attribute to that location (node/edge/face)."""
+    data_variables: dict[str, str] = {}
+    for name in scan.names:
+        location = scan.attrs[name].get("location")
+        if isinstance(location, str):
+            data_variables[name] = location
+    return data_variables
+
+
+def _detect_face_dim(scan: _MeshArrayScan, conn_dims: list[str]) -> str:
+    """Which of the connectivity's two dims is the face dimension.
+
+    The UGRID spec permits either ``(face, node)`` or ``(node, face)`` storage for
+    ``face_node_connectivity``, so the order can't be assumed. A variable that lives **on faces** —
+    a face coordinate variable (``standard_name`` longitude/latitude) or a ``location=face`` data
+    variable — is 1-D on the face dimension, so its dimension identifies which connectivity dim is
+    the face dim. Falls back to the first connectivity dim (the common ``(face, node)`` order) when no
+    such signal exists. Node-located 1-D variables are on the node dim, which is not a connectivity
+    dim, so they are naturally ignored by the ``in conn_dims`` check.
+    """
+    result = conn_dims[0]
+    for name in scan.names:
+        attrs = scan.attrs[name]
+        on_face = attrs.get("location") == "face" or attrs.get("standard_name") in (
+            "longitude",
+            "latitude",
+        )
+        dims = scan.dims[name]
+        if on_face and len(dims) == 1 and dims[0] in conn_dims:
+            result = dims[0]
+            break
+    return result
+
+
+def _infer_topology_from_connectivity(scan: _MeshArrayScan) -> MeshTopologyInfo | None:
+    """Infer a 2-D face/node mesh when no central ``mesh_topology`` variable exists.
+
+    Used for UGRID files (e.g. UGRID meshes) that mark roles with ``cf_role`` on the connectivity
+    variable rather than on a dummy topology variable. ``face_node_connectivity`` is 2-D
+    ``(face, max_nodes_per_face)``; the face dimension is detected via :func:`_detect_face_dim` (a
+    face-located data variable or face coordinate variable shares the face dimension), falling back to
+    the connectivity's **first** dimension — the standard UGRID ``(face, node)`` order — when no such
+    signal exists. Node and face coordinate variables are then matched by ``standard_name``
+    (``longitude``/``latitude``) on the node vs. face dimension.
+    """
+    conn_name = _find_array_by_cf_role(scan, "face_node_connectivity")
+    if conn_name is None:
+        return None
+
+    conn_dims = scan.dims[conn_name]
+    if len(conn_dims) != 2:
+        return None
+    face_dim = _detect_face_dim(scan, conn_dims)
+
+    node_x_var, node_y_var = _lonlat_coord_vars(scan, face_dim, on_face=False)
+    if node_x_var is None or node_y_var is None:
+        return None
+    face_x_var, face_y_var = _lonlat_coord_vars(scan, face_dim, on_face=True)
+
+    return MeshTopologyInfo(
+        mesh_name=DEFAULT_MESH_NAME,
+        topology_dimension=2,
+        node_x_var=node_x_var,
+        node_y_var=node_y_var,
+        face_node_var=conn_name,
+        edge_node_var=None,
+        face_edge_var=None,
+        face_face_var=None,
+        edge_face_var=None,
+        boundary_node_var=None,
+        face_x_var=face_x_var,
+        face_y_var=face_y_var,
+        edge_x_var=None,
+        edge_y_var=None,
+        data_variables=_collect_mesh_data_variables(scan),
+        crs_wkt=_detect_crs(scan, node_x_var),
+    )
+
+
+def _parse_single_topology(
+    scan: _MeshArrayScan,
+    mesh_name: str,
+    md_arr: gdal.MDArray,
+) -> MeshTopologyInfo | None:
+    """Parse a single mesh topology variable into MeshTopologyInfo.
+
+    Reads all UGRID-standard attributes from the topology variable
+    and scans all other variables in the root group for data variables
+    that reference this mesh.
+
+    Args:
+        scan: One-pass scan of the root group's arrays and their attributes.
+        mesh_name: Name of the topology variable.
+        md_arr: The topology MDArray.
+
+    Returns:
+        MeshTopologyInfo or None if the variable lacks required attributes.
+    """
+    result = None
+    attrs = _read_attributes(md_arr)
+    topo_dim = attrs.get("topology_dimension")
+
+    node_x_var, node_y_var = _split_coord_pair(attrs, "node_coordinates")
+
+    if topo_dim is not None and node_x_var is not None and node_y_var is not None:
+        topo_dim = int(cast("int", topo_dim))
+
+        # UGRID connectivity attributes are CF variable-name strings; the
+        # generic attrs map types values as the broad GDAL value union.
+        face_node_var = cast(str | None, attrs.get("face_node_connectivity"))
+        edge_node_var = cast(str | None, attrs.get("edge_node_connectivity"))
+        face_edge_var = cast(str | None, attrs.get("face_edge_connectivity"))
+        face_face_var = cast(str | None, attrs.get("face_face_connectivity"))
+        edge_face_var = cast(str | None, attrs.get("edge_face_connectivity"))
+        boundary_node_var = cast(str | None, attrs.get("boundary_node_connectivity"))
+
+        face_x_var, face_y_var = _split_coord_pair(attrs, "face_coordinates")
+        edge_x_var, edge_y_var = _split_coord_pair(attrs, "edge_coordinates")
+
+        data_variables: dict[str, str] = {}
+        for var_name in scan.names:
+            var_attrs = scan.attrs[var_name]
+            if var_attrs.get("mesh") == mesh_name:
+                location = var_attrs.get("location", "unknown")
+                if isinstance(location, str):
+                    data_variables[var_name] = location
+
+        crs_wkt = _detect_crs(scan, node_x_var)
+
+        result = MeshTopologyInfo(
+            mesh_name=mesh_name,
+            topology_dimension=topo_dim,
+            node_x_var=node_x_var,
+            node_y_var=node_y_var,
+            face_node_var=face_node_var,
+            edge_node_var=edge_node_var,
+            face_edge_var=face_edge_var,
+            face_face_var=face_face_var,
+            edge_face_var=edge_face_var,
+            boundary_node_var=boundary_node_var,
+            face_x_var=face_x_var,
+            face_y_var=face_y_var,
+            edge_x_var=edge_x_var,
+            edge_y_var=edge_y_var,
+            data_variables=data_variables,
+            crs_wkt=crs_wkt,
+        )
+
+    return result
+
+
+def _crs_wkt_from_grid_mapping_attrs(crs_attrs: dict) -> tuple[bool, str | None]:
+    """Resolve a CRS WKT from a candidate CRS / grid-mapping variable's attributes.
+
+    Returns ``(matched, wkt)``. ``matched`` is ``True`` when the variable carries a CRS
+    signal (a ``crs_wkt`` / ``spatial_ref`` WKT string, or a ``grid_mapping_name``) — in
+    which case the search stops even if the grid-mapping conversion fails and ``wkt`` is
+    ``None``. ``matched`` is ``False`` when the variable has no CRS signal, so the caller
+    should keep scanning further candidates.
+
+    Args:
+        crs_attrs: Attributes of a candidate CRS / grid-mapping variable.
+
+    Returns:
+        tuple: ``(matched, wkt)`` as described above.
+    """
+    wkt = crs_attrs.get("crs_wkt") or crs_attrs.get("spatial_ref")
+    if isinstance(wkt, str):
+        return True, wkt
+    gmn = crs_attrs.get("grid_mapping_name")
+    if isinstance(gmn, str):
+        try:
+            return True, grid_mapping_to_srs(gmn, crs_attrs).ExportToWkt()
+        except (ValueError, RuntimeError):
+            return True, None
+    return False, None
+
+
+def _detect_crs(scan: _MeshArrayScan, node_x_var: str) -> str | None:
+    """Detect CRS from node coordinate spatial reference or grid_mapping variable.
+
+    Tries multiple strategies:
+    1. Spatial reference on node coordinate variable.
+    2. projected_coordinate_system / crs / spatial_ref variable with crs_wkt.
+    3. Grid mapping variable with grid_mapping_name (uses cf.grid_mapping_to_srs).
+
+    Args:
+        scan: One-pass scan of the root group's arrays and their attributes.
+        node_x_var: Name of the node x-coordinate variable.
+
+    Returns:
+        CRS WKT string, or None if no CRS can be determined.
+    """
+    node_x_arr = scan.open(node_x_var)
+    if node_x_arr is not None:
+        srs = node_x_arr.GetSpatialRef()
+        if srs is not None:
+            return cast("str", srs.ExportToWkt())
+
+    for candidate in ("projected_coordinate_system", "crs", "spatial_ref"):
+        crs_arr = scan.open(candidate)
+        if crs_arr is None:
+            continue
+        matched, wkt = _crs_wkt_from_grid_mapping_attrs(_read_attributes(crs_arr))
+        if matched:
+            return wkt
+
+    return None
+
+
+def write_ugrid_topology(
+    rg: gdal.Group,
+    mesh: Mesh2d,
+    mesh_name: str = DEFAULT_MESH_NAME,
+    crs_wkt: str | None = None,
+) -> dict[str, Any]:
+    """Write UGRID topology to a GDAL root group.
+
+    Creates the topology variable, node coordinate arrays,
+    connectivity arrays, and optional face/edge center coordinates.
+    Uses cf.write_attributes_to_md_array for all attribute writing.
+
+    When ``crs_wkt`` is given, the node/face coordinate arrays gain CF
+    ``axis`` / ``standard_name`` / ``units`` (degrees for a geographic CRS, metres for
+    a projected one) and the ``crs`` variable carries a ``grid_mapping_name``, so the
+    unstructured mesh is CF-discoverable like the structured writers (#1017).
+
+    Args:
+        rg: GDAL root group to write into.
+        mesh: Mesh2d instance.
+        mesh_name: Name for the topology variable.
+        crs_wkt: WKT CRS string (optional).
+
+    Returns:
+        Dict mapping dimension names to GDAL dimension objects,
+        for use when writing data variables.
+    """
+    dims: dict[str, Any] = {}
+
+    n_node_dim = rg.CreateDimension(f"{mesh_name}_nNodes", None, None, mesh.n_node)
+    n_face_dim = rg.CreateDimension(f"{mesh_name}_nFaces", None, None, mesh.n_face)
+    dims[f"{mesh_name}_nNodes"] = n_node_dim
+    dims[f"{mesh_name}_nFaces"] = n_face_dim
+
+    fnc = mesh.face_node_connectivity
+    max_fn_dim = rg.CreateDimension(
+        f"{mesh_name}_nMaxFaceNodes",
+        None,
+        None,
+        fnc.max_nodes_per_element,
+    )
+    two_dim = rg.CreateDimension("Two", None, None, 2)
+
+    topo_dim = rg.CreateDimension(f"{mesh_name}_scalar", None, None, 1)
+    topo_arr = rg.CreateMDArray(
+        mesh_name,
+        [topo_dim],
+        gdal.ExtendedDataType.Create(gdal.GDT_Int32),
+    )
+    topo_attrs = {
+        "cf_role": "mesh_topology",
+        "topology_dimension": 2,
+        "node_coordinates": f"{mesh_name}_node_x {mesh_name}_node_y",
+        "face_node_connectivity": f"{mesh_name}_face_nodes",
+    }
+    if mesh.edge_node_connectivity is not None:
+        topo_attrs["edge_node_connectivity"] = f"{mesh_name}_edge_nodes"
+    if mesh.has_face_coords:
+        topo_attrs["face_coordinates"] = f"{mesh_name}_face_x {mesh_name}_face_y"
+    write_attributes_to_md_array(topo_arr, topo_attrs)
+    topo_arr.Write(np.array([0], dtype=np.int32))
+
+    _srs = srs_from_wkt(crs_wkt)
+    is_geographic: bool | None = None if _srs is None else bool(_srs.IsGeographic())
+
+    _write_coord_array(
+        rg,
+        f"{mesh_name}_node_x",
+        [n_node_dim],
+        mesh.node_x,
+        axis="x",
+        is_geographic=is_geographic,
+    )
+    _write_coord_array(
+        rg,
+        f"{mesh_name}_node_y",
+        [n_node_dim],
+        mesh.node_y,
+        axis="y",
+        is_geographic=is_geographic,
+    )
+
+    _write_connectivity_array(
+        rg,
+        f"{mesh_name}_face_nodes",
+        [n_face_dim, max_fn_dim],
+        fnc,
+    )
+
+    if mesh.edge_node_connectivity is not None:
+        enc = mesh.edge_node_connectivity
+        n_edge_dim = rg.CreateDimension(
+            f"{mesh_name}_nEdges",
+            None,
+            None,
+            enc.n_elements,
+        )
+        dims[f"{mesh_name}_nEdges"] = n_edge_dim
+        _write_connectivity_array(
+            rg,
+            f"{mesh_name}_edge_nodes",
+            [n_edge_dim, two_dim],
+            enc,
+        )
+
+    if mesh.has_face_coords:
+        _write_coord_array(
+            rg,
+            f"{mesh_name}_face_x",
+            [n_face_dim],
+            cast("np.typing.NDArray", mesh.face_x),
+            axis="x",
+            is_geographic=is_geographic,
+        )
+        _write_coord_array(
+            rg,
+            f"{mesh_name}_face_y",
+            [n_face_dim],
+            cast("np.typing.NDArray", mesh.face_y),
+            axis="y",
+            is_geographic=is_geographic,
+        )
+
+    if crs_wkt is not None:
+        _write_crs_variable(rg, crs_wkt, topo_dim)
+
+    return dims
+
+
+def _write_crs_variable(
+    rg: gdal.Group,
+    crs_wkt: str,
+    scalar_dim: Any,
+) -> None:
+    """Write the CF ``crs`` grid-mapping variable.
+
+    Always carries ``crs_wkt`` / ``spatial_ref`` (the WKT). When the projection is
+    recognised by :func:`pyramids.netcdf.cf.srs_to_grid_mapping`, it also carries the CF
+    ``grid_mapping_name`` and projection params (``false_easting``, ellipsoid, ...) — a
+    reader keys off ``grid_mapping_name`` to recognise the variable as a grid mapping. A
+    projected CRS outside the CF table is left ``crs_wkt``-only rather than mislabelled
+    with the ``latitude_longitude`` fallback name.
+
+    Args:
+        rg: GDAL root group.
+        crs_wkt: WKT CRS string.
+        scalar_dim: Scalar dimension for the CRS variable.
+    """
+    crs_arr = rg.CreateMDArray(
+        "crs",
+        [scalar_dim],
+        gdal.ExtendedDataType.Create(gdal.GDT_Int32),
+    )
+    crs_arr.Write(np.array([0], dtype=np.int32))
+    attrs: dict[str, Any] = {"crs_wkt": crs_wkt, "spatial_ref": crs_wkt}
+    srs = srs_from_wkt(crs_wkt)
+    if srs is not None:
+        # A CF grid_mapping variable is identified by its `grid_mapping_name` (+ params);
+        # `grid_mapping_var_attrs` returns those for a recognized projection and {} for a
+        # projected CRS outside cf's table (avoiding the mislabelling lon/lat fallback).
+        attrs.update(
+            {k: v for k, v in grid_mapping_var_attrs(srs).items() if k not in attrs}
+        )
+    write_attributes_to_md_array(crs_arr, attrs)
+
+
+def _write_coord_array(
+    rg: gdal.Group,
+    name: str,
+    dims: list,
+    data: np.ndarray,
+    *,
+    axis: str | None = None,
+    is_geographic: bool | None = None,
+) -> None:
+    """Write a coordinate array to the GDAL group.
+
+    Args:
+        rg: GDAL root group.
+        name: Variable name.
+        dims: List of GDAL dimensions.
+        data: 1D numpy array of coordinate values.
+        axis: ``"x"`` or ``"y"`` to stamp CF ``axis``/``standard_name``/``units`` via
+            :func:`pyramids.netcdf.cf.build_coordinate_attrs`, or None for a bare array.
+        is_geographic: True for a geographic CRS (degrees), False for projected
+            (metres), None when there is no CRS. Only used when ``axis`` is set.
+    """
+    md_arr = rg.CreateMDArray(
+        name,
+        dims,
+        gdal.ExtendedDataType.Create(gdal.GDT_Float64),
+    )
+    md_arr.Write(data.astype(np.float64))
+    if axis is not None:
+        write_attributes_to_md_array(
+            md_arr, build_coordinate_attrs(axis, is_geographic)
+        )
+
+
+def _write_connectivity_array(
+    rg: gdal.Group,
+    name: str,
+    dims: list,
+    conn: Connectivity,
+) -> None:
+    """Write a connectivity array to the GDAL group.
+
+    Args:
+        rg: GDAL root group.
+        name: Variable name.
+        dims: List of GDAL dimensions.
+        conn: Connectivity instance.
+    """
+    md_arr = rg.CreateMDArray(
+        name,
+        dims,
+        gdal.ExtendedDataType.Create(gdal.GDT_Int32),
+    )
+    # `astype` already returns a fresh, writable array (mutated below), so the extra `.copy()`
+    # only duplicated the connectivity array for no benefit (#982).
+    out_data = conn.data.astype(np.int32)
+    file_fill = -999
+    out_data[out_data == conn.fill_value] = file_fill
+    if conn.original_start_index != 0:
+        valid = out_data != file_fill
+        out_data[valid] += conn.original_start_index
+
+    md_arr.Write(out_data)
+    write_attributes_to_md_array(
+        md_arr,
+        {
+            "cf_role": conn.cf_role,
+            "start_index": conn.original_start_index,
+            "_FillValue": file_fill,
+        },
+    )
+
+
+def _extra_dimension(rg: gdal.Group, dims: dict[str, Any], name: str, size: int) -> Any:
+    """GDAL dimension for a non-time, non-element axis of a data variable.
+
+    A variable may carry a leading axis that is neither time nor the mesh-element axis -- the
+    ``coefficient`` axis a :meth:`MeshDataset.polyfit` / ``curvefit`` result replaces the time
+    axis with, or a layer axis. Without a dimension for it the variable's array rank exceeds
+    the dimension list and GDAL rejects the write with ``RuntimeError: Illegal numpy array
+    rank N``.
+
+    A dimension already created under `name` at the same `size` is reused, so variables that
+    share such an axis share one dimension. When the group already holds a dimension of that
+    name at a different size -- two fits of different degree in one dataset -- a size suffix
+    keeps the name unique, since a GDAL group cannot hold two dimensions with the same name.
+
+    Args:
+        rg: The GDAL root group the dimension is created in.
+        dims: The name→dimension cache shared across the write; updated in place.
+        name: The dimension's intended on-disk name (e.g. ``"coefficient"``).
+        size: The axis length.
+
+    Returns:
+        The GDAL dimension object to index this axis with.
+    """
+    # Walk the base name and its size-suffixed variants (`coefficient`, `coefficient2`, ...):
+    # reuse the first whose size matches, otherwise create at the first name not yet taken.
+    # Keying reuse on the base name alone would miss a `coefficient2` already created for this
+    # size and make a redundant third dimension.
+    #
+    # Reuse keys on name + size only, so two conceptually distinct axes that happen to share a
+    # name and length share one dimension. That is safe here because these extra dimensions are
+    # bare axis labels with no coordinate values attached -- a shared label of equal length is
+    # interchangeable. If coordinate values are ever attached to such an axis, switch to an
+    # identity that cannot alias (e.g. a per-axis key) instead of this name+size match.
+    unique = name
+    suffix = 1
+    while unique in dims:
+        if dims[unique].GetSize() == size:
+            return dims[unique]
+        suffix += 1
+        unique = f"{name}{suffix}"
+    created = rg.CreateDimension(unique, None, None, size)
+    dims[unique] = created
+    return created
+
+
+def _dimension_list(
+    rg: gdal.Group,
+    var: MeshVariable,
+    mesh_name: str,
+    dims: dict[str, Any],
+    data: np.ndarray,
+) -> list:
+    """GDAL dimension list for a data variable's axes (one per axis, element axis last).
+
+    Built positionally so a variable with extra leading axes that are neither time nor the
+    element axis -- e.g. the ``coefficient`` axis a :meth:`MeshDataset.polyfit` result carries,
+    or a ``(time, layer, element)`` stack with both -- is written with the right rank instead of
+    tripping GDAL's ``Illegal numpy array rank N``. The trailing axis is always the mesh-element
+    (location) axis; each non-trailing axis is the shared ``time`` dimension when it is the time
+    axis, otherwise a dimension named from ``var.dimensions`` (or synthesised when the variable
+    carries no names).
+
+    Args:
+        rg: The GDAL root group dimensions are created in.
+        var: The variable whose axes are being mapped.
+        mesh_name: Name of the mesh topology variable (used for the element dim name).
+        dims: The name->dimension cache shared across the write; updated in place.
+        data: The variable's data array (``var.data``, already checked non-``None`` by the
+            caller), passed in so its rank and shape need no re-narrowing here.
+
+    Returns:
+        The GDAL dimension objects for the variable's axes, element axis last.
+    """
+    names = var.dimensions if len(var.dimensions) == data.ndim else ()
+    time_axis = var.time_axis_index if var.has_time else None
+    dim_list = []
+    for axis in range(data.ndim - 1):
+        if axis == time_axis and "time" in dims:
+            dim_list.append(dims["time"])
+        else:
+            dim_name = names[axis] if names else f"{var.name}_dim{axis}"
+            dim_list.append(_extra_dimension(rg, dims, dim_name, data.shape[axis]))
+
+    loc_dim_name = f"{mesh_name}_n{var.location.capitalize()}s"
+    if loc_dim_name in dims:
+        dim_list.append(dims[loc_dim_name])
+    else:
+        loc_dim = rg.CreateDimension(loc_dim_name, None, None, var.n_elements)
+        dims[loc_dim_name] = loc_dim
+        dim_list.append(loc_dim)
+    return dim_list
+
+
+def write_ugrid_data_variable(
+    rg: gdal.Group,
+    var: MeshVariable,
+    mesh_name: str,
+    dims: dict[str, Any],
+) -> None:
+    """Write a single data variable to the GDAL group.
+
+    Args:
+        rg: GDAL root group.
+        var: MeshVariable instance.
+        mesh_name: Name of the mesh topology variable.
+        dims: Dict mapping dimension names to GDAL dimension objects.
+    """
+    if var.data is None:
+        return
+
+    dim_list = _dimension_list(rg, var, mesh_name, dims, var.data)
+
+    dtype_map = {
+        np.dtype("float64"): gdal.GDT_Float64,
+        np.dtype("float32"): gdal.GDT_Float32,
+        np.dtype("int64"): gdal.GDT_Int64,
+        np.dtype("int32"): gdal.GDT_Int32,
+        np.dtype("int16"): gdal.GDT_Int16,
+        np.dtype("int8"): gdal.GDT_Int16,
+        np.dtype("uint8"): gdal.GDT_Byte,
+        np.dtype("uint16"): gdal.GDT_UInt16,
+        np.dtype("uint32"): gdal.GDT_UInt32,
+    }
+    gdal_dt = dtype_map.get(var.dtype, gdal.GDT_Float64)
+
+    md_arr = rg.CreateMDArray(
+        var.name,
+        dim_list,
+        gdal.ExtendedDataType.Create(gdal_dt),
+    )
+    var_attrs: dict[str, Any] = {"mesh": mesh_name, "location": var.location}
+    if var.units:
+        var_attrs["units"] = var.units
+    if var.standard_name:
+        var_attrs["standard_name"] = var.standard_name
+    if var.active is not None:
+        # CF `ancillary_variables` points at the `<var>_active` companion carrying the mask, so
+        # a third-party CF/UGRID reader can discover the link (the pyramids reader finds it by
+        # name + role regardless). Written here, before the data, with the other attributes —
+        # matching the xarray bridge and the documented on-disk contract (review L2).
+        var_attrs["ancillary_variables"] = f"{var.name}{ACTIVE_MASK_SUFFIX}"
+    # Attributes BEFORE the data; the order here is load-bearing. NetCDF refuses to define a
+    # fill value once a variable holds data ("NetCDF: Attempt to define fill value when data
+    # already exists"), and `write_attributes_to_md_array` swallows the failure as a DEBUG
+    # log -- so writing the data first silently dropped every `_FillValue`, and a `-999`
+    # sentinel read back as ordinary data.
+    write_attributes_to_md_array(md_arr, var_attrs)
+    if var.nodata is not None:
+        # `_FillValue` has to carry the VARIABLE's type, which is why it does not go through
+        # the shared attribute writer: that types every Python float as Float64, and netCDF
+        # rejects a type mismatch. Measured on a -999 fill written as Float64: a Float64
+        # variable kept it, Float32 and Int32 lost it entirely, and Int16 read back 0.0 -- a
+        # wrong value the data could legitimately hold, which is worse than losing it.
+        fill_attr = md_arr.CreateAttribute("_FillValue", [], md_arr.GetDataType())
+        fill_attr.Write(var.nodata)
+    md_arr.Write(var.data)
+
+    if var.active is not None:
+        _write_active_mask(rg, var, mesh_name, dims)
+
+
+def _write_active_mask(
+    rg: gdal.Group,
+    var: MeshVariable,
+    mesh_name: str,
+    dims: dict[str, Any],
+) -> None:
+    """Write a variable's active (wet/dry) mask as an ``<var>_active`` companion (issue #1331).
+
+    The mask is a boolean, element-indexed array — optionally with a leading time axis. It is
+    stored as an ``Int8`` companion carrying ``{ACTIVE_MASK_ATTR: ACTIVE_MASK_ROLE}`` and the
+    name of the variable it masks, and the main variable gains a CF ``ancillary_variables``
+    attribute pointing at it, so the reader re-attaches it without guessing. It deliberately
+    carries **no** ``location`` attribute, so the topology parser does not mistake it for a data
+    variable.
+
+    Args:
+        rg: GDAL root group.
+        var: The variable whose ``active`` mask is written (``var.active`` is not ``None``).
+        mesh_name: Name of the mesh topology variable.
+        dims: Dimension registry; the element (and ``time``) dim were added when the data was
+            written, and the mask is built from them so it lines up with the data.
+    """
+    mask = np.asarray(var.active)
+    # A per-step mask spans (time, element); a static one just the element axis. Reuse the
+    # data array's dims: the element dim is its last, and the time dim its first when present.
+    loc_dim_name = f"{mesh_name}_n{var.location.capitalize()}s"
+    element_dim = dims[loc_dim_name]
+    if var.active_has_time and var.has_time and "time" in dims:
+        mask_dims = [dims["time"], element_dim]
+    else:
+        mask_dims = [element_dim]
+    mask_name = f"{var.name}{ACTIVE_MASK_SUFFIX}"
+    mask_arr = rg.CreateMDArray(
+        mask_name,
+        mask_dims,
+        gdal.ExtendedDataType.Create(gdal.GDT_Int8),
+    )
+    # Deliberately no `location` or `mesh` attribute: the topology parser collects a data
+    # variable by those, and this companion must not be mistaken for one. It is found by its
+    # `pyramids_role` and re-attached to the variable named in `ancillary_for`.
+    write_attributes_to_md_array(
+        mask_arr,
+        {
+            ACTIVE_MASK_ATTR: ACTIVE_MASK_ROLE,
+            ACTIVE_MASK_PARENT_ATTR: var.name,
+        },
+    )
+    mask_arr.Write(mask.astype(np.int8))
+
+
+def write_volume_topology(
+    rg: gdal.Group,
+    mesh_name: str,
+    volume_topology: VolumeTopology,
+    dims: dict[str, Any],
+) -> None:
+    """Write a ragged :class:`VolumeTopology` to the root group (issue #1330).
+
+    Creates the flat ``volume`` dimension and the CSR arrays (``layer_count`` per face,
+    ``volume_offset`` with ``n_face + 1`` entries) plus the optional per-volume / per-interface
+    vertical coordinates, each tagged with a ``pyramids_role`` so :func:`parse_volume_topology`
+    rebuilds the object. Registers ``{mesh_name}_nVolumes`` in ``dims`` so a
+    ``location="volume"`` data variable written afterwards shares it.
+
+    Args:
+        rg: GDAL root group (the mesh topology and its ``nFaces`` dim are already written).
+        mesh_name: Name of the mesh topology variable.
+        volume_topology: The topology to write.
+        dims: Dimension registry, updated in place.
+    """
+    n_face = volume_topology.n_face
+    n_volume = volume_topology.n_volume
+    face_dim_name = f"{mesh_name}_nFaces"
+    face_dim = dims.get(face_dim_name) or rg.CreateDimension(
+        face_dim_name, None, None, n_face
+    )
+    dims[face_dim_name] = face_dim
+    face_plus_one = rg.CreateDimension(
+        f"{mesh_name}_nFacesPlusOne", None, None, n_face + 1
+    )
+    volume_dim = rg.CreateDimension(f"{mesh_name}_nVolumes", None, None, n_volume)
+    dims[f"{mesh_name}_nVolumes"] = volume_dim
+
+    # Int64, not Int32: n_volume / the CSR offsets can in principle exceed 2^31-1 on a very
+    # large mesh, and a silent int32 truncation on write would corrupt the topology (review L2).
+    count_arr = rg.CreateMDArray(
+        f"{mesh_name}_layer_count",
+        [face_dim],
+        gdal.ExtendedDataType.Create(gdal.GDT_Int64),
+    )
+    write_attributes_to_md_array(
+        count_arr, {PYRAMIDS_ROLE_ATTR: VOLUME_ROLE_LAYER_COUNT}
+    )
+    count_arr.Write(np.asarray(volume_topology.layer_count, dtype=np.int64))
+
+    offset_arr = rg.CreateMDArray(
+        f"{mesh_name}_volume_offset",
+        [face_plus_one],
+        gdal.ExtendedDataType.Create(gdal.GDT_Int64),
+    )
+    write_attributes_to_md_array(
+        offset_arr, {PYRAMIDS_ROLE_ATTR: VOLUME_ROLE_VOLUME_OFFSET}
+    )
+    offset_arr.Write(np.asarray(volume_topology.volume_offset, dtype=np.int64))
+
+    if volume_topology.layer_z is not None:
+        z_arr = rg.CreateMDArray(
+            f"{mesh_name}_layer_z",
+            [volume_dim],
+            gdal.ExtendedDataType.Create(gdal.GDT_Float64),
+        )
+        write_attributes_to_md_array(z_arr, {PYRAMIDS_ROLE_ATTR: VOLUME_ROLE_LAYER_Z})
+        z_arr.Write(np.asarray(volume_topology.layer_z, dtype=np.float64))
+
+    if volume_topology.interface_z is not None:
+        iface_dim = rg.CreateDimension(
+            f"{mesh_name}_nInterfaces", None, None, n_volume + n_face
+        )
+        iface_arr = rg.CreateMDArray(
+            f"{mesh_name}_interface_z",
+            [iface_dim],
+            gdal.ExtendedDataType.Create(gdal.GDT_Float64),
+        )
+        write_attributes_to_md_array(
+            iface_arr, {PYRAMIDS_ROLE_ATTR: VOLUME_ROLE_INTERFACE_Z}
+        )
+        iface_arr.Write(np.asarray(volume_topology.interface_z, dtype=np.float64))
+
+
+def parse_volume_topology(rg: gdal.Group, mesh_name: str) -> VolumeTopology | None:
+    """Rebuild a ragged :class:`VolumeTopology` from the root group, or ``None`` when absent.
+
+    The read counterpart of :func:`write_volume_topology`: it opens the ``layer_count`` and
+    ``volume_offset`` arrays (the two required ones) by their conventional names, confirms each
+    carries the ``pyramids_role`` the writer stamped, then reads them plus the optional vertical
+    coordinates and reconstructs the value object. Checking the role — as the active-mask reader
+    does — means a data variable that merely *collides* with a reserved name (``<mesh>_layer_count``)
+    but lacks the role is not mistaken for the topology. A file with no such arrays — a 2-D or
+    uniform-layer mesh — yields ``None``, leaving the dense-layer path in force.
+
+    Args:
+        rg: GDAL root group.
+        mesh_name: Name of the mesh topology variable the arrays belong to.
+
+    Returns:
+        VolumeTopology | None: The parsed topology, or ``None`` when the file carries none.
+    """
+
+    def _role_array(suffix: str, role: str) -> gdal.MDArray | None:
+        arr = open_mdarray(rg, f"{mesh_name}_{suffix}")
+        if arr is None or _read_attributes(arr).get(PYRAMIDS_ROLE_ATTR) != role:
+            return None
+        return arr
+
+    count_arr = _role_array("layer_count", VOLUME_ROLE_LAYER_COUNT)
+    offset_arr = _role_array("volume_offset", VOLUME_ROLE_VOLUME_OFFSET)
+    if count_arr is None or offset_arr is None:
+        return None
+    layer_z_arr = _role_array("layer_z", VOLUME_ROLE_LAYER_Z)
+    interface_z_arr = _role_array("interface_z", VOLUME_ROLE_INTERFACE_Z)
+    return VolumeTopology(
+        layer_count=np.asarray(count_arr.ReadAsArray()),
+        volume_offset=np.asarray(offset_arr.ReadAsArray()),
+        layer_z=None if layer_z_arr is None else np.asarray(layer_z_arr.ReadAsArray()),
+        interface_z=(
+            None
+            if interface_z_arr is None
+            else np.asarray(interface_z_arr.ReadAsArray())
+        ),
+    )

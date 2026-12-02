@@ -1,0 +1,26 @@
+id: apply-cast
+language: python
+severity: warning
+message: This calls $T once per value. Write $S.astype($T) on the whole column.
+rule:
+  any:
+    - pattern: "$S.apply(lambda $X: $T($X))"
+    - pattern: "$S.map(lambda $X: $T($X))"
+    - pattern: $S.map($T)
+constraints:
+  T: { regex: ^(int|float)$ }
+fix: $S.astype($T)
+metadata: { fix: unsafe }
+---
+id: apply-cast
+language: python
+severity: warning
+message: This calls $T once per value. Write $S.astype($T) on the whole column.
+rule: { pattern: $S.apply($T) }
+constraints:
+  S: { matches: column }
+  T: { regex: ^(int|float)$ }
+utils:
+  column: { kind: subscript, has: { field: subscript, kind: string } }
+fix: $S.astype($T)
+metadata: { fix: unsafe }

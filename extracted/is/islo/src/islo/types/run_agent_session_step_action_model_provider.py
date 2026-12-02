@@ -2,33 +2,6 @@
 
 import typing
 
-from ..core import enum
+from .run_agent_session_step_action_model_provider_zero import RunAgentSessionStepActionModelProviderZero
 
-T_Result = typing.TypeVar("T_Result")
-
-
-class RunAgentSessionStepActionModelProvider(enum.StrEnum):
-    ISLO = "islo"
-    ISLO_INFERENCE = "islo_inference"
-    _UNKNOWN = "__RUNAGENTSESSIONSTEPACTIONMODELPROVIDER_UNKNOWN__"
-    """
-    This member is used for forward compatibility. If the value is not recognized by the enum, it will be stored here, and the raw value is accessible through `.value`.
-    """
-
-    @classmethod
-    def _missing_(cls, value: typing.Any) -> "RunAgentSessionStepActionModelProvider":
-        unknown = cls._UNKNOWN
-        unknown._value_ = value
-        return unknown
-
-    def visit(
-        self,
-        islo: typing.Callable[[], T_Result],
-        islo_inference: typing.Callable[[], T_Result],
-        _unknown_member: typing.Callable[[str], T_Result],
-    ) -> T_Result:
-        if self is RunAgentSessionStepActionModelProvider.ISLO:
-            return islo()
-        if self is RunAgentSessionStepActionModelProvider.ISLO_INFERENCE:
-            return islo_inference()
-        return _unknown_member(self._value_)
+RunAgentSessionStepActionModelProvider = typing.Union[RunAgentSessionStepActionModelProviderZero, str]

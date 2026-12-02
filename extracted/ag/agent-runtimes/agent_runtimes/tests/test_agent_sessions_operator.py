@@ -19,8 +19,8 @@ from typer.testing import CliRunner
 
 from agent_runtimes.agent import cloud_sessions, launch
 from agent_runtimes.agent.paused import ON_DATALAYER, paused_sessions, session_named
-from agent_runtimes.apps import callers, session_store
-from agent_runtimes.apps.session_store import FileSessionStore
+from agent_runtimes.agents import callers, session_store
+from agent_runtimes.agents.session_store import FileSessionStore
 from agent_runtimes.commands import sessions as command
 
 RUNTIMES = "http://runtimes.test"
@@ -31,7 +31,7 @@ OWNER = {"userUid": "u-1", "accountUid": "u-1", "principalUid": "u-1"}
 OPEN_ON_RUNTIME = {
     "session_uid": "01OPENONRUNTIME",
     "owner": OWNER,
-    "runs": {"kind": "application", "appUid": "desk"},
+    "runs": {"kind": "agent", "agentspecUid": "desk"},
     "placement": {"engine": "datalayer", "runtimeUid": "01rt"},
     "state": "open",
     "runtime_uid": "01rt",
@@ -69,7 +69,7 @@ ENDED = [
     {
         "uid": "01ENDED",
         "state": "ended",
-        "app_uid": "desk",
+        "agentspec_uid": "desk",
         "title": "Done",
         "started_at": "2026-11-01T09:00:00+00:00",
     }
@@ -107,7 +107,7 @@ class Datalayer:
                 if one["session_uid"] == uid:
                     return httpx.Response(200, json={"success": True, "session": one})
             return httpx.Response(404, json={"detail": f"No session {uid}."})
-        assert request.url.path == "/api/ai-agents/v1/apps/sessions"
+        assert request.url.path == "/api/ai-agents/v1/agents/sessions"
         if request.url.params.get("state") == "ended":
             return httpx.Response(200, json={"sessions": ENDED, "has_more": False})
         assert request.url.params.get("opened_by") == "u-1"
@@ -208,12 +208,12 @@ def test_the_pickers_cloud_group_is_the_operators(
     assert (on_runtime.where, on_runtime.state, on_runtime.kind) == (
         ON_DATALAYER,
         "open",
-        "application",
+        "agent",
     )
     assert (on_runtime.runs_on, on_runtime.runs_on_id) == ("runtime", "01rt")
     assert on_runtime.title == "Quarterly numbers" and on_runtime.turns == 4
     agentcore = by_uid["01PAUSEDAGENTCORE"]
-    assert agentcore.kind == "agent" and agentcore.app_uid == "agent:chat-agent"
+    assert agentcore.kind == "runtime-agent" and agentcore.agentspec_uid == "agent:chat-agent"
     assert (agentcore.runs_on, agentcore.runs_on_id) == (
         "agentcore",
         "arn:aws:bedrock:x",
@@ -299,7 +299,7 @@ def test_placements_in_the_records_words() -> None:
 def test_the_cli_opens_no_session_at_the_operator() -> None:
     source = Path(cloud_sessions.__file__).read_text()
     assert ".post(" not in source and ".patch(" not in source
-    assert "POST /apps/records" in source
+    assert "POST /agents/records" in source
 
 
 def test_signed_out_reads_nothing(tmp_path: Path) -> None:

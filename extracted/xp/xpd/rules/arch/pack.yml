@@ -1,0 +1,11 @@
+defaultCategory: statistics
+workflows: [time-series]
+categoryPrefixes:
+  arch.bootstrap.multiple_comparison: evaluation
+  arch.data: data
+  arch.univariate: models
+  arch.utility.timeseries.add_trend: features
+
+aliases: {}
+
+packages: []

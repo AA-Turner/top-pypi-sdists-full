@@ -70,6 +70,7 @@ from pytensor.tensor.math import (
     exp,
     expm1,
     ge,
+    gt,
     int_div,
     ive,
     kve,
@@ -78,6 +79,7 @@ from pytensor.tensor.math import (
     log1mexp,
     log1p,
     log1pexp,
+    lt,
     mul,
     neg,
     polygamma,
@@ -1308,6 +1310,16 @@ class AlgebraicCanonizer(NodeRewriter):
     def tracks(self):
         return [self.main, self.inverse, self.reciprocal]
 
+    @staticmethod
+    def _strip_left_padding(var):
+        # Elemwise can recreate leading broadcast dimensions when rebuilding
+        # the expression.
+        while isinstance(op := var.owner_op, DimShuffle) and (
+            op.is_left_expand_dims or op.new_order == tuple(range(op.input_ndim))
+        ):
+            var = var.owner.inputs[0]
+        return var
+
     def get_num_denum(self, inp):
         r"""
         This extract two lists, ``num`` and ``denum``, such that the input is:
@@ -1356,15 +1368,11 @@ class AlgebraicCanonizer(NodeRewriter):
             elif op is reciprocal or op == reciprocal:
                 # reciprocal(x) contributes x with num/denum flipped
                 stack.append((apply.inputs[0], not inverted))
-            elif isinstance(op, DimShuffle) and (
-                op.is_left_expand_dims
-                or op.new_order == tuple(range(apply.inputs[0].type.ndim))
+            elif (
+                isinstance(op, DimShuffle)
+                and (unpadded := self._strip_left_padding(v)) is not v
             ):
-                # DimShuffles that only complete the shape with broadcastable
-                # dimensions to the left are inserted automatically by Elemwise
-                # when inputs have different numbers of dimensions. They are
-                # transparent to the walk: merge_num_denum recreates them.
-                stack.append((apply.inputs[0], inverted))
+                stack.append((unpadded, inverted))
             else:
                 (denum if inverted else num).append(v)
         return num, denum
@@ -1676,32 +1684,26 @@ class AlgebraicCanonizer(NodeRewriter):
         orig_num, orig_denum = self.get_num_denum(out)
         num, denum = self.simplify(list(orig_num), list(orig_denum), out.type)
 
-        if (
-            # Variable equality is identity, so these are cheap element-wise
-            # identity checks.
-            orig_num == num
-            and orig_denum == denum
-            and
-            # Check to see if we've collapsed some nested ops.
-            not (
-                len(orig_denum) == 0
-                and
-                # Make sure this change would increase the number of vector
-                # arguments--decreasing the number of unnecessary `self.main`
-                # nodes.
-                len(node.inputs) < len(orig_num)
-            )
-            and
-            # Do a similar check for the reciprocal op.
-            not (
-                self.use_reciprocal
+        # With the same terms, only rebuild to combine more inputs in one main Op.
+        if orig_num == num and orig_denum == denum:
+            if not orig_denum:
+                term_count = len(orig_num)
+                existing_node = node
+            elif (
+                not orig_num
+                and self.use_reciprocal
                 and (op is reciprocal or op == reciprocal)
-                and len(orig_num) == 0
-                and node.inputs[0].owner
-                and len(node.inputs[0].owner.inputs) < len(orig_denum)
-            )
-        ):
-            return False
+            ):
+                term_count = len(orig_denum)
+                existing_node = self._strip_left_padding(node.inputs[0]).owner
+            else:
+                return False
+            if (
+                term_count < 2
+                or existing_node is None
+                or term_count <= len(existing_node.inputs)
+            ):
+                return False
 
         new = self.merge_num_denum(num, denum)
         if new.type.dtype != out.type.dtype:
@@ -1913,6 +1915,35 @@ def local_elemwise_sub_zeros(fgraph, node):
         # This could help for failures due to out-of-memory.
         copy_stack_trace(node.outputs, res)
         return [res]
+
+
+@register_canonicalize("nan_unsafe")
+@register_specialize("nan_unsafe")
+@node_rewriter([ge, gt, le, lt])
+def non_negative_comparison(fgraph, node):
+    """``x >= c -> True`` for non-negative ``x`` and constant ``c <= 0``."""
+    scalar_op = node.op.scalar_op
+    inclusive = isinstance(scalar_op, ps.GE | ps.LE)
+    for reverse in (False, True):
+        value, bound = node.inputs[::-1] if reverse else node.inputs
+        if not isinstance(bound, TensorConstant) or bound.dtype in complex_dtypes:
+            continue
+        bound_value = bound.unique_value
+        if bound_value is None:
+            continue
+
+        lower_bound = isinstance(scalar_op, ps.GE | ps.GT) != reverse
+        # At zero, the non-negative expression can still equal the bound.
+        resolved = bound_value <= 0 if lower_bound == inclusive else bound_value < 0
+        if not resolved:
+            continue
+        if _is_provably_non_negative(value):
+            return [
+                broadcast_like_elemwise(
+                    np.array(lower_bound), node, fgraph=fgraph, stack_trace=True
+                )
+            ]
+    return None
 
 
 @register_useless
@@ -2159,23 +2190,6 @@ def local_useless_elemwise_comparison(fgraph, node):
 
 
 @register_canonicalize
-@node_rewriter([Sum, Prod])
-def local_sum_prod_all_to_none(fgraph, node):
-    """
-    Sum{0,1,...N} -> Sum{} or
-    Prod{0,1,...N} -> Prod{}
-
-    """
-    op_type = Sum if isinstance(node.op, Sum) else Prod
-    # if all the axes are named, then use None as a shorthand
-    # this permits more merging
-    if node.op.axis is None:
-        return
-    if set(node.op.axis) == set(range(node.inputs[0].type.ndim)):
-        return [op_type(axis=None, dtype=node.op.dtype)(node.inputs[0])]
-
-
-@register_canonicalize
 @node_rewriter([CAReduce])
 def local_reduce_chain(fgraph, node) -> list[TensorVariable] | None:
     """
@@ -2301,30 +2315,73 @@ def local_reduce_broadcastable(fgraph, node):
     """Remove reduction over broadcastable dimensions."""
     (reduced,) = node.inputs
     odtype = node.outputs[0].dtype
-    if node.op.axis is None:
+    axis = node.op.axis
+    if axis is None:
         if all(reduced.broadcastable):
             return [reduced.dimshuffle().astype(odtype)]
-    else:
-        axis = list(node.op.axis)
-        cuttable = [a for a in axis if reduced.broadcastable[a]]
-        if cuttable:
-            # -- we can remove some axes of summation.
-            new_axis = []
-            pattern = []
-            ii = 0
-            for p in range(reduced.ndim):
-                if p not in cuttable:
-                    if p in axis:
-                        new_axis.append(ii)
-                    pattern.append(p)
-                    ii += 1
-            new_reduced = reduced.dimshuffle(*pattern)
-            if new_axis:
-                # `clone` keeps the other props of the reduction, like `initial`
-                return [node.op.clone(axis=new_axis)(new_reduced)]
-            else:
-                # -- in this case we can remove the reduction completely
-                return [new_reduced.astype(odtype)]
+        axis = range(reduced.ndim)
+    cuttable = [a for a in axis if reduced.broadcastable[a]]
+    if cuttable:
+        # -- we can remove some axes of summation.
+        new_axis = []
+        pattern = []
+        ii = 0
+        for p in range(reduced.ndim):
+            if p not in cuttable:
+                if p in axis:
+                    new_axis.append(ii)
+                pattern.append(p)
+                ii += 1
+        new_reduced = reduced.dimshuffle(*pattern)
+        if new_axis:
+            # `clone` keeps the other props of the reduction, like `initial`
+            return [node.op.clone(axis=new_axis)(new_reduced)]
+        else:
+            # -- in this case we can remove the reduction completely
+            return [new_reduced.astype(odtype)]
+
+
+@register_canonicalize
+@register_specialize
+@node_rewriter([CAReduce])
+def local_careduce_of_dimshuffle(fgraph, node):
+    """Remove a `DimShuffle` feeding a reduction, when it does nothing to the output.
+
+    ``CAReduce{axis}(DimShuffle(x)) -> CAReduce{new_axis}(x)``
+
+    The reduced dimensions can be in any order, and `DimShuffle` can add
+    broadcastable dimensions among them, because the reduction combines all their
+    elements anyway. The dimensions that are kept must reach the output in the same
+    relative order as in ``x``, and must not be new broadcastable dimensions.
+    """
+    x_ds = node.inputs[0]
+    # Reject dropped dimensions to avoid undoing `local_reduce_broadcastable`
+    # and creating a rewrite loop.
+    match x_ds.owner_op_and_inputs:
+        case (DimShuffle(drop=()) as dimshuffle, x):
+            pass
+        case _:
+            return None
+
+    axis = node.op.axis
+    reduced = set(range(x_ds.ndim)) if axis is None else set(axis)
+    # Remap reduced axes; kept axes must be original dimensions in their original order.
+    new_axis = []
+    kept = []
+    for out_dim, in_dim in enumerate(dimshuffle.new_order):
+        if out_dim in reduced:
+            if in_dim != "x":
+                new_axis.append(in_dim)
+        elif in_dim == "x":
+            # TODO: Keep required expansions while removing permutations of reduced axes.
+            return None
+        else:
+            kept.append(in_dim)
+
+    if kept != sorted(kept):
+        return None
+
+    return [node.op.clone(axis=new_axis)(x)]
 
 
 @register_specialize

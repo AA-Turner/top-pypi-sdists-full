@@ -2,12 +2,14 @@
 - name: Var block
   vars:
     target_database: "master"
+    whoisactive_prefetched_file: "{{ lookup('ansible.builtin.env', 'WHOISACTIVE_LOCAL_FILE') }}"
   module_defaults:
     lowlydba.sqlserver.sp_whoisactive:
       sql_instance: "{{ sqlserver_instance }}"
       sql_username: "{{ sqlserver_username }}"
       sql_password: "{{ sqlserver_password }}"
       database: "{{ target_database }}"
+      local_file: "{{ whoisactive_prefetched_file | default(omit, true) }}"
   tags: ["sp_whoisactive"]
   block:
     - name: Install sp_whoisactive

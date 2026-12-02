@@ -152,10 +152,9 @@ def _create_internw0(*, repo, given, preset, camera, hz, path, executed, steps, 
                      rtc_prefix, revision, name, hf_token, region, wait, keep_warm, slug,
                      region_fallback=None) -> None:
     unsupported = {key: value for key, value in given.items()
-                   if key not in ("path", "executed")}
-    if preset is not None or rtc_prefix is not None or steps is not None or any(
-        value is not None for value in unsupported.values()
-    ):
+                   if key not in ("path", "executed", "rtc")}
+    if (preset is not None or rtc not in (None, "off") or rtc_prefix is not None
+            or steps is not None or any(value is not None for value in unsupported.values())):
         raise cli.typer.BadParameter(
             "InternW0-Δ reads its cameras, widths and canvas from the run; pass only "
             "--hz, --executed, --joint-unit and --camera."

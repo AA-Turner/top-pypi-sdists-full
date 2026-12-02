@@ -25,6 +25,7 @@ from astroquery.simbad.utils import (_catch_deprecated_fields_with_arguments,
                                      query_criteria_fields)
 
 from pyvo.dal import TAPService, TAPQuery
+from astroquery import log
 from . import conf
 
 
@@ -111,10 +112,25 @@ class SimbadClass(BaseVOQuery):
     you submit more than that, your IP may be temporarily blacklisted
     (https://simbad.cds.unistra.fr/guide/sim-url.htx)
     """
-    SIMBAD_URL = 'https://' + conf.server + '/simbad/sim-script'
-
-    def __init__(self, ROW_LIMIT=None, *, timeout=None):
-        super().__init__()
+    def __init__(self, ROW_LIMIT=None, *, timeout=None, extra_user_agents=None,
+                 simbad_server=None, find_mirror=False):
+        """
+        Parameters
+        ----------
+        ROW_LIMIT : int, optional
+            Maximum number of rows to return (-1 for SIMBAD's maximum).
+        timeout : int, optional
+            Execution time limit for asynchronous queries, in seconds.
+        extra_user_agents : list of str, optional
+            Extra user agents to append to the request headers.
+        simbad_server : str, optional
+            The SIMBAD mirror to use, one of ``conf.servers_list``. Same as setting
+            ``sim.server`` afterwards. Defaults to ``conf.server``.
+        find_mirror : bool, optional
+            If True, switch ``server`` to the fastest responding mirror
+            (see `find_mirror`).
+        """
+        super().__init__(extra_user_agents=extra_user_agents)
         # to create the TAPService
         self._server = conf.server
         self._tap = None
@@ -125,7 +141,35 @@ class SimbadClass(BaseVOQuery):
         self.joins = []  # a list of _Join
         self.criteria = []  # a list of strings
         self.ROW_LIMIT = ROW_LIMIT
+        if simbad_server is not None:
+            self.server = simbad_server
+        if find_mirror:
+            self.find_mirror()
         self.timeout = timeout
+
+    @property
+    def servers_list(self):
+        """The list of available SIMBAD mirrors."""
+        return list(conf.servers_list)
+
+    def find_mirror(self, *, timeout=1.0):
+        """Switch to the fastest responding mirror and return its name.
+
+        Parameters
+        ----------
+        timeout : number
+            Time limit in seconds for the request sent to each mirror.
+
+        Returns
+        -------
+        str
+            The name of the selected mirror.
+        """
+        server, timings = commons.find_fastest_mirror(
+            self.servers_list, path="/simbad/sim-tap/capabilities", timeout=timeout)
+        self.server = server
+        log.info(f"Using SIMBAD mirror {server} ({timings[server]:.2f}s)")
+        return server
 
     @property
     def ROW_LIMIT(self):
@@ -166,8 +210,17 @@ class SimbadClass(BaseVOQuery):
 
     @property
     def server(self):
-        """The SIMBAD mirror to use."""
+        """The SIMBAD mirror to use.
+
+        This is the one attribute to set to switch mirrors (``sim.server = ...``);
+        `SIMBAD_URL`, `tap` and `find_mirror` all follow it.
+        """
         return self._server
+
+    @property
+    def SIMBAD_URL(self):
+        """The TAP endpoint of the current mirror (derived from `server`; read-only)."""
+        return f'https://{self.server}/simbad/sim-tap/'
 
     @server.setter
     def server(self, server: str):
@@ -182,7 +235,7 @@ class SimbadClass(BaseVOQuery):
             self._server = server
         else:
             raise ValueError(f"'{server}' does not correspond to a SIMBAD server, "
-                             f"the two existing ones are {conf.servers_list}.")
+                             f"the known mirrors are {conf.servers_list}.")
 
     @property
     def tap(self):
@@ -792,15 +845,13 @@ class SimbadClass(BaseVOQuery):
         ...                              criteria="otype = 'Galaxy..' AND galdim_majaxis>8.5") # doctest: +REMOTE_DATA
         >>> result.sort("galdim_majaxis", reverse=True) # doctest: +REMOTE_DATA
         >>> result["main_id", "otype", "galdim_majaxis"] # doctest: +REMOTE_DATA
-        <Table length=5>
+        <Table length=3>
           main_id    otype  galdim_majaxis
                                 arcmin
            object    object    float32
         ------------ ------ --------------
         LEDA   41362    GiC           11.0
-               M  86    GiG          10.47
-        LEDA   40917    AG?           10.3
-               M  87    AGN           9.12
+               M  86    GiG        9.33669
            NGC  4438    LIN           8.91
 
         Notes
@@ -899,17 +950,18 @@ class SimbadClass(BaseVOQuery):
         >>> from astroquery.simbad import Simbad
         >>> simbad = Simbad()
         >>> simbad.ROW_LIMIT = 5
-        >>> simbad.query_catalog("GSC", criteria="pmra > 50 and pmra < 100") # doctest: +REMOTE_DATA
+        >>> result = simbad.query_catalog("GSC", criteria="pmra > 50 and pmra < 100") # doctest: +REMOTE_DATA
+        >>> result # doctest: +REMOTE_DATA
         <Table length=5>
             main_id            ra       ...     coo_bibcode        catalog_id
                               deg       ...
              object         float64     ...        object            object
         --------------- --------------- ... ------------------- ---------------
-              HD  26053  61.84326890626 ... 2020yCat.1350....0G GSC 04725-00973
         TYC 8454-1081-1 345.11163189562 ... 2020yCat.1350....0G GSC 08454-01081
+              HD  26053  61.84326890626 ... 2020yCat.1350....0G GSC 04725-00973
               HD  10158  24.86286094434 ... 2020yCat.1350....0G GSC 00624-00340
-            CD-22  1862  73.17988827324 ... 2020yCat.1350....0G GSC 05911-00222
             BD+02  4434 327.90220788982 ... 2020yCat.1350....0G GSC 00548-00194
+            CD-22  1862  73.17988827324 ... 2020yCat.1350....0G GSC 05911-00222
 
         Notes
         -----
@@ -978,11 +1030,11 @@ class SimbadClass(BaseVOQuery):
         ...                                 hierarchy="parents")  # doctest: +REMOTE_DATA
         >>> parent[["main_id", "ra", "dec"]] # doctest: +REMOTE_DATA
         <Table length=1>
-         main_id     ra     dec
-                    deg     deg
-          object  float64 float64
-        --------- ------- -------
-        NGC  6705 282.766  -6.272
+         main_id          ra               dec
+                         deg               deg
+          object       float64           float64
+        --------- ----------------- ------------------
+        NGC  6705 282.7654166666666 -6.271666666666667
         """
         top, columns, joins, instance_criteria = self._get_query_parameters()
 

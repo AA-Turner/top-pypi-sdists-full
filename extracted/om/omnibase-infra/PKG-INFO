@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: omnibase_infra
-Version: 0.38.89
+Version: 0.38.90
 Summary: ONEX Infrastructure - Service integration and database infrastructure tools
 Author-email: "OmniNode.ai" <contact@omninode.ai>
 License: MIT
@@ -53,7 +53,7 @@ Requires-Dist: sqlparse<0.7.0,>=0.6.0
 Requires-Dist: starlette>=1.3.1
 Requires-Dist: structlog<27.0.0,>=23.2.0
 Requires-Dist: tenacity<10.0.0,>=9.0.0
-Requires-Dist: textual<9.0.0,>=0.89.0
+Requires-Dist: textual<9.0.0,>=8.2.5
 Requires-Dist: uvicorn<0.55.0,>=0.32.0
 Requires-Dist: watchdog>=4.0.0
 Description-Content-Type: text/markdown

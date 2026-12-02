@@ -12,6 +12,11 @@ class KnowledgeLevel(enum.StrEnum):
     PROCEDURAL = "procedural"
     DECLARATIVE = "declarative"
     PROMPT = "prompt"
+    IMAGE = "image"
+    VIDEO = "video"
+    AUDIO = "audio"
+    HTML = "html"
+    DOCUMENT = "document"
     _UNKNOWN = "__KNOWLEDGELEVEL_UNKNOWN__"
     """
     This member is used for forward compatibility. If the value is not recognized by the enum, it will be stored here, and the raw value is accessible through `.value`.
@@ -29,6 +34,11 @@ class KnowledgeLevel(enum.StrEnum):
         procedural: typing.Callable[[], T_Result],
         declarative: typing.Callable[[], T_Result],
         prompt: typing.Callable[[], T_Result],
+        image: typing.Callable[[], T_Result],
+        video: typing.Callable[[], T_Result],
+        audio: typing.Callable[[], T_Result],
+        html: typing.Callable[[], T_Result],
+        document: typing.Callable[[], T_Result],
         _unknown_member: typing.Callable[[str], T_Result],
     ) -> T_Result:
         if self is KnowledgeLevel.EPISODIC:
@@ -39,4 +49,14 @@ class KnowledgeLevel(enum.StrEnum):
             return declarative()
         if self is KnowledgeLevel.PROMPT:
             return prompt()
+        if self is KnowledgeLevel.IMAGE:
+            return image()
+        if self is KnowledgeLevel.VIDEO:
+            return video()
+        if self is KnowledgeLevel.AUDIO:
+            return audio()
+        if self is KnowledgeLevel.HTML:
+            return html()
+        if self is KnowledgeLevel.DOCUMENT:
+            return document()
         return _unknown_member(self._value_)

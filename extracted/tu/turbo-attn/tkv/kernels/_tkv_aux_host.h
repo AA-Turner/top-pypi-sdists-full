@@ -1,0 +1,698 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Arbi City (Dmitri Evseev <dmitri.evseev@arbi.city>)
+//
+// The launch pipelines of the auxiliary kernels: page-metadata (the paged-KV
+// CSR and the decode work list, _cuda_page_metadata.cu), the prefill split-KV
+// combine (_cuda_prefill_split_combine.cu), the sparse indexer's top-k
+// (_cuda_sparse_topk.cu), the MLA gather-dequant (_cuda_mla_dequant_gather.cu),
+// and the trained-quant fused kernels (_cuda_pooled_compress_store.cu,
+// _cuda_rope_hadamard_fp4.cu). Checks, allocation and launches, for any module
+// of each.
+//
+// As for decode (_turbo_attn_decode_host.h): the kernels build in a torch-free
+// unit (tkv/kernels/_devmod.py), and this host code launches them by role
+// through cudaLaunchKernel (_tkv_launch.h) on torch's current stream. It
+// compiles once per torch build (_tkv_aux_adapter.cpp), and each in-process
+// extension runs the same code over its own host stubs: one pipeline, two
+// ways to obtain the kernels.
+//
+// Include after <torch/extension.h>.
+#pragma once
+
+#include <c10/cuda/CUDAException.h>
+#include <c10/cuda/CUDAStream.h>
+#include <cuda_runtime_api.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "_tkv_aux_meta.h"
+#include "_tkv_launch.h"
+#include "_tkv_sparse_index_args.h"
+
+namespace tkv_aux {
+
+// A module as a pipeline sees it: its kernels by role, its constants.
+template <int Roles>
+struct Kernels {
+    const void* k[Roles] = {};
+    // Kernels are host stubs (an in-process extension), not cudaKernel_t.
+    bool stubs = false;
+    mutable std::atomic<bool> checked[Roles] = {};
+    std::string file;
+
+    template <typename... A>
+    void launch(int role, dim3 grid, dim3 block, size_t smem, cudaStream_t stream, A... args) const
+    {
+        tkv_launch::launch(k[role], stubs, checked[role], file.c_str(), role, grid, block, smem,
+                           stream, args...);
+    }
+};
+
+using PageMetaKernels = Kernels<kPmRoleCount>;
+
+// A one-kernel module and its constants.
+template <typename Meta>
+struct Single : Kernels<1> {
+    Meta m{};
+};
+
+using CombineVariant = Single<TkvCombineMeta>;
+// The sparse selection family: the generic top-k, the step plan and the
+// fused indexer score-select (TkvTopkRole).
+struct TopkVariant : Kernels<kTopkRoleCount> {
+    TkvTopkMeta m{};
+};
+using MlaGatherVariant = Single<TkvMlaGatherMeta>;
+using PooledVariant = Single<TkvPooledMeta>;
+using Rhfp4Variant = Single<TkvRhfp4Meta>;
+
+// ── page-metadata ───────────────────────────────────────────────────
+
+inline void compute_decode_plan(const PageMetaKernels& v, const torch::Tensor& indptr,
+                                const torch::Tensor& lpl, const torch::Tensor& plan,
+                                int batch_size, int page_size, int num_splits)
+{
+    TORCH_CHECK(indptr.is_contiguous() && lpl.is_contiguous() && plan.is_contiguous()
+                    && plan.scalar_type() == torch::kInt32 && plan.dim() == 2 && plan.size(1) == 4,
+                "compute_decode_plan: contiguous int32 indptr/lpl and a (G, 4) int32 plan");
+    const int W = batch_size * num_splits;
+    const int G = W + batch_size;
+    TORCH_CHECK(batch_size >= 1 && batch_size <= 4096 && num_splits >= 1 && W < 32768
+                    && plan.size(0) == G + 17 * batch_size,
+                "compute_decode_plan: batch ", batch_size, " x splits ", num_splits,
+                " into ", G, " items");
+    const int smem = (2 * batch_size + 1) * (int)sizeof(int);
+    const int threads = std::min(1024, (batch_size + 31) / 32 * 32);
+    cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
+    v.launch(kPmPlan, dim3(1), dim3(threads), smem, stream,
+             (const int*)indptr.data_ptr<int>(), (const int*)lpl.data_ptr<int>(),
+             reinterpret_cast<int4*>(plan.data_ptr<int>()), batch_size, page_size, W, G);
+}
+
+inline void compute_page_metadata(const PageMetaKernels& v, const torch::Tensor& seq_lens,
+                                  const torch::Tensor& block_table, const torch::Tensor& indptr,
+                                  const torch::Tensor& indices, const torch::Tensor& lpl,
+                                  int batch_size, int page_size,
+                                  const c10::optional<torch::Tensor>& plan_opt, int num_splits)
+{
+    int max_blk = block_table.size(1);
+    // Layout contract, fail-loud (host-side, ~ns): the kernels index by
+    // raw data_ptr. block_table may be a non-contiguous ROW-strided view
+    // (handled via bt_row_stride below) but its columns must be dense;
+    // the 1-D outputs and seq_lens must be dense.
+    TORCH_CHECK(block_table.dim() == 2 && block_table.stride(1) == 1,
+        "compute_page_metadata: block_table must be 2-D with dense columns; got dim=",
+        block_table.dim(), " stride(1)=", block_table.dim() == 2 ? block_table.stride(1) : -1);
+    TORCH_CHECK(seq_lens.is_contiguous(), "compute_page_metadata: seq_lens must be contiguous");
+    TORCH_CHECK(indptr.is_contiguous() && indices.is_contiguous() && lpl.is_contiguous(),
+        "compute_page_metadata: indptr/indices/lpl must be contiguous");
+    TORCH_CHECK(batch_size >= 0, "compute_page_metadata: batch ", batch_size);
+    long bt_row_stride = block_table.stride(0);
+    // One block of whole warps (its scan takes them); past 1024 sequences
+    // each thread walks a run of them.
+    const int threads = std::max(32, std::min(1024, (batch_size + 31) / 32 * 32));
+    int smem = 0;
+    int4* plan_ptr = nullptr;
+    if (plan_opt.has_value()) {
+        const auto& plan = plan_opt.value();
+        TORCH_CHECK(plan.is_contiguous() && plan.scalar_type() == torch::kInt32 && plan.dim() == 2
+                        && plan.size(1) == 4 && num_splits >= 1
+                        && plan.size(0) == batch_size * (num_splits + 1) + 17 * batch_size,
+                    "compute_page_metadata: plan must be (batch x (num_splits + 17) + batch, 4) int32");
+        // The plan is decode_plan_block's, so it takes compute_decode_plan's
+        // bounds; its scratch is 2 x batch + 1 ints of shared memory.
+        TORCH_CHECK(batch_size >= 1 && batch_size <= 4096 && batch_size * num_splits < 32768,
+                    "compute_page_metadata: a fused decode plan takes batch <= 4096 and batch x "
+                    "splits < 32768 (compute_decode_plan's bounds); got batch ", batch_size,
+                    " x splits ", num_splits);
+        plan_ptr = reinterpret_cast<int4*>(plan.data_ptr<int>());
+        smem = (2 * batch_size + 1) * sizeof(int);
+    }
+    cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
+    v.launch(kPmHeader, dim3(1), dim3(threads), smem, stream,
+             (const int*)seq_lens.data_ptr<int>(), indptr.data_ptr<int>(), lpl.data_ptr<int>(),
+             batch_size, page_size, plan_ptr, num_splits);
+    // Worst-case total pages = batch * max_blk; the copy kernel
+    // early-outs past the real total (read from indptr on device), so
+    // sizing the grid from the host-known bound keeps this
+    // CUDAGraph-safe (no device->host sync). Cap blocks; grid-stride
+    // covers any residue.
+    long worst = (long)batch_size * (long)max_blk;
+    int cthreads = 256;
+    long blocks = (worst + cthreads - 1) / cthreads;
+    if (blocks > 4096) blocks = 4096;
+    if (blocks < 1) blocks = 1;
+    v.launch(kPmCopy, dim3((int)blocks), dim3(cthreads), 0, stream,
+             (const int32_t*)block_table.data_ptr<int32_t>(), (const int*)indptr.data_ptr<int>(),
+             indices.data_ptr<int>(), batch_size, bt_row_stride);
+}
+
+// ── the prefill split-KV combine ────────────────────────────────────
+
+inline void prefill_split_combine(const CombineVariant& v, const torch::Tensor& o_accum,
+                                  const torch::Tensor& lse_accum, const torch::Tensor& out,
+                                  const c10::optional<torch::Tensor>& lse_out,
+                                  bool consume)
+{
+    TORCH_CHECK(o_accum.dim() == 4, "o_accum must be (S, T, H, D)");
+    TORCH_CHECK(lse_accum.dim() == 3, "lse_accum must be (S, T, H)");
+    TORCH_CHECK(out.dim() == 3, "out must be (T, H, D)");
+    TORCH_CHECK(o_accum.scalar_type() == torch::kFloat32, "o_accum must be fp32");
+    TORCH_CHECK(lse_accum.scalar_type() == torch::kFloat32, "lse_accum must be fp32");
+    TORCH_CHECK(out.scalar_type() == torch::kBFloat16, "out must be bf16");
+
+    const int num_splits = (int)o_accum.size(0);
+    const int num_tokens = (int)out.size(0);
+    const int num_heads  = (int)out.size(1);
+    const int head_dim   = (int)out.size(2);
+    TORCH_CHECK(lse_accum.size(0) == num_splits, "lse_accum split mismatch");
+    TORCH_CHECK(o_accum.size(2) == num_heads && o_accum.size(3) == head_dim,
+                "o_accum head geometry mismatch");
+    TORCH_CHECK(o_accum.size(1) >= num_tokens && lse_accum.size(1) >= num_tokens,
+                "partial buffers shorter than out");
+
+    float* lse_out_ptr = nullptr;
+    long long lse_out_st = 0, lse_out_sh = 0;
+    if (lse_out.has_value()) {
+        const auto& t = lse_out.value();
+        TORCH_CHECK(t.scalar_type() == torch::kFloat32, "lse_out must be fp32");
+        TORCH_CHECK(t.dim() == 2, "lse_out must be (T, H)");
+        lse_out_ptr = t.data_ptr<float>();
+        lse_out_st = t.stride(0);
+        lse_out_sh = t.stride(1);
+    }
+
+    if (num_tokens == 0 || num_heads == 0) return;
+
+    // consume: the caller hands the partials over, and the kernel discards
+    // each line from L2 after its last read (_cuda_prefill_split_combine.cu).
+    // That needs every 128-byte line to lie inside one (split, token, head)
+    // row. Contiguity is the caller's contract, so a violation is refused.
+    // Alignment and head_dim % 32 hold for every served shape: the
+    // allocator's 512-byte bases, arena prefix views at offset 0, head dims
+    // 64..512. A shape that misses either simply keeps its lines.
+    TORCH_CHECK(!consume || o_accum.is_contiguous(),
+                "prefill_split_combine(consume=True) needs contiguous o_accum partials");
+    const int discard = consume && head_dim % 32 == 0 &&
+                        (reinterpret_cast<uintptr_t>(o_accum.data_ptr()) & 127) == 0;
+
+    cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
+    // The row's LSEs, rounded up to whole 16-byte vectors: nvcc reads the
+    // staged LSEs with LDS.128, including a tail of 1-3 splits the source reads
+    // one at a time, so an allocation of exactly num_splits floats is overrun
+    // by the tail's vector (tests/kernels/test_prefill_split_combine_memcheck.py).
+    // The padding's values are loaded and never used.
+    const size_t smem = (size_t)((num_splits + 3) & ~3) * sizeof(float);
+    v.launch(0, dim3(num_tokens * num_heads), dim3(v.m.threads), smem, stream,
+             (const float*)o_accum.data_ptr<float>(), (const float*)lse_accum.data_ptr<float>(),
+             out.data_ptr(), lse_out_ptr, num_splits, num_tokens, num_heads, head_dim,
+             (long long)o_accum.stride(0), (long long)o_accum.stride(1),
+             (long long)o_accum.stride(2), (long long)lse_accum.stride(0),
+             (long long)lse_accum.stride(1), (long long)lse_accum.stride(2),
+             (long long)out.stride(0), (long long)out.stride(1), lse_out_st, lse_out_sh, discard);
+}
+
+// ── the sparse selection family ────────────────────────────────────
+
+inline torch::Tensor sparse_topk_ids(const TopkVariant& v, const torch::Tensor& scores,
+                                     const c10::optional<torch::Tensor>& valid, int64_t k,
+                                     int64_t base, const c10::optional<torch::Tensor>& live,
+                                     bool index_order, const c10::optional<torch::Tensor>& out)
+{
+  TORCH_CHECK(scores.dim() == 2, "scores must be 2D (N, S)");
+  TORCH_CHECK(scores.scalar_type() == at::kFloat, "scores must be float32");
+  TORCH_CHECK(scores.is_cuda(), "scores must be a CUDA tensor");
+  TORCH_CHECK(k > 0, "k must be positive");
+  const int64_t rows = scores.size(0);
+  const int64_t entries = scores.size(1);
+  TORCH_CHECK(entries <= (int64_t)0x7FFFFFFF, "entry count exceeds the 32-bit index space");
+  TORCH_CHECK(scores.stride(1) == 1 || entries <= 1, "scores must be contiguous along the entries");
+  torch::Tensor vv;
+  if (valid.has_value()) {
+    vv = *valid;
+    TORCH_CHECK(vv.sizes() == scores.sizes(), "valid must have the same shape as scores");
+    TORCH_CHECK(vv.scalar_type() == at::kBool && vv.is_cuda(), "valid must be a CUDA bool tensor");
+    if (vv.stride(1) != 1 && entries > 1) vv = vv.contiguous();
+  }
+  torch::Tensor lv;
+  if (live.has_value()) {
+    lv = *live;
+    TORCH_CHECK(lv.dim() == 1 && lv.size(0) == rows && lv.is_cuda(),
+                "live must be a CUDA vector with one width per row");
+    TORCH_CHECK(lv.scalar_type() == at::kInt || lv.scalar_type() == at::kLong,
+                "live must be int32 or int64");
+    lv = lv.contiguous();
+  }
+  torch::Tensor o;
+  if (out.has_value()) {
+    o = *out;
+    TORCH_CHECK(o.dim() == 2 && o.size(0) == rows && o.size(1) == k && o.scalar_type() == at::kLong
+                    && o.is_cuda() && (o.stride(1) == 1 || k == 1),
+                "out must be a CUDA int64 (rows, k) tensor, contiguous along k");
+  } else {
+    o = torch::empty({rows, k}, scores.options().dtype(at::kLong));
+  }
+  if (rows == 0) {
+    return o;
+  }
+  int64_t k_pow2 = 1;
+  while (k_pow2 < k) {
+    k_pow2 <<= 1;
+  }
+  // Index order needs no ordered selection buffer: only the histogram.
+  const size_t smem = (size_t)v.m.max_bins * sizeof(unsigned int)
+                      + (index_order ? 0 : (size_t)k_pow2 * sizeof(unsigned long long));
+  TORCH_CHECK(
+      smem <= 48u * 1024u,
+      "k=", k, " needs ", smem, " bytes of shared memory, over the 48 KiB a block "
+      "gets without an opt-in");
+
+  TqTopkArgs a{};
+  a.scores = scores.data_ptr<float>();
+  a.valid = vv.defined() ? (const bool*)vv.data_ptr<bool>() : nullptr;
+  a.live = lv.defined() ? lv.data_ptr() : nullptr;
+  a.out = o.data_ptr<int64_t>();
+  a.score_stride = scores.stride(0);
+  a.valid_stride = vv.defined() ? vv.stride(0) : 0;
+  a.out_stride = o.stride(0);
+  a.base = base;
+  a.num_entries = (int)entries;
+  a.k = (int)k;
+  a.k_pow2 = (int)k_pow2;
+  a.index_order = index_order ? 1 : 0;
+  a.live_is_i64 = (lv.defined() && lv.scalar_type() == at::kLong) ? 1 : 0;
+  cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
+  v.launch(kTopkSelect, dim3((int)rows), dim3(v.m.threads), smem, stream, a);
+  C10_CUDA_KERNEL_LAUNCH_CHECK();
+  return o;
+}
+
+inline void check_i32_vec(const torch::Tensor& t, int64_t n, const char* what)
+{
+  TORCH_CHECK(t.is_cuda() && t.scalar_type() == at::kInt && t.dim() == 1 && t.size(0) >= n
+                  && t.is_contiguous(),
+              what, " must be a contiguous CUDA int32 vector of at least ", n, " entries");
+}
+
+// outs: row_of, live, tail, indptr, seq_lens, cu_seqlens_k, last_page_len, group_start.
+inline void sparse_index_plan(const TopkVariant& v, const torch::Tensor& cu_seqlens_q,
+                              const torch::Tensor& seq_lens,
+                              const c10::optional<torch::Tensor>& held,
+                              const std::vector<torch::Tensor>& outs, int64_t num_tokens,
+                              int64_t page_size, int64_t k, int64_t group)
+{
+  TORCH_CHECK(outs.size() == 8, "sparse_index_plan takes 8 output buffers, got ", outs.size());
+  const int64_t rows = seq_lens.size(0);
+  TORCH_CHECK(rows >= 1, "the plan needs at least one batch row");
+  check_i32_vec(cu_seqlens_q, rows + 1, "cu_seqlens_q");
+  check_i32_vec(seq_lens, rows, "seq_lens");
+  TORCH_CHECK(page_size > 0 && k > 0 && group > 0, "page_size, k and group must be positive");
+  const char* names[8] = {"row_of", "live", "tail", "indptr", "seq_lens_out", "cu_seqlens_k",
+                          "last_page_len", "group_start"};
+  for (int i = 0; i < 8; ++i) {
+    const int64_t n = (i == 3 || i == 5) ? num_tokens + 1 : (i == 7 ? 1 : num_tokens);
+    check_i32_vec(outs[i], n, names[i]);
+  }
+  TqIndexPlanArgs a{};
+  a.cu_seqlens_q = cu_seqlens_q.data_ptr<int>();
+  a.seq_lens = seq_lens.data_ptr<int>();
+  if (held.has_value()) {
+    const auto& h = *held;
+    TORCH_CHECK(h.is_cuda() && h.scalar_type() == at::kLong && h.dim() == 2
+                    && h.size(0) >= num_tokens && h.size(1) == k && h.stride(1) == 1,
+                "held must be a CUDA int64 (tokens, k) selection, contiguous along k");
+    a.held = h.data_ptr<int64_t>();
+    a.held_stride = h.stride(0);
+  }
+  a.row_of = outs[0].data_ptr<int>();
+  a.live = outs[1].data_ptr<int>();
+  a.tail = outs[2].data_ptr<int>();
+  a.indptr = outs[3].data_ptr<int>();
+  a.seq_lens_out = outs[4].data_ptr<int>();
+  a.cu_seqlens_k = outs[5].data_ptr<int>();
+  a.last_page_len = outs[6].data_ptr<int>();
+  a.group_start = outs[7].data_ptr<int>();
+  a.num_rows = (int)rows;
+  a.num_tokens = (int)num_tokens;
+  a.page_size = (int)page_size;
+  a.k = (int)k;
+  a.group = (int)group;
+  a.max_groups = (int)outs[7].size(0);
+  if (num_tokens == 0) {
+    return;
+  }
+  cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
+  v.launch(kTopkIndexPlan, dim3(1), dim3(v.m.threads), 0, stream, a);
+  C10_CUDA_KERNEL_LAUNCH_CHECK();
+}
+
+// tensors (each may be None where noted):
+//   0 q (T,H,D)  1 keys (P,D) bf16  2 block_table (R,W) int32  3 head_weights? (T,H) f32
+//   4 key_cos?  5 key_sin? (R|1, W', rot) view, strides honoured  6 q_cos?  7 q_sin? (., rot)
+//   8 q_pos? (T,) int32/int64  9 row_of  10 live  11 tail  12 group_start  13 counters
+//   14 scores (T, >=W) f32  15 ids_in? (T,k) int64  16 ids_out? (T,k) int64
+//   17 indptr?  18 indices?  19 bt_out? (T, k+1) int32
+// floats: scale.  ints: rot, k, group.
+inline void sparse_index_score(const TopkVariant& v,
+                               const std::vector<c10::optional<torch::Tensor>>& t,
+                               const std::vector<double>& floats,
+                               const std::vector<int64_t>& ints)
+{
+  TORCH_CHECK(t.size() == 20 && floats.size() == 1 && ints.size() == 3,
+              "sparse_index_score: malformed argument lists");
+  auto req = [&](int i, const char* what) -> const torch::Tensor& {
+    TORCH_CHECK(t[i].has_value() && t[i]->defined(), what, " is required");
+    TORCH_CHECK(t[i]->is_cuda(), what, " must be a CUDA tensor");
+    return *t[i];
+  };
+  auto opt = [&](int i) -> const torch::Tensor* {
+    return (t[i].has_value() && t[i]->defined()) ? &*t[i] : nullptr;
+  };
+  const auto& q = req(0, "q");
+  const auto& keys = req(1, "keys");
+  const auto& bt = req(2, "block_table");
+  const int64_t T = q.size(0);
+  const int64_t H = q.size(1);
+  const int64_t D = q.size(2);
+  const int64_t rot = ints[0];
+  const int64_t k = ints[1];
+  const int64_t group = ints[2];
+  TORCH_CHECK(q.dim() == 3 && q.stride(2) == 1, "q must be (tokens, heads, dim), contiguous in dim");
+  TORCH_CHECK(q.scalar_type() == at::kFloat || q.scalar_type() == at::kBFloat16
+                  || q.scalar_type() == at::kHalf,
+              "q must be float32, bfloat16 or float16");
+  TORCH_CHECK(D % 16 == 0 && D <= v.m.max_dim, "index head_dim ", D,
+              " is not served: it must be a multiple of 16 and at most ", v.m.max_dim);
+  TORCH_CHECK(keys.dim() == 2 && keys.size(1) == D && keys.stride(1) == 1
+                  && keys.scalar_type() == at::kBFloat16,
+              "keys must be bfloat16 (pages, dim), contiguous in dim");
+  TORCH_CHECK(bt.dim() == 2 && bt.scalar_type() == at::kInt && bt.stride(1) == 1,
+              "block_table must be int32 (rows, width), contiguous along width");
+  TORCH_CHECK(group >= 1 && group * H <= v.m.max_rows, "group ", group, " x heads ", H,
+              " exceeds the ", v.m.max_rows, " rows one CTA stages");
+  TORCH_CHECK(rot >= 0 && rot <= D && rot % 2 == 0, "rot must be even and at most dim");
+  TORCH_CHECK(k > 0, "k must be positive");
+  const int64_t W = bt.size(1);
+
+  TqIndexScoreArgs a{};
+  a.q = q.data_ptr();
+  a.q_s0 = q.stride(0);
+  a.q_s1 = q.stride(1);
+  a.q_dtype = q.scalar_type() == at::kBFloat16 ? 1 : (q.scalar_type() == at::kHalf ? 2 : 0);
+  a.keys = keys.data_ptr();
+  a.key_s0 = keys.stride(0);
+  a.block_table = bt.data_ptr<int>();
+  a.bt_s0 = bt.stride(0);
+  if (const auto* hw = opt(3)) {
+    TORCH_CHECK(hw->scalar_type() == at::kFloat && hw->dim() == 2 && hw->size(1) == H
+                    && hw->stride(1) == 1,
+                "head_weights must be float32 (tokens, heads)");
+    a.head_weights = hw->data_ptr<float>();
+    a.hw_s0 = hw->stride(0);
+  }
+  at::ScalarType rope_dtype = at::kFloat;
+  bool have_rope_dtype = false;
+  auto rope_check = [&](const torch::Tensor& r, const char* what) {
+    TORCH_CHECK(r.scalar_type() == at::kFloat || r.scalar_type() == at::kBFloat16, what,
+                " must be float32 or bfloat16");
+    TORCH_CHECK(r.stride(-1) == 1 && r.size(-1) >= rot, what, " must hold rot contiguous channels");
+    if (have_rope_dtype) {
+      TORCH_CHECK(r.scalar_type() == rope_dtype, "every RoPE table must share one dtype");
+    }
+    rope_dtype = r.scalar_type();
+    have_rope_dtype = true;
+  };
+  const auto* kc = opt(4);
+  const auto* ksn = opt(5);
+  TORCH_CHECK((kc == nullptr) == (ksn == nullptr), "key_cos and key_sin go together");
+  if (kc != nullptr) {
+    rope_check(*kc, "key_cos");
+    rope_check(*ksn, "key_sin");
+    TORCH_CHECK(kc->dim() == 3 && kc->sizes() == ksn->sizes() && kc->strides() == ksn->strides(),
+                "key_cos/key_sin must be matching (rows, columns, rot) views");
+    TORCH_CHECK(kc->size(1) >= W, "the key RoPE tables cover ", kc->size(1),
+                " columns, the block table ", W);
+    TORCH_CHECK(kc->size(0) == 1 || kc->size(0) >= bt.size(0),
+                "the key RoPE tables need one row, or one per block-table row");
+    a.key_cos = kc->data_ptr();
+    a.key_sin = ksn->data_ptr();
+    a.kr_s0 = kc->size(0) == 1 ? 0 : kc->stride(0);
+    a.kr_s1 = kc->stride(1);
+  }
+  const auto* qc = opt(6);
+  const auto* qsn = opt(7);
+  TORCH_CHECK((qc == nullptr) == (qsn == nullptr), "q_cos and q_sin go together");
+  if (qc != nullptr) {
+    rope_check(*qc, "q_cos");
+    rope_check(*qsn, "q_sin");
+    TORCH_CHECK(qc->dim() == 2 && qc->sizes() == qsn->sizes() && qc->strides() == qsn->strides(),
+                "q_cos/q_sin must be matching (positions, rot) tables");
+    a.q_cos = qc->data_ptr();
+    a.q_sin = qsn->data_ptr();
+    a.qr_s0 = qc->stride(0);
+    if (const auto* qp = opt(8)) {
+      TORCH_CHECK((qp->scalar_type() == at::kLong || qp->scalar_type() == at::kInt)
+                      && qp->dim() == 1 && qp->size(0) >= T && qp->stride(0) == 1,
+                  "q_pos must be a unit-stride int32/int64 vector with one position per token");
+      a.q_pos = qp->data_ptr();
+      a.q_pos_is_i64 = qp->scalar_type() == at::kLong ? 1 : 0;
+    } else {
+      TORCH_CHECK(qc->size(0) >= T, "q_cos without q_pos needs one row per token");
+    }
+  }
+  a.rope_is_bf16 = rope_dtype == at::kBFloat16 ? 1 : 0;
+  const auto& row_of = req(9, "row_of");
+  const auto& live = req(10, "live");
+  const auto& tail = req(11, "tail");
+  const auto& gs = req(12, "group_start");
+  const auto& counters = req(13, "counters");
+  check_i32_vec(row_of, T, "row_of");
+  check_i32_vec(live, T, "live");
+  check_i32_vec(tail, T, "tail");
+  check_i32_vec(gs, 1, "group_start");
+  check_i32_vec(counters, gs.size(0), "counters");
+  a.row_of = row_of.data_ptr<int>();
+  a.live = live.data_ptr<int>();
+  a.tail = tail.data_ptr<int>();
+  a.group_start = gs.data_ptr<int>();
+  a.counters = counters.data_ptr<int>();
+  const auto& scores = req(14, "scores");
+  TORCH_CHECK(scores.scalar_type() == at::kFloat && scores.dim() == 2 && scores.size(0) >= T
+                  && scores.size(1) >= W && scores.stride(1) == 1,
+              "scores must be a float32 (tokens, >= width) scratch, contiguous along width");
+  a.scores = scores.data_ptr<float>();
+  a.sc_s0 = scores.stride(0);
+  auto ids_check = [&](const torch::Tensor& x, const char* what) {
+    TORCH_CHECK(x.scalar_type() == at::kLong && x.dim() == 2 && x.size(0) >= T && x.size(1) == k
+                    && x.stride(1) == 1,
+                what, " must be int64 (tokens, k), contiguous along k");
+  };
+  if (const auto* ii = opt(15)) {
+    ids_check(*ii, "ids_in");
+    a.ids_in = ii->data_ptr<int64_t>();
+    a.ids_in_s0 = ii->stride(0);
+  }
+  if (const auto* io = opt(16)) {
+    ids_check(*io, "ids_out");
+    a.ids_out = io->data_ptr<int64_t>();
+    a.ids_out_s0 = io->stride(0);
+  }
+  const auto* ip = opt(17);
+  const auto* ix = opt(18);
+  TORCH_CHECK((ip == nullptr) == (ix == nullptr), "indptr and indices go together");
+  if (ip != nullptr) {
+    check_i32_vec(*ip, T + 1, "indptr");
+    check_i32_vec(*ix, T * (k + 1), "indices");
+    a.indptr = ip->data_ptr<int>();
+    a.indices = ix->data_ptr<int>();
+    if (const auto* bo = opt(19)) {
+      TORCH_CHECK(bo->scalar_type() == at::kInt && bo->dim() == 2 && bo->size(0) >= T
+                      && bo->size(1) == k + 1 && bo->stride(1) == 1,
+                  "bt_out must be int32 (tokens, k + 1), contiguous along k + 1");
+      a.bt_out = bo->data_ptr<int>();
+      a.bt_out_s0 = bo->stride(0);
+    }
+  }
+  a.scale = (float)floats[0];
+  a.rot = (int)rot;
+  a.heads = (int)H;
+  a.dim = (int)D;
+  a.width = (int)W;
+  a.num_pages = (int)keys.size(0);
+  a.num_tokens = (int)T;
+  a.k = (int)k;
+  a.group = (int)group;
+  if (T == 0 || W == 0) {
+    return;
+  }
+  const int64_t ld = D + 8;
+  const int64_t rows_pad = ((group * H + 15) / 16) * 16;
+  const size_t operands = (size_t)(rows_pad + v.m.score_cols) * ld * 2;
+  const size_t acc = (size_t)rows_pad * (v.m.score_cols + 4) * 4;
+  const size_t hist = (size_t)v.m.max_bins * 4;
+  const size_t smem = std::max(operands, std::max(acc, hist));
+  TORCH_CHECK(smem <= 48u * 1024u, "the score-select tile needs ", smem,
+              " bytes of shared memory, over the 48 KiB a block gets without an opt-in");
+  const int col_tiles = (int)((W + v.m.score_cols - 1) / v.m.score_cols);
+  cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
+  v.launch(kTopkIndexScore, dim3((int)gs.size(0), col_tiles), dim3(v.m.threads), smem, stream, a);
+  C10_CUDA_KERNEL_LAUNCH_CHECK();
+}
+
+// ── the MLA gather-dequant ──────────────────────────────────────────
+
+inline std::vector<torch::Tensor> gather_and_dequant_mla(
+    const MlaGatherVariant& v, const torch::Tensor& src_cache, const torch::Tensor& block_table,
+    const torch::Tensor& cu_seq_lens, const torch::Tensor& token_to_seq,
+    const c10::optional<torch::Tensor>& seq_starts, const torch::Tensor& k_centroids,
+    int64_t num_tokens, int64_t block_size)
+{
+    const TkvMlaGatherMeta& m = v.m;
+    TORCH_CHECK(src_cache.is_cuda() && block_table.is_cuda()
+                && cu_seq_lens.is_cuda() && token_to_seq.is_cuda()
+                && k_centroids.is_cuda(),
+                "tq_gather_and_dequant_mla: all tensors must be CUDA");
+    TORCH_CHECK(src_cache.dtype() == torch::kUInt8,
+                "src_cache must be uint8");
+    TORCH_CHECK(block_table.dtype() == torch::kInt32,
+                "block_table must be int32");
+    TORCH_CHECK(cu_seq_lens.dtype() == torch::kInt32,
+                "cu_seq_lens must be int32");
+    TORCH_CHECK(token_to_seq.dtype() == torch::kInt32,
+                "token_to_seq must be int32");
+
+    TORCH_CHECK(src_cache.dim() == 3,
+                "src_cache must be [n_blocks, block_size, SLOT_BYTES]");
+    TORCH_CHECK(src_cache.size(1) == block_size,
+                "src_cache block_size mismatch");
+    TORCH_CHECK(src_cache.size(2) == m.slot_bytes,
+                "src_cache slot_bytes mismatch with compile-time TQ_SLOT_BYTES: "
+                "got ", src_cache.size(2), " expected ", m.slot_bytes);
+
+    TORCH_CHECK(block_table.dim() == 2, "block_table must be 2D");
+    TORCH_CHECK(k_centroids.numel() == m.n_k_cent,
+                "k_centroids numel mismatch (got ", k_centroids.numel(),
+                " expected ", m.n_k_cent, ")");
+
+    auto device = src_cache.device();
+
+    auto nope_rot = torch::empty(
+        {num_tokens, (int64_t)m.nope_head_dim},
+        torch::TensorOptions().dtype(torch::kFloat32).device(device));
+    auto rope_out = torch::empty(
+        {num_tokens, (int64_t)m.rope_head_dim},
+        torch::TensorOptions().dtype(torch::kBFloat16).device(device));
+
+    if (num_tokens == 0) {
+        return {nope_rot, rope_out};
+    }
+
+    auto src_cache_c    = src_cache.contiguous();
+    // The kernel takes the row stride, so a column-sliced view is read in place.
+    auto block_table_c  = block_table.stride(1) == 1 ? block_table : block_table.contiguous();
+    auto cu_seq_lens_c  = cu_seq_lens.contiguous();
+    auto token_to_seq_c = token_to_seq.contiguous();
+    auto k_centroids_c  = k_centroids.contiguous().to(torch::kFloat32);
+
+    const int32_t* seq_starts_ptr = nullptr;
+    torch::Tensor seq_starts_c;
+    if (seq_starts.has_value()) {
+        seq_starts_c = seq_starts.value().contiguous().to(torch::kInt32);
+        TORCH_CHECK(seq_starts_c.is_cuda(), "seq_starts must be CUDA");
+        seq_starts_ptr = seq_starts_c.data_ptr<int32_t>();
+    }
+
+    const int block_table_stride = (int)block_table_c.stride(0);
+    cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
+    v.launch(0, dim3((unsigned)num_tokens), dim3(m.bdx, m.bdy, 1), 0, stream,
+             (const uint8_t*)src_cache_c.data_ptr<uint8_t>(),
+             (const int32_t*)block_table_c.data_ptr<int32_t>(),
+             (const int32_t*)cu_seq_lens_c.data_ptr<int32_t>(),
+             (const int32_t*)token_to_seq_c.data_ptr<int32_t>(), seq_starts_ptr,
+             (const float*)k_centroids_c.data_ptr<float>(), nope_rot.data_ptr<float>(),
+             rope_out.data_ptr(), (int)num_tokens, (int)block_size, block_table_stride);
+
+    return {nope_rot, rope_out};
+}
+
+// ── the trained-quant fused kernels ─────────────────────────────────
+
+inline void pooled_compress_store(const PooledVariant& v, const torch::Tensor& pool_kv,
+                                  const torch::Tensor& pool_score,
+                                  const torch::Tensor& norm_weight,
+                                  const torch::Tensor& cos_table,
+                                  const torch::Tensor& sin_table,
+                                  const torch::Tensor& entry_pos, const torch::Tensor& dst_row,
+                                  const torch::Tensor& dst_slot, const torch::Tensor& valid,
+                                  const torch::Tensor& store, double eps)
+{
+    const TkvPooledMeta& m = v.m;
+    TORCH_CHECK(pool_kv.dim() == 3 && pool_kv.size(1) == m.span && pool_kv.size(2) == m.width,
+                "pool_kv must be (entries, ", m.span, ", ", m.width, ")");
+    TORCH_CHECK(pool_score.sizes() == pool_kv.sizes(), "pool_score must match pool_kv");
+    TORCH_CHECK(pool_kv.scalar_type() == torch::kFloat32, "pool_kv must be fp32");
+    TORCH_CHECK(pool_score.scalar_type() == torch::kFloat32, "pool_score must be fp32");
+    TORCH_CHECK(norm_weight.numel() == m.width, "norm_weight must be (", m.width, ",)");
+    TORCH_CHECK(cos_table.size(-1) == m.rope && sin_table.size(-1) == m.rope,
+                "the rope tables must be (positions, ", m.rope, ")");
+    TORCH_CHECK(store.dim() == 3 && store.size(2) == m.slot_bytes,
+                "store must be (rows, slots, ", m.slot_bytes, ")");
+    TORCH_CHECK(store.scalar_type() == torch::kUInt8, "store must be uint8");
+    TORCH_CHECK(entry_pos.scalar_type() == torch::kInt32 && dst_row.scalar_type() == torch::kInt32
+                    && dst_slot.scalar_type() == torch::kInt32,
+                "entry_pos / dst_row / dst_slot must be int32");
+    TORCH_CHECK(valid.scalar_type() == torch::kUInt8, "valid must be uint8");
+
+    const int entries = (int)pool_kv.size(0);
+    if (entries == 0) {
+        return;
+    }
+    cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
+    v.launch(0, dim3(entries), dim3(m.threads), 0, stream,
+             (const float*)pool_kv.data_ptr<float>(), (const float*)pool_score.data_ptr<float>(),
+             (const float*)norm_weight.data_ptr<float>(),
+             (const float*)cos_table.data_ptr<float>(), (const float*)sin_table.data_ptr<float>(),
+             (const int*)entry_pos.data_ptr<int>(), (const int*)dst_row.data_ptr<int>(),
+             (const int*)dst_slot.data_ptr<int>(),
+             (const unsigned char*)valid.data_ptr<unsigned char>(),
+             store.data_ptr<unsigned char>(), (long)store.stride(0), (long)store.stride(1),
+             (float)eps);
+}
+
+inline void rope_hadamard_fp4(const Rhfp4Variant& v, const torch::Tensor& q,
+                              const torch::Tensor& cos_table, const torch::Tensor& sin_table,
+                              const torch::Tensor& positions, const torch::Tensor& out)
+{
+    const TkvRhfp4Meta& m = v.m;
+    TORCH_CHECK(q.dim() == 3 && q.size(2) == m.dim, "q must be (tokens, heads, ", m.dim,
+                ")");
+    TORCH_CHECK(q.sizes() == out.sizes() && q.scalar_type() == out.scalar_type(),
+                "out must match q");
+    TORCH_CHECK(q.is_contiguous() && out.is_contiguous(), "q and out must be contiguous");
+    TORCH_CHECK(cos_table.size(-1) == m.rope && sin_table.size(-1) == m.rope,
+                "the rope tables must be (positions, ", m.rope, ")");
+    TORCH_CHECK(positions.scalar_type() == torch::kInt32, "positions must be int32");
+    TORCH_CHECK(positions.numel() == q.size(0), "positions must have one entry per token");
+    if (m.bf16) {
+        TORCH_CHECK(q.scalar_type() == torch::kBFloat16, "this build takes bf16 q");
+    } else {
+        TORCH_CHECK(q.scalar_type() == torch::kFloat32, "this build takes fp32 q");
+    }
+
+    const int num_heads = (int)q.size(1);
+    const int num_rows = (int)(q.size(0) * q.size(1));
+    if (num_rows == 0) {
+        return;
+    }
+    const int blocks = (num_rows + m.rows_per_block - 1) / m.rows_per_block;
+    cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
+    v.launch(0, dim3(blocks), dim3(m.block), 0, stream, (const void*)q.data_ptr(),
+             (const float*)cos_table.data_ptr<float>(), (const float*)sin_table.data_ptr<float>(),
+             (const int*)positions.data_ptr<int>(), out.data_ptr(), num_rows, num_heads);
+}
+
+}  // namespace tkv_aux

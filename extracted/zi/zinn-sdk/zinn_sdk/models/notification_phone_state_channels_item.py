@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+import datetime
+from collections.abc import Mapping
+from typing import Any, TypeVar, cast
+from uuid import UUID
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+
+from ..models.notification_phone_state_channels_item_channel import NotificationPhoneStateChannelsItemChannel
+
+T = TypeVar("T", bound="NotificationPhoneStateChannelsItem")
+
+
+@_attrs_define
+class NotificationPhoneStateChannelsItem:
+    """
+    Attributes:
+        channel (NotificationPhoneStateChannelsItemChannel):
+        connection_id (UUID):
+        phone (str):
+        health (str):
+        consent_active (bool):
+        last_delivery_at (datetime.datetime | None):
+    """
+
+    channel: NotificationPhoneStateChannelsItemChannel
+    connection_id: UUID
+    phone: str
+    health: str
+    consent_active: bool
+    last_delivery_at: datetime.datetime | None
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        channel = self.channel.value
+
+        connection_id = str(self.connection_id)
+
+        phone = self.phone
+
+        health = self.health
+
+        consent_active = self.consent_active
+
+        last_delivery_at: None | str
+        if isinstance(self.last_delivery_at, datetime.datetime):
+            last_delivery_at = self.last_delivery_at.isoformat()
+        else:
+            last_delivery_at = self.last_delivery_at
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update(
+            {
+                "channel": channel,
+                "connection_id": connection_id,
+                "phone": phone,
+                "health": health,
+                "consent_active": consent_active,
+                "last_delivery_at": last_delivery_at,
+            }
+        )
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        d = dict(src_dict)
+        channel = NotificationPhoneStateChannelsItemChannel(d.pop("channel"))
+
+        connection_id = UUID(d.pop("connection_id"))
+
+        phone = d.pop("phone")
+
+        health = d.pop("health")
+
+        consent_active = d.pop("consent_active")
+
+        def _parse_last_delivery_at(data: object) -> datetime.datetime | None:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                last_delivery_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return last_delivery_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None, data)
+
+        last_delivery_at = _parse_last_delivery_at(d.pop("last_delivery_at"))
+
+        notification_phone_state_channels_item = cls(
+            channel=channel,
+            connection_id=connection_id,
+            phone=phone,
+            health=health,
+            consent_active=consent_active,
+            last_delivery_at=last_delivery_at,
+        )
+
+        notification_phone_state_channels_item.additional_properties = d
+        return notification_phone_state_channels_item
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

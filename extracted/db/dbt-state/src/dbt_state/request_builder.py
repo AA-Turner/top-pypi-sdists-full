@@ -332,13 +332,23 @@ class RequestBuilder:
             all_tables.add(target_table)
         last_modified_start = perf_counter()
 
+        def _filter_unresolvable() -> t.Set[str]:
+            return {
+                fqn
+                for fqn in traversal_result.unresolvable_tables
+                if not self._adapter_ext.keeps_freshness_when_unresolvable(
+                    self._adapter_ext.get_cached_object_type(fqn)
+                )
+            }
+
         if speculative:
+            unresolvable = _filter_unresolvable()
             last_modified_epoch = self._adapter_ext.get_available_last_modified_epochs(all_tables)
             # Views whose definition could not be resolved have no reliable freshness signal.
             # Force them unset (treated as "now" server-side) even if a stale epoch happens to be
             # cached, so a speculative decision cannot treat them as fresh — matching the
             # non-speculative path, which overrides them to "now".
-            for fqn in traversal_result.unresolvable_tables:
+            for fqn in unresolvable:
                 if fqn in last_modified_epoch:
                     last_modified_epoch[fqn] = None
         else:
@@ -350,8 +360,12 @@ class RequestBuilder:
             )
             overrides.update(source_freshness_overrides)
 
-            unresolvable = traversal_result.unresolvable_tables
-            if unresolvable:
+            # populates the table type cache for any not already prefetched (cached ones are not re-fetched)
+            # tables with a freshness override are skipped so their override still determines the epoch
+            if to_fetch := traversal_result.unresolvable_tables - overrides.keys():
+                self._adapter_ext.get_last_modified_epoch(to_fetch)
+
+            if unresolvable := _filter_unresolvable():
                 self._adapter_ext.clear_last_modified_cache(unresolvable)
                 now_ms = self._freshness.get_heuristic_now_epoch()
                 if now_ms:

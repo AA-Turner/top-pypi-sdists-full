@@ -1,0 +1,27 @@
+# Adopter-side consumer workflow for closing Jira tickets on merge.
+#
+# This file is materialized and managed by Flywheel; do not edit it by hand.
+# Binding values are rendered from .flywheel/playbook-bindings.yml at
+# materialization time.
+#
+# The single closer: a merged PR closes exactly the ticket its head branch
+# names (<KEY>-<n>/<slug>, or fb/<epic-slug> for an Epic), only when its author
+# is an agent identity and the ticket is In Review. Titles are never read to
+# decide what closes, only to fail a keyed story PR merged from a non-router
+# branch. No `branches:` filter — the module checks the base against the default branch.
+# Delegates to the local wrapper at .github/workflows/flywheel-jira-close-on-merge.yml.
+
+name: Jira close on merge (caller)
+
+on:
+  pull_request:
+    types: [closed]
+
+jobs:
+  close:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/flywheel-jira-close-on-merge.yml
+    with:
+      project_key: {{PROJECT_KEY}}
+    secrets: inherit

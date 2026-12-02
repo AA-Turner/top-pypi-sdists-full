@@ -1,0 +1,83 @@
+[build-system]
+requires = ["setuptools>=70.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "FlywheelIC"
+version = "1.3.3"
+description = "Portable process tooling for agent-driven delivery — scripts, playbooks, and templates."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+authors = [
+    { name = "whiteout59" },
+]
+dependencies = [
+    "requests>=2.31,<3",
+    "python-frontmatter>=1.1,<2",
+    "pyyaml>=6.0,<7",
+    "colorama>=0.4,<1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0,<9",
+    "requests-mock>=1.12,<2",
+    "ruff==0.15.14",
+    "mypy>=1.10,<2",
+    "types-requests>=2.31,<3",
+    "types-PyYAML>=6.0,<7",
+    "types-colorama>=0.4,<1",
+    "vcrpy>=7.0,<9",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+methodology_framework = [
+    "playbooks/*.md",
+    "playbooks/bindings/*.yaml",
+    "release_policy/*.json",
+    "templates/*.md",
+    "templates/stories/*.md",
+    "templates/methodology/*.md",
+    "templates/seed/*.md",
+    "templates/claude_skills/*/*.md",
+    "templates/agents_skills/*/*.md",
+    "templates/agents_skills/*/references/*.md",
+    "templates/claude_settings/*.json",
+    "templates/claude_hooks/*.mjs",
+    "templates/.flywheel/version",
+    "templates/.flywheel/session-contract.md",
+    "templates/repo/.gitattributes",
+    "templates/docs/*.pptx",
+    "templates/github_workflows/*.yml",
+    "templates/github_workflows/consumer/*.yml",
+    "templates/github_workflows/wrappers/*.yml",
+    "jira_shapes/*.yaml",
+]
+
+[tool.ruff]
+line-length = 99
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+# Eval fixture trees hold two copies of the same throwaway module (pre-change and
+# post-change); they are review material, not typed source.
+exclude = ["^tests/fixtures/review_evals/"]
+warn_return_any = true
+warn_unused_configs = true
+
+[tool.pytest.ini_options]
+# The review-skill eval fixtures contain deliberately broken test files (they are the
+# change under review, not this repo's tests) — pytest must not collect them.
+norecursedirs = ["review_evals"]
+markers = [
+    "integration: marks tests that require external service credentials or recorded service fixtures",
+]

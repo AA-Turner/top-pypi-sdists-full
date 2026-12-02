@@ -37,10 +37,8 @@ class Project(Record):
     description: str | None = None
     # Server-stamped creator (0081); NULL on pre-0081 rows, which read as "unknown".
     created_by: str | None = None
-    # The parent an older client reads, projected from `part_of` links (projects are flat).
+    # An experiment's project; null on a project (projects are flat).
     parent_project_id: UUID | None = None
-    # 0401: the projects this one is PART OF, oldest first. None = not computed.
-    part_of: list[UUID] | None = None
     # 0149: a `ProjectKind` value, as a plain str on purpose: rows are DB-CHECK-guaranteed, and an
     # enum-validated read would 500 a rolling deploy once a new member widens the CHECK first.
     kind: str = "general"

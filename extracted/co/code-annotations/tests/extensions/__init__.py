@@ -1,3 +1,0 @@
-"""
-Tests for Stevedore extensions.
-"""

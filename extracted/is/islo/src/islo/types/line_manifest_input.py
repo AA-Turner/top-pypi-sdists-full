@@ -8,8 +8,11 @@ import pydantic
 from ..core.pydantic_utilities import UniversalBaseModel, update_forward_refs
 from .line_agent_config import LineAgentConfig
 from .line_limits_input import LineLimitsInput
+from .line_manager_config import LineManagerConfig
+from .line_manifest_input_required_machine_level import LineManifestInputRequiredMachineLevel
 from .line_manifest_input_transitions_item import LineManifestInputTransitionsItem
 from .line_manifest_input_trigger import LineManifestInputTrigger
+from .line_manifest_input_triggers_item import LineManifestInputTriggersItem
 from .line_section import LineSection
 from .line_stage import LineStage
 
@@ -19,12 +22,20 @@ class LineManifestInput(UniversalBaseModel):
     Full line.toml manifest (TOML or JSON authoring; stored as JSON).
     """
 
-    line: LineSection
-    trigger: LineManifestInputTrigger
-    stages: typing.List[LineStage]
-    transitions: typing.Optional[typing.List[LineManifestInputTransitionsItem]] = None
     agent: typing.Optional[LineAgentConfig] = None
     limits: typing.Optional[LineLimitsInput] = None
+    line: LineSection
+    manager: typing.Optional[LineManagerConfig] = None
+    required_machine_level: typing.Optional[LineManifestInputRequiredMachineLevel] = None
+    run_as: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    Member UUID for automatic runs; omitted means tenant context. Only an authenticated member may select themselves. Manual human runs use the initiating member.
+    """
+
+    stages: typing.List[LineStage]
+    transitions: typing.Optional[typing.List[LineManifestInputTransitionsItem]] = None
+    trigger: typing.Optional[LineManifestInputTrigger] = None
+    triggers: typing.Optional[typing.List[LineManifestInputTriggersItem]] = None
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
 

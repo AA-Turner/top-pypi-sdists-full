@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: 2023 The Naja authors <https://github.com/najaeda/naja/blob/main/AUTHORS>
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Mirrors this directory's own CMakeLists.txt: builds the `naja_core`
+# library. See internal/bazel-migration-plan.md (Phase 4, task #15/#18).
+#
+# `naja_fmt` (linked by CMake) is an empty INTERFACE library outside the
+# BUILD_NAJA_PYTHON-on-Windows case (CMakeLists.txt:166-176), so it's
+# skipped here entirely rather than ported. `coverage_config`/
+# `sanitizers_config` are also empty unless CODE_COVERAGE/
+# ENABLE_SANITIZERS are set, and NAJA_CXX_WARNINGS is never actually
+# defined anywhere in the CMake tree (a no-op variable expansion) --
+# neither is ported either.
+
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_python//python:py_binary.bzl", "py_binary")
+load(":naja_version.bzl", "naja_version_header")
+
+py_binary(
+    name = "generate_version_header",
+    srcs = ["generate_version_header.py"],
+    main = "generate_version_header.py",
+)
+
+naja_version_header(name = "naja_version_h")
+
+cc_library(
+    name = "naja_core",
+    srcs = [
+        "NajaObject.cpp",
+        "NajaUtils.cpp",
+        "NajaProperty.cpp",
+        "NajaPrivateProperty.cpp",
+        "NajaSharedProperty.cpp",
+        "NajaRelationProperty.cpp",
+        "NajaDumpableProperty.cpp",
+        "NajaPerf.cpp",
+        "NajaLog.cpp",
+    ],
+    hdrs = [
+        "NajaObject.h",
+        "NajaCollection.h",
+        "NajaProperty.h",
+        "NajaPrivateProperty.h",
+        "NajaSharedProperty.h",
+        "NajaRelationProperty.h",
+        "NajaDumpableProperty.h",
+        "NajaException.h",
+        "NajaProgress.h",
+        "NajaPerf.h",
+        "NajaLog.h",
+        "NajaUtils.h",
+        ":naja_version_h",
+    ],
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@spdlog",
+        "@boost.intrusive",
+    ],
+)

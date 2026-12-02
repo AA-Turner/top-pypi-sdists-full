@@ -1,15 +1,15 @@
 Metadata-Version: 2.5
 Name: hatchet-sdk
-Version: 1.46.0
+Version: 2.0.1
 Summary: This is the official Python SDK for Hatchet, a distributed, fault-tolerant task queue. The SDK allows you to easily integrate Hatchet's task scheduling and workflow orchestration capabilities into your Python applications.
 Author-email: Alexander Belanger <alexander@hatchet.run>, Matt Kaye <matt@hatchet.run>, Gabe Ruttner <gabe@hatchet.run>, Mohammed Nafees <nafees@hatchet.run>
 License: MIT
-Requires-Python: <4,>=3.10
+Requires-Python: <4,>=3.11
 Requires-Dist: aiohttp<4,>=3.10.5
 Requires-Dist: grpcio-status<2,>=1.76.0
 Requires-Dist: grpcio<2,>=1.76.0
 Requires-Dist: prometheus-client>=0.21.1
-Requires-Dist: protobuf<7,>=6.30.2
+Requires-Dist: protobuf<8,>=6.30.2
 Requires-Dist: pydantic-settings<3,>=2.7.1
 Requires-Dist: pydantic<3,>=2.6.3
 Requires-Dist: python-dateutil<3,>=2.9.0.post0
@@ -19,8 +19,6 @@ Requires-Dist: urllib3<3,>=2.6.0
 Provides-Extra: claude
 Requires-Dist: claude-agent-sdk; extra == 'claude'
 Requires-Dist: mcp; extra == 'claude'
-Provides-Extra: codegen
-Requires-Dist: grpcio-tools<2,>=1.76.0; extra == 'codegen'
 Provides-Extra: docs
 Requires-Dist: bs4>=0.0.2; extra == 'docs'
 Requires-Dist: fastapi<1,>=0.141.1; extra == 'docs'
@@ -34,9 +32,11 @@ Requires-Dist: uvicorn<1,>=0.52.1; extra == 'docs'
 Provides-Extra: lint
 Requires-Dist: black==26.3.1; extra == 'lint'
 Requires-Dist: click>=8.4.2; extra == 'lint'
-Requires-Dist: mypy==1.20.1; extra == 'lint'
+Requires-Dist: mypy==2.1.0; extra == 'lint'
 Requires-Dist: psutil>=6.0.0; extra == 'lint'
+Requires-Dist: pyright[nodejs]==1.1.414; extra == 'lint'
 Requires-Dist: ruff==0.15.10; extra == 'lint'
+Requires-Dist: ty==0.0.106; extra == 'lint'
 Requires-Dist: types-grpcio-status<2.0.0.0,>=1.0.0.20260408; extra == 'lint'
 Requires-Dist: types-grpcio>=1.83.0.20260730; extra == 'lint'
 Requires-Dist: types-protobuf>=5.28.3.20241030; extra == 'lint'
@@ -107,7 +107,8 @@ Flow control:
 Python SDK reference (overview: https://docs.hatchet.run/reference/python.md):
 
 - CEL: https://docs.hatchet.run/reference/python/feature-clients/cel.md (guide: https://docs.hatchet.run/v1/cel-expressions.md)
-- Crons: https://docs.hatchet.run/reference/python/feature-clients/cron.md (guide: https://docs.hatchet.run/v1/cron-runs.md)
+- Crons: https://docs.hatchet.run/reference/python/feature-clients/crons.md (guide: https://docs.hatchet.run/v1/cron-runs.md)
+- Events: https://docs.hatchet.run/reference/python/feature-clients/events.md (guide: https://docs.hatchet.run/v1/events.md)
 - Filters: https://docs.hatchet.run/reference/python/feature-clients/filters.md (guide: https://docs.hatchet.run/v1/events.md)
 - Logs: https://docs.hatchet.run/reference/python/feature-clients/logs.md (guide: https://docs.hatchet.run/v1/logging.md)
 - Metrics: https://docs.hatchet.run/reference/python/feature-clients/metrics.md (guide: https://docs.hatchet.run/v1/prometheus-metrics.md)
@@ -116,6 +117,7 @@ Python SDK reference (overview: https://docs.hatchet.run/reference/python.md):
 - Scheduled Runs: https://docs.hatchet.run/reference/python/feature-clients/scheduled.md (guide: https://docs.hatchet.run/v1/scheduled-runs.md)
 - Streams: https://docs.hatchet.run/reference/python/feature-clients/streams.md
 - Stubs: https://docs.hatchet.run/reference/python/feature-clients/stubs.md (guide: https://docs.hatchet.run/v1/inter-service-triggering.md)
+- Tenant: https://docs.hatchet.run/reference/python/feature-clients/tenant.md
 - Webhooks: https://docs.hatchet.run/reference/python/feature-clients/webhooks.md (guide: https://docs.hatchet.run/v1/webhooks.md)
 - Workers: https://docs.hatchet.run/reference/python/feature-clients/workers.md (guide: https://docs.hatchet.run/v1/workers.md)
 - Workflows: https://docs.hatchet.run/reference/python/feature-clients/workflows.md (guide: https://docs.hatchet.run/v1/tasks.md)

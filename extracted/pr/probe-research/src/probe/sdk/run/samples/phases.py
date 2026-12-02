@@ -1,5 +1,5 @@
 """Compute phases (rollout, train, weight sync, eval) per rank as `phase` spans, one spans POST per
-step (RL plan §3.3c, T5). Only `rollout` spans become trials, so phases cost no title or index."""
+step (RL plan §3.3c, T5). Only `rollout` spans get a generated description, so phases cost none."""
 
 from __future__ import annotations
 

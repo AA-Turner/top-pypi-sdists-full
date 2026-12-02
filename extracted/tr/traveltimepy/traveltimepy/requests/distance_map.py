@@ -9,16 +9,13 @@ from traveltimepy.requests.common import RenderMode, Snapping, PolygonsFilter
 from traveltimepy.requests.level_of_detail import LevelOfDetail
 from traveltimepy.requests.request import TravelTimeRequest
 from traveltimepy.requests.transportation import (
-    PublicTransport,
     Driving,
     Ferry,
     Walking,
     Cycling,
-    DrivingTrain,
-    CyclingPublicTransport,
 )
 from traveltimepy.itertools import split, flatten
-from traveltimepy.requests.common import Coordinates
+from traveltimepy.requests.common import Coords
 from traveltimepy.responses.time_map import TimeMapResponse
 
 
@@ -45,6 +42,7 @@ class DistanceMapDepartureSearch(BaseModel):
                          Useful when the reachable area consists of multiple disconnected regions.
         no_holes: Enable to remove holes from returned polygons. Note that this will likely result in loss in accuracy.
         render_mode: Optional rendering mode for polygon output optimization
+        remove_water_bodies: Optional flag to exclude water areas from polygons
         buffer_distance: Optional integer. minimum value is 250 meters. Default value is 1000 meters.
                 - When `render_mode=approximate_time_filter` - controls how far from the reached road
                   network the isochrone generation algorithm may consider locations as reachable.
@@ -54,23 +52,21 @@ class DistanceMapDepartureSearch(BaseModel):
     """
 
     id: str
-    coords: Coordinates
+    coords: Coords
     departure_time: datetime
     travel_distance: int
     transportation: typing.Union[
-        PublicTransport,
         Driving,
         Ferry,
         Walking,
         Cycling,
-        DrivingTrain,
-        CyclingPublicTransport,
     ]
     level_of_detail: Optional[LevelOfDetail] = None
     snapping: Optional[Snapping] = None
     polygons_filter: Optional[PolygonsFilter] = None
     no_holes: Optional[bool] = None
     render_mode: Optional[RenderMode] = None
+    remove_water_bodies: Optional[bool] = None
     buffer_distance: Optional[int] = None
 
 
@@ -99,6 +95,7 @@ class DistanceMapArrivalSearch(BaseModel):
                          Useful when the reachable area consists of multiple disconnected regions.
         no_holes: Enable to remove holes from returned polygons. Note that this will likely result in loss in accuracy.
         render_mode: Optional rendering mode for polygon output optimization
+        remove_water_bodies: Optional flag to exclude water areas from polygons
         buffer_distance: Optional integer. minimum value is 250 meters. Default value is 1000 meters.
                 - When `render_mode=approximate_time_filter` - controls how far from the reached road
                   network the isochrone generation algorithm may consider locations as reachable.
@@ -108,23 +105,21 @@ class DistanceMapArrivalSearch(BaseModel):
     """
 
     id: str
-    coords: Coordinates
+    coords: Coords
     arrival_time: datetime
     travel_distance: int
     transportation: typing.Union[
-        PublicTransport,
         Driving,
         Ferry,
         Walking,
         Cycling,
-        DrivingTrain,
-        CyclingPublicTransport,
     ]
     level_of_detail: Optional[LevelOfDetail] = None
     snapping: Optional[Snapping] = None
     polygons_filter: Optional[PolygonsFilter] = None
     no_holes: Optional[bool] = None
     render_mode: Optional[RenderMode] = None
+    remove_water_bodies: Optional[bool] = None
     buffer_distance: Optional[int] = None
 
 

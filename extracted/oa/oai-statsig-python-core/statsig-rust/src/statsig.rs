@@ -4160,7 +4160,7 @@ impl Statsig {
     }
 
     fn log_init_finish(&self, details: &InitializeDetails) {
-        let is_store_populated = details.source != SpecsSource::NoValues;
+        let is_store_populated = self.spec_store.load_data().time_received_at.is_some();
         let source_str = details.source.to_string();
         let event = ObservabilityEvent::new_event(
             MetricType::Dist,

@@ -2,15 +2,9 @@ import hashlib
 import logging
 import warnings
 
-from jwkest import b64e
-
 from oic import oauth2
-from oic import unreserved
-from oic.exception import AuthzError
-from oic.exception import PyoidcError
-from oic.extension.message import ClientRegistrationError
-from oic.extension.message import ExtensionMessageFactory
-from oic.oauth2.exception import Unsupported
+from oic.exception import AuthzError, PyoidcError
+from oic.extension.message import ClientRegistrationError, ExtensionMessageFactory
 from oic.oauth2.message import ErrorResponse
 from oic.utils.http_util import SUCCESSFUL
 from oic.utils.sanitize import sanitize
@@ -70,9 +64,7 @@ class Client(oauth2.Client):
         )
         self.registration_response = None
 
-    def construct_RegistrationRequest(
-        self, request=None, request_args=None, extra_args=None, **kwargs
-    ):
+    def construct_RegistrationRequest(self, request=None, request_args=None, extra_args=None, **kwargs):
         if request is None:
             request = self.message_factory.get_request_type("registration_endpoint")
         if request_args is None:
@@ -80,9 +72,7 @@ class Client(oauth2.Client):
 
         return self.construct_request(request, request_args, extra_args)
 
-    def construct_ClientUpdateRequest(
-        self, request=None, request_args=None, extra_args=None, **kwargs
-    ):
+    def construct_ClientUpdateRequest(self, request=None, request_args=None, extra_args=None, **kwargs):
         if request is None:
             request = self.message_factory.get_request_type("update_endpoint")
         if request_args is None:
@@ -110,17 +100,13 @@ class Client(oauth2.Client):
 
         return request_args
 
-    def construct_TokenIntrospectionRequest(
-        self, request=None, request_args=None, extra_args=None, **kwargs
-    ):
+    def construct_TokenIntrospectionRequest(self, request=None, request_args=None, extra_args=None, **kwargs):
         if request is None:
             request = self.message_factory.get_request_type("introspection_endpoint")
         request_args = self._token_interaction_setup(request_args, **kwargs)
         return self.construct_request(request, request_args, extra_args)
 
-    def construct_TokenRevocationRequest(
-        self, request=None, request_args=None, extra_args=None, **kwargs
-    ):
+    def construct_TokenRevocationRequest(self, request=None, request_args=None, extra_args=None, **kwargs):
         if request is None:
             request = self.message_factory.get_request_type("revocation_endpoint")
         request_args = self._token_interaction_setup(request_args, **kwargs)
@@ -138,18 +124,14 @@ class Client(oauth2.Client):
         response_cls=None,
         **kwargs,
     ):
-        url, body, ht_args, _ = self.request_info(
-            request, method, request_args, extra_args, **kwargs
-        )
+        url, body, ht_args, _ = self.request_info(request, method, request_args, extra_args, **kwargs)
 
         if http_args is None:
             http_args = ht_args
         else:
             http_args.update(ht_args)
 
-        resp = self.request_and_return(
-            url, response_cls, method, body, body_type, http_args=http_args
-        )
+        resp = self.request_and_return(url, response_cls, method, body, body_type, http_args=http_args)
 
         return resp
 
@@ -276,9 +258,7 @@ class Client(oauth2.Client):
         # There is no expected response, only the status code is important,
         # so do not use do_op().
 
-        url, body, ht_args, _ = self.request_info(
-            request, method, request_args, extra_args, **kwargs
-        )
+        url, body, ht_args, _ = self.request_info(request, method, request_args, extra_args, **kwargs)
 
         if http_args is None:
             http_args = ht_args
@@ -312,58 +292,6 @@ class Client(oauth2.Client):
 
         return resp
 
-    def add_code_challenge(self):
-        try:
-            cv_len = self.config["code_challenge"]["length"]
-        except KeyError:
-            cv_len = 64  # Use default
-
-        code_verifier = unreserved(cv_len)
-        _cv = code_verifier.encode("ascii")
-
-        try:
-            _method = self.config["code_challenge"]["method"]
-        except KeyError:
-            _method = "S256"
-
-        try:
-            _h = CC_METHOD[_method](_cv).digest()
-            code_challenge = b64e(_h).decode("ascii")
-        except KeyError:
-            raise Unsupported("PKCE Transformation method:{}".format(_method))
-
-        # TODO store code_verifier
-
-        return (
-            {"code_challenge": code_challenge, "code_challenge_method": _method},
-            code_verifier,
-        )
-
-    def do_authorization_request(
-        self,
-        state="",
-        body_type="",
-        method="GET",
-        request_args=None,
-        extra_args=None,
-        http_args=None,
-        **kwargs,
-    ):
-        if "code_challenge" in self.config and self.config["code_challenge"]:
-            _args, code_verifier = self.add_code_challenge()
-            request_args.update(_args)
-
-        oauth2.Client.do_authorization_request(
-            self,
-            state=state,
-            body_type=body_type,
-            method=method,
-            request_args=request_args,
-            extra_args=extra_args,
-            http_args=http_args,
-            **kwargs,
-        )
-
     def store_registration_info(self, reginfo):
         self.registration_response = reginfo
         self.client_secret = reginfo["client_secret"]
@@ -372,9 +300,7 @@ class Client(oauth2.Client):
 
     def handle_registration_info(self, response):
         if response.status_code in SUCCESSFUL:
-            resp = self.message_factory.get_response_type(
-                "registration_endpoint"
-            )().deserialize(response.text, "json")
+            resp = self.message_factory.get_response_type("registration_endpoint")().deserialize(response.text, "json")
             self.store_response(resp, response.text)
             self.store_registration_info(resp)
         else:
@@ -382,14 +308,13 @@ class Client(oauth2.Client):
             try:
                 resp.verify()
                 self.store_response(resp, response.text)
-            except Exception:
-                raise PyoidcError("Registration failed: {}".format(response.text))
+            except Exception as err:
+                raise PyoidcError("Registration failed: {}".format(response.text)) from err
 
         return resp
 
     def register(self, url, **kwargs):
-        """
-        Register the client at an OP.
+        """Register the client at an OP.
 
         :param url: The OPs registration endpoint
         :param kwargs: parameters to the registration request
@@ -411,11 +336,11 @@ class Client(oauth2.Client):
             keyjar=self.keyjar,
         )
         if isinstance(aresp, ErrorResponse):
-            logger.info("ErrorResponse: %s" % sanitize(aresp))
+            logger.info("ErrorResponse: %s", sanitize(aresp))
             raise AuthzError(
                 aresp.error  # type: ignore # Messages have no classical attrs
             )
 
-        logger.info("Aresp: %s" % sanitize(aresp))
+        logger.info("Aresp: %s", sanitize(aresp))
 
         return aresp

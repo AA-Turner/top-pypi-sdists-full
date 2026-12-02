@@ -1,0 +1,71 @@
+name: outlook-import
+version: "0.1.0"
+title: "Outlook Import"
+description: "Imports Outlook emails tagged with a category (default 'AgntSpace') into the main knowledge base as markdown. Windows-only — uses the Outlook desktop app via COM, no OAuth or Azure registration; reaches all signed-in accounts at once. Registers the outlook_import + outlook_list_categorized + outlook_list_recent + outlook_ingest_email tools. Trigger from chat (\"import my tagged emails\") or POST /api/plugins/outlook-import/run."
+author: "AgntSpace"
+license: MIT
+provides:
+  tools:
+    - outlook_import
+    - outlook_list_categorized
+    - outlook_list_recent
+    - outlook_ingest_email
+  routes:
+    - /api/plugins/outlook-import/run
+    - /api/plugins/outlook-import/status
+contract_actions:
+  - write_vault
+  - read_vault
+ui:
+  panel:
+    title: "Outlook Import"
+    description: "Import Outlook emails into your vault. Tag emails with the 'AgntSpace' category in Outlook (they stay in place), then run an import — they're ingested into the main KB. Windows-only; uses the Outlook desktop app via COM, no Azure or OAuth setup."
+    status:
+      endpoint: /api/plugins/outlook-import/status
+      poll_interval_s: 30
+      display:
+        - { field: platform_supported, label: "Platform supported" }
+        - { field: classic_profile_configured, label: "Classic Outlook profile" }
+        - { field: classic_profile_detail, label: "Profile detail" }
+        - { field: default_category, label: "Category" }
+        - { field: email_count, label: "Imported emails (tracked)" }
+        - { field: state_path, label: "State file" }
+    actions:
+      - id: run
+        label: "Import tagged emails"
+        method: POST
+        endpoint: /api/plugins/outlook-import/run
+        fields:
+          - { name: category, type: text, label: "Outlook category", default: "AgntSpace" }
+        returns:
+          job_id_field: job_id
+    progress:
+      endpoint: /api/plugins/outlook-import/progress/{job_id}
+      poll_interval_ms: 1000
+      progress_bar_field: progress_ratio
+      eta_field: eta_s
+      state_field: state
+      terminal_states: [completed, failed, cancelled]
+      display:
+        - { field: state, label: "Status" }
+        - { field: emails_processed, label: "Processed" }
+        - { field: emails_total, label: "Total" }
+        - { field: emails_imported, label: "Imported", emphasis: true }
+        - { field: emails_skipped, label: "Skipped" }
+        - { field: errors_count, label: "Errors" }
+        - { field: current_folder, label: "Folder" }
+        - { field: current_subject, label: "Subject" }
+      cancel:
+        endpoint: /api/plugins/outlook-import/jobs/{job_id}
+        method: DELETE
+        label: "Cancel"
+    history:
+      endpoint: /api/plugins/outlook-import/jobs
+      results_field: jobs
+      empty_label: "No imports yet."
+      columns:
+        - { field: state, label: "Status" }
+        - { field: started_at, label: "Started" }
+        - { field: emails_imported, label: "Imported" }
+        - { field: errors_count, label: "Errors" }
+        - { field: elapsed_s, label: "Duration (s)" }

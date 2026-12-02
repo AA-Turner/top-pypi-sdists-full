@@ -85,7 +85,6 @@ class BrowseMixin:
         limit: int = 50,
         cursor: str | None = None,
         runs_cursor: str | None = None,
-        subprojects_cursor: str | None = None,
         people: PeopleFilters = PeopleFilters(),
         query: str | None = None,
     ) -> dict:
@@ -117,7 +116,6 @@ class BrowseMixin:
                 limit=limit,
                 cursor=cursor,
                 runs_cursor=runs_cursor,
-                subprojects_cursor=subprojects_cursor,
                 continuation_handles=True,
                 exclude_origin_session=hide_session,
                 # The server filters the TOP level only and refuses a filter beside a scope: a page
@@ -167,10 +165,6 @@ class BrowseMixin:
 
         for level, kind in (
             ("projects", EntityType.PROJECT),
-            # 0148: a project scope's DIRECT children — same node kind as the
-            # top level. Listed here or the projection would drop the level
-            # silently (the exact trap the explicit list exists to avoid).
-            ("subprojects", EntityType.PROJECT),
             ("experiments", EntityType.EXPERIMENT),
             ("runs", EntityType.RUN),
         ):
@@ -185,8 +179,10 @@ class BrowseMixin:
         # 0148: PER-LEVEL continuation tokens. Passed through verbatim — the
         # REST contract owns their meaning; `cursor`/`next_cursor` still carry
         # the primary level's for callers that predate the split.
-        if payload.get("cursors"):
-            data["cursors"] = payload["cursors"]
+        # An older server's `subprojects` cursor is dropped: projects are flat, and no argument takes it.
+        cursors = {level: token for level, token in (payload.get("cursors") or {}).items() if level != "subprojects"}
+        if cursors:
+            data["cursors"] = cursors
         missing: list[str] = []
         if payload.get("truncated"):
             # The tree was cut, so an absent child is not evidence of absence.
@@ -241,7 +237,7 @@ class BrowseMixin:
             )
         ids, truncated = created
         # Opened BY ADDRESS, the session's own work -- one of its runs, or a file
-        # or trial of one -- is shown whole: the caller named it (the reader takes
+        # of one -- is shown whole: the caller named it (the reader takes
         # such refs from the session it reads beside), and scrubbing its own run
         # out of its rows would empty the view with nothing saying so.
         own = {own_id.lower()} if own_id else set()

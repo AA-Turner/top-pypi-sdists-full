@@ -7,6 +7,8 @@ brings it back.
 
 from __future__ import annotations
 
+from collections import Counter
+
 _GENERATED_REASON_NOUNS = {
     "django_migration": ("Django migration", "Django migrations"),
     "vendored_static_lib": ("web-root library file", "web-root library files"),
@@ -21,11 +23,23 @@ def scope_note_lines(result: dict) -> list[str]:
     if not isinstance(summary, dict):
         return []
     lines = []
+    sql = summary.get("sql_analysis") or {}
+    if sql.get("unchecked_files"):
+        counts = Counter(row["status"] for row in sql.get("files", []) if row["status"] != "checked")
+        reasons = ", ".join(f"{count} {status.replace('_', ' ')}" for status, count in sorted(counts.items()))
+        lines.append(f"SQL coverage: {sql['checked_files']} checked, {sql['unchecked_files']} unchecked ({reasons}).")
     generated = _generated_note(summary.get("generated_files"))
     if generated:
         lines.append(generated)
     lines.extend(_below_threshold_notes(summary.get("dead_code_below_threshold")))
     lines.extend(_experimental_dead_code_notes(summary.get("dead_code_experimental")))
+    hidden_aws_ids = _count(summary.get("aws_access_key_identifiers_hidden"))
+    if hidden_aws_ids:
+        noun = "identifier" if hidden_aws_ids == 1 else "identifiers"
+        lines.append(
+            f"Credential material view hides {hidden_aws_ids:,} standalone "
+            f"AWS access-key {noun}."
+        )
     bare_noqa = _count(summary.get("bare_noqa_security_findings"))
     if bare_noqa:
         noun = "finding sits" if bare_noqa == 1 else "findings sit"

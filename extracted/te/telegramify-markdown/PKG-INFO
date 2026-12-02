@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: telegramify-markdown
-Version: 1.4.2
+Version: 1.4.4
 Summary: Convert Markdown to Telegram plain text + MessageEntity pairs
 Author-Email: sudoskys <coldlando@hotmail.com>
 License: MIT
@@ -16,6 +16,7 @@ Requires-Dist: python-dotenv>=1.0.1; extra == "tests"
 Requires-Dist: PyYAML>=6.0.3; extra == "tests"
 Requires-Dist: pytest>=8.0; extra == "tests"
 Requires-Dist: pytest-asyncio>=0.23; extra == "tests"
+Requires-Dist: hypothesis>=6.168.5; extra == "tests"
 Description-Content-Type: text/markdown
 
 # telegramify-markdown

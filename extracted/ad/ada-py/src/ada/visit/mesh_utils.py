@@ -1,0 +1,32 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Callable
+
+from ada.base.physical_objects import BackendGeom
+from ada.base.types import GeomRepr
+from ada.visit.concept import ObjectMesh
+from ada.visit.config import ExportConfig
+from ada.visit.tessellate import tessellate_shape
+
+if TYPE_CHECKING:
+    pass
+
+
+def occ_geom_to_poly_mesh(
+    obj: BackendGeom,
+    export_config: ExportConfig = ExportConfig(),
+    opt_func: Callable = None,
+    geom_repr: GeomRepr = GeomRepr.SOLID,
+) -> ObjectMesh:
+    if geom_repr == GeomRepr.LINE:
+        export_config.render_edges = True
+    geom = obj.shape_global(geom_repr)
+
+    tm = tessellate_shape(
+        geom,
+        export_config.quality,
+        export_config.render_edges,
+        export_config.parallel,
+    )
+    colour = list(obj.color)
+    return ObjectMesh(obj.guid, tm.faces, tm.positions, tm.normals, colour, translation=export_config.volume_center)

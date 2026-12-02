@@ -47,6 +47,12 @@ class RosError(Exception):
     #: What the server said in its error answer (`probe.foundation.server_messages`): its sentence,
     #: `code`, `message_id`, `action`. Set by the transport on every 4xx/5xx; None for a local error.
     server_message: ServerMessage | None = None
+    #: Why it was refused, as one short code: the server's `X-Probe-Refusal` header
+    #: (`unrecognised` when it is not a code), or this client's own (`ForeignRunWrite`).
+    reason: str | None = None
+    #: The request that failed, as a route's shape (`routes.get_route_template`): for an upload,
+    #: the step that failed (its URL, its bytes or its confirm).
+    route: str | None = None
 
     def __init__(self, message: str, *, status: int | None = None, detail: Any = None):
         super().__init__(message)
@@ -182,6 +188,38 @@ class NotFoundError(RosError):
     """404 - absent, other-tenant, or already deleted."""
 
 
+#: The one shape a refusal reason may take (`RosError.reason`): the server's `X-Probe-Refusal`
+#: header and a dead letter's cause both keep only this, so no free text reaches telemetry.
+_REFUSAL_CODE = re.compile(r"[a-z0-9_]{1,48}")
+
+
+def is_refusal_code(value: object) -> bool:
+    """Whether ``value`` is a refusal reason's shape: one short lowercase code."""
+    return isinstance(value, str) and _REFUSAL_CODE.fullmatch(value) is not None
+
+
+#: `ForeignRunWrite.reason`: a dead letter's cause when this client refused it itself.
+FOREIGN_RUN_WRITE = "foreign_run_write"
+
+
+class ForeignRunWrite(NotFoundError):
+    """A write for another run, refused before it was queued or sent: a per-run token
+    (`probe_run_`) may write only its own run, and the server answers any other run with 404
+    ("a run token sees only its own run"). A 404 here too, so every caller handles it as it
+    handled that answer, with no network call. Names both runs, never the token."""
+
+    reason = FOREIGN_RUN_WRITE
+
+    def __init__(self, own_run: str, target_run: str, *, route: str | None = None):
+        super().__init__(
+            f"refused a write for run {target_run}: this process's run token writes only run {own_run}",
+            status=404,
+            detail=FOREIGN_RUN_WRITE,
+        )
+        self.own_run, self.target_run = own_run, target_run
+        self.route = route
+
+
 #: The run resolver's 404 detail (`app/runs/service.py` `_NOT_FOUND`): the run a
 #: write named does not exist for the credential that sent it. A run token's
 #: refusal, a swept multipart upload, R2 and an absent route also answer 404,
@@ -223,6 +261,11 @@ def names_no_such_run(exc: BaseException) -> bool:
         and exc.detail == RUN_NOT_FOUND_DETAIL
         and not exc.workspace_limit_applied
     )
+
+
+def is_route_absent(exc: BaseException) -> bool:
+    """FastAPI's own 404 for a path no route matches: an older server. Any other 404 names what is missing."""
+    return isinstance(exc, NotFoundError) and exc.detail == "Not Found"
 
 
 def names_invalid_request(exc: BaseException) -> bool:

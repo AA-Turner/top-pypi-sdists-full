@@ -1,0 +1,21 @@
+id: elapsed-without-perf-counter
+language: python
+severity: warning
+message: This measures a duration with the clock of the system, which can be set back. Read time.perf_counter() in both places, which only moves forward.
+rule:
+  all:
+    - pattern: time.time() - $START
+    - any:
+        - inside:
+            stopBy: { kind: function_definition }
+            kind: function_definition
+            has: { stopBy: end, kind: assignment, pattern: $START = time.time() }
+        - all:
+            - not:
+                inside: { stopBy: end, kind: function_definition }
+            - inside:
+                stopBy: end
+                kind: module
+                has: { stopBy: end, kind: assignment, pattern: $START = time.time() }
+constraints:
+  START: { kind: identifier }

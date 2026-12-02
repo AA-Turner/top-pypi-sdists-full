@@ -1,0 +1,12 @@
+id: power-half
+language: python
+severity: warning
+message: np.power with 0.5 runs the general power function, which ran 2 times slower on 1,000,000 values. Write $NP.sqrt($X).
+rule:
+  any:
+    - pattern: $NP.power($X, 0.5)
+    - pattern: $NP.power($X, .5)
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+fix: $NP.sqrt($X)
+metadata: { fix: unsafe }

@@ -1,0 +1,21 @@
+id: has-terminated-assignment
+language: python
+severity: error
+message: has_terminated is not read since pymoo 0.6.0, so a loaded algorithm that had finished stays finished. It ran 0 more generations after this line, and 15 more after it got a new termination. Write $A.termination = MaximumGenerationTermination(n), with the class from pymoo.termination.max_gen and n the total number of generations.
+rule:
+  kind: assignment
+  all:
+    - has: { field: left, kind: attribute, all: [{ has: { field: attribute, regex: '^has_terminated$' } }, { has: { field: object, kind: identifier, pattern: $A, not: { regex: '^(self|cls)$' } } }] }
+    - has: { field: right, regex: '^False$' }
+    - inside:
+        kind: module
+        stopBy: end
+        has:
+          stopBy: end
+          kind: assignment
+          all:
+            - has: { field: left, any: [{ pattern: $A }, { any: [{ kind: pattern_list }, { kind: tuple_pattern }, { kind: list_pattern }], has: { stopBy: end, kind: identifier, pattern: $A } }] }
+            - has: { field: right, any: [{ matches: load-call }, { has: { stopBy: end, matches: load-call } }] }
+utils:
+  load-call: { kind: call, has: { field: function, regex: '^((np|numpy|pickle|dill)\.load|load)$' } }
+metadata: { since: "0.6" }

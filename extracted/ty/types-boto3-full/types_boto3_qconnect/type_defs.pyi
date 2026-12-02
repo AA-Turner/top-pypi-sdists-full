@@ -32,9 +32,11 @@ from .literals import (
     ChannelSubtypeType,
     ChunkingStrategyType,
     ContentStatusType,
+    ContextFulfillmentTimingType,
     ConversationStatusReasonType,
     ConversationStatusType,
     CrossRegionStatusType,
+    DataRequestTypeType,
     GlobalResiliencyStatusType,
     GuardrailActionType,
     GuardrailContentFilterTypeType,
@@ -161,6 +163,11 @@ __all__ = (
     "ContentFeedbackDataTypeDef",
     "ContentReferenceTypeDef",
     "ContentSummaryTypeDef",
+    "ContextConfigurationEntryTypeDef",
+    "ContextConfigurationOutputTypeDef",
+    "ContextConfigurationTypeDef",
+    "ContextDataDestinationConfigurationTypeDef",
+    "ContextFulfillmentConfigurationTypeDef",
     "ConversationContextTypeDef",
     "ConversationStateTypeDef",
     "CreateAIAgentRequestTypeDef",
@@ -197,9 +204,11 @@ __all__ = (
     "CreateSessionResponseTypeDef",
     "CustomerProfileAttributesOutputTypeDef",
     "CustomerProfileAttributesTypeDef",
+    "DataConfigurationTypeDef",
     "DataDetailsPaginatorTypeDef",
     "DataDetailsTypeDef",
     "DataReferenceTypeDef",
+    "DataRequestFulfillmentConfigurationTypeDef",
     "DataSummaryPaginatorTypeDef",
     "DataSummaryTypeDef",
     "DeactivateMessageTemplateRequestTypeDef",
@@ -221,6 +230,8 @@ __all__ = (
     "DeleteMessageTemplateAttachmentRequestTypeDef",
     "DeleteMessageTemplateRequestTypeDef",
     "DeleteQuickResponseRequestTypeDef",
+    "DestinationConfigurationTypeDef",
+    "DestinationTypeConfigurationTypeDef",
     "DocumentTextTypeDef",
     "DocumentTypeDef",
     "EmailGenerativeAnswerAIAgentConfigurationOutputTypeDef",
@@ -840,6 +851,13 @@ class ContentSummaryTypeDef(TypedDict):
     lastModifiedTime: NotRequired[datetime]
     lastModifiedRegion: NotRequired[str]
     fileHash: NotRequired[str]
+
+class ContextDataDestinationConfigurationTypeDef(TypedDict):
+    key: str
+
+class DataRequestFulfillmentConfigurationTypeDef(TypedDict):
+    dataRequestType: DataRequestTypeType
+    maxSingleContextCharacters: NotRequired[int]
 
 class ConversationStateTypeDef(TypedDict):
     status: ConversationStatusType
@@ -1697,6 +1715,12 @@ class SearchContentResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
 
+class DestinationTypeConfigurationTypeDef(TypedDict):
+    contextData: NotRequired[ContextDataDestinationConfigurationTypeDef]
+
+class ContextFulfillmentConfigurationTypeDef(TypedDict):
+    dataRequestFulfillmentConfiguration: NotRequired[DataRequestFulfillmentConfigurationTypeDef]
+
 class CreateAIAgentVersionRequestTypeDef(TypedDict):
     assistantId: str
     aiAgentId: str
@@ -2263,6 +2287,14 @@ class PutFeedbackResponseTypeDef(TypedDict):
     targetType: TargetTypeType
     contentFeedback: ContentFeedbackDataTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
+
+class DestinationConfigurationTypeDef(TypedDict):
+    destinationType: Literal["CONTEXT_DATA"]
+    destination: DestinationTypeConfigurationTypeDef
+
+class DataConfigurationTypeDef(TypedDict):
+    contextFulfillmentTiming: ContextFulfillmentTimingType
+    contextFulfillmentConfiguration: ContextFulfillmentConfigurationTypeDef
 
 class ConversationContextTypeDef(TypedDict):
     selfServiceConversationHistory: Sequence[SelfServiceConversationHistoryTypeDef]
@@ -2886,6 +2918,10 @@ class StartImportJobRequestTypeDef(TypedDict):
     metadata: NotRequired[Mapping[str, str]]
     externalSourceConfiguration: NotRequired[ExternalSourceConfigurationTypeDef]
 
+class ContextConfigurationEntryTypeDef(TypedDict):
+    destinationConfiguration: DestinationConfigurationTypeDef
+    dataConfiguration: DataConfigurationTypeDef
+
 class ContentDataDetailsTypeDef(TypedDict):
     textData: TextDataTypeDef
     rankingData: RankingDataTypeDef
@@ -3095,6 +3131,14 @@ class ListImportJobsResponseTypeDef(TypedDict):
     importJobSummaries: list[ImportJobSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
+
+class ContextConfigurationOutputTypeDef(TypedDict):
+    entries: list[ContextConfigurationEntryTypeDef]
+    maxMergedContextCharacters: NotRequired[int]
+
+class ContextConfigurationTypeDef(TypedDict):
+    entries: Sequence[ContextConfigurationEntryTypeDef]
+    maxMergedContextCharacters: NotRequired[int]
 
 class DataDetailsPaginatorTypeDef(TypedDict):
     contentData: NotRequired[ContentDataDetailsTypeDef]
@@ -3324,26 +3368,6 @@ class SpanAttributesTypeDef(TypedDict):
     timeToFirstTokenMs: NotRequired[int]
     guardrailAssessments: NotRequired[list[SpanGuardrailAssessmentTypeDef]]
 
-class OrchestrationAIAgentConfigurationOutputTypeDef(TypedDict):
-    orchestrationAIPromptId: NotRequired[str]
-    orchestrationAIGuardrailId: NotRequired[str]
-    toolConfigurations: NotRequired[list[ToolConfigurationOutputTypeDef]]
-    multiAgentConfigurations: NotRequired[list[MultiAgentConfigurationOutputTypeDef]]
-    connectInstanceArn: NotRequired[str]
-    locale: NotRequired[str]
-    inputSchemas: NotRequired[list[dict[str, Any]]]
-    outputSchemas: NotRequired[list[dict[str, Any]]]
-
-class OrchestrationAIAgentConfigurationTypeDef(TypedDict):
-    orchestrationAIPromptId: NotRequired[str]
-    orchestrationAIGuardrailId: NotRequired[str]
-    toolConfigurations: NotRequired[Sequence[ToolConfigurationTypeDef]]
-    multiAgentConfigurations: NotRequired[Sequence[MultiAgentConfigurationTypeDef]]
-    connectInstanceArn: NotRequired[str]
-    locale: NotRequired[str]
-    inputSchemas: NotRequired[Sequence[Mapping[str, Any]]]
-    outputSchemas: NotRequired[Sequence[Mapping[str, Any]]]
-
 GetNextMessageResponseTypeDef = TypedDict(
     "GetNextMessageResponseTypeDef",
     {
@@ -3364,6 +3388,28 @@ class ListMessagesResponseTypeDef(TypedDict):
     nextToken: NotRequired[str]
 
 MessageDataUnionTypeDef = Union[MessageDataTypeDef, MessageDataOutputTypeDef]
+
+class OrchestrationAIAgentConfigurationOutputTypeDef(TypedDict):
+    orchestrationAIPromptId: NotRequired[str]
+    orchestrationAIGuardrailId: NotRequired[str]
+    toolConfigurations: NotRequired[list[ToolConfigurationOutputTypeDef]]
+    contextConfiguration: NotRequired[ContextConfigurationOutputTypeDef]
+    multiAgentConfigurations: NotRequired[list[MultiAgentConfigurationOutputTypeDef]]
+    connectInstanceArn: NotRequired[str]
+    locale: NotRequired[str]
+    inputSchemas: NotRequired[list[dict[str, Any]]]
+    outputSchemas: NotRequired[list[dict[str, Any]]]
+
+class OrchestrationAIAgentConfigurationTypeDef(TypedDict):
+    orchestrationAIPromptId: NotRequired[str]
+    orchestrationAIGuardrailId: NotRequired[str]
+    toolConfigurations: NotRequired[Sequence[ToolConfigurationTypeDef]]
+    contextConfiguration: NotRequired[ContextConfigurationTypeDef]
+    multiAgentConfigurations: NotRequired[Sequence[MultiAgentConfigurationTypeDef]]
+    connectInstanceArn: NotRequired[str]
+    locale: NotRequired[str]
+    inputSchemas: NotRequired[Sequence[Mapping[str, Any]]]
+    outputSchemas: NotRequired[Sequence[Mapping[str, Any]]]
 
 class DataSummaryPaginatorTypeDef(TypedDict):
     reference: DataReferenceTypeDef

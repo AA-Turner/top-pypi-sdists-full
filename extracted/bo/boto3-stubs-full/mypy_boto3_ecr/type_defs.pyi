@@ -328,6 +328,7 @@ class CreatePullThroughCacheRuleRequestTypeDef(TypedDict):
     upstreamRegistry: NotRequired[UpstreamRegistryType]
     credentialArn: NotRequired[str]
     customRoleArn: NotRequired[str]
+    upstreamRoleArn: NotRequired[str]
     upstreamRepositoryPrefix: NotRequired[str]
 
 class EncryptionConfigurationForRepositoryCreationTemplateTypeDef(TypedDict):
@@ -431,6 +432,7 @@ class PullThroughCacheRuleTypeDef(TypedDict):
     registryId: NotRequired[str]
     credentialArn: NotRequired[str]
     customRoleArn: NotRequired[str]
+    upstreamRoleArn: NotRequired[str]
     upstreamRepositoryPrefix: NotRequired[str]
     upstreamRegistry: NotRequired[UpstreamRegistryType]
     updatedAt: NotRequired[datetime]
@@ -622,6 +624,7 @@ class UpdatePullThroughCacheRuleRequestTypeDef(TypedDict):
     registryId: NotRequired[str]
     credentialArn: NotRequired[str]
     customRoleArn: NotRequired[str]
+    upstreamRoleArn: NotRequired[str]
 
 class ValidatePullThroughCacheRuleRequestTypeDef(TypedDict):
     ecrRepositoryPrefix: str
@@ -657,6 +660,7 @@ class CreatePullThroughCacheRuleResponseTypeDef(TypedDict):
     upstreamRegistry: UpstreamRegistryType
     credentialArn: str
     customRoleArn: str
+    upstreamRoleArn: str
     upstreamRepositoryPrefix: str
     ResponseMetadata: ResponseMetadataTypeDef
 
@@ -674,6 +678,7 @@ class DeletePullThroughCacheRuleResponseTypeDef(TypedDict):
     registryId: str
     credentialArn: str
     customRoleArn: str
+    upstreamRoleArn: str
     upstreamRepositoryPrefix: str
     ResponseMetadata: ResponseMetadataTypeDef
 
@@ -774,6 +779,7 @@ class UpdatePullThroughCacheRuleResponseTypeDef(TypedDict):
     updatedAt: datetime
     credentialArn: str
     customRoleArn: str
+    upstreamRoleArn: str
     upstreamRepositoryPrefix: str
     ResponseMetadata: ResponseMetadataTypeDef
 
@@ -790,6 +796,7 @@ class ValidatePullThroughCacheRuleResponseTypeDef(TypedDict):
     upstreamRegistryUrl: str
     credentialArn: str
     customRoleArn: str
+    upstreamRoleArn: str
     upstreamRepositoryPrefix: str
     isValid: bool
     failure: str

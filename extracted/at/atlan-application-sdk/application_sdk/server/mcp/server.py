@@ -8,7 +8,8 @@ using streamable HTTP transport.
 
 import functools
 import inspect
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any
 
 from fastmcp import FastMCP
 from fastmcp.server.http import StarletteWithLifespan
@@ -16,6 +17,10 @@ from fastmcp.server.http import StarletteWithLifespan
 from application_sdk.constants import MCP_METADATA_KEY
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.server.mcp.models import MCPMetadata
+
+__all__ = [
+    "MCPServer",
+]
 
 
 def _bind_task_for_mcp(app_name: str, task_meta: Any) -> Callable[..., Any]:
@@ -64,7 +69,7 @@ class MCPServer:
     and creates a FastMCP server that can be mounted on FastAPI.
     """
 
-    def __init__(self, application_name: str, instructions: Optional[str] = None):
+    def __init__(self, application_name: str, instructions: str | None = None):
         """
         Initialize the MCP server.
 
@@ -105,7 +110,7 @@ class MCPServer:
 
         tasks = TaskRegistry.get_instance().get_tasks_for_app(app_name)
         for task_meta in tasks:
-            mcp_metadata: Optional[MCPMetadata] = getattr(
+            mcp_metadata: MCPMetadata | None = getattr(
                 task_meta.func, MCP_METADATA_KEY, None
             )
             if not mcp_metadata:

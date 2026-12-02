@@ -248,16 +248,6 @@ def detect_parser(usage=''):
         help='Do not write out any per-constraint flag columns',
     )
     parser.add_argument(
-        '--no-original-fields',
-        action='store_true',
-        help='Do not write out original fields columns',
-    )
-    parser.add_argument(
-        '--original-fields',
-        action='store_true',
-        help='Write out original fields columns (default)',
-    )
-    parser.add_argument(
         '--no-output-fields',
         action='store_true',
         help='Do not write out any original fields in the '
@@ -267,7 +257,8 @@ def detect_parser(usage=''):
     parser.add_argument(
         '--output-fields',
         nargs='*',
-        help='Specify original columns to write out.',
+        help='Specify original columns to write out '
+        '(all of them if none are listed).',
     )
     parser.add_argument(
         '-r', '--report', nargs='*', help='Report formats to write.'
@@ -396,9 +387,12 @@ def detect_flags(parser, args, params):
         params['int_bools'] = True
 
     if flags.output_fields is not None:
-        params['output_fields'] = flags.output_fields
-    elif not flags.no_output_fields:
-        params['output_fields'] = []
+        # A bare --output-fields (no names) means all fields
+        params['output_fields'] = flags.output_fields or True
+    elif flags.no_output_fields:
+        params['output_fields'] = False
+    else:
+        params['output_fields'] = True
 
     if flags.report_path:
         params['report_path'] = flags.report_path
@@ -523,5 +517,6 @@ def add_verify_fields_flags(parser):
 
 
 def check_constraints_file(path):
-    if not os.path.exists(path):
+    # In-memory constraints (DatasetConstraints or dict) have no file
+    if isinstance(path, (str, os.PathLike)) and not os.path.exists(path):
         error('Constraints file not found: %s' % path)

@@ -1,0 +1,33 @@
+"""Boolean display utilities."""
+from __future__ import annotations
+
+from typing import Optional
+
+from django.utils.html import format_html
+from django.utils.safestring import SafeString
+
+
+class BooleanDisplay:
+    """Boolean display utilities."""
+
+    @classmethod
+    def icon(
+        cls,
+        value: bool,
+        true_icon: Optional[str] = None,
+        false_icon: Optional[str] = None,
+    ) -> SafeString:
+        """Display boolean as a Material Symbol icon."""
+        from django_cfg.icons import Icons
+
+        if value:
+            icon = true_icon or Icons.CHECK_CIRCLE
+            return format_html(
+                '<span class="cfg-icon cfg-success">{}</span>',
+                icon,
+            )
+        icon = false_icon or Icons.CANCEL
+        return format_html(
+            '<span class="cfg-icon cfg-danger">{}</span>',
+            icon,
+        )

@@ -1,11 +1,15 @@
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 from pydantic import BaseModel
+
+__all__ = [
+    "MCPMetadata",
+]
 
 
 class MCPMetadata(BaseModel):
     name: str
-    description: Optional[str]
+    description: str | None
     visible: bool
-    args: Tuple[Any, ...] = ()
-    kwargs: Dict[str, Any] = {}
+    args: tuple[Any, ...] = ()
+    kwargs: dict[str, Any] = {}

@@ -1,7 +1,7 @@
 #  ************************** Copyrights and license ***************************
 #
-# This file is part of gcovr 8.8, a parsing and reporting tool for gcov.
-# https://gcovr.com/en/8.8
+# This file is part of gcovr 8.9, a parsing and reporting tool for gcov.
+# https://gcovr.com/en/8.9
 #
 # _____________________________________________________________________________
 #
@@ -16,6 +16,8 @@
 # ****************************************************************************
 
 """GCOVR Markdown report interface."""
+
+from pathlib import Path
 
 from ...data_model.container import CoverageContainer
 from ...formats.base import BaseHandler
@@ -141,7 +143,7 @@ class MarkdownHandler(BaseHandler):
             msg = "The Markdown heading level must not be less than 0."
             raise RuntimeError(msg)
 
-    def write_report(self, covdata: CoverageContainer, output_file: str) -> None:
+    def write_report(self, covdata: CoverageContainer, output_file: Path) -> None:
         """Write report."""
         # Lazy loading is intended here
         from .write import (  # pylint: disable=import-outside-toplevel  # noqa: PLC0415
@@ -151,7 +153,7 @@ class MarkdownHandler(BaseHandler):
         write_report(covdata, output_file, self.options)
 
     def write_summary_report(
-        self, covdata: CoverageContainer, output_file: str
+        self, covdata: CoverageContainer, output_file: Path
     ) -> None:
         """Write summary report."""
         # Lazy loading is intended here

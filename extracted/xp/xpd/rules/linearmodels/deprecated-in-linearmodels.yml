@@ -1,0 +1,113 @@
+id: deprecated-in-linearmodels
+language: python
+severity: warning
+message: linearmodels.__future__.ordering has had no effect since linearmodels 5.0, where the order of the formula became the default. 7.1 gives FutureWarning on the import, and 8.0 removes the module. Delete the import.
+rule:
+  any:
+    - kind: import_from_statement
+      regex: '^from\s+linearmodels\.__future__\s+import\s+ordering\s*$'
+    - kind: import_statement
+      regex: '^import\s+linearmodels\.__future__\.ordering\s*$'
+  inside: { kind: module }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(PanelOLS|PooledOLS|RandomEffects|BetweenOLS|FirstDifferenceOLS|FamaMacBeth|IVLIML|IVGMMCUE|IVJIVE|AbsorbingLS|IV3SLS|IVSystemGMM|TradedFactorModel|LinearFactorModel|LinearFactorModelGMM)$' }, { all: [{ regex: '(^|\.)(OLS|IV2SLS|IVGMM|SUR)$' }, { matches: from-linearmodels }] }] }
+fix: ''
+metadata: { fix: safe, since: "5.0" }
+---
+id: deprecated-in-linearmodels
+language: python
+severity: warning
+message: linearmodels.__future__.ordering has had no effect since linearmodels 5.0, where the order of the formula became the default. 7.1 gives FutureWarning on the import, and 8.0 removes the module. Take the import out.
+rule:
+  any:
+    - kind: import_from_statement
+      regex: '^from\s+linearmodels\.__future__\s+import\s+ordering\s*$'
+    - kind: import_statement
+      regex: '^import\s+linearmodels\.__future__\.ordering\s*$'
+  not: { inside: { kind: module } }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(PanelOLS|PooledOLS|RandomEffects|BetweenOLS|FirstDifferenceOLS|FamaMacBeth|IVLIML|IVGMMCUE|IVJIVE|AbsorbingLS|IV3SLS|IVSystemGMM|TradedFactorModel|LinearFactorModel|LinearFactorModelGMM)$' }, { all: [{ regex: '(^|\.)(OLS|IV2SLS|IVGMM|SUR)$' }, { matches: from-linearmodels }] }] }
+metadata: { since: "5.0" }
+---
+id: deprecated-in-linearmodels
+language: python
+severity: warning
+message: lsmr_options of AbsorbingLS.fit is deprecated and linearmodels 8.0 removes it. 7.1 gives FutureWarning. Pass the same dictionary as absorb_options, with method="lsmr".
+rule:
+  kind: call
+  all:
+    - pattern: $C($$$ARGS)
+    - { has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(lsmr_options)$' } }, { has: { field: value, kind: dictionary, has: { kind: pair } } }] } } }
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - not: { has: { field: arguments, has: { any: [{ kind: keyword_argument, has: { field: name, regex: '^(method|absorb_options)$' } }, { kind: dictionary_splat }, { kind: list_splat }] } } }
+rewriters:
+  - id: rename
+    rule: { kind: keyword_argument, all: [{ has: { field: name, regex: ^lsmr_options$ } }, { has: { field: value, pattern: $V } }] }
+    fix: "absorb_options=$V, "
+  - id: keep
+    rule: { pattern: $ARG, not: { any: [{ kind: comment }, { kind: line_continuation }] } }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [rename, keep], joinBy: "" }
+fix: $C($KEPTmethod="lsmr")
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(AbsorbingLS)$' }] }
+metadata: { fix: safe, since: "4.18" }
+---
+id: deprecated-in-linearmodels
+language: python
+severity: warning
+message: lsmr_options of AbsorbingLS.fit is deprecated and linearmodels 8.0 removes it. 7.1 gives FutureWarning. Pass the same dictionary as absorb_options, with method="lsmr".
+rule:
+  kind: call
+  all:
+    - pattern: $C($$$ARGS)
+    - { has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(lsmr_options)$' } }, { not: { has: { field: value, kind: dictionary, has: { kind: pair } } } }] } } }
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - not: { has: { field: arguments, has: { any: [{ kind: keyword_argument, has: { field: name, regex: '^(method|absorb_options)$' } }, { kind: dictionary_splat }, { kind: list_splat }] } } }
+rewriters:
+  - id: rename
+    rule: { kind: keyword_argument, all: [{ has: { field: name, regex: ^lsmr_options$ } }, { has: { field: value, pattern: $V } }] }
+    fix: "absorb_options=$V, "
+  - id: keep
+    rule: { pattern: $ARG, not: { any: [{ kind: comment }, { kind: line_continuation }] } }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [rename, keep], joinBy: "" }
+fix: $C($KEPTmethod="lsmr")
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(AbsorbingLS)$' }] }
+metadata: { fix: unsafe, since: "4.18" }
+---
+id: deprecated-in-linearmodels
+language: python
+severity: warning
+message: lsmr_options of AbsorbingLS.fit is deprecated and linearmodels 8.0 removes it. 7.1 gives FutureWarning. Pass the same dictionary as absorb_options, with method="lsmr".
+rule:
+  kind: call
+  all:
+    - { has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(lsmr_options)$' } }] } } }
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - { has: { field: arguments, has: { any: [{ kind: keyword_argument, has: { field: name, regex: '^(method|absorb_options)$' } }, { kind: dictionary_splat }, { kind: list_splat }] } } }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(AbsorbingLS)$' }] }
+metadata: { since: "4.18" }
+---
+id: deprecated-in-linearmodels
+language: python
+severity: warning
+message: linearmodels.DROP_MISSING has no effect, since observations with missing values are always dropped. 7.1 gives FutureWarning when it is read, and 8.0 removes it. Take it out, and set linearmodels.WARN_ON_MISSING = False to turn off the MissingValueWarning.
+rule:
+  any:
+    - kind: import_from_statement
+      regex: '^from\s+linearmodels\s+import\b[^#]*\bDROP_MISSING\b'
+    - kind: attribute
+      regex: '^linearmodels\.DROP_MISSING$'
+    - kind: attribute
+      pattern: $LMMOD.DROP_MISSING
+      inside: { kind: module, stopBy: end, has: { stopBy: end, kind: aliased_import, all: [{ has: { field: name, regex: '^linearmodels$' } }, { has: { field: alias, pattern: $LMMOD } }] } }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(PanelOLS|PooledOLS|RandomEffects|BetweenOLS|FirstDifferenceOLS|FamaMacBeth|IVLIML|IVGMMCUE|IVJIVE|AbsorbingLS|IV3SLS|IVSystemGMM|TradedFactorModel|LinearFactorModel|LinearFactorModelGMM)$' }, { all: [{ regex: '(^|\.)(OLS|IV2SLS|IVGMM|SUR)$' }, { matches: from-linearmodels }] }] }
+metadata: { since: "7.1" }

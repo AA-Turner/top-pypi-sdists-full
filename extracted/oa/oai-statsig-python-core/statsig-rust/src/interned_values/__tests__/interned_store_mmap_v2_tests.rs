@@ -247,6 +247,71 @@ fn apply_payload(store: &SpecStore, payload: Vec<u8>) {
         .unwrap();
 }
 
+// The v2 archive was written at 10662b5b, before servedVersion changed the layout and hash.
+fn snapshot_payload(version: u32) -> serde_json::Value {
+    let mut payload: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../../tests/data/interned_v2.json")).unwrap();
+    if version >= 3 {
+        payload["dynamic_configs"]["project_config"]["servedVersion"] = json!(11);
+    }
+    payload
+}
+
+fn preload_snapshot(version: u32) -> SpecsResponseFull {
+    use crate::interned_values::interned_store::write_mmap_manifest_for_test;
+
+    let payload = serde_json::to_vec(&snapshot_payload(version)).unwrap();
+    let baseline: SpecsResponseFull = serde_json::from_slice(&payload).unwrap();
+    let current = MmapDataV2::FORMAT_VERSION;
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let snapshot = fixtures.join(format!("interned_v{version}.mmap"));
+    if version == current && !snapshot.exists() {
+        assert!(
+            std::env::var("STATSIG_CREATE_MMAP_FIXTURE").as_deref() == Ok("1"),
+            "Rerun with STATSIG_CREATE_MMAP_FIXTURE=1 and commit {}",
+            snapshot.display()
+        );
+        let temp = tempfile::NamedTempFile::new_in(&fixtures)
+            .unwrap()
+            .into_temp_path();
+        write_mmap_v2_for_test(&payload, &temp).unwrap();
+        temp.persist_noclobber(&snapshot).unwrap();
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("statsig-interned-store");
+    std::fs::create_dir(&root).unwrap();
+    let key = "snapshot-reader";
+    let id = hashing::djb2(key);
+    let artifact = |v| root.join(format!("{id}_v{v}_interned_store.mmap"));
+    if version != current {
+        write_mmap_v2_for_test(&payload, &artifact(current)).unwrap();
+    }
+    std::fs::copy(&snapshot, artifact(version))
+        .unwrap_or_else(|err| panic!("{}: {err}", snapshot.display()));
+    let manifest = root.join(format!("{id}_interned_store_manifest.json"));
+    write_mmap_manifest_for_test(&manifest, &artifact(version)).unwrap();
+    let report = InternedStore::preload_mmap_with_options_from_directory(
+        key,
+        &MmapPreloadOptions::default(),
+        directory.path(),
+    )
+    .unwrap();
+    assert_eq!(report.format_version, version);
+
+    let mapped: SpecsResponseFull = serde_json::from_slice(&payload).unwrap();
+    let gate = crate::interned_string::InternedString::from_str_ref("shared_gate");
+    let config = crate::interned_string::InternedString::from_str_ref("project_config");
+    assert!(mapped.feature_gates.get(&gate).unwrap().is_mmap());
+    assert!(mapped.dynamic_configs.get(&config).unwrap().is_mmap());
+    assert!(evaluate(&mapped, &test_user(), "shared_gate", SpecType::Gate).bool_value);
+    assert_eq!(
+        serde_json::to_value(&mapped).unwrap(),
+        serde_json::to_value(&baseline).unwrap()
+    );
+    mapped
+}
+
 rusty_fork_test! {
     #[test]
     fn v2_spec_decode_metric_reports_mmap_delta_and_mixed_roots() {
@@ -301,6 +366,48 @@ rusty_fork_test! {
             tags.get("reason").map(String::as_str),
             Some("partial_match")
         );
+    }
+
+    #[test]
+    fn preload_committed_current_snapshot() {
+        preload_snapshot(MmapDataV2::FORMAT_VERSION);
+    }
+
+    #[test]
+    fn preload_committed_previous_snapshot_with_stale_current_file() {
+        use crate::specs_response::proto_specs::full_dynamic_config_response;
+
+        let Some(previous) = crate::interned_values::mmap_data_v2::PREVIOUS else {
+            return;
+        };
+        let specs = preload_snapshot(previous);
+        if previous != 2 {
+            return;
+        }
+
+        // The old writer can retain the checksum while dropping servedVersion.
+        let updated: SpecsResponseFull = serde_json::from_value(snapshot_payload(3)).unwrap();
+        let name = crate::interned_string::InternedString::from_str_ref("project_config");
+        let config = updated.dynamic_configs.get(&name).unwrap();
+        assert_eq!(config.view().served_version(), Some(11));
+        assert!(!config.is_mmap());
+        let gate = crate::interned_string::InternedString::from_str_ref("shared_gate");
+        assert!(updated.feature_gates.get(&gate).unwrap().is_mmap());
+
+        let envelope = pb::SpecsEnvelope {
+            kind: pb::SpecsEnvelopeKind::DynamicConfig as i32,
+            name: name.to_string(),
+            checksum: "config-old".into(),
+            data: Some(pb::Spec {
+                entity: pb::EntityType::EntityDynamicConfig as i32,
+                served_version: Some(11),
+                ..Default::default()
+            }.encode_to_vec()),
+        };
+        let mut response = full_dynamic_config_response(&[envelope], 2);
+        let mut next = SpecsResponseFull::default();
+        deserialize_protobuf(&OpsStatsForInstance::new(), &specs, &mut next, &mut response).unwrap();
+        assert_eq!(next.dynamic_configs.get(&name).unwrap().view().served_version(), Some(11));
     }
 
     #[test]
@@ -855,6 +962,7 @@ rusty_fork_test! {
                 forward_all_exposures: None,
                 fields_used: None,
                 use_new_layer_eval: None,
+                session_update_mode: 0,
             },
         );
         let archived = rkyv::to_bytes::<rkyv::rancor::Error>(&data).unwrap();
@@ -1014,7 +1122,7 @@ rusty_fork_test! {
         )
         .unwrap();
 
-        assert_eq!(spec_content_hash(&left), spec_content_hash(&right));
+        assert_eq!(spec_content_hash(&left, true), spec_content_hash(&right, true));
     }
 
     #[test]
@@ -1473,6 +1581,7 @@ rusty_fork_test! {
         names.sort();
         let live_name = &names[0];
         let unchanged_name = &names[1];
+        gates[live_name]["checksum"] = json!("gate-rules");
         gates[live_name]["sessionUpdateMode"] = json!("live");
         let payload = serde_json::to_vec(&payload).unwrap();
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import concurrent.futures
 import contextlib
 import os
-from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, Mapping, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, Mapping, Optional, Sequence, Union, cast
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -22,6 +22,7 @@ from chalk.utils.threading import DEFAULT_IO_EXECUTOR
 from chalk.utils.tracing import safe_incr, safe_trace
 
 if TYPE_CHECKING:
+    from databricks.sql.client import Connection as DatabricksConnection
     from sqlalchemy.engine import Connection
     from sqlalchemy.engine.url import URL
 
@@ -186,7 +187,21 @@ class DatabricksSourceImpl(BaseSQLSource):
         temp_value: pa.Table,
     ):
         """Create temporary table with data for temp table pushdown"""
+        from sqlalchemy import text
+        from sqlalchemy.schema import CreateColumn
+
         from chalk.sql._internal.sql_source import insert_size_limit
+
+        if "TEMPORARY" in temp_table._prefixes:
+            # Session tables require unqualified names and reject the dialect's USING DELTA.
+            # Compile columns with the active dialect to preserve the input types and quoting.
+            if temp_table.schema is not None:
+                raise ValueError("Databricks session temporary tables require an unqualified name")
+            dialect = connection.dialect
+            name = dialect.identifier_preparer.format_table(temp_table)
+            columns = ", ".join(str(CreateColumn(column).compile(dialect=dialect)) for column in temp_table.columns)
+            create_temp_table = text(f"CREATE TEMPORARY TABLE {name} ({columns})")
+            drop_temp_table = text(f"DROP TEMPORARY TABLE IF EXISTS {name}")
 
         chalk_logger.info(f"Creating temporary table {temp_table.fullname} in Databricks.")
 
@@ -226,11 +241,6 @@ class DatabricksSourceImpl(BaseSQLSource):
     ) -> Iterable[pa.RecordBatch]:
         """Execute query using databricks-sql-python to fetch results as Arrow RecordBatches"""
         with safe_trace("databricks.execute_query_efficient"):
-            try:
-                from databricks import sql
-            except ImportError:
-                raise missing_dependency_exception("chalkpy[databricks]")
-
             # The sql connector v2.5.2 seems to only support pyformat paramstyle, according to the repo's test suite
             formatted_op, positional_params, named_params = self.compile_query(finalized_query, paramstyle="pyformat")
             if len(positional_params) != 0:
@@ -258,45 +268,42 @@ class DatabricksSourceImpl(BaseSQLSource):
                             )
                         )
 
-                    # Connect using databricks-sql-python for efficient Arrow fetching
-                    with sql.connect(
-                        server_hostname=self.host, http_path=self.http_path, catalog=self.db, **self._get_client_auth()
-                    ) as databricks_conn:
-                        chalk_logger.info("Established connection with Databricks using databricks-sql-python")
+                    # Session tables are visible only on the connection that staged them. Borrow
+                    # the DBAPI connection for Arrow reads, leaving its ownership with SQLAlchemy.
+                    databricks_conn = cast("DatabricksConnection", sqlalchemy_cnx.connection.dbapi_connection)
+                    with databricks_conn.cursor() as cursor:
+                        chalk_logger.info(f"Executing query: {repr(formatted_op)}")
 
-                        with databricks_conn.cursor() as cursor:
-                            chalk_logger.info(f"Executing query: {repr(formatted_op)}")
+                        # Execute the query with named parameters
+                        cursor.execute(formatted_op, parameters=named_params)
 
-                            # Execute the query with named parameters
-                            cursor.execute(formatted_op, parameters=named_params)
+                        # Fetch results as Arrow tables in batches
+                        batch_size = int(os.environ.get("CHALK_DATABRICKS_DOWNLOAD_BATCH_SIZE", "10000"))
+                        while True:
+                            try:
+                                # Fetch a batch of results as Arrow table
+                                arrow_table = cursor.fetchmany_arrow(size=batch_size)
 
-                            # Fetch results as Arrow tables in batches
-                            batch_size = int(os.environ.get("CHALK_DATABRICKS_DOWNLOAD_BATCH_SIZE", "10000"))
-                            while True:
-                                try:
-                                    # Fetch a batch of results as Arrow table
-                                    arrow_table = cursor.fetchmany_arrow(size=batch_size)
+                                if arrow_table is None or len(arrow_table) == 0:
+                                    break
 
-                                    if arrow_table is None or len(arrow_table) == 0:
-                                        break
+                                chalk_logger.info(f"Fetched Arrow table with {len(arrow_table)} rows")
 
-                                    chalk_logger.info(f"Fetched Arrow table with {len(arrow_table)} rows")
+                                # Convert to features mapping and postprocess
+                                features = columns_to_features(arrow_table.schema.names)
+                                record_batch = self._postprocess_table(features, arrow_table)
 
-                                    # Convert to features mapping and postprocess
-                                    features = columns_to_features(arrow_table.schema.names)
-                                    record_batch = self._postprocess_table(features, arrow_table)
+                                safe_incr("chalk.databricks.downloaded_bytes", arrow_table.nbytes or 0)
+                                safe_incr("chalk.databricks.downloaded_rows", arrow_table.num_rows or 0)
 
-                                    safe_incr("chalk.databricks.downloaded_bytes", arrow_table.nbytes or 0)
-                                    safe_incr("chalk.databricks.downloaded_rows", arrow_table.num_rows or 0)
+                                yield record_batch
 
-                                    yield record_batch
+                            except Exception as e:
+                                if "no more data" in str(e).lower() or "end of result set" in str(e).lower():
+                                    break
+                                raise
 
-                                except Exception as e:
-                                    if "no more data" in str(e).lower() or "end of result set" in str(e).lower():
-                                        break
-                                    raise
-
-                            chalk_logger.info("Completed fetching all results from Databricks")
+                        chalk_logger.info("Completed fetching all results from Databricks")
 
     def _postprocess_table(self, features: Mapping[str, Feature], tbl: pa.Table):
         """Post-process PyArrow table with type conversion and schema alignment"""

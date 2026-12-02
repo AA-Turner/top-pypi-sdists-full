@@ -38,6 +38,7 @@ use crate::api::_helpers::resources::{
     person_operations::cancel_run,
     person_operations::rerun,
     person_operations::retry_member,
+    person_operations::cancel_member,
     person_operations::change_trigger,
     person_operations::recent_runs,
     person_operations::acknowledge,
@@ -46,6 +47,7 @@ use crate::api::_helpers::resources::{
     person_operations::dismiss_skipped_event,
     person_operations::attention_acknowledgements,
     person_reads::run_nodes,
+    person_reads::run_member_nodes,
     person_reads::run_edges,
     person_reads::nodes,
     person_reads::node_states,
@@ -132,6 +134,7 @@ use crate::api::_helpers::resources::{
     snapshots::metadata,
     runs::execution,
     runs::report,
+    runs::report_batch,
     runs::heartbeat,
     runs::output,
     runs::output_batch,
@@ -152,7 +155,7 @@ use crate::api::_helpers::resources::{
 ))]
 pub(crate) struct ControlApi;
 
-/// A page of runs, newest first; the `before_*` pair names the last run of the previous page. `queued` lists the queue instead.
+/// A page of runs, newest first; the `before_*` pair names the last run of the previous page, and `node` keeps the runs that select that node. `queued` lists the queue instead.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RunsQuery {
@@ -162,6 +165,7 @@ pub(crate) struct RunsQuery {
     pub(crate) before_queued_at: Option<chrono::DateTime<chrono::Utc>>,
     pub(crate) before_run_id: Option<uuid::Uuid>,
     pub(crate) run: Option<uuid::Uuid>,
+    pub(crate) node: Option<String>,
 }
 
 /// A page of platform events, newest first; `before` is the last storage ID of the previous page.
@@ -231,6 +235,14 @@ pub(crate) struct RunEventsQuery {
     pub(crate) limit: Option<u32>,
     #[serde(default)]
     pub(crate) types: String,
+}
+
+/// A page of a run's statements: those with events after the cursor `after`, at most `limit`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RunStatementsQuery {
+    pub(crate) after: Option<i64>,
+    pub(crate) limit: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]

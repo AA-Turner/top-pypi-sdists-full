@@ -22,9 +22,9 @@ import pytest
 from fastapi.testclient import TestClient
 from reactor import PluginPlatform
 
-from agent_runtimes.apps import session_store, sessions
-from agent_runtimes.apps.record import session_from_entries
-from agent_runtimes.apps.session_store import (
+from agent_runtimes.agents import session_store, sessions
+from agent_runtimes.agents.record import session_from_entries
+from agent_runtimes.agents.session_store import (
     FileSessionStore,
     RecordSessionStore,
     SessionStoreRefused,
@@ -47,7 +47,7 @@ OPENED: Dict[str, Any] = {
     "kind": "session",
     "summary": "A session of Notes started",
     "payload": {
-        "app": "notes-assistant",
+        "agentspec": "notes-assistant",
         "state": "open",
         "agent": "notes-assistant",
         "harness": None,
@@ -86,9 +86,13 @@ def _seed(
     uid: str,
     entries: List[Dict[str, Any]],
     owner: str = "ada",
-    app_uid: str = "app-1",
+    agentspec_uid: str = "app-1",
 ) -> None:
-    _run(store.append(uid, entries, app_uid=app_uid, opened_by=owner, version=3))
+    _run(
+        store.append(
+            uid, entries, agentspec_uid=agentspec_uid, opened_by=owner, version=3
+        )
+    )
 
 
 def test_the_file_store_keeps_and_describes_a_session(store: FileSessionStore) -> None:
@@ -119,7 +123,7 @@ def test_the_file_store_keeps_and_describes_a_session(store: FileSessionStore) -
         "title": "",
     }
     assert described["opened_by"] == {"kind": "person", "uid": "ada"} and described[
-        "app"
+        "agentspec"
     ] == {"id": "notes-assistant", "version": 3}
     entries = _run(store.entries("session-f001"))
     assert [e["kind"] for e in entries] == ["session", "turn", "turn", "paused"]
@@ -191,7 +195,7 @@ def test_the_file_store_lists_the_owners_sessions_paged_and_filtered(
         s["uid"] for s in _run(store.list({"kind": "person", "uid": "bob"})).sessions
     ] == ["session-f014"]
     assert len(_run(store.list({"kind": "local", "uid": ""})).sessions) == 3
-    assert _run(store.list(ada, app="nope")).sessions == []
+    assert _run(store.list(ada, agentspec="nope")).sessions == []
 
 
 def test_the_file_store_copies_up_to_a_turn_and_says_the_lineage(
@@ -264,7 +268,7 @@ def test_the_record_stores_fake_is_shaped_as_ai_agents_answers() -> None:
             {
                 **OPENED,
                 "uid": "e1",
-                "app_uid": "app-1",
+                "agentspec_uid": "app-1",
                 "session_uid": uid,
                 "version": 3,
                 "opened_by": "ada",
@@ -274,7 +278,7 @@ def test_the_record_stores_fake_is_shaped_as_ai_agents_answers() -> None:
             {
                 **_turn("One"),
                 "uid": "e2",
-                "app_uid": "app-1",
+                "agentspec_uid": "app-1",
                 "session_uid": uid,
                 "version": 3,
                 "opened_by": "ada",
@@ -299,13 +303,13 @@ def test_the_record_stores_fake_is_shaped_as_ai_agents_answers() -> None:
     record = RecordSessionStore(reader=reader, lister=lister, copier=copier)
     described = _run(record.get("session-r1"))
     assert described["turns"] == 1 and described["started_at"] == "2026-10-21T10:00:00Z"
-    page = _run(record.list({"kind": "person", "uid": "ada"}, app="app-1", limit=10))
+    page = _run(record.list({"kind": "person", "uid": "ada"}, agentspec="app-1", limit=10))
     assert [s["uid"] for s in page.sessions] == ["session-r1"] and not page.has_more
     assert calls[1] == (
         "list",
         {
             "opened_by": "ada",
-            "app_uid": "app-1",
+            "agentspec_uid": "app-1",
             "agent": "",
             "state": "",
             "q": "",
@@ -356,20 +360,20 @@ def test_a_session_opened_with_the_file_store_is_kept_whole_and_read_back(
     remote: TestClient,  # noqa: F811 - the fixture
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    runtime.make("notes-assistant", ASSISTANT, {"app_uid": "app-1", "version": 3})
+    runtime.make("notes-assistant", ASSISTANT, {"agentspec_uid": "app-1", "version": 3})
     # The recorder sends through the active store: its default, not the test's capture.
-    from agent_runtimes.apps.record import agent_recorder, send_to_store
+    from agent_runtimes.agents.record import agent_recorder, send_to_store
 
     recorder = agent_recorder("notes-assistant")
     assert recorder is not None
     recorder.send = send_to_store
     events_of(
         remote.post(
-            "/api/v1/apps/sessions",
+            "/api/v1/agents/sessions",
             headers=as_("ada"),
             json={
                 "agent": "notes-assistant",
-                "app_uid": "app-1",
+                "agentspec_uid": "app-1",
                 "version": 3,
                 "opener": "One",
                 "session": "session-f100",
@@ -378,12 +382,12 @@ def test_a_session_opened_with_the_file_store_is_kept_whole_and_read_back(
     )
     events_of(
         remote.post(
-            "/api/v1/apps/sessions/session-f100/messages",
+            "/api/v1/agents/sessions/session-f100/messages",
             headers=as_("ada"),
             json={"text": "Two"},
         )
     )
-    remote.post("/api/v1/apps/sessions/session-f100/stop", headers=as_("ada"))
+    remote.post("/api/v1/agents/sessions/session-f100/stop", headers=as_("ada"))
     kinds = [e["kind"] for e in _run(store.entries("session-f100"))]
     assert kinds[0] == "session" and kinds.count("turn") == 2 and kinds[-1] == "paused"
     described = _run(store.get("session-f100"))
@@ -394,11 +398,11 @@ def test_a_session_opened_with_the_file_store_is_kept_whole_and_read_back(
         described["runs_on"],
     ) == ("paused", 2, "ada", {"kind": "runtime", "uid": "local"})
     # Read back from the store: the conversation of a session this runtime no longer holds.
-    from agent_runtimes.apps.loading import load_app
+    from agent_runtimes.agents.loading import load_agent
 
     messages = _run(
         sessions.conversation_from_record(
-            "session-f100", load_app(ASSISTANT), {"app_uid": "app-1"}, "ada"
+            "session-f100", load_agent(ASSISTANT), {"agentspec_uid": "app-1"}, "ada"
         )
     )
     assert [m["role"] for m in messages] == ["user", "assistant", "user", "assistant"]

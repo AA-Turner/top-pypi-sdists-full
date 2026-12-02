@@ -15,6 +15,7 @@ use crate::StatsigErr;
 #[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MmapReaderMemorySnapshot {
+    /// Oldest format version among the loaded projects.
     pub format_version: u32,
     pub mapped_bytes: u64,
     pub resident_bytes: Option<u64>,

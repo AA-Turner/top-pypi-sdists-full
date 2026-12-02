@@ -1,0 +1,528 @@
+"""exuvia command line.
+
+    exuvia init <dir>            scaffold a new project
+    exuvia serve [dir]           run the UI + API + scheduler
+    exuvia hub <dir>             serve every project under <dir> (API + UI at /p/<id>/)
+    exuvia run [dir] [node...]   run nodes headlessly (CI / cron friendly);
+                                 --param as_of=2026-03-02 replays a parameter set
+    exuvia status [dir]          print node freshness
+    exuvia mcp [dir | --url URL] the agent's tools for MCP clients (Claude Code, Cursor, ...)
+    exuvia tool [name] [--url URL] the same tools from a terminal, one call per command (no MCP needed)
+    exuvia mirror <dest>         the project's code history as git commits; --remote / --github push them
+    exuvia executor              run nodes for a remote control plane (HTTP service)
+    exuvia runner --url URL --label L  run a hub's runs_on nodes on this machine (approve code with `runner approve`)
+    exuvia env list|set|rm       a project's environment variables (a secret is asked for, never an argument)
+    exuvia secrets-key           print a new key for EXUVIA_SECRETS_KEY
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import re
+import sys
+from pathlib import Path
+
+from .project import Project
+
+
+# Settings that hold secrets. Each can instead come from a file, `<NAME>_FILE`
+# (a Docker or Swarm secret at /run/secrets/..., a Kubernetes secret volume).
+SECRET_ENV = (
+    "EXUVIA_API_TOKEN",
+    "EXUVIA_EXECUTOR_TOKEN",
+    "EXUVIA_DB",
+    "EXUVIA_FAILURE_WEBHOOK",
+    "EXUVIA_SECRETS_KEY",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "OPENROUTER_API_KEY",
+    "PORTKEY_API_KEY",
+    "OPENAI_API_KEY",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+)
+
+
+# UV_INDEX_<NAME>_USERNAME / _PASSWORD: a package index's credentials, which
+# uv reads when it installs a project's packages. Their _FILE forms work too.
+INDEX_SECRET = re.compile(r"^UV_INDEX_[A-Z0-9_]+_(USERNAME|PASSWORD)_FILE$")
+
+
+def load_secret_files(environ: dict[str, str] | None = None) -> None:
+    """Set each ``SECRET_ENV`` name whose ``<NAME>_FILE`` is set from that
+    file's contents (surrounding whitespace dropped; ``~`` in the path is the
+    home directory, for MCP client configs no shell expands). Setting both to
+    different values is an error, as is a missing or empty file."""
+    import os
+
+    env = os.environ if environ is None else environ
+    # Package index credentials for uv (packages.py), whatever the index is called.
+    index = sorted({k[: -len("_FILE")] for k in env if INDEX_SECRET.match(k)})
+    for name in (*SECRET_ENV, *index):
+        path = env.get(f"{name}_FILE")
+        if not path:
+            continue
+        try:
+            value = Path(path).expanduser().read_text(encoding="utf-8").strip()
+        except OSError as e:
+            raise SystemExit(f"{name}_FILE: cannot read {path}: {e.strerror or e}") from e
+        if not value:
+            raise SystemExit(f"{name}_FILE: {path} is empty")
+        if env.get(name) not in (None, "", value):
+            raise SystemExit(f"set {name} or {name}_FILE, not both")
+        env[name] = value
+
+
+def _load_dotenv(root: Path) -> None:
+    """Minimal .env loader (KEY=VALUE lines) so secrets stay out of node code."""
+    import os
+
+    for candidate in (root / ".env", Path.cwd() / ".env"):
+        if candidate.is_file():
+            for line in candidate.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, value = line.partition("=")
+                os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+    load_secret_files()  # a .env may name secret files too
+    check_secrets_key()  # or set the secrets key
+
+
+def check_secrets_key() -> None:
+    """Stop at start with a clear message when EXUVIA_SECRETS_KEY is malformed."""
+    from .envvars import SecretsKeyError, server_keys
+
+    try:
+        server_keys()
+    except SecretsKeyError as e:
+        raise SystemExit(str(e)) from e
+
+
+def cmd_secrets_key(args: argparse.Namespace) -> None:
+    from .envvars import new_key
+
+    print(new_key())
+
+
+def _cli_params(pairs: list[str] | None) -> dict[str, str]:
+    """``--param as_of=2026-03-02`` (repeatable) -> run parameters."""
+    out = {}
+    for pair in pairs or []:
+        key, sep, value = pair.partition("=")
+        if not sep or not key:
+            raise SystemExit(f"--param expects name=value, got {pair!r}")
+        out[key.strip()] = value.strip()
+    return out
+
+
+def cmd_init(args: argparse.Namespace) -> None:
+    root = Path(args.dir)
+    p = Project(root)
+    if not p.node_files():
+        p.write_node(
+            "hello",
+            '"""A first node: returns a tiny table."""\nimport exuvia\n\n\n@exuvia.node()\ndef hello():\n'
+            '    import pandas as pd\n\n    return pd.DataFrame({"x": [1, 2, 3], "y": [1, 4, 9]})\n',
+        )
+    pyproject = root / "pyproject.toml"
+    if not pyproject.exists():
+        from .packages import PYPROJECT_TEMPLATE, dist_name
+
+        pyproject.write_text(PYPROJECT_TEMPLATE.format(name=dist_name(p.root.name)), encoding="utf-8")
+    (root / ".gitignore").write_text(".exuvia/\n.env\n.venv/\n", encoding="utf-8")
+    print(f"Initialized exuvia project at {p.root}\n  exuvia serve {args.dir}")
+
+
+def cmd_serve(args: argparse.Namespace) -> None:
+    root = Path(args.dir).resolve()
+    _load_dotenv(root)
+    import os
+
+    if args.executor:
+        os.environ["EXUVIA_EXECUTOR_URL"] = args.executor
+    if args.scheduler:
+        os.environ["EXUVIA_SCHEDULER"] = args.scheduler
+    from . import serving
+    from .server import create_app
+
+    app = create_app(root)
+    print(f"exuvia · {root.name} · http://{args.host}:{args.port}")
+    serving.run(app, args.host, args.port)
+
+
+def cmd_hub(args: argparse.Namespace) -> None:
+    import os
+
+    root = Path(args.dir).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    _load_dotenv(root)
+    if args.executor:
+        os.environ["EXUVIA_EXECUTOR_URL"] = args.executor
+    if args.scheduler:
+        os.environ["EXUVIA_SCHEDULER"] = args.scheduler
+    from . import serving
+    from .server import create_hub_app
+
+    app = create_hub_app(root, args.templates or os.environ.get("EXUVIA_TEMPLATES_DIR"))
+    print(f"exuvia hub · {root} · http://{args.host}:{args.port}")
+    serving.run(app, args.host, args.port)
+
+
+def cmd_run(args: argparse.Namespace) -> None:
+    from .workspace import Workspace
+
+    root = Path(args.dir).resolve()
+    _load_dotenv(root)
+
+    async def go() -> int:
+        ws = Workspace(root)
+        ws.bus.bind(asyncio.get_running_loop())
+        ws.executor.start()
+        targets = args.nodes or list(ws.graph.nodes)
+        try:
+            finals = await ws.run(
+                targets,
+                params=_cli_params(args.param),
+                force=set(args.nodes) if args.force else set(),
+                full_refresh=set(args.nodes) if args.full_refresh else None,
+                trigger="cli",
+                cascade=False,
+            )
+        finally:
+            ws.executor.close()
+        failed = 0
+        for name, run in finals.items():
+            status = (run or {}).get("status")
+            failed += status in ("failed", "skipped")
+            line = f"{status:>8}  {name}"
+            if run and run.get("error"):
+                line += f"  — {run['error']}"
+            print(line)
+        if not finals:
+            print("everything is fresh")
+        return 1 if failed else 0
+
+    sys.exit(asyncio.run(go()))
+
+
+def cmd_backfill(args: argparse.Namespace) -> None:
+    """Replay the graph (or the named nodes) once per value of one
+    parameter, headlessly: what POST /api/backfill does on a server."""
+    from .workspace import Workspace
+
+    root = Path(args.dir).resolve()
+    _load_dotenv(root)
+    if args.values and (args.start or args.end):
+        raise SystemExit("exuvia backfill: give --values, or --from and --to, not both")
+
+    async def go() -> int:
+        ws = Workspace(root)
+        ws.bus.bind(asyncio.get_running_loop())
+        ws.executor.start()
+        try:
+            try:
+                bf = ws.backfill(
+                    args.param,
+                    values=[v for v in args.values.split(",") if v.strip()] if args.values else None,
+                    start=args.start, end=args.end, weekdays=not args.every_day,
+                    targets=args.nodes or None, params=_cli_params(args.with_param), force=args.force,
+                )
+            except (ValueError, KeyError, RuntimeError) as e:
+                raise SystemExit(f"exuvia backfill: {e.args[0] if isinstance(e, KeyError) else e}") from None
+            total = len(bf["values"])
+            print(f"replaying {total} value{'s' * (total != 1)} of {args.param}: {bf['values'][0]} .. {bf['values'][-1]}")
+            seen = 0
+            while True:
+                bf = ws.backfill_status() or bf
+                while seen < bf["done"]:
+                    v = bf["values"][seen]
+                    seen += 1
+                    print(f"{'failed' if v in bf['failed'] else 'done':>8}  {args.param}={v}  ({seen}/{total})")
+                if bf["state"] != "running":
+                    break
+                await asyncio.sleep(0.2)
+        finally:
+            ws.executor.close()
+        if bf["state"] == "failed":
+            print(f"exuvia backfill: {bf['error']}", file=sys.stderr)
+            return 1
+        if bf["failed"]:
+            print(f"{len(bf['failed'])} value(s) had a failed run: {', '.join(map(str, bf['failed']))}")
+            return 1
+        return 0
+
+    sys.exit(asyncio.run(go()))
+
+
+def cmd_status(args: argparse.Namespace) -> None:
+    from .workspace import Workspace
+
+    ws = Workspace(Path(args.dir).resolve())
+    st = ws.status(_cli_params(args.param))
+    if args.json:
+        print(json.dumps(st, default=str, indent=2))
+        return
+    for name in ws.graph.topo_order() if not ws.graph.cycle_members() else sorted(ws.graph.nodes):
+        s = st[name]
+        print(f"{s['state']:>8}  {name}" + (f"  ({s['reason']})" if s.get("reason") else ""))
+
+
+def cmd_mcp(args: argparse.Namespace) -> None:
+    import os
+
+    if not args.url:
+        root = Path(args.dir or ".").resolve()
+        _load_dotenv(root)
+        if args.executor:
+            os.environ["EXUVIA_EXECUTOR_URL"] = args.executor
+        # Schedules belong to `exuvia serve`; an MCP session only edits and runs.
+        os.environ.setdefault("EXUVIA_SCHEDULER", "external")
+    from .mcp_server import main as mcp_main
+
+    mcp_main(args.dir, args.url)
+
+
+def cmd_push(args: argparse.Namespace) -> None:
+    from .pushing import PushError, push
+
+    try:
+        run = push(
+            args.url, args.node, args.file, params=_cli_params(args.param) or None, note=args.note,
+            allow_http=args.allow_http,
+        )
+    except PushError as e:
+        raise SystemExit(str(e)) from None
+    shape = f"{run['rows']} rows" if run.get("rows") is not None else run.get("kind") or "output"
+    print(f"pushed {args.node}: {shape}, output {run.get('artifact_id')} (run {run.get('id')})")
+
+
+def cmd_cancel(args: argparse.Namespace) -> None:
+    from .pushing import PushError, cancel_run
+
+    try:
+        cancel_run(args.url, args.run_id, allow_http=args.allow_http)
+    except PushError as e:
+        raise SystemExit(str(e)) from None
+    print(f"stopping run {args.run_id}: it ends failed, with the error `cancelled`")
+
+
+def cmd_mirror(args: argparse.Namespace) -> None:
+    from .mirror import LocalSource, MirrorError, RemoteSource, mirror
+
+    dest = Path(args.dest).resolve()
+    try:
+        if args.url and args.project:
+            raise MirrorError("give --url or --project, not both")
+        if args.url:
+            source: RemoteSource | LocalSource = RemoteSource(args.url, allow_http=args.allow_http)
+        else:
+            root = Path(args.project or ".").resolve()
+            if dest == root or root in dest.parents:
+                raise MirrorError(f"{dest} is inside the project: mirror into a folder outside it")
+            _load_dotenv(root)
+            source = LocalSource(root)
+        done = mirror(
+            source, dest, branch=args.branch, remote=args.remote, github=args.github, prefix=args.prefix, log=print
+        )
+    except MirrorError as e:
+        raise SystemExit(f"exuvia mirror: {e}") from None
+    if not done["tip"]:
+        print(f"nothing to mirror: {source.where} has no code revisions yet")
+        return
+    # The tip goes with the branch it names, not at the end of the line, where
+    # it would read as the commit of whatever came last (a new tag, say).
+    where = f"{args.branch} at {done['tip'][:12]} in {dest}" + (
+        f" under {args.prefix.strip().strip('/')}/" if args.prefix else ""
+    )
+    line = f"{done['commits']} new commit{'s' * (done['commits'] != 1)} on {where}" if done["commits"] else (
+        f"{where} is up to date"
+    )
+    if done["pushed"]:
+        line += f", pushed to {done['remote']}"
+    if done.get("tags"):
+        line += f"; {done['tags']} new tag{'s' * (done['tags'] != 1)}"
+    if done.get("tags_pushed"):
+        line += f" ({done['tags_pushed']} pushed)" if done.get("tags") else f"; {done['tags_pushed']} tag{'s' * (done['tags_pushed'] != 1)} pushed"
+    print(line)
+
+
+def cmd_runner(args: argparse.Namespace) -> None:
+    from .desktop import Approvals, DesktopRunner, RunnerStop, approve_pending, home
+
+    if args.action == "approve":
+        approve_pending(Approvals(home()))
+        return
+    if not args.url or not args.label:
+        raise SystemExit("exuvia runner: give the hub (--url) and at least one --label (the nodes' runs_on)")
+    try:
+        runner = DesktopRunner(args.url, args.label, name=args.name, allow_http=args.allow_http)
+    except RunnerStop as e:
+        raise SystemExit(f"exuvia runner: {e}") from None
+    try:
+        if args.once:
+            done = runner.run_once()
+            print("no run came" if done is None else ("done" if done.get("ok") else f"failed: {done.get('error')}"))
+        else:
+            runner.run_forever()
+    except RunnerStop as e:
+        raise SystemExit(f"exuvia runner: {e}") from None
+    except KeyboardInterrupt:
+        pass
+    finally:
+        runner.close()
+
+
+def cmd_executor(args: argparse.Namespace) -> None:
+    import os
+
+    import uvicorn
+
+    from .executor_service import create_executor_app
+
+    if not os.environ.get("EXUVIA_EXECUTOR_TOKEN") and args.host not in ("127.0.0.1", "localhost"):
+        print("warning: EXUVIA_EXECUTOR_TOKEN is not set and the executor is listening beyond localhost", file=sys.stderr)
+    print(f"exuvia executor · http://{args.host}:{args.port}")
+    uvicorn.run(create_executor_app(), host=args.host, port=args.port, log_level="warning")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(prog="exuvia", description="AI-first DAG workbench")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("init", help="scaffold a project")
+    p.add_argument("dir")
+    p.set_defaults(fn=cmd_init)
+
+    p = sub.add_parser("serve", help="run UI + API + scheduler")
+    p.add_argument("dir", nargs="?", default=".")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=7420)
+    p.add_argument("--executor", metavar="URL", help="run nodes on a remote `exuvia executor` (env EXUVIA_EXECUTOR_URL)")
+    p.add_argument("--scheduler", choices=["internal", "external"],
+                   help="external: schedules only advance via POST /api/schedule/tick (env EXUVIA_SCHEDULER)")
+    p.set_defaults(fn=cmd_serve)
+
+    p = sub.add_parser("hub", help="serve many projects from one directory")
+    p.add_argument("dir")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=7420)
+    p.add_argument("--templates", metavar="DIR", help="project templates (env EXUVIA_TEMPLATES_DIR)")
+    p.add_argument("--executor", metavar="URL", help="run nodes on a remote `exuvia executor`")
+    p.add_argument("--scheduler", choices=["internal", "external"],
+                   help="external: schedules only advance via POST /api/schedule/tick")
+    p.set_defaults(fn=cmd_hub)
+
+    p = sub.add_parser("run", help="run nodes headlessly")
+    p.add_argument("dir", nargs="?", default=".")
+    p.add_argument("nodes", nargs="*")
+    p.add_argument("--force", action="store_true", help="re-run named nodes even if fresh")
+    p.add_argument(
+        "--full-refresh", action="store_true",
+        help="rebuild the named partitioned nodes from an empty output (what the run returns becomes all of it)",
+    )
+    p.add_argument("--param", action="append", metavar="NAME=VALUE",
+                   help="run parameter, repeatable (e.g. --param as_of=2026-03-02)")
+    p.set_defaults(fn=cmd_run)
+
+    p = sub.add_parser(
+        "backfill", help="replay the graph once per value of a parameter (a date range of as_of, say), headlessly"
+    )
+    p.add_argument("dir", nargs="?", default=".")
+    p.add_argument("nodes", nargs="*", help="only these nodes (and what they need); default every node")
+    p.add_argument("--param", required=True, metavar="NAME", help="the parameter to replay, e.g. as_of")
+    p.add_argument("--from", dest="start", metavar="YYYY-MM-DD", help="the first date (a date parameter)")
+    p.add_argument("--to", dest="end", metavar="YYYY-MM-DD", help="the last date, included")
+    p.add_argument("--every-day", action="store_true", help="weekends too (default: Monday to Friday)")
+    p.add_argument("--values", metavar="A,B,...", help="the values to replay, instead of a date range")
+    p.add_argument("--force", action="store_true", help="re-run nodes that are already fresh for a value")
+    p.add_argument("--with", dest="with_param", action="append", metavar="NAME=VALUE",
+                   help="another parameter's value for every run, repeatable")
+    p.set_defaults(fn=cmd_backfill)
+
+    p = sub.add_parser("status", help="print node freshness")
+    p.add_argument("dir", nargs="?", default=".")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--param", action="append", metavar="NAME=VALUE", help="status for this parameter set")
+    p.set_defaults(fn=cmd_status)
+
+    p = sub.add_parser("mcp", help="serve a project's agent tools to MCP clients over stdio")
+    p.add_argument("dir", nargs="?", help="project to open in this process (default: .)")
+    p.add_argument("--url", metavar="URL",
+                   help="relay to a running `exuvia serve` (its address) or hub project (<hub>/p/<project>) instead; "
+                        "sends EXUVIA_API_TOKEN when set")
+    p.add_argument("--executor", metavar="URL", help="run nodes on a remote `exuvia executor` (env EXUVIA_EXECUTOR_URL)")
+    p.set_defaults(fn=cmd_mcp)
+
+    p = sub.add_parser("push", help="upload a push node's output to a running exuvia (from the machine that has the data)")
+    p.add_argument("node", help="the push node (@exuvia.node(push=True))")
+    p.add_argument("file", help="a .parquet, .csv or .json file")
+    p.add_argument("--url", required=True, metavar="URL",
+                   help="the project: <hub>/p/<project>, or an `exuvia serve` address; sends EXUVIA_API_TOKEN")
+    p.add_argument("--param", action="append", metavar="NAME=VALUE",
+                   help="the run parameters this output is for, repeatable (e.g. --param as_of=2026-11-20)")
+    p.add_argument("--note", help="a line for the run's log, e.g. where the data came from")
+    p.add_argument("--allow-http", action="store_true", help="send to a plain-http address on another machine anyway")
+    p.set_defaults(fn=cmd_push)
+
+    p = sub.add_parser("runner", help="run a hub's runs_on nodes on this machine, once you approve their code")
+    p.add_argument("action", nargs="?", choices=["approve"],
+                   help="approve: show the code runs brought that waits for approval here, and approve it")
+    p.add_argument("--url", metavar="URL", help="the hub (or an `exuvia serve` address); sends EXUVIA_API_TOKEN")
+    p.add_argument("--label", action="append", metavar="LABEL",
+                   help="run nodes with this runs_on, repeatable (e.g. --label desk)")
+    p.add_argument("--name", help="this runner's name on the hub (default: the machine's name)")
+    p.add_argument("--once", action="store_true", help="wait for one run (up to 25 s), run it and stop")
+    p.add_argument("--allow-http", action="store_true", help="talk to a plain-http address on another machine anyway")
+    p.set_defaults(fn=cmd_runner)
+
+    p = sub.add_parser("cancel", help="stop a queued or running run on a running exuvia")
+    p.add_argument("run_id", help="the run's id (the workbench's run history, or the MCP list_runs tool)")
+    p.add_argument("--url", required=True, metavar="URL",
+                   help="the project: <hub>/p/<project>, or an `exuvia serve` address; sends EXUVIA_API_TOKEN")
+    p.add_argument("--allow-http", action="store_true", help="send to a plain-http address on another machine anyway")
+    p.set_defaults(fn=cmd_cancel)
+
+    p = sub.add_parser("mirror", help="copy a project's code history into a git repository, and push it")
+    p.add_argument("dest", help="the git repository to commit to (made when it is missing or an empty folder)")
+    p.add_argument("--url", metavar="URL",
+                   help="the project: <hub>/p/<project>, or an `exuvia serve` address; sends EXUVIA_API_TOKEN")
+    p.add_argument("--project", metavar="DIR", help="a project folder on this machine instead (default: .)")
+    p.add_argument("--branch", default="exuvia", help="the branch the history goes on (default: exuvia)")
+    p.add_argument("--prefix", metavar="DIR",
+                   help="put the project's files under this folder and leave the rest of the branch alone, "
+                        "so one branch can hold several projects; its tags are named DIR/<tag>")
+    p.add_argument("--remote", metavar="REMOTE", help="push the branch here afterwards: a remote's name or a git URL")
+    p.add_argument("--github", metavar="OWNER/NAME",
+                   help="push to this GitHub repository through the gh CLI, creating it (private) when missing")
+    p.add_argument("--allow-http", action="store_true", help="read from a plain-http address on another machine anyway")
+    p.set_defaults(fn=cmd_mirror)
+
+    p = sub.add_parser("executor", help="serve node execution over HTTP")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8080)
+    p.set_defaults(fn=cmd_executor)
+
+    from .toolcli import add_parser as add_tool_parser
+
+    add_tool_parser(sub)
+
+    from .envcli import add_parser as add_env_parser
+
+    add_env_parser(sub)
+
+    p = sub.add_parser("secrets-key", help="print a new key for EXUVIA_SECRETS_KEY (encrypts the projects' secrets)")
+    p.set_defaults(fn=cmd_secrets_key)
+
+    args = ap.parse_args()
+    load_secret_files()
+    if args.cmd != "secrets-key":
+        check_secrets_key()
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: omnimarket
-Version: 0.4.331
+Version: 0.4.332
 Summary: OmniMarket - Portable ONEX workflow package registry
 Project-URL: Homepage, https://github.com/OmniNode-ai/omnimarket
 Project-URL: Repository, https://github.com/OmniNode-ai/omnimarket
@@ -32,8 +32,9 @@ Requires-Dist: omnibase-infra<0.39.0,>=0.38.75
 Requires-Dist: omnibase-spi<0.24.0,>=0.23.15
 Requires-Dist: omninode-memory<0.19.0,>=0.18.0
 Requires-Dist: packaging>=24.0
+Requires-Dist: pixeltable-pgserver>=0.4.0
 Requires-Dist: psycopg2-binary>=2.9.10
-Requires-Dist: pyasn1>=0.6.4
+Requires-Dist: pyasn1>=0.6.5
 Requires-Dist: pydantic-settings<3.0.0,>=2.0.0
 Requires-Dist: pydantic<3.0.0,>=2.12.5
 Requires-Dist: pyjwt[crypto]>=2.15.1
@@ -56,3 +57,4 @@ Description-Content-Type: text/markdown
 
 OmniMarket provides portable ONEX workflow packages and contract-driven automation.
 Documentation: [public knowledge base](https://github.com/OmniNode-ai/knowledge_base).
+For lightweight APR packaging, run `uv run python -m omnimarket.nodes.node_apr_packaging_effect.runtime_build_light --help` from the checkout. The [packaging node](src/omnimarket/nodes/node_apr_packaging_effect/) also provides the wheel checker and installer renderer.

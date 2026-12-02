@@ -5663,8 +5663,10 @@ class NodeConfigSchemaBench:
         "addons": "addons",
         "allow_addons": "allowAddons",
         "allow_child_process": "allowChildProcess",
+        "allow_env": "allowEnv",
         "allow_ffi": "allowFfi",
         "allow_fs_read": "allowFsRead",
+        "allow_fs_vfs": "allowFsVfs",
         "allow_fs_write": "allowFsWrite",
         "allow_inspector": "allowInspector",
         "allow_net": "allowNet",
@@ -5692,6 +5694,7 @@ class NodeConfigSchemaBench:
         "disable_wasm_trap_handler": "disableWasmTrapHandler",
         "dns_result_order": "dnsResultOrder",
         "enable_fips": "enableFips",
+        "enable_fips_indicator_events": "enableFipsIndicatorEvents",
         "enable_source_maps": "enableSourceMaps",
         "entry_url": "entryUrl",
         "experimental_addon_modules": "experimentalAddonModules",
@@ -5701,16 +5704,20 @@ class NodeConfigSchemaBench:
         "experimental_ffi": "experimentalFfi",
         "experimental_global_navigator": "experimentalGlobalNavigator",
         "experimental_import_meta_resolve": "experimentalImportMetaResolve",
+        "experimental_import_text": "experimentalImportText",
         "experimental_loader": "experimentalLoader",
+        "experimental_package_map": "experimentalPackageMap",
         "experimental_print_required_tla": "experimentalPrintRequiredTla",
         "experimental_repl_await": "experimentalReplAwait",
         "experimental_require_module": "experimentalRequireModule",
         "experimental_shadow_realm": "experimentalShadowRealm",
         "experimental_sqlite": "experimentalSqlite",
         "experimental_stream_iter": "experimentalStreamIter",
+        "experimental_strip_private_modules": "experimentalStripPrivateModules",
+        "experimental_vfs": "experimentalVfs",
         "experimental_vm_modules": "experimentalVmModules",
-        "experimental_websocket": "experimentalWebsocket",
         "experimental_webstorage": "experimentalWebstorage",
+        "experimental_web_worker": "experimentalWebWorker",
         "extra_info_on_fatal_exception": "extraInfoOnFatalException",
         "force_async_hooks_checks": "forceAsyncHooksChecks",
         "force_context_aware": "forceContextAware",
@@ -5768,7 +5775,9 @@ class NodeConfigSchemaBench:
         "test_coverage_exclude": "testCoverageExclude",
         "test_coverage_functions": "testCoverageFunctions",
         "test_coverage_include": "testCoverageInclude",
+        "test_coverage_include_all": "testCoverageIncludeAll",
         "test_coverage_lines": "testCoverageLines",
+        "test_forbid_only": "testForbidOnly",
         "test_global_setup": "testGlobalSetup",
         "test_isolation": "testIsolation",
         "test_name_pattern": "testNamePattern",
@@ -5818,6 +5827,7 @@ class NodeConfigSchemaBench:
         "watch_kill_signal": "watchKillSignal",
         "watch_path": "watchPath",
         "watch_preserve_output": "watchPreserveOutput",
+        "worker_snapshot": "workerSnapshot",
         "zero_fill_buffers": "zeroFillBuffers",
     },
 )
@@ -5828,8 +5838,10 @@ class NodeConfigSchemaNodeOptions:
         addons: typing.Optional[builtins.bool] = None,
         allow_addons: typing.Optional[builtins.bool] = None,
         allow_child_process: typing.Optional[builtins.bool] = None,
+        allow_env: typing.Optional[typing.Sequence[builtins.str]] = None,
         allow_ffi: typing.Optional[builtins.bool] = None,
         allow_fs_read: typing.Optional[typing.Sequence[builtins.str]] = None,
+        allow_fs_vfs: typing.Optional[builtins.bool] = None,
         allow_fs_write: typing.Optional[typing.Sequence[builtins.str]] = None,
         allow_inspector: typing.Optional[builtins.bool] = None,
         allow_net: typing.Optional[builtins.bool] = None,
@@ -5857,6 +5869,7 @@ class NodeConfigSchemaNodeOptions:
         disable_wasm_trap_handler: typing.Optional[builtins.bool] = None,
         dns_result_order: typing.Optional[builtins.str] = None,
         enable_fips: typing.Optional[builtins.bool] = None,
+        enable_fips_indicator_events: typing.Optional[builtins.bool] = None,
         enable_source_maps: typing.Optional[builtins.bool] = None,
         entry_url: typing.Optional[builtins.bool] = None,
         experimental_addon_modules: typing.Optional[builtins.bool] = None,
@@ -5866,16 +5879,20 @@ class NodeConfigSchemaNodeOptions:
         experimental_ffi: typing.Optional[builtins.bool] = None,
         experimental_global_navigator: typing.Optional[builtins.bool] = None,
         experimental_import_meta_resolve: typing.Optional[builtins.bool] = None,
+        experimental_import_text: typing.Optional[builtins.bool] = None,
         experimental_loader: typing.Optional[typing.Sequence[builtins.str]] = None,
+        experimental_package_map: typing.Optional[builtins.str] = None,
         experimental_print_required_tla: typing.Optional[builtins.bool] = None,
         experimental_repl_await: typing.Optional[builtins.bool] = None,
         experimental_require_module: typing.Optional[builtins.bool] = None,
         experimental_shadow_realm: typing.Optional[builtins.bool] = None,
         experimental_sqlite: typing.Optional[builtins.bool] = None,
         experimental_stream_iter: typing.Optional[builtins.bool] = None,
+        experimental_strip_private_modules: typing.Optional[builtins.bool] = None,
+        experimental_vfs: typing.Optional[builtins.bool] = None,
         experimental_vm_modules: typing.Optional[builtins.bool] = None,
-        experimental_websocket: typing.Optional[builtins.bool] = None,
         experimental_webstorage: typing.Optional[builtins.bool] = None,
+        experimental_web_worker: typing.Optional[builtins.bool] = None,
         extra_info_on_fatal_exception: typing.Optional[builtins.bool] = None,
         force_async_hooks_checks: typing.Optional[builtins.bool] = None,
         force_context_aware: typing.Optional[builtins.bool] = None,
@@ -5933,7 +5950,9 @@ class NodeConfigSchemaNodeOptions:
         test_coverage_exclude: typing.Optional[typing.Sequence[builtins.str]] = None,
         test_coverage_functions: typing.Optional[jsii.Number] = None,
         test_coverage_include: typing.Optional[typing.Sequence[builtins.str]] = None,
+        test_coverage_include_all: typing.Optional[builtins.bool] = None,
         test_coverage_lines: typing.Optional[jsii.Number] = None,
+        test_forbid_only: typing.Optional[builtins.bool] = None,
         test_global_setup: typing.Optional[builtins.str] = None,
         test_isolation: typing.Optional[builtins.str] = None,
         test_name_pattern: typing.Optional[typing.Sequence[builtins.str]] = None,
@@ -5983,14 +6002,17 @@ class NodeConfigSchemaNodeOptions:
         watch_kill_signal: typing.Optional[builtins.str] = None,
         watch_path: typing.Optional[typing.Sequence[builtins.str]] = None,
         watch_preserve_output: typing.Optional[builtins.bool] = None,
+        worker_snapshot: typing.Optional[builtins.bool] = None,
         zero_fill_buffers: typing.Optional[builtins.bool] = None,
     ) -> None:
         '''
         :param addons: (experimental) disable loading native addons.
         :param allow_addons: (experimental) allow use of addons when any permissions are set.
         :param allow_child_process: (experimental) allow use of child process when any permissions are set.
+        :param allow_env: (experimental) allow access to environment variables when any permissions are set.
         :param allow_ffi: (experimental) allow use of FFI when any permissions are set.
         :param allow_fs_read: (experimental) allow permissions to read the filesystem.
+        :param allow_fs_vfs: (experimental) allow mounting a virtual file system when any permissions are set.
         :param allow_fs_write: (experimental) allow permissions to write in the filesystem.
         :param allow_inspector: (experimental) allow use of inspector when any permissions are set.
         :param allow_net: (experimental) allow use of network when any permissions are set.
@@ -6018,6 +6040,7 @@ class NodeConfigSchemaNodeOptions:
         :param disable_wasm_trap_handler: (experimental) Disable trap-handler-based WebAssembly bound checks. V8 will insert inline bound checks when compiling WebAssembly which may slow down performance.
         :param dns_result_order: (experimental) set default value of verbatim in dns.lookup. Options are 'ipv4first' (IPv4 addresses are placed before IPv6 addresses) 'ipv6first' (IPv6 addresses are placed before IPv4 addresses) 'verbatim' (addresses are in the order the DNS resolver returned).
         :param enable_fips: (experimental) enable FIPS crypto at startup.
+        :param enable_fips_indicator_events: (experimental) publish FIPS indicator results to the crypto.fips.indicator diagnostics channel.
         :param enable_source_maps: (experimental) Source Map V3 support for stack traces.
         :param entry_url: (experimental) Treat the entrypoint as a URL.
         :param experimental_addon_modules: (experimental) experimental import support for addons.
@@ -6027,20 +6050,24 @@ class NodeConfigSchemaNodeOptions:
         :param experimental_ffi: (experimental) experimental node:ffi module.
         :param experimental_global_navigator: (experimental) expose experimental Navigator API on the global scope.
         :param experimental_import_meta_resolve: (experimental) experimental ES Module import.meta.resolve() parentURL support.
+        :param experimental_import_text: (experimental) experimental support for importing source as text with import attributes.
         :param experimental_loader: (experimental) use the specified module as a custom loader.
+        :param experimental_package_map: (experimental) use the specified file for package map resolution.
         :param experimental_print_required_tla: (experimental) Print pending top-level await. If --require-module is true, evaluate asynchronous graphs loaded by ``require()`` but do not run the microtasks, in order to find and print top-level await in the graph
         :param experimental_repl_await: (experimental) experimental await keyword support in REPL.
         :param experimental_require_module: (experimental) Legacy alias for --require-module.
         :param experimental_shadow_realm: 
         :param experimental_sqlite: (experimental) experimental node:sqlite module.
         :param experimental_stream_iter: (experimental) experimental iterable streams API (node:stream/iter).
+        :param experimental_strip_private_modules: (experimental) Type-stripping for TypeScript files under node_modules belonging to packages marked "private": true.
+        :param experimental_vfs: (experimental) experimental node:vfs module.
         :param experimental_vm_modules: (experimental) experimental ES Module support in vm module.
-        :param experimental_websocket: (experimental) experimental WebSocket API.
         :param experimental_webstorage: (experimental) experimental Web Storage API.
+        :param experimental_web_worker: (experimental) experimental Web Worker API.
         :param extra_info_on_fatal_exception: (experimental) hide extra information on fatal exception that causes exit.
         :param force_async_hooks_checks: (experimental) disable checks for async_hooks.
         :param force_context_aware: (experimental) disable loading non-context-aware addons.
-        :param force_fips: (experimental) force FIPS crypto (cannot be disabled).
+        :param force_fips: (experimental) force FIPS crypto (optional mode: provider or strict).
         :param force_node_api_uncaught_exceptions_policy: (experimental) enforces 'uncaughtException' event on Node API asynchronous callbacks.
         :param frozen_intrinsics: (experimental) experimental frozen intrinsics support.
         :param global_search_paths: (experimental) disable global module search paths.
@@ -6094,7 +6121,9 @@ class NodeConfigSchemaNodeOptions:
         :param test_coverage_exclude: (experimental) exclude files from coverage report that match this glob pattern.
         :param test_coverage_functions: (experimental) the function coverage minimum threshold.
         :param test_coverage_include: (experimental) include files in coverage report that match this glob pattern.
+        :param test_coverage_include_all: (experimental) include source files that were never loaded in the coverage report.
         :param test_coverage_lines: (experimental) the line coverage minimum threshold.
+        :param test_forbid_only: (experimental) fail tests that use the 'only' option.
         :param test_global_setup: (experimental) specifies the path to the global setup file.
         :param test_isolation: (experimental) configures the type of test isolation used in the test runner.
         :param test_name_pattern: (experimental) run tests whose name matches this regular expression.
@@ -6134,7 +6163,7 @@ class NodeConfigSchemaNodeOptions:
         :param unhandled_rejections: (experimental) define unhandled rejections behavior. Options are 'strict' (always raise an error), 'throw' (raise an error unless 'unhandledRejection' hook is set), 'warn' (log a warning), 'none' (silence warnings), 'warn-with-error-code' (log a warning and set exit code 1 unless 'unhandledRejection' hook is set). (default: throw)
         :param use_bundled_ca: (experimental) use bundled CA store (default).
         :param use_env_proxy: (experimental) parse proxy settings from HTTP_PROXY/HTTPS_PROXY/NO_PROXYenvironment variables and apply the setting in global HTTP/HTTPS clients.
-        :param use_largepages: (experimental) This option is no longer supported and a no-op. Options are 'off' (default), 'on' (report a warning to stderr), or 'silent' (same as 'off').
+        :param use_largepages: (experimental) This option is no longer supported and a no-op. It still accepts these values for compatibility: 'off' (default), 'on' (report a warning to stderr), or 'silent' (same as 'off').
         :param use_openssl_ca: (experimental) use OpenSSL's default CA store.
         :param use_system_ca: (experimental) use system's CA store.
         :param v8_pool_size: (experimental) set V8's thread pool size.
@@ -6144,6 +6173,7 @@ class NodeConfigSchemaNodeOptions:
         :param watch_kill_signal: (experimental) kill signal to send to the process on watch mode restarts(default: SIGTERM).
         :param watch_path: (experimental) path to watch.
         :param watch_preserve_output: (experimental) preserve outputs on watch mode restart.
+        :param worker_snapshot: (experimental) start worker threads from the bootstrapped context in the built-in startup snapshot.
         :param zero_fill_buffers: (experimental) automatically zero-fill all newly allocated Buffer instances.
 
         :stability: experimental
@@ -6154,8 +6184,10 @@ class NodeConfigSchemaNodeOptions:
             check_type(argname="argument addons", value=addons, expected_type=type_hints["addons"])
             check_type(argname="argument allow_addons", value=allow_addons, expected_type=type_hints["allow_addons"])
             check_type(argname="argument allow_child_process", value=allow_child_process, expected_type=type_hints["allow_child_process"])
+            check_type(argname="argument allow_env", value=allow_env, expected_type=type_hints["allow_env"])
             check_type(argname="argument allow_ffi", value=allow_ffi, expected_type=type_hints["allow_ffi"])
             check_type(argname="argument allow_fs_read", value=allow_fs_read, expected_type=type_hints["allow_fs_read"])
+            check_type(argname="argument allow_fs_vfs", value=allow_fs_vfs, expected_type=type_hints["allow_fs_vfs"])
             check_type(argname="argument allow_fs_write", value=allow_fs_write, expected_type=type_hints["allow_fs_write"])
             check_type(argname="argument allow_inspector", value=allow_inspector, expected_type=type_hints["allow_inspector"])
             check_type(argname="argument allow_net", value=allow_net, expected_type=type_hints["allow_net"])
@@ -6183,6 +6215,7 @@ class NodeConfigSchemaNodeOptions:
             check_type(argname="argument disable_wasm_trap_handler", value=disable_wasm_trap_handler, expected_type=type_hints["disable_wasm_trap_handler"])
             check_type(argname="argument dns_result_order", value=dns_result_order, expected_type=type_hints["dns_result_order"])
             check_type(argname="argument enable_fips", value=enable_fips, expected_type=type_hints["enable_fips"])
+            check_type(argname="argument enable_fips_indicator_events", value=enable_fips_indicator_events, expected_type=type_hints["enable_fips_indicator_events"])
             check_type(argname="argument enable_source_maps", value=enable_source_maps, expected_type=type_hints["enable_source_maps"])
             check_type(argname="argument entry_url", value=entry_url, expected_type=type_hints["entry_url"])
             check_type(argname="argument experimental_addon_modules", value=experimental_addon_modules, expected_type=type_hints["experimental_addon_modules"])
@@ -6192,16 +6225,20 @@ class NodeConfigSchemaNodeOptions:
             check_type(argname="argument experimental_ffi", value=experimental_ffi, expected_type=type_hints["experimental_ffi"])
             check_type(argname="argument experimental_global_navigator", value=experimental_global_navigator, expected_type=type_hints["experimental_global_navigator"])
             check_type(argname="argument experimental_import_meta_resolve", value=experimental_import_meta_resolve, expected_type=type_hints["experimental_import_meta_resolve"])
+            check_type(argname="argument experimental_import_text", value=experimental_import_text, expected_type=type_hints["experimental_import_text"])
             check_type(argname="argument experimental_loader", value=experimental_loader, expected_type=type_hints["experimental_loader"])
+            check_type(argname="argument experimental_package_map", value=experimental_package_map, expected_type=type_hints["experimental_package_map"])
             check_type(argname="argument experimental_print_required_tla", value=experimental_print_required_tla, expected_type=type_hints["experimental_print_required_tla"])
             check_type(argname="argument experimental_repl_await", value=experimental_repl_await, expected_type=type_hints["experimental_repl_await"])
             check_type(argname="argument experimental_require_module", value=experimental_require_module, expected_type=type_hints["experimental_require_module"])
             check_type(argname="argument experimental_shadow_realm", value=experimental_shadow_realm, expected_type=type_hints["experimental_shadow_realm"])
             check_type(argname="argument experimental_sqlite", value=experimental_sqlite, expected_type=type_hints["experimental_sqlite"])
             check_type(argname="argument experimental_stream_iter", value=experimental_stream_iter, expected_type=type_hints["experimental_stream_iter"])
+            check_type(argname="argument experimental_strip_private_modules", value=experimental_strip_private_modules, expected_type=type_hints["experimental_strip_private_modules"])
+            check_type(argname="argument experimental_vfs", value=experimental_vfs, expected_type=type_hints["experimental_vfs"])
             check_type(argname="argument experimental_vm_modules", value=experimental_vm_modules, expected_type=type_hints["experimental_vm_modules"])
-            check_type(argname="argument experimental_websocket", value=experimental_websocket, expected_type=type_hints["experimental_websocket"])
             check_type(argname="argument experimental_webstorage", value=experimental_webstorage, expected_type=type_hints["experimental_webstorage"])
+            check_type(argname="argument experimental_web_worker", value=experimental_web_worker, expected_type=type_hints["experimental_web_worker"])
             check_type(argname="argument extra_info_on_fatal_exception", value=extra_info_on_fatal_exception, expected_type=type_hints["extra_info_on_fatal_exception"])
             check_type(argname="argument force_async_hooks_checks", value=force_async_hooks_checks, expected_type=type_hints["force_async_hooks_checks"])
             check_type(argname="argument force_context_aware", value=force_context_aware, expected_type=type_hints["force_context_aware"])
@@ -6259,7 +6296,9 @@ class NodeConfigSchemaNodeOptions:
             check_type(argname="argument test_coverage_exclude", value=test_coverage_exclude, expected_type=type_hints["test_coverage_exclude"])
             check_type(argname="argument test_coverage_functions", value=test_coverage_functions, expected_type=type_hints["test_coverage_functions"])
             check_type(argname="argument test_coverage_include", value=test_coverage_include, expected_type=type_hints["test_coverage_include"])
+            check_type(argname="argument test_coverage_include_all", value=test_coverage_include_all, expected_type=type_hints["test_coverage_include_all"])
             check_type(argname="argument test_coverage_lines", value=test_coverage_lines, expected_type=type_hints["test_coverage_lines"])
+            check_type(argname="argument test_forbid_only", value=test_forbid_only, expected_type=type_hints["test_forbid_only"])
             check_type(argname="argument test_global_setup", value=test_global_setup, expected_type=type_hints["test_global_setup"])
             check_type(argname="argument test_isolation", value=test_isolation, expected_type=type_hints["test_isolation"])
             check_type(argname="argument test_name_pattern", value=test_name_pattern, expected_type=type_hints["test_name_pattern"])
@@ -6309,6 +6348,7 @@ class NodeConfigSchemaNodeOptions:
             check_type(argname="argument watch_kill_signal", value=watch_kill_signal, expected_type=type_hints["watch_kill_signal"])
             check_type(argname="argument watch_path", value=watch_path, expected_type=type_hints["watch_path"])
             check_type(argname="argument watch_preserve_output", value=watch_preserve_output, expected_type=type_hints["watch_preserve_output"])
+            check_type(argname="argument worker_snapshot", value=worker_snapshot, expected_type=type_hints["worker_snapshot"])
             check_type(argname="argument zero_fill_buffers", value=zero_fill_buffers, expected_type=type_hints["zero_fill_buffers"])
         self._values: typing.Dict[builtins.str, typing.Any] = {}
         if addons is not None:
@@ -6317,10 +6357,14 @@ class NodeConfigSchemaNodeOptions:
             self._values["allow_addons"] = allow_addons
         if allow_child_process is not None:
             self._values["allow_child_process"] = allow_child_process
+        if allow_env is not None:
+            self._values["allow_env"] = allow_env
         if allow_ffi is not None:
             self._values["allow_ffi"] = allow_ffi
         if allow_fs_read is not None:
             self._values["allow_fs_read"] = allow_fs_read
+        if allow_fs_vfs is not None:
+            self._values["allow_fs_vfs"] = allow_fs_vfs
         if allow_fs_write is not None:
             self._values["allow_fs_write"] = allow_fs_write
         if allow_inspector is not None:
@@ -6375,6 +6419,8 @@ class NodeConfigSchemaNodeOptions:
             self._values["dns_result_order"] = dns_result_order
         if enable_fips is not None:
             self._values["enable_fips"] = enable_fips
+        if enable_fips_indicator_events is not None:
+            self._values["enable_fips_indicator_events"] = enable_fips_indicator_events
         if enable_source_maps is not None:
             self._values["enable_source_maps"] = enable_source_maps
         if entry_url is not None:
@@ -6393,8 +6439,12 @@ class NodeConfigSchemaNodeOptions:
             self._values["experimental_global_navigator"] = experimental_global_navigator
         if experimental_import_meta_resolve is not None:
             self._values["experimental_import_meta_resolve"] = experimental_import_meta_resolve
+        if experimental_import_text is not None:
+            self._values["experimental_import_text"] = experimental_import_text
         if experimental_loader is not None:
             self._values["experimental_loader"] = experimental_loader
+        if experimental_package_map is not None:
+            self._values["experimental_package_map"] = experimental_package_map
         if experimental_print_required_tla is not None:
             self._values["experimental_print_required_tla"] = experimental_print_required_tla
         if experimental_repl_await is not None:
@@ -6407,12 +6457,16 @@ class NodeConfigSchemaNodeOptions:
             self._values["experimental_sqlite"] = experimental_sqlite
         if experimental_stream_iter is not None:
             self._values["experimental_stream_iter"] = experimental_stream_iter
+        if experimental_strip_private_modules is not None:
+            self._values["experimental_strip_private_modules"] = experimental_strip_private_modules
+        if experimental_vfs is not None:
+            self._values["experimental_vfs"] = experimental_vfs
         if experimental_vm_modules is not None:
             self._values["experimental_vm_modules"] = experimental_vm_modules
-        if experimental_websocket is not None:
-            self._values["experimental_websocket"] = experimental_websocket
         if experimental_webstorage is not None:
             self._values["experimental_webstorage"] = experimental_webstorage
+        if experimental_web_worker is not None:
+            self._values["experimental_web_worker"] = experimental_web_worker
         if extra_info_on_fatal_exception is not None:
             self._values["extra_info_on_fatal_exception"] = extra_info_on_fatal_exception
         if force_async_hooks_checks is not None:
@@ -6527,8 +6581,12 @@ class NodeConfigSchemaNodeOptions:
             self._values["test_coverage_functions"] = test_coverage_functions
         if test_coverage_include is not None:
             self._values["test_coverage_include"] = test_coverage_include
+        if test_coverage_include_all is not None:
+            self._values["test_coverage_include_all"] = test_coverage_include_all
         if test_coverage_lines is not None:
             self._values["test_coverage_lines"] = test_coverage_lines
+        if test_forbid_only is not None:
+            self._values["test_forbid_only"] = test_forbid_only
         if test_global_setup is not None:
             self._values["test_global_setup"] = test_global_setup
         if test_isolation is not None:
@@ -6627,6 +6685,8 @@ class NodeConfigSchemaNodeOptions:
             self._values["watch_path"] = watch_path
         if watch_preserve_output is not None:
             self._values["watch_preserve_output"] = watch_preserve_output
+        if worker_snapshot is not None:
+            self._values["worker_snapshot"] = worker_snapshot
         if zero_fill_buffers is not None:
             self._values["zero_fill_buffers"] = zero_fill_buffers
 
@@ -6661,6 +6721,16 @@ class NodeConfigSchemaNodeOptions:
         return typing.cast(typing.Optional[builtins.bool], result)
 
     @builtins.property
+    def allow_env(self) -> typing.Optional[typing.List[builtins.str]]:
+        '''(experimental) allow access to environment variables when any permissions are set.
+
+        :stability: experimental
+        :schema: NodeConfigSchemaNodeOptions#allow-env
+        '''
+        result = self._values.get("allow_env")
+        return typing.cast(typing.Optional[typing.List[builtins.str]], result)
+
+    @builtins.property
     def allow_ffi(self) -> typing.Optional[builtins.bool]:
         '''(experimental) allow use of FFI when any permissions are set.
 
@@ -6679,6 +6749,16 @@ class NodeConfigSchemaNodeOptions:
         '''
         result = self._values.get("allow_fs_read")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
+
+    @builtins.property
+    def allow_fs_vfs(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) allow mounting a virtual file system when any permissions are set.
+
+        :stability: experimental
+        :schema: NodeConfigSchemaNodeOptions#allow-fs-vfs
+        '''
+        result = self._values.get("allow_fs_vfs")
+        return typing.cast(typing.Optional[builtins.bool], result)
 
     @builtins.property
     def allow_fs_write(self) -> typing.Optional[typing.List[builtins.str]]:
@@ -6958,6 +7038,16 @@ class NodeConfigSchemaNodeOptions:
         return typing.cast(typing.Optional[builtins.bool], result)
 
     @builtins.property
+    def enable_fips_indicator_events(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) publish FIPS indicator results to the crypto.fips.indicator diagnostics channel.
+
+        :stability: experimental
+        :schema: NodeConfigSchemaNodeOptions#enable-fips-indicator-events
+        '''
+        result = self._values.get("enable_fips_indicator_events")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
     def enable_source_maps(self) -> typing.Optional[builtins.bool]:
         '''(experimental) Source Map V3 support for stack traces.
 
@@ -7048,6 +7138,16 @@ class NodeConfigSchemaNodeOptions:
         return typing.cast(typing.Optional[builtins.bool], result)
 
     @builtins.property
+    def experimental_import_text(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) experimental support for importing source as text with import attributes.
+
+        :stability: experimental
+        :schema: NodeConfigSchemaNodeOptions#experimental-import-text
+        '''
+        result = self._values.get("experimental_import_text")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
     def experimental_loader(self) -> typing.Optional[typing.List[builtins.str]]:
         '''(experimental) use the specified module as a custom loader.
 
@@ -7056,6 +7156,16 @@ class NodeConfigSchemaNodeOptions:
         '''
         result = self._values.get("experimental_loader")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
+
+    @builtins.property
+    def experimental_package_map(self) -> typing.Optional[builtins.str]:
+        '''(experimental) use the specified file for package map resolution.
+
+        :stability: experimental
+        :schema: NodeConfigSchemaNodeOptions#experimental-package-map
+        '''
+        result = self._values.get("experimental_package_map")
+        return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def experimental_print_required_tla(self) -> typing.Optional[builtins.bool]:
@@ -7119,6 +7229,26 @@ class NodeConfigSchemaNodeOptions:
         return typing.cast(typing.Optional[builtins.bool], result)
 
     @builtins.property
+    def experimental_strip_private_modules(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Type-stripping for TypeScript files under node_modules belonging to packages marked "private": true.
+
+        :stability: experimental
+        :schema: NodeConfigSchemaNodeOptions#experimental-strip-private-modules
+        '''
+        result = self._values.get("experimental_strip_private_modules")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def experimental_vfs(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) experimental node:vfs module.
+
+        :stability: experimental
+        :schema: NodeConfigSchemaNodeOptions#experimental-vfs
+        '''
+        result = self._values.get("experimental_vfs")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
     def experimental_vm_modules(self) -> typing.Optional[builtins.bool]:
         '''(experimental) experimental ES Module support in vm module.
 
@@ -7129,16 +7259,6 @@ class NodeConfigSchemaNodeOptions:
         return typing.cast(typing.Optional[builtins.bool], result)
 
     @builtins.property
-    def experimental_websocket(self) -> typing.Optional[builtins.bool]:
-        '''(experimental) experimental WebSocket API.
-
-        :stability: experimental
-        :schema: NodeConfigSchemaNodeOptions#experimental-websocket
-        '''
-        result = self._values.get("experimental_websocket")
-        return typing.cast(typing.Optional[builtins.bool], result)
-
-    @builtins.property
     def experimental_webstorage(self) -> typing.Optional[builtins.bool]:
         '''(experimental) experimental Web Storage API.
 
@@ -7146,6 +7266,16 @@ class NodeConfigSchemaNodeOptions:
         :schema: NodeConfigSchemaNodeOptions#experimental-webstorage
         '''
         result = self._values.get("experimental_webstorage")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def experimental_web_worker(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) experimental Web Worker API.
+
+        :stability: experimental
+        :schema: NodeConfigSchemaNodeOptions#experimental-web-worker
+        '''
+        result = self._values.get("experimental_web_worker")
         return typing.cast(typing.Optional[builtins.bool], result)
 
     @builtins.property
@@ -7180,7 +7310,7 @@ class NodeConfigSchemaNodeOptions:
 
     @builtins.property
     def force_fips(self) -> typing.Optional[builtins.bool]:
-        '''(experimental) force FIPS crypto (cannot be disabled).
+        '''(experimental) force FIPS crypto (optional mode: provider or strict).
 
         :stability: experimental
         :schema: NodeConfigSchemaNodeOptions#force-fips
@@ -7735,6 +7865,16 @@ class NodeConfigSchemaNodeOptions:
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
+    def test_coverage_include_all(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) include source files that were never loaded in the coverage report.
+
+        :stability: experimental
+        :schema: NodeConfigSchemaNodeOptions#test-coverage-include-all
+        '''
+        result = self._values.get("test_coverage_include_all")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
     def test_coverage_lines(self) -> typing.Optional[jsii.Number]:
         '''(experimental) the line coverage minimum threshold.
 
@@ -7743,6 +7883,16 @@ class NodeConfigSchemaNodeOptions:
         '''
         result = self._values.get("test_coverage_lines")
         return typing.cast(typing.Optional[jsii.Number], result)
+
+    @builtins.property
+    def test_forbid_only(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) fail tests that use the 'only' option.
+
+        :stability: experimental
+        :schema: NodeConfigSchemaNodeOptions#test-forbid-only
+        '''
+        result = self._values.get("test_forbid_only")
+        return typing.cast(typing.Optional[builtins.bool], result)
 
     @builtins.property
     def test_global_setup(self) -> typing.Optional[builtins.str]:
@@ -8142,7 +8292,7 @@ class NodeConfigSchemaNodeOptions:
     def use_largepages(self) -> typing.Optional[builtins.str]:
         '''(experimental) This option is no longer supported and a no-op.
 
-        Options are 'off' (default), 'on' (report a warning to stderr), or 'silent' (same as 'off').
+        It still accepts these values for compatibility: 'off' (default), 'on' (report a warning to stderr), or 'silent' (same as 'off').
 
         :stability: experimental
         :schema: NodeConfigSchemaNodeOptions#use-largepages
@@ -8240,6 +8390,16 @@ class NodeConfigSchemaNodeOptions:
         return typing.cast(typing.Optional[builtins.bool], result)
 
     @builtins.property
+    def worker_snapshot(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) start worker threads from the bootstrapped context in the built-in startup snapshot.
+
+        :stability: experimental
+        :schema: NodeConfigSchemaNodeOptions#worker-snapshot
+        '''
+        result = self._values.get("worker_snapshot")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
     def zero_fill_buffers(self) -> typing.Optional[builtins.bool]:
         '''(experimental) automatically zero-fill all newly allocated Buffer instances.
 
@@ -8267,8 +8427,10 @@ class NodeConfigSchemaNodeOptions:
     name_mapping={
         "allow_addons": "allowAddons",
         "allow_child_process": "allowChildProcess",
+        "allow_env": "allowEnv",
         "allow_ffi": "allowFfi",
         "allow_fs_read": "allowFsRead",
+        "allow_fs_vfs": "allowFsVfs",
         "allow_fs_write": "allowFsWrite",
         "allow_inspector": "allowInspector",
         "allow_net": "allowNet",
@@ -8284,8 +8446,10 @@ class NodeConfigSchemaPermission:
         *,
         allow_addons: typing.Optional[builtins.bool] = None,
         allow_child_process: typing.Optional[builtins.bool] = None,
+        allow_env: typing.Optional[typing.Sequence[builtins.str]] = None,
         allow_ffi: typing.Optional[builtins.bool] = None,
         allow_fs_read: typing.Optional[typing.Sequence[builtins.str]] = None,
+        allow_fs_vfs: typing.Optional[builtins.bool] = None,
         allow_fs_write: typing.Optional[typing.Sequence[builtins.str]] = None,
         allow_inspector: typing.Optional[builtins.bool] = None,
         allow_net: typing.Optional[builtins.bool] = None,
@@ -8297,8 +8461,10 @@ class NodeConfigSchemaPermission:
         '''
         :param allow_addons: (experimental) allow use of addons when any permissions are set.
         :param allow_child_process: (experimental) allow use of child process when any permissions are set.
+        :param allow_env: (experimental) allow access to environment variables when any permissions are set.
         :param allow_ffi: (experimental) allow use of FFI when any permissions are set.
         :param allow_fs_read: (experimental) allow permissions to read the filesystem.
+        :param allow_fs_vfs: (experimental) allow mounting a virtual file system when any permissions are set.
         :param allow_fs_write: (experimental) allow permissions to write in the filesystem.
         :param allow_inspector: (experimental) allow use of inspector when any permissions are set.
         :param allow_net: (experimental) allow use of network when any permissions are set.
@@ -8314,8 +8480,10 @@ class NodeConfigSchemaPermission:
             type_hints = cached_type_hints(_typecheckingstub__711e7929fa5c5906392483b47437b91f7cd444fa26492657f47fb7bb00d895a0)
             check_type(argname="argument allow_addons", value=allow_addons, expected_type=type_hints["allow_addons"])
             check_type(argname="argument allow_child_process", value=allow_child_process, expected_type=type_hints["allow_child_process"])
+            check_type(argname="argument allow_env", value=allow_env, expected_type=type_hints["allow_env"])
             check_type(argname="argument allow_ffi", value=allow_ffi, expected_type=type_hints["allow_ffi"])
             check_type(argname="argument allow_fs_read", value=allow_fs_read, expected_type=type_hints["allow_fs_read"])
+            check_type(argname="argument allow_fs_vfs", value=allow_fs_vfs, expected_type=type_hints["allow_fs_vfs"])
             check_type(argname="argument allow_fs_write", value=allow_fs_write, expected_type=type_hints["allow_fs_write"])
             check_type(argname="argument allow_inspector", value=allow_inspector, expected_type=type_hints["allow_inspector"])
             check_type(argname="argument allow_net", value=allow_net, expected_type=type_hints["allow_net"])
@@ -8328,10 +8496,14 @@ class NodeConfigSchemaPermission:
             self._values["allow_addons"] = allow_addons
         if allow_child_process is not None:
             self._values["allow_child_process"] = allow_child_process
+        if allow_env is not None:
+            self._values["allow_env"] = allow_env
         if allow_ffi is not None:
             self._values["allow_ffi"] = allow_ffi
         if allow_fs_read is not None:
             self._values["allow_fs_read"] = allow_fs_read
+        if allow_fs_vfs is not None:
+            self._values["allow_fs_vfs"] = allow_fs_vfs
         if allow_fs_write is not None:
             self._values["allow_fs_write"] = allow_fs_write
         if allow_inspector is not None:
@@ -8368,6 +8540,16 @@ class NodeConfigSchemaPermission:
         return typing.cast(typing.Optional[builtins.bool], result)
 
     @builtins.property
+    def allow_env(self) -> typing.Optional[typing.List[builtins.str]]:
+        '''(experimental) allow access to environment variables when any permissions are set.
+
+        :stability: experimental
+        :schema: NodeConfigSchemaPermission#allow-env
+        '''
+        result = self._values.get("allow_env")
+        return typing.cast(typing.Optional[typing.List[builtins.str]], result)
+
+    @builtins.property
     def allow_ffi(self) -> typing.Optional[builtins.bool]:
         '''(experimental) allow use of FFI when any permissions are set.
 
@@ -8386,6 +8568,16 @@ class NodeConfigSchemaPermission:
         '''
         result = self._values.get("allow_fs_read")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
+
+    @builtins.property
+    def allow_fs_vfs(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) allow mounting a virtual file system when any permissions are set.
+
+        :stability: experimental
+        :schema: NodeConfigSchemaPermission#allow-fs-vfs
+        '''
+        result = self._values.get("allow_fs_vfs")
+        return typing.cast(typing.Optional[builtins.bool], result)
 
     @builtins.property
     def allow_fs_write(self) -> typing.Optional[typing.List[builtins.str]]:
@@ -8475,13 +8667,16 @@ class NodeConfigSchemaPermission:
     name_mapping={
         "experimental_test_coverage": "experimentalTestCoverage",
         "experimental_test_module_mocks": "experimentalTestModuleMocks",
+        "experimental_test_tag_filter": "experimentalTestTagFilter",
         "test": "test",
         "test_concurrency": "testConcurrency",
         "test_coverage_branches": "testCoverageBranches",
         "test_coverage_exclude": "testCoverageExclude",
         "test_coverage_functions": "testCoverageFunctions",
         "test_coverage_include": "testCoverageInclude",
+        "test_coverage_include_all": "testCoverageIncludeAll",
         "test_coverage_lines": "testCoverageLines",
+        "test_forbid_only": "testForbidOnly",
         "test_force_exit": "testForceExit",
         "test_global_setup": "testGlobalSetup",
         "test_isolation": "testIsolation",
@@ -8504,13 +8699,16 @@ class NodeConfigSchemaTest:
         *,
         experimental_test_coverage: typing.Optional[builtins.bool] = None,
         experimental_test_module_mocks: typing.Optional[builtins.bool] = None,
+        experimental_test_tag_filter: typing.Optional[typing.Sequence[builtins.str]] = None,
         test: typing.Optional[builtins.bool] = None,
         test_concurrency: typing.Optional[jsii.Number] = None,
         test_coverage_branches: typing.Optional[jsii.Number] = None,
         test_coverage_exclude: typing.Optional[typing.Sequence[builtins.str]] = None,
         test_coverage_functions: typing.Optional[jsii.Number] = None,
         test_coverage_include: typing.Optional[typing.Sequence[builtins.str]] = None,
+        test_coverage_include_all: typing.Optional[builtins.bool] = None,
         test_coverage_lines: typing.Optional[jsii.Number] = None,
+        test_forbid_only: typing.Optional[builtins.bool] = None,
         test_force_exit: typing.Optional[builtins.bool] = None,
         test_global_setup: typing.Optional[builtins.str] = None,
         test_isolation: typing.Optional[builtins.str] = None,
@@ -8529,13 +8727,16 @@ class NodeConfigSchemaTest:
         '''
         :param experimental_test_coverage: (experimental) enable code coverage in the test runner.
         :param experimental_test_module_mocks: (experimental) enable module mocking in the test runner.
+        :param experimental_test_tag_filter: (experimental) run tests matching the given tag filter expression.
         :param test: (experimental) launch test runner on startup.
         :param test_concurrency: (experimental) specify test runner concurrency.
         :param test_coverage_branches: (experimental) the branch coverage minimum threshold.
         :param test_coverage_exclude: (experimental) exclude files from coverage report that match this glob pattern.
         :param test_coverage_functions: (experimental) the function coverage minimum threshold.
         :param test_coverage_include: (experimental) include files in coverage report that match this glob pattern.
+        :param test_coverage_include_all: (experimental) include source files that were never loaded in the coverage report.
         :param test_coverage_lines: (experimental) the line coverage minimum threshold.
+        :param test_forbid_only: (experimental) fail tests that use the 'only' option.
         :param test_force_exit: (experimental) force test runner to exit upon completion.
         :param test_global_setup: (experimental) specifies the path to the global setup file.
         :param test_isolation: (experimental) configures the type of test isolation used in the test runner.
@@ -8558,13 +8759,16 @@ class NodeConfigSchemaTest:
             type_hints = cached_type_hints(_typecheckingstub__59418da63e287c3a84d454002654e970909d2f661642205cc45bb06f74793364)
             check_type(argname="argument experimental_test_coverage", value=experimental_test_coverage, expected_type=type_hints["experimental_test_coverage"])
             check_type(argname="argument experimental_test_module_mocks", value=experimental_test_module_mocks, expected_type=type_hints["experimental_test_module_mocks"])
+            check_type(argname="argument experimental_test_tag_filter", value=experimental_test_tag_filter, expected_type=type_hints["experimental_test_tag_filter"])
             check_type(argname="argument test", value=test, expected_type=type_hints["test"])
             check_type(argname="argument test_concurrency", value=test_concurrency, expected_type=type_hints["test_concurrency"])
             check_type(argname="argument test_coverage_branches", value=test_coverage_branches, expected_type=type_hints["test_coverage_branches"])
             check_type(argname="argument test_coverage_exclude", value=test_coverage_exclude, expected_type=type_hints["test_coverage_exclude"])
             check_type(argname="argument test_coverage_functions", value=test_coverage_functions, expected_type=type_hints["test_coverage_functions"])
             check_type(argname="argument test_coverage_include", value=test_coverage_include, expected_type=type_hints["test_coverage_include"])
+            check_type(argname="argument test_coverage_include_all", value=test_coverage_include_all, expected_type=type_hints["test_coverage_include_all"])
             check_type(argname="argument test_coverage_lines", value=test_coverage_lines, expected_type=type_hints["test_coverage_lines"])
+            check_type(argname="argument test_forbid_only", value=test_forbid_only, expected_type=type_hints["test_forbid_only"])
             check_type(argname="argument test_force_exit", value=test_force_exit, expected_type=type_hints["test_force_exit"])
             check_type(argname="argument test_global_setup", value=test_global_setup, expected_type=type_hints["test_global_setup"])
             check_type(argname="argument test_isolation", value=test_isolation, expected_type=type_hints["test_isolation"])
@@ -8584,6 +8788,8 @@ class NodeConfigSchemaTest:
             self._values["experimental_test_coverage"] = experimental_test_coverage
         if experimental_test_module_mocks is not None:
             self._values["experimental_test_module_mocks"] = experimental_test_module_mocks
+        if experimental_test_tag_filter is not None:
+            self._values["experimental_test_tag_filter"] = experimental_test_tag_filter
         if test is not None:
             self._values["test"] = test
         if test_concurrency is not None:
@@ -8596,8 +8802,12 @@ class NodeConfigSchemaTest:
             self._values["test_coverage_functions"] = test_coverage_functions
         if test_coverage_include is not None:
             self._values["test_coverage_include"] = test_coverage_include
+        if test_coverage_include_all is not None:
+            self._values["test_coverage_include_all"] = test_coverage_include_all
         if test_coverage_lines is not None:
             self._values["test_coverage_lines"] = test_coverage_lines
+        if test_forbid_only is not None:
+            self._values["test_forbid_only"] = test_forbid_only
         if test_force_exit is not None:
             self._values["test_force_exit"] = test_force_exit
         if test_global_setup is not None:
@@ -8646,6 +8856,18 @@ class NodeConfigSchemaTest:
         '''
         result = self._values.get("experimental_test_module_mocks")
         return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def experimental_test_tag_filter(
+        self,
+    ) -> typing.Optional[typing.List[builtins.str]]:
+        '''(experimental) run tests matching the given tag filter expression.
+
+        :stability: experimental
+        :schema: NodeConfigSchemaTest#experimental-test-tag-filter
+        '''
+        result = self._values.get("experimental_test_tag_filter")
+        return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def test(self) -> typing.Optional[builtins.bool]:
@@ -8708,6 +8930,16 @@ class NodeConfigSchemaTest:
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
+    def test_coverage_include_all(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) include source files that were never loaded in the coverage report.
+
+        :stability: experimental
+        :schema: NodeConfigSchemaTest#test-coverage-include-all
+        '''
+        result = self._values.get("test_coverage_include_all")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
     def test_coverage_lines(self) -> typing.Optional[jsii.Number]:
         '''(experimental) the line coverage minimum threshold.
 
@@ -8716,6 +8948,16 @@ class NodeConfigSchemaTest:
         '''
         result = self._values.get("test_coverage_lines")
         return typing.cast(typing.Optional[jsii.Number], result)
+
+    @builtins.property
+    def test_forbid_only(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) fail tests that use the 'only' option.
+
+        :stability: experimental
+        :schema: NodeConfigSchemaTest#test-forbid-only
+        '''
+        result = self._values.get("test_forbid_only")
+        return typing.cast(typing.Optional[builtins.bool], result)
 
     @builtins.property
     def test_force_exit(self) -> typing.Optional[builtins.bool]:
@@ -33214,8 +33456,10 @@ def _typecheckingstub__e6c0d7f031ab61205e58075998158746dc73f126b48a415ae96883afd
     addons: typing.Optional[builtins.bool] = None,
     allow_addons: typing.Optional[builtins.bool] = None,
     allow_child_process: typing.Optional[builtins.bool] = None,
+    allow_env: typing.Optional[typing.Sequence[builtins.str]] = None,
     allow_ffi: typing.Optional[builtins.bool] = None,
     allow_fs_read: typing.Optional[typing.Sequence[builtins.str]] = None,
+    allow_fs_vfs: typing.Optional[builtins.bool] = None,
     allow_fs_write: typing.Optional[typing.Sequence[builtins.str]] = None,
     allow_inspector: typing.Optional[builtins.bool] = None,
     allow_net: typing.Optional[builtins.bool] = None,
@@ -33243,6 +33487,7 @@ def _typecheckingstub__e6c0d7f031ab61205e58075998158746dc73f126b48a415ae96883afd
     disable_wasm_trap_handler: typing.Optional[builtins.bool] = None,
     dns_result_order: typing.Optional[builtins.str] = None,
     enable_fips: typing.Optional[builtins.bool] = None,
+    enable_fips_indicator_events: typing.Optional[builtins.bool] = None,
     enable_source_maps: typing.Optional[builtins.bool] = None,
     entry_url: typing.Optional[builtins.bool] = None,
     experimental_addon_modules: typing.Optional[builtins.bool] = None,
@@ -33252,16 +33497,20 @@ def _typecheckingstub__e6c0d7f031ab61205e58075998158746dc73f126b48a415ae96883afd
     experimental_ffi: typing.Optional[builtins.bool] = None,
     experimental_global_navigator: typing.Optional[builtins.bool] = None,
     experimental_import_meta_resolve: typing.Optional[builtins.bool] = None,
+    experimental_import_text: typing.Optional[builtins.bool] = None,
     experimental_loader: typing.Optional[typing.Sequence[builtins.str]] = None,
+    experimental_package_map: typing.Optional[builtins.str] = None,
     experimental_print_required_tla: typing.Optional[builtins.bool] = None,
     experimental_repl_await: typing.Optional[builtins.bool] = None,
     experimental_require_module: typing.Optional[builtins.bool] = None,
     experimental_shadow_realm: typing.Optional[builtins.bool] = None,
     experimental_sqlite: typing.Optional[builtins.bool] = None,
     experimental_stream_iter: typing.Optional[builtins.bool] = None,
+    experimental_strip_private_modules: typing.Optional[builtins.bool] = None,
+    experimental_vfs: typing.Optional[builtins.bool] = None,
     experimental_vm_modules: typing.Optional[builtins.bool] = None,
-    experimental_websocket: typing.Optional[builtins.bool] = None,
     experimental_webstorage: typing.Optional[builtins.bool] = None,
+    experimental_web_worker: typing.Optional[builtins.bool] = None,
     extra_info_on_fatal_exception: typing.Optional[builtins.bool] = None,
     force_async_hooks_checks: typing.Optional[builtins.bool] = None,
     force_context_aware: typing.Optional[builtins.bool] = None,
@@ -33319,7 +33568,9 @@ def _typecheckingstub__e6c0d7f031ab61205e58075998158746dc73f126b48a415ae96883afd
     test_coverage_exclude: typing.Optional[typing.Sequence[builtins.str]] = None,
     test_coverage_functions: typing.Optional[jsii.Number] = None,
     test_coverage_include: typing.Optional[typing.Sequence[builtins.str]] = None,
+    test_coverage_include_all: typing.Optional[builtins.bool] = None,
     test_coverage_lines: typing.Optional[jsii.Number] = None,
+    test_forbid_only: typing.Optional[builtins.bool] = None,
     test_global_setup: typing.Optional[builtins.str] = None,
     test_isolation: typing.Optional[builtins.str] = None,
     test_name_pattern: typing.Optional[typing.Sequence[builtins.str]] = None,
@@ -33369,6 +33620,7 @@ def _typecheckingstub__e6c0d7f031ab61205e58075998158746dc73f126b48a415ae96883afd
     watch_kill_signal: typing.Optional[builtins.str] = None,
     watch_path: typing.Optional[typing.Sequence[builtins.str]] = None,
     watch_preserve_output: typing.Optional[builtins.bool] = None,
+    worker_snapshot: typing.Optional[builtins.bool] = None,
     zero_fill_buffers: typing.Optional[builtins.bool] = None,
 ) -> None:
     """Type checking stubs"""
@@ -33378,8 +33630,10 @@ def _typecheckingstub__711e7929fa5c5906392483b47437b91f7cd444fa26492657f47fb7bb0
     *,
     allow_addons: typing.Optional[builtins.bool] = None,
     allow_child_process: typing.Optional[builtins.bool] = None,
+    allow_env: typing.Optional[typing.Sequence[builtins.str]] = None,
     allow_ffi: typing.Optional[builtins.bool] = None,
     allow_fs_read: typing.Optional[typing.Sequence[builtins.str]] = None,
+    allow_fs_vfs: typing.Optional[builtins.bool] = None,
     allow_fs_write: typing.Optional[typing.Sequence[builtins.str]] = None,
     allow_inspector: typing.Optional[builtins.bool] = None,
     allow_net: typing.Optional[builtins.bool] = None,
@@ -33395,13 +33649,16 @@ def _typecheckingstub__59418da63e287c3a84d454002654e970909d2f661642205cc45bb06f7
     *,
     experimental_test_coverage: typing.Optional[builtins.bool] = None,
     experimental_test_module_mocks: typing.Optional[builtins.bool] = None,
+    experimental_test_tag_filter: typing.Optional[typing.Sequence[builtins.str]] = None,
     test: typing.Optional[builtins.bool] = None,
     test_concurrency: typing.Optional[jsii.Number] = None,
     test_coverage_branches: typing.Optional[jsii.Number] = None,
     test_coverage_exclude: typing.Optional[typing.Sequence[builtins.str]] = None,
     test_coverage_functions: typing.Optional[jsii.Number] = None,
     test_coverage_include: typing.Optional[typing.Sequence[builtins.str]] = None,
+    test_coverage_include_all: typing.Optional[builtins.bool] = None,
     test_coverage_lines: typing.Optional[jsii.Number] = None,
+    test_forbid_only: typing.Optional[builtins.bool] = None,
     test_force_exit: typing.Optional[builtins.bool] = None,
     test_global_setup: typing.Optional[builtins.str] = None,
     test_isolation: typing.Optional[builtins.str] = None,

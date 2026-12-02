@@ -10,10 +10,10 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 
 from probe.foundation.compat.compat import StrEnum
-from ..evidence import CompactEvidence, GradeStatus, SampleEvidence
+from ..evidence import CompactEvidence, EvidenceNode, GradeStatus, SampleEvidence
 from ..outcome import SampleOutcome, SampleSplit
 from ..provenance import Scorer
 from ..samples import BranchCause, EnvironmentLink, FinishReason, Timing, TrialFile
@@ -31,6 +31,16 @@ class EpisodeGrouping(StrEnum):
     EPISODE = "episode"
     ENVIRONMENT = "environment"
     RECENT_ROLLOUTS = "recent_rollouts"
+
+
+class VerdictSource(StrEnum):
+    """Where a rollout's pass/fail came from (`derive_result`): every sample the grader's own check, every sample its
+    reward against the pass mark, samples that differ, or none (no check and no pass mark, or nothing graded)."""
+
+    GRADER = "grader"
+    SCORE = "score"
+    MIXED = "mixed"
+    NONE = "none"
 
 
 class EpisodeReward(BaseModel):
@@ -55,6 +65,18 @@ class EpisodeRewardPoint(BaseModel):
 
 class EpisodeRewardCurve(BaseModel):
     points: list[EpisodeRewardPoint]
+    evidence_snapshot: str
+
+
+class EpisodeTaskGradePoint(BaseModel):
+    step: int
+    passed: int
+    failed: int
+
+
+class EpisodeTaskHistory(BaseModel):
+    """One point per captured step, including steps with no verdict for this task."""
+    points: list[EpisodeTaskGradePoint]
     evidence_snapshot: str
 
 
@@ -169,6 +191,16 @@ class EpisodeTurn(BaseModel):
     tool_errors: int = 0
     prompt_tokens: int | None = None
     response_tokens: int | None = None
+    #: Some message text in it was cut (`?text=N`; read it whole with `GET /v1/samples/{id}/turns`). Omitted when
+    #: false, so an uncut read keeps its bytes.
+    is_cut: bool = False
+
+    @model_serializer(mode="wrap")
+    def _omit_uncut(self, handler: SerializerFunctionWrapHandler):
+        body = handler(self)
+        if not self.is_cut:
+            body.pop("is_cut", None)
+        return body
 
 
 class EpisodeBranch(BaseModel):
@@ -231,6 +263,12 @@ class EpisodeRollout(BaseModel):
 
     attempt_key: str
     evidence_summary: CompactEvidence | None = None
+    #: Its pass/fail, as a rollout row's: the grader's verdict, else its score against the pass mark.
+    grade_passed: bool | None = None
+    #: Which of the two decided it (`none`: no check and no pass mark, so no pass/fail).
+    verdict_source: VerdictSource = VerdictSource.NONE
+    #: The pass mark its score is judged against (the edited mark, else the task's, else the run's); None: none stated.
+    pass_mark: float | None = None
     agent: str | None = None
     is_trained: bool | None = None
     state: EpisodeState
@@ -271,3 +309,17 @@ class EpisodeLink(BaseModel):
     episode_key: str
     step: int | None = None
     sample_id: UUID
+
+
+class BranchTurns(BaseModel):
+    """`GET /v1/samples/{id}/turns`: a window of one branch's turns, whole (inline or from its blob), `start` to `end`
+    (exclusive) of `total`; `next_start` opens the next window (None: the last). A branch recorded as an evidence graph
+    answers its graph's nodes, parents first, in `nodes` instead (the window counts nodes)."""
+
+    sample_id: UUID
+    start: int
+    end: int
+    total: int
+    turns: list[EpisodeTurn] = Field(default_factory=list)
+    nodes: list[EvidenceNode] = Field(default_factory=list)
+    next_start: int | None = None

@@ -1,0 +1,16 @@
+id: effects-outside-panel-ols
+language: python
+severity: error
+message: In linearmodels, only PanelOLS reads EntityEffects, FixedEffects and TimeEffects in a formula, and this model drops the term in $F without an error. On the wage panel PooledOLS, RandomEffects, BetweenOLS, FamaMacBeth and FirstDifferenceOLS each returned the same coefficients with the term as without it. Use PanelOLS.from_formula for the effects, or take the term out.
+rule:
+  kind: string
+  pattern: $F
+  all:
+    - not: { has: { kind: interpolation } }
+    - regex: '\b(EntityEffects|FixedEffects|TimeEffects)\b'
+    - any:
+        - { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, inside: { kind: argument_list, inside: { kind: call, matches: { lm-from-formula: { CLASS: { matches: lm-class } } } } } }
+        - { inside: { kind: keyword_argument, has: { field: name, regex: '^formula$' }, inside: { kind: argument_list, inside: { kind: call, matches: { lm-from-formula: { CLASS: { matches: lm-class } } } } } } }
+        - { inside: { kind: pair, inside: { kind: dictionary, nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, inside: { kind: argument_list, inside: { kind: call, matches: { lm-from-formula: { CLASS: { matches: lm-class } } } } } } } }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(PooledOLS|RandomEffects|BetweenOLS|FirstDifferenceOLS|FamaMacBeth)$' }] }

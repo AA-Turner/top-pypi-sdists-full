@@ -29,6 +29,8 @@ from teddy_executor.core.services.parser_reporting import (
 from teddy_executor.core.services.parser_metadata import parse_plan_metadata
 from teddy_executor.core.services.action_parser_strategies import (
     parse_create_action,
+    parse_delete_action,
+    parse_move_action,
     parse_read_action,
 )
 from teddy_executor.core.services.action_parser_complex import (
@@ -58,6 +60,8 @@ class MarkdownPlanParser(IPlanParser):
             "RESEARCH": lambda s, node=None: parse_research_action(
                 s, self._valid_actions, node=node
             ),
+            "MOVE": parse_move_action,
+            "DELETE": parse_delete_action,
         }
 
     def _normalize_plan_content(self, plan_content: str) -> str:
@@ -139,7 +143,7 @@ class MarkdownPlanParser(IPlanParser):
 
         try:
             title, rationale, metadata, section_heading = self._parse_strict_top_level(
-                stream, doc
+                stream, doc, clean_content
             )
 
             self._validate_mutual_exclusivity(doc)
@@ -213,7 +217,7 @@ class MarkdownPlanParser(IPlanParser):
         return stream.next()
 
     def _parse_strict_top_level(
-        self, stream: _PeekableStream, doc: Document
+        self, stream: _PeekableStream, doc: Document, clean_content: str
     ) -> tuple[str, str, dict[str, str], Any]:
         from mistletoe.block_token import Heading
 
@@ -229,6 +233,8 @@ class MarkdownPlanParser(IPlanParser):
             raise InvalidPlanError(rich_msg, offending_nodes=offending_nodes)
 
         title = get_child_text(node).strip()
+
+        self._raise_if_rationale_fence_is_unclosed(doc, clean_content)
 
         validate_plan_structure(doc, start_idx)
 
@@ -248,6 +254,112 @@ class MarkdownPlanParser(IPlanParser):
         section_heading = stream.next()  # H2 Action Plan or Message
 
         return title, rationale, metadata, section_heading
+
+    def _raise_if_rationale_fence_is_unclosed(
+        self, doc: "Document", clean_content: str
+    ) -> None:
+        """Name a `## Rationale` fence the plan cannot survive.
+
+        Either it never closes, or it closes before the section heading. Closure
+        is measured against the source text because mistletoe records no closing
+        state; see `rationale_fence_closure` in the component design.
+        """
+        from mistletoe.block_token import CodeFence, Heading
+
+        children = list(doc.children or [])
+        rationale_heading_idx = 2  # [002] Heading (Level 2: Rationale)
+        rationale_block_idx = 3  # [003] Code Block (Rationale Content)
+        if len(children) <= rationale_block_idx:
+            return
+
+        rationale_heading = children[rationale_heading_idx]
+        rationale_block = children[rationale_block_idx]
+        if not (
+            isinstance(rationale_heading, Heading)
+            and rationale_heading.level == H2_LEVEL
+            and "Rationale" in get_child_text(rationale_heading)
+            and isinstance(rationale_block, CodeFence)
+        ):
+            return
+
+        opening_line = getattr(rationale_block, "line_number", None)
+        if not opening_line:
+            return
+        closer_line = opening_line + 1 + len(rationale_block.content.splitlines())
+        delimiter = rationale_block.delimiter
+
+        if closer_line <= len(clean_content.splitlines()):
+            self._raise_if_rationale_fence_ended_early(doc, opening_line, closer_line)
+            return
+
+        raise InvalidPlanError(
+            f"The `## Rationale` code fence opened on line {opening_line} with "
+            f"`{delimiter}` is never closed; add a matching `{delimiter}` line "
+            "after the rationale",
+            offending_nodes=[rationale_block],
+        )
+
+    def _raise_if_rationale_fence_ended_early(
+        self, doc: "Document", opening_line: int, closer_line: int
+    ) -> None:
+        """Name a rationale fence that closed on a foreign delimiter or too early.
+
+        Either the fence closes on the delimiter meant to open the block below it,
+        or it closes before the rationale ends; both strand the section heading.
+        Only an already-broken plan reaches this check, and a closed-but-truncated
+        plan returns earlier on the child count, keeping its own diagnostic.
+        """
+        from mistletoe.block_token import CodeFence, Heading
+
+        children = list(doc.children or [])
+        section_heading_idx = 4  # [004] Heading (Level 2: Action Plan or Message)
+        if len(children) <= section_heading_idx:
+            return
+
+        section_terms = ("Action Plan", "Message")
+        if any(
+            isinstance(node, Heading)
+            and node.level == H2_LEVEL
+            and any(term in get_child_text(node) for term in section_terms)
+            for node in children
+        ):
+            return
+
+        rationale_block = children[3]
+        if not isinstance(rationale_block, CodeFence):
+            return
+
+        delimiter = rationale_block.delimiter
+        for offset, body_line in enumerate(rationale_block.content.splitlines()):
+            if not body_line.startswith("## "):
+                continue
+            swallowed = body_line.strip()
+            if not any(term in swallowed for term in section_terms):
+                continue
+            heading_line = opening_line + 1 + offset
+            raise InvalidPlanError(
+                f"The `## Rationale` code fence opened on line {opening_line} with "
+                f"`{delimiter}` runs through `{swallowed}` on line {heading_line} "
+                f"and closes at line {closer_line}, which belongs to the block "
+                "below it, so the plan has no section heading after the rationale; "
+                f"add a matching `{delimiter}` line before `{swallowed}`",
+                offending_nodes=[rationale_block],
+            )
+
+        following = children[section_heading_idx]
+        if not (isinstance(following, Heading) and following.level > H2_LEVEL):
+            return
+
+        marker = "#" * following.level
+        found = get_child_text(following).strip().replace("`", "")
+        raise InvalidPlanError(
+            f"The `## Rationale` code fence opened on line {opening_line} with "
+            f"`{delimiter}` closes at line {closer_line}, and the plan continues "
+            f"with `{marker} {found}` where the `## Action Plan` or `## Message` "
+            "heading belongs; close the fence after the whole rationale and add "
+            "the missing section heading",
+            offending_nodes=[rationale_block],
+        )
 
     def _validate_mutual_exclusivity(self, doc: "Document") -> None:
         """Validates that the document does not contain both ## Action Plan and ## Message."""

@@ -1,0 +1,21 @@
+# budget-guard plugin config
+#
+# Tools that this plugin considers expensive enough to gate behind a
+# per-process call budget. Any tool not in this list is always allowed.
+#
+# To customize: fork the plugin into your vault at
+# {vault}/agntspace/plugins/budget-guard/ and edit this file.
+# Or edit it in place if running from the repo.
+
+expensive_tools:
+  - research_scrape
+  - deep_memory_recall
+  - run_wiki_job
+  - scrape_url
+  - web_search
+
+# Per-process call budget. When the total number of gated-tool invocations
+# exceeds this, the plugin starts vetoing new calls until the server
+# restarts. Default 1000 is intentionally high -- this is a sample, not
+# a real cap. Fork and tighten for production use.
+budget: 1000

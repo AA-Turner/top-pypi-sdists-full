@@ -1,0 +1,29 @@
+workflow: charts
+catalog: present.yml
+summary: "Review single-panel statistical charts across Plotly, Matplotlib, Seaborn, pandas, and JavaScript or TypeScript Plotly."
+figure_kinds:
+  - bar
+  - line
+  - area
+  - scatter
+  - histogram
+  - box
+  - pie
+  - heatmap
+groups:
+  - graphical-integrity
+  - distributions-and-uncertainty
+  - data-ink-and-chartjunk
+  - encoding-and-form
+  - words-and-layout
+core_questions:
+  - show-the-data
+  - labels
+  - lie-factor
+  - design-variation
+  - data-ink
+  - color-deficient
+  - labels-on-graphic
+  - horizontal-shape
+  - words-spelled-out
+  - type-case

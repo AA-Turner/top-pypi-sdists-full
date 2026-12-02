@@ -1,7 +1,7 @@
 #  ************************** Copyrights and license ***************************
 #
-# This file is part of gcovr 8.8, a parsing and reporting tool for gcov.
-# https://gcovr.com/en/8.8
+# This file is part of gcovr 8.9, a parsing and reporting tool for gcov.
+# https://gcovr.com/en/8.9
 #
 # _____________________________________________________________________________
 #
@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 import subprocess  # nosec # Commands are trusted.
+from pathlib import Path
 from typing import Any
 
 from ...data_model.container import CoverageContainer
@@ -32,7 +33,7 @@ from ...utils import get_md5_hexdigest, write_json_output
 
 
 def write_report(
-    covdata: CoverageContainer, output_file: str, options: Options
+    covdata: CoverageContainer, output_file: Path, options: Options
 ) -> None:
     """
     Write a JSON report in the Coveralls API coverage format.
@@ -119,7 +120,7 @@ def write_report(
         else None
     )
 
-    def run_git_cmd(*args: str) -> str:
+    def run_git_cmd(*args: str, check: bool = True) -> str:
         if git is None:
             msg = "Function must only be executed if git is found."
             raise SanityCheckError(msg)
@@ -129,14 +130,15 @@ def write_report(
             stdout=subprocess.PIPE,
             cwd=options.root_dir,
             encoding="utf-8",
-            check=True,
+            check=check,
         )
         return process.stdout.rstrip()
 
     def run_git_log_cmd(arg: str) -> str:
         return run_git_cmd("--no-pager", "log", "-1", f"--pretty=format:{arg}")
 
-    if git and "true" in run_git_cmd("rev-parse", "--is-inside-work-tree"):
+    # git exits with 128 outside of a work tree
+    if git and "true" in run_git_cmd("rev-parse", "--is-inside-work-tree", check=False):
         if current_branch is None:
             current_branch = run_git_cmd("rev-parse", "--abbrev-ref", "HEAD")
         if current_commit is None:
@@ -163,9 +165,7 @@ def write_report(
 
     # Loop through each coverage file collecting details
     json_dict["source_files"] = []
-    for filecov in sorted(
-        covdata.filecov(recurse=True), key=lambda filecov: filecov.filename
-    ):
+    for filecov in sorted(covdata.filecov(recurse=True)):
         # File data has been compiled
         json_dict["source_files"].append(_make_source_file(filecov, options))
 
@@ -186,12 +186,10 @@ def _make_source_file(filecov: FileCoverage, options: Options) -> dict[str, Any]
     source_file["name"] = relative_file_path
 
     # Generate md5 hash of file contents
-    if filecov.filename.endswith("<stdin>"):
+    if filecov.filename.name == "<stdin>":
         total_line_count = None
     else:
-        with open(filecov.filename, "rb") as file_handle:
-            contents = file_handle.read()
-
+        contents = filecov.filename.read_bytes()
         source_file["source_digest"] = get_md5_hexdigest(contents)
         total_line_count = len(contents.splitlines())
 

@@ -1,0 +1,13 @@
+# Bindings for the GREET project (hello-world-greeter).
+# First net-new framework-driven product — added 2026-06-08 during the
+# hello-world-greeter smoke validation, immediately ahead of the org port.
+# Validates the framework loop can produce a working multi-component
+# product autonomously from REQ doc + story files.
+
+playbook_bindings:
+  PROJECT_KEY: "GREET"
+  REPO: "whiteout59/hello-world-greeter"
+  REQ_DOC_PATH: "docs/requirements.md"
+  CONFIG_DOC_PATH: ".flywheel/playbook-bindings.yml"
+  STORY_PATH_PATTERN: "docs/stories/**/*.md"
+  PLAYBOOK_ID: "greet-router"

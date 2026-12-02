@@ -1,0 +1,43 @@
+id: front-insert-in-loop
+language: python
+severity: warning
+message: Each insert at index 0 moves every item already in $L. Append in the loop and call $L.reverse() once after it, or start $L as collections.deque() and call $L.appendleft($X).
+rule:
+  all:
+    - pattern: $L.insert(0, $X)
+    - inside:
+        stopBy: { kind: function_definition }
+        kind: block
+        inside:
+          any:
+            - kind: for_statement
+            - kind: while_statement
+    - any:
+        - inside:
+            stopBy: { kind: function_definition }
+            kind: function_definition
+            has:
+              stopBy: end
+              kind: assignment
+              any:
+                - pattern: $L = []
+                - pattern: "$L: $TYPE = []"
+                - pattern: $L = list()
+                - pattern: "$L: $TYPE = list()"
+        - all:
+            - not:
+                inside: { stopBy: end, kind: function_definition }
+            - inside:
+                stopBy: end
+                kind: module
+                has:
+                  kind: expression_statement
+                  has:
+                    kind: assignment
+                    any:
+                      - pattern: $L = []
+                      - pattern: "$L: $TYPE = []"
+                      - pattern: $L = list()
+                      - pattern: "$L: $TYPE = list()"
+constraints:
+  L: { kind: identifier }

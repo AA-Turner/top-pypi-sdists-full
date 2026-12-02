@@ -29,13 +29,17 @@ from .literals import (
     ABTestStatusType,
     AgentInsightArchiveStatusType,
     AgentInsightCustomerMetadataStatusType,
+    AmountModeType,
     AutomationStreamStatusType,
     BatchEvaluationStatusType,
     BlockchainChainIdType,
     BrowserActionStatusType,
     BrowserEnterprisePolicyTypeType,
     BrowserSessionStatusType,
+    BuyerApprovalStatusType,
     CapacityProviderSessionStatusType,
+    CaptureStatusType,
+    CaptureStrategyType,
     CloudWatchLogsFilterOperatorType,
     CodeInterpreterSessionStatusType,
     CommandExecutionStatusType,
@@ -66,8 +70,11 @@ from .literals import (
     OperatorTypeType,
     PaymentHttpMethodTypeType,
     PaymentInstrumentStatusType,
+    PaymentIntentCurrencyType,
+    PaymentIntentStatusType,
     PaymentSessionStatusType,
     PaymentTypeType,
+    PayPalEnvironmentTypeType,
     ProgrammingLanguageType,
     RecommendationStatusType,
     RecommendationTypeType,
@@ -109,6 +116,8 @@ __all__ = (
     "AgentTracesConfigOutputTypeDef",
     "AgentTracesConfigTypeDef",
     "AmountTypeDef",
+    "AuthorizePaymentIntentRequestTypeDef",
+    "AuthorizePaymentIntentResponseTypeDef",
     "AutomationStreamTypeDef",
     "AutomationStreamUpdateTypeDef",
     "AvailableLimitsTypeDef",
@@ -135,6 +144,11 @@ __all__ = (
     "BrowserProfileConfigurationTypeDef",
     "BrowserSessionStreamTypeDef",
     "BrowserSessionSummaryTypeDef",
+    "CancelPaymentIntentRequestTypeDef",
+    "CancelPaymentIntentResponseTypeDef",
+    "CapturePaymentIntentRequestTypeDef",
+    "CapturePaymentIntentResponseTypeDef",
+    "CaptureTypeDef",
     "CertificateLocationTypeDef",
     "CertificateTypeDef",
     "CloudWatchFilterConfigOutputTypeDef",
@@ -170,10 +184,14 @@ __all__ = (
     "ConversationalTypeDef",
     "CreateABTestRequestTypeDef",
     "CreateABTestResponseTypeDef",
+    "CreateBuyerApprovalUrlRequestTypeDef",
+    "CreateBuyerApprovalUrlResponseTypeDef",
     "CreateEventInputTypeDef",
     "CreateEventOutputTypeDef",
     "CreatePaymentInstrumentRequestTypeDef",
     "CreatePaymentInstrumentResponseTypeDef",
+    "CreatePaymentIntentRequestTypeDef",
+    "CreatePaymentIntentResponseTypeDef",
     "CreatePaymentSessionRequestTypeDef",
     "CreatePaymentSessionResponseTypeDef",
     "CryptoX402PaymentInputTypeDef",
@@ -284,6 +302,8 @@ __all__ = (
     "GetPaymentInstrumentBalanceResponseTypeDef",
     "GetPaymentInstrumentRequestTypeDef",
     "GetPaymentInstrumentResponseTypeDef",
+    "GetPaymentIntentRequestTypeDef",
+    "GetPaymentIntentResponseTypeDef",
     "GetPaymentSessionRequestTypeDef",
     "GetPaymentSessionResponseTypeDef",
     "GetRecommendationRequestTypeDef",
@@ -354,6 +374,8 @@ __all__ = (
     "IngestDataInputTypeDef",
     "IngestDataOutputTypeDef",
     "IngestPayloadTypeTypeDef",
+    "InitiatePaymentIntentRequestTypeDef",
+    "InitiatePaymentIntentResponseTypeDef",
     "InlineGroundTruthTypeDef",
     "InlineMemoryContentTypeDef",
     "InputContentBlockTypeDef",
@@ -447,6 +469,7 @@ __all__ = (
     "MemoryRecordSummaryTypeDef",
     "MemoryRecordTypeDef",
     "MemoryRecordUpdateInputTypeDef",
+    "MerchantTypeDef",
     "MessageMetadataTypeDef",
     "MetadataValueTypeDef",
     "MouseClickArgumentsTypeDef",
@@ -470,6 +493,7 @@ __all__ = (
     "OnlineEvaluationTraceConfigTypeDef",
     "OutputConfigTypeDef",
     "PaginatorConfigTypeDef",
+    "PayPalTokenResponseOutputTypeDef",
     "PayloadTypeOutputTypeDef",
     "PayloadTypeTypeDef",
     "PayloadTypeUnionTypeDef",
@@ -479,6 +503,13 @@ __all__ = (
     "PaymentInstrumentDetailsUnionTypeDef",
     "PaymentInstrumentSummaryTypeDef",
     "PaymentInstrumentTypeDef",
+    "PaymentIntentAmountBreakdownTypeDef",
+    "PaymentIntentAmountTypeDef",
+    "PaymentIntentCheckoutDetailsOutputTypeDef",
+    "PaymentIntentCheckoutDetailsTypeDef",
+    "PaymentIntentCheckoutDetailsUnionTypeDef",
+    "PaymentIntentTypeDef",
+    "PaymentLineItemTypeDef",
     "PaymentOutputTypeDef",
     "PaymentSessionSummaryTypeDef",
     "PaymentSessionTypeDef",
@@ -570,6 +601,7 @@ __all__ = (
     "StreamUpdateTypeDef",
     "StripePrivyTokenRequestInputTypeDef",
     "StripePrivyTokenResponseOutputTypeDef",
+    "StripeTokenResponseOutputTypeDef",
     "SystemPromptConfigTypeDef",
     "SystemPromptConfigurationBundleTypeDef",
     "SystemPromptRecommendationConfigOutputTypeDef",
@@ -694,6 +726,21 @@ class AmountTypeDef(TypedDict):
     value: str
     currency: Literal["USD"]
 
+class AuthorizePaymentIntentRequestTypeDef(TypedDict):
+    paymentManagerArn: str
+    paymentIntentId: str
+    userId: NotRequired[str]
+    agentName: NotRequired[str]
+    partnerCallbackResult: NotRequired[str]
+    clientToken: NotRequired[str]
+
+class ResponseMetadataTypeDef(TypedDict):
+    RequestId: str
+    HTTPStatusCode: int
+    HTTPHeaders: dict[str, str]
+    RetryAttempts: int
+    HostId: NotRequired[str]
+
 class AutomationStreamTypeDef(TypedDict):
     streamEndpoint: str
     streamStatus: AutomationStreamStatusType
@@ -724,13 +771,6 @@ class MemoryRecordOutputTypeDef(TypedDict):
     requestIdentifier: NotRequired[str]
     errorCode: NotRequired[int]
     errorMessage: NotRequired[str]
-
-class ResponseMetadataTypeDef(TypedDict):
-    RequestId: str
-    HTTPStatusCode: int
-    HTTPHeaders: dict[str, str]
-    RetryAttempts: int
-    HostId: NotRequired[str]
 
 class MemoryRecordDeleteInputTypeDef(TypedDict):
     memoryRecordId: str
@@ -841,6 +881,17 @@ class BrowserSessionSummaryTypeDef(TypedDict):
     createdAt: datetime
     name: NotRequired[str]
     lastUpdatedAt: NotRequired[datetime]
+
+class CancelPaymentIntentRequestTypeDef(TypedDict):
+    paymentManagerArn: str
+    paymentIntentId: str
+    userId: NotRequired[str]
+    agentName: NotRequired[str]
+    clientToken: NotRequired[str]
+
+class PaymentIntentAmountTypeDef(TypedDict):
+    value: str
+    currency: PaymentIntentCurrencyType
 
 class SecretsManagerLocationTypeDef(TypedDict):
     secretArn: str
@@ -966,6 +1017,14 @@ class ControlStatsTypeDef(TypedDict):
     variantName: str
     sampleSize: int
     mean: float
+
+class CreateBuyerApprovalUrlRequestTypeDef(TypedDict):
+    paymentManagerArn: str
+    paymentIntentId: str
+    parentOrigin: str
+    userId: NotRequired[str]
+    agentName: NotRequired[str]
+    clientToken: NotRequired[str]
 
 class ExtractionConfigTypeDef(TypedDict):
     namespaceVariables: NotRequired[Mapping[str, str]]
@@ -1217,6 +1276,12 @@ class GetPaymentInstrumentRequestTypeDef(TypedDict):
     agentName: NotRequired[str]
     paymentConnectorId: NotRequired[str]
 
+class GetPaymentIntentRequestTypeDef(TypedDict):
+    paymentManagerArn: str
+    paymentIntentId: str
+    userId: NotRequired[str]
+    agentName: NotRequired[str]
+
 class GetPaymentSessionRequestTypeDef(TypedDict):
     paymentManagerArn: str
     paymentSessionId: str
@@ -1409,6 +1474,13 @@ class HarnessToolResultContentBlockTypeDef(TypedDict):
     text: NotRequired[str]
     json: NotRequired[Mapping[str, Any]]
 
+class InitiatePaymentIntentRequestTypeDef(TypedDict):
+    paymentManagerArn: str
+    paymentIntentId: str
+    userId: NotRequired[str]
+    agentName: NotRequired[str]
+    clientToken: NotRequired[str]
+
 class InvokeAgentRuntimeCommandRequestBodyTypeDef(TypedDict):
     command: str
     timeout: NotRequired[int]
@@ -1569,6 +1641,10 @@ class MemoryRecordMetadataValueOutputTypeDef(TypedDict):
     numberValue: NotRequired[float]
     dateTimeValue: NotRequired[datetime]
 
+class MerchantTypeDef(TypedDict):
+    name: str
+    website: NotRequired[str]
+
 class MppPaymentInputTypeDef(TypedDict):
     version: str
     wwwAuthenticateHeaders: Sequence[str]
@@ -1584,6 +1660,12 @@ class OnlineEvaluationSourceConfigOutputTypeDef(TypedDict):
     startTime: NotRequired[datetime]
     endTime: NotRequired[datetime]
 
+class PayPalTokenResponseOutputTypeDef(TypedDict):
+    bearerToken: str
+    tokenExpiry: NotRequired[int]
+    scope: NotRequired[str]
+    environment: NotRequired[PayPalEnvironmentTypeType]
+
 class StripePrivyTokenRequestInputTypeDef(TypedDict):
     requestPath: str
     requestBody: str
@@ -1595,6 +1677,10 @@ class StripePrivyTokenResponseOutputTypeDef(TypedDict):
     basicAuthToken: str
     authorizationSignature: NotRequired[str]
     requestExpiry: NotRequired[int]
+
+class StripeTokenResponseOutputTypeDef(TypedDict):
+    bearerToken: str
+    publishableKey: NotRequired[str]
 
 class ProxyBypassOutputTypeDef(TypedDict):
     domainPatterns: NotRequired[list[str]]
@@ -1720,30 +1806,6 @@ class AvailableLimitsTypeDef(TypedDict):
 class SessionLimitsTypeDef(TypedDict):
     maxSpendAmount: AmountTypeDef
 
-class StreamUpdateTypeDef(TypedDict):
-    automationStreamUpdate: NotRequired[AutomationStreamUpdateTypeDef]
-
-class AwsBillingPaymentOptionsTypeDef(TypedDict):
-    dpopJwk: NotRequired[DpopJwkTypeDef]
-
-class ProxyCredentialsTypeDef(TypedDict):
-    basicAuth: NotRequired[BasicAuthTypeDef]
-
-class BatchCreateMemoryRecordsOutputTypeDef(TypedDict):
-    successfulRecords: list[MemoryRecordOutputTypeDef]
-    failedRecords: list[MemoryRecordOutputTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-class BatchDeleteMemoryRecordsOutputTypeDef(TypedDict):
-    successfulRecords: list[MemoryRecordOutputTypeDef]
-    failedRecords: list[MemoryRecordOutputTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-class BatchUpdateMemoryRecordsOutputTypeDef(TypedDict):
-    successfulRecords: list[MemoryRecordOutputTypeDef]
-    failedRecords: list[MemoryRecordOutputTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-
 class CreateABTestResponseTypeDef(TypedDict):
     abTestId: str
     abTestArn: str
@@ -1751,6 +1813,13 @@ class CreateABTestResponseTypeDef(TypedDict):
     status: ABTestStatusType
     executionStatus: ABTestExecutionStatusType
     createdAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class CreateBuyerApprovalUrlResponseTypeDef(TypedDict):
+    paymentIntentId: str
+    paymentIntentVersion: int
+    buyerApprovalUrl: str
+    expiresAt: datetime
     ResponseMetadata: ResponseMetadataTypeDef
 
 class DeleteABTestResponseTypeDef(TypedDict):
@@ -1828,6 +1897,14 @@ class GetWorkloadAccessTokenResponseTypeDef(TypedDict):
 
 class IngestDataOutputTypeDef(TypedDict):
     sessionId: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class InitiatePaymentIntentResponseTypeDef(TypedDict):
+    paymentManagerArn: str
+    paymentConnectorId: str
+    paymentIntentId: str
+    partnerIntentReference: str
+    partnerIntentData: dict[str, Any]
     ResponseMetadata: ResponseMetadataTypeDef
 
 class InvokeAgentRuntimeResponseTypeDef(TypedDict):
@@ -1922,6 +1999,30 @@ class UpdateAgentInsightResponseTypeDef(TypedDict):
     updatedAt: datetime
     ResponseMetadata: ResponseMetadataTypeDef
 
+class StreamUpdateTypeDef(TypedDict):
+    automationStreamUpdate: NotRequired[AutomationStreamUpdateTypeDef]
+
+class AwsBillingPaymentOptionsTypeDef(TypedDict):
+    dpopJwk: NotRequired[DpopJwkTypeDef]
+
+class ProxyCredentialsTypeDef(TypedDict):
+    basicAuth: NotRequired[BasicAuthTypeDef]
+
+class BatchCreateMemoryRecordsOutputTypeDef(TypedDict):
+    successfulRecords: list[MemoryRecordOutputTypeDef]
+    failedRecords: list[MemoryRecordOutputTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class BatchDeleteMemoryRecordsOutputTypeDef(TypedDict):
+    successfulRecords: list[MemoryRecordOutputTypeDef]
+    failedRecords: list[MemoryRecordOutputTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class BatchUpdateMemoryRecordsOutputTypeDef(TypedDict):
+    successfulRecords: list[MemoryRecordOutputTypeDef]
+    failedRecords: list[MemoryRecordOutputTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class BatchDeleteMemoryRecordsInputTypeDef(TypedDict):
     memoryId: str
     records: Sequence[MemoryRecordDeleteInputTypeDef]
@@ -1977,6 +2078,32 @@ class ListBrowserSessionsResponseTypeDef(TypedDict):
     items: list[BrowserSessionSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
+
+class CapturePaymentIntentRequestTypeDef(TypedDict):
+    paymentManagerArn: str
+    paymentIntentId: str
+    userId: NotRequired[str]
+    agentName: NotRequired[str]
+    captureAmount: NotRequired[PaymentIntentAmountTypeDef]
+    clientToken: NotRequired[str]
+
+class CaptureTypeDef(TypedDict):
+    captureId: str
+    captureAmount: PaymentIntentAmountTypeDef
+    status: CaptureStatusType
+    createdAt: datetime
+    updatedAt: datetime
+    partnerCaptureReference: NotRequired[str]
+
+class PaymentIntentAmountBreakdownTypeDef(TypedDict):
+    shipping: NotRequired[PaymentIntentAmountTypeDef]
+    tax: NotRequired[PaymentIntentAmountTypeDef]
+    discount: NotRequired[PaymentIntentAmountTypeDef]
+
+class PaymentLineItemTypeDef(TypedDict):
+    sku: str
+    quantity: int
+    amount: PaymentIntentAmountTypeDef
 
 class CertificateLocationTypeDef(TypedDict):
     secretsManager: NotRequired[SecretsManagerLocationTypeDef]
@@ -2374,10 +2501,14 @@ class TraceSourceConfigOutputTypeDef(TypedDict):
 class PaymentTokenRequestInputTypeDef(TypedDict):
     coinbaseCdpTokenRequest: NotRequired[CoinbaseCdpTokenRequestInputTypeDef]
     stripePrivyTokenRequest: NotRequired[StripePrivyTokenRequestInputTypeDef]
+    stripeTokenRequest: NotRequired[Mapping[str, Any]]
+    payPalTokenRequest: NotRequired[Mapping[str, Any]]
 
 class PaymentTokenResponseOutputTypeDef(TypedDict):
     coinbaseCdpTokenResponse: NotRequired[CoinbaseCdpTokenResponseOutputTypeDef]
     stripePrivyTokenResponse: NotRequired[StripePrivyTokenResponseOutputTypeDef]
+    stripeTokenResponse: NotRequired[StripeTokenResponseOutputTypeDef]
+    payPalTokenResponse: NotRequired[PayPalTokenResponseOutputTypeDef]
 
 class RecommendationEvaluationConfigOutputTypeDef(TypedDict):
     evaluators: list[RecommendationEvaluatorReferenceTypeDef]
@@ -2522,6 +2653,24 @@ class UpdateBrowserStreamResponseTypeDef(TypedDict):
     streams: BrowserSessionStreamTypeDef
     updatedAt: datetime
     ResponseMetadata: ResponseMetadataTypeDef
+
+class PaymentIntentCheckoutDetailsOutputTypeDef(TypedDict):
+    totalAmount: PaymentIntentAmountTypeDef
+    merchant: MerchantTypeDef
+    lineItems: NotRequired[list[PaymentLineItemTypeDef]]
+    amountBreakdown: NotRequired[PaymentIntentAmountBreakdownTypeDef]
+    amountMode: NotRequired[AmountModeType]
+    returnUrl: NotRequired[str]
+    referenceId: NotRequired[str]
+
+class PaymentIntentCheckoutDetailsTypeDef(TypedDict):
+    totalAmount: PaymentIntentAmountTypeDef
+    merchant: MerchantTypeDef
+    lineItems: NotRequired[Sequence[PaymentLineItemTypeDef]]
+    amountBreakdown: NotRequired[PaymentIntentAmountBreakdownTypeDef]
+    amountMode: NotRequired[AmountModeType]
+    returnUrl: NotRequired[str]
+    referenceId: NotRequired[str]
 
 class CertificateTypeDef(TypedDict):
     location: CertificateLocationTypeDef
@@ -2830,6 +2979,27 @@ class InvokeCodeInterpreterRequestTypeDef(TypedDict):
     traceParent: NotRequired[str]
     arguments: NotRequired[ToolArgumentsTypeDef]
 
+class PaymentIntentTypeDef(TypedDict):
+    paymentIntentId: str
+    paymentManagerArn: str
+    version: int
+    buyerApprovalStatus: BuyerApprovalStatusType
+    paymentConnectorId: str
+    checkoutDetails: PaymentIntentCheckoutDetailsOutputTypeDef
+    status: PaymentIntentStatusType
+    createdAt: datetime
+    updatedAt: datetime
+    captureStrategy: NotRequired[CaptureStrategyType]
+    authorizedAmount: NotRequired[PaymentIntentAmountTypeDef]
+    capturedAmount: NotRequired[PaymentIntentAmountTypeDef]
+    partnerIntentReference: NotRequired[str]
+    partnerAuthorizationReference: NotRequired[str]
+    captures: NotRequired[list[CaptureTypeDef]]
+
+PaymentIntentCheckoutDetailsUnionTypeDef = Union[
+    PaymentIntentCheckoutDetailsTypeDef, PaymentIntentCheckoutDetailsOutputTypeDef
+]
+
 class GetCodeInterpreterSessionResponseTypeDef(TypedDict):
     codeInterpreterIdentifier: str
     sessionId: str
@@ -3127,6 +3297,37 @@ class ProxyConfigurationOutputTypeDef(TypedDict):
 class ProxyConfigurationTypeDef(TypedDict):
     proxies: Sequence[ProxyTypeDef]
     bypass: NotRequired[ProxyBypassTypeDef]
+
+class AuthorizePaymentIntentResponseTypeDef(TypedDict):
+    paymentIntent: PaymentIntentTypeDef
+    capture: CaptureTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class CancelPaymentIntentResponseTypeDef(TypedDict):
+    paymentIntent: PaymentIntentTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class CapturePaymentIntentResponseTypeDef(TypedDict):
+    paymentIntent: PaymentIntentTypeDef
+    capture: CaptureTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class CreatePaymentIntentResponseTypeDef(TypedDict):
+    paymentIntent: PaymentIntentTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class GetPaymentIntentResponseTypeDef(TypedDict):
+    paymentIntent: PaymentIntentTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class CreatePaymentIntentRequestTypeDef(TypedDict):
+    paymentManagerArn: str
+    paymentConnectorId: str
+    checkoutDetails: PaymentIntentCheckoutDetailsUnionTypeDef
+    captureStrategy: CaptureStrategyType
+    userId: NotRequired[str]
+    agentName: NotRequired[str]
+    clientToken: NotRequired[str]
 
 class AgentTracesConfigOutputTypeDef(TypedDict):
     sessionSpans: NotRequired[list[dict[str, Any]]]

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: wfdb
-Version: 5.10.0
+Version: 5.14.0
 Summary: Read, write, plot, and process physiologic waveforms and annotations.
 Author: The Laboratory for Computational Physiology
 Author-email: The Laboratory for Computational Physiology <contact@physionet.org>
@@ -14,7 +14,7 @@ Requires-Dist: matplotlib>=3.8.0
 Requires-Dist: requests>=2.31.0
 Requires-Dist: fsspec>=2025.7.0
 Requires-Dist: aiohttp>=3.10.11
-Requires-Dist: physionet>=0.7.2
+Requires-Dist: physionet>=0.11.0
 Requires-Python: >=3.11
 Project-URL: homepage, https://github.com/MIT-LCP/wfdb-python/
 Project-URL: repository, https://github.com/MIT-LCP/wfdb-python/
@@ -124,9 +124,14 @@ See the [record checking documentation][record-checking] for the Python
 
 ## What else can you do?
 
-- **Work with remote data:** Read PhysioNet records with `pn_dir` or a
-  `physionet://` URI. Supported cloud URIs include `s3://` and `gs://` when
-  the corresponding `fsspec` backend is installed.
+- **Work with remote data:** Use a `physionet://` URI for PhysioNet or a
+  complete HTTP URL for another server. Supported cloud URIs include `s3://`
+  and `gs://` when the corresponding `fsspec` backend is installed. The older
+  `pn_dir` argument still works but is deprecated.
+- **Find local records:** Use `find_record()` with an ordered list of
+  directories, or `wfdb_search_path()` to read local directories from the
+  `WFDB` environment variable. See the
+  [source location guide](https://wfdb.readthedocs.io/en/latest/io.html#source-locations).
 - **Use WFDB archives:** Read local `.wfdb` archives containing a record and
   its annotations. See the
   [archive documentation](https://wfdb.readthedocs.io/en/latest/io.html#wfdb-archives).
@@ -151,7 +156,8 @@ The [documentation](https://wfdb.readthedocs.io/) covers the full
 [plotting](https://wfdb.readthedocs.io/en/latest/plot.html), and
 [processing](https://wfdb.readthedocs.io/en/latest/processing.html). The
 [demo notebook](https://github.com/MIT-LCP/wfdb-python/blob/main/demo.ipynb)
-shows more examples. Report bugs or request features in the
+is an offline walkthrough using bundled sample data. Report bugs or request
+features in the
 [issue tracker](https://github.com/MIT-LCP/wfdb-python/issues).
 
 ## Contributing and citing

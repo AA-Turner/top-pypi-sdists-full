@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "raindrop-ai"
-version = "2.0.2"
+version = "2.0.5"
 description = "Raindrop AI (Python SDK)"
 authors = ["Raindrop AI <sdk@raindrop.ai>"]
 license = "MIT"

@@ -1,0 +1,141 @@
+[build-system]
+requires = ["setuptools>=80", "setuptools-scm>=8"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pytest-impacted"
+description = "A pytest plugin that selectively runs tests impacted by code changes via git introspection, AST parsing, and dependency graph analysis."
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [
+    { name = "PromptRomp", email = "promptromp.contact@gmail.com" },
+]
+maintainers = [
+    { name = "PromptRomp", email = "promptromp.contact@gmail.com" },
+]
+license = "MIT"
+license-files = ["LICEN[CS]E*"]
+classifiers = [
+    "Framework :: Pytest",
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Topic :: Software Development :: Testing",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: Implementation :: CPython",
+]
+dependencies = [
+    "click>=8.2.0",
+    # >=3.1.58 excludes the option-injection / arbitrary-file advisories affecting
+    # GitPython <= 3.1.57: GHSA-hmq2-w58f-27jc, GHSA-jm78-9fvv-mhgr,
+    # GHSA-wvpp-8hx9-p66j, GHSA-hh9p-6wh2-4mfc, GHSA-9rj7-rf2p-w77r,
+    # GHSA-4gmw-gg2m-w46p (and the earlier <= 3.1.51 injection advisories).
+    "gitpython>=3.1.58",
+    # pytest's own ini parser, for the impacted-tests CLI to read ini files as pytest does.
+    "iniconfig>=1.0.1",
+    "networkx>=3.4.2",
+    "pytest>=8.0.0",
+    "rich>=14.0.0",
+]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+fast = ["pytest-impacted-rs"]
+
+[project.urls]
+Homepage = "https://github.com/promptromp/pytest-impacted"
+Documentation = "https://promptromp.github.io/pytest-impacted"
+Changelog = "https://github.com/promptromp/pytest-impacted/releases"
+Issues = "https://github.com/promptromp/pytest-impacted/issues"
+
+[project.entry-points.pytest11]
+impacted = "pytest_impacted.plugin"
+
+[project.scripts]
+impacted-tests = "pytest_impacted.cli:impacted_tests_cli"
+
+[dependency-groups]
+dev = [
+    "coverage>=7.10",  # [tool.coverage.run] patch = ["subprocess"]
+    "mypy>=1.15.0",
+    "pre-commit>=4.6.1",
+    "pytest-cov>=6.1.1",
+    "pytest-xdist>=3.8.0",
+    "ruff>=0.11.9",
+]
+
+[tool.uv.sources]
+pytest-impacted-rs = { path = "rust", editable = true }
+
+[tool.setuptools.packages.find]
+exclude = ["rust", "rust.*", "benchmarks", "benchmarks.*"]
+
+[tool.setuptools_scm]
+# can be empty if no extra settings are needed, presence enables setuptools-scm
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Spelled out rather than pytest 9's `strict = true`: CI reruns the config tests under pytest 8.0 and 8.4.
+addopts = ["--strict-markers", "--strict-config"]
+xfail_strict = true
+filterwarnings = ["error"]
+# What --impacted analyses when this suite dogfoods the plugin (the pre-commit hook, CI's impacted job).
+impacted_module = "pytest_impacted"
+impacted_tests_dir = "tests"
+
+[tool.coverage.run]
+branch = true
+source = ["pytest_impacted"]
+# The plugin is a pytest11 entry point, imported before pytest-cov starts: measure with `coverage run`, which
+# starts first, and follow the pytest-xdist workers and the subprocess tests into their own processes.
+parallel = true
+patch = ["subprocess"]
+
+[tool.mypy]
+namespace_packages = true
+ignore_missing_imports = true
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.ruff.lint]
+ignore = [
+    "T201",  # allow print statement
+]
+
+# Ruff 0.16 ships a comprehensive default rule set (~394 rules, up from 59).
+# `extend-select` layers our opt-in categories on top of those defaults rather
+# than replacing them — a plain `select` would silently drop the 286 default
+# rules we do not name here, and dropping this list entirely would lose the ~60
+# rules below that are still not on by default (notably E501, the A00x
+# builtin-shadowing family, G00x logging-format, PERF401/403 and PLC0415).
+extend-select = [
+    "A",  # flake8-builtins
+    "B",  # flake8-bugbear
+    "E",  # pycodestyle (incl. E501 line-too-long, not a default rule)
+    "F",  # Pyflakes
+    "G",  # flake8-logging-format
+    "I",  # isort
+    "PERF",  # perflint
+    "PLC",  # Pylint (Convention)
+    "SIM",  # flake8-simplify
+    "T",  # flake8-debugger
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+known-first-party = ["pytest_impacted"]
+lines-after-imports = 2
+no-lines-before = ["standard-library"]

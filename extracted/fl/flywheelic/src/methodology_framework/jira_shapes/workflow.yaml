@@ -1,0 +1,143 @@
+# Canonical Jira workflow shape definition for methodology-framework projects.
+#
+# Mirrors the SCRUM project workflow as the reference shape.
+# All references to a specific project key use {{PROJECT_KEY}} for substitution.
+#
+# JSON-schema: each status has name, description, status_id, and transitions[].
+# Each transition has name, transition_id, target, and allowed_actors[].
+
+schema_version: "1.0"
+
+statuses:
+  - name: "To Do"
+    description: >-
+      Backlog state. Stories with manual-gate label sit here.
+      Initial state for stories that are not yet ready for agent pickup.
+    status_id: 10000
+    statusCategory: "TODO"
+    transitions:
+      - name: "Ready for AI agent"
+        transition_id: 2
+        target: "Ready for AI agent"
+        allowed_actors: ["sync-workflow", "operator"]
+      - name: "Won't do"
+        transition_id: 4
+        target: "Won't do"
+        allowed_actors: ["sync-workflow", "operator"]
+
+  - name: "Ready for AI agent"
+    description: >-
+      Trigger-firing state. Devin picks up tickets from this status via the
+      automation trigger. Stories land here when all depends_on are resolved.
+    status_id: 10070
+    statusCategory: "TODO"
+    transitions:
+      - name: "In Progress"
+        transition_id: 21
+        target: "In Progress"
+        allowed_actors: ["agent", "operator"]
+      - name: "Blocked"
+        transition_id: 3
+        target: "Blocked"
+        allowed_actors: ["agent", "operator"]
+      - name: "To Do"
+        transition_id: 11
+        target: "To Do"
+        allowed_actors: ["operator"]
+
+  - name: "In Progress"
+    description: >-
+      Agent is actively implementing. Read-only for humans during this state.
+      Agent transitions here on session start.
+    status_id: 10001
+    statusCategory: "IN_PROGRESS"
+    transitions:
+      - name: "In Review"
+        transition_id: 31
+        target: "In Review"
+        allowed_actors: ["agent", "operator"]
+      - name: "Blocked"
+        transition_id: 3
+        target: "Blocked"
+        allowed_actors: ["agent", "operator"]
+      - name: "Waiting"
+        transition_id: 5
+        target: "Waiting"
+        allowed_actors: ["sync-workflow", "operator"]
+
+  - name: "In Review"
+    description: >-
+      PR is open and awaiting human review. Agent transitions here on PR open.
+      PR link is posted as a remote link by the GitHub-Jira integration.
+    status_id: 10002
+    statusCategory: "IN_PROGRESS"
+    transitions:
+      - name: "Done"
+        transition_id: 41
+        target: "Done"
+        allowed_actors: ["jira-automation", "operator"]
+      - name: "In Progress"
+        transition_id: 21
+        target: "In Progress"
+        allowed_actors: ["operator"]
+      - name: "Blocked"
+        transition_id: 3
+        target: "Blocked"
+        allowed_actors: ["operator"]
+
+  - name: "Waiting"
+    description: >-
+      Dependency not yet resolved. Auto-resolves when blocking issues reach Done.
+      Sync-driven; distinct from Blocked (which requires human intervention).
+    status_id: 10137
+    statusCategory: "IN_PROGRESS"
+    transitions:
+      - name: "Ready for AI agent"
+        transition_id: 2
+        target: "Ready for AI agent"
+        allowed_actors: ["sync-workflow", "operator"]
+      - name: "Blocked"
+        transition_id: 3
+        target: "Blocked"
+        allowed_actors: ["operator"]
+      - name: "To Do"
+        transition_id: 11
+        target: "To Do"
+        allowed_actors: ["operator"]
+
+  - name: "Blocked"
+    description: >-
+      Human attention required. Reserved for drift-trigger escalations:
+      ambiguity_escalation, ac_verification_fail, ci_repeat_fail,
+      estimate_overrun (3x), file_overlap_with_open_story.
+    status_id: 10103
+    statusCategory: "IN_PROGRESS"
+    transitions:
+      - name: "Ready for AI agent"
+        transition_id: 2
+        target: "Ready for AI agent"
+        allowed_actors: ["operator"]
+      - name: "To Do"
+        transition_id: 11
+        target: "To Do"
+        allowed_actors: ["operator"]
+      - name: "Won't do"
+        transition_id: 4
+        target: "Won't do"
+        allowed_actors: ["operator"]
+
+  - name: "Done"
+    description: >-
+      Terminal success state. Reached via Jira automation rule on PR merge
+      (gated by pullRequest.title contains issue.key).
+    status_id: 10003
+    statusCategory: "DONE"
+    transitions: []
+
+  - name: "Won't do"
+    description: >-
+      Terminal rejected state. Reached via sync workflow on story file rename
+      (prefixed with underscore) or by operator decision.
+    status_id: 10104
+    statusCategory: "DONE"
+    transitions: []

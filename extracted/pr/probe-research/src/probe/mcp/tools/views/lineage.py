@@ -176,7 +176,8 @@ class LineageViewsMixin:
         # on, N hops back, across parents, runs it built on and the runs that
         # made what it used (0255). "What produced this number?" is this walk
         # from the run that logged it. Edges carry `provenance` (observed_call /
-        # inferred / human), so a guess never reads like an observation.
+        # inferred / human), so a guess never reads like an observation. A
+        # dataset made by a data step on a project rides under `steps` (no run).
         depth = request.filters.get("depth")
         if depth is not None:
             try:

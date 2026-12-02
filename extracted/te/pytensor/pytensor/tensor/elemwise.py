@@ -31,6 +31,7 @@ from pytensor.tensor.type import (
     float_dtypes,
 )
 from pytensor.tensor.utils import (
+    as_tensor_variables,
     broadcast_static_dim_lengths,
     import_func_from_string,
     normalize_reduce_axis,
@@ -474,8 +475,7 @@ class Elemwise(OpenMPOp):
     def make_scalar_node(self, *inputs):
         """Create a scalar Apply node matching the dtypes of tensor inputs.
 
-        Used by get_output_info, grad, and backend dispatchers to obtain
-        the scalar-level graph corresponding to this Elemwise operation.
+        Used by backend dispatchers when the scalar-level graph is needed.
         """
         return self.scalar_op.make_node(
             *[get_scalar_type(dtype=i.type.dtype).make_variable() for i in inputs]
@@ -486,7 +486,9 @@ class Elemwise(OpenMPOp):
         dimshuffled inputs.
 
         """
-        shadow = self.make_scalar_node(*inputs)
+        _, out_dtypes = self.scalar_op.resolve_dtypes(
+            tuple(inp.dtype for inp in inputs)
+        )
 
         target_length = max(input.type.ndim for input in inputs)
 
@@ -514,7 +516,7 @@ class Elemwise(OpenMPOp):
                     broadcast_static_dim_lengths(shape)
                     for shape in zip(*[inp.type.shape for inp in inputs], strict=True)
                 ]
-            ] * shadow.nout
+            ] * len(out_dtypes)
         except ValueError:
             raise ValueError(
                 f"Incompatible Elemwise input shapes {[inp.type.shape for inp in inputs]}"
@@ -533,7 +535,6 @@ class Elemwise(OpenMPOp):
                             "with broadcasted dimensions."
                         )
 
-        out_dtypes = [o.type.dtype for o in shadow.outputs]
         if any(
             inputs[i].type.dtype != out_dtypes[o] for o, i in inplace_pattern.items()
         ):
@@ -552,7 +553,16 @@ class Elemwise(OpenMPOp):
         is left-completed to the greatest number of dimensions with 1s
         using DimShuffle.
         """
-        inputs = [as_tensor_variable(i) for i in inputs]
+        if self.scalar_op.nin >= 0 and len(inputs) != self.scalar_op.nin:
+            raise TypeError(
+                f"Wrong number of inputs for {self.scalar_op}: got {len(inputs)}, expected {self.scalar_op.nin}"
+            )
+        if len(inputs) == 1:
+            inputs = [as_tensor_variable(inputs[0])]
+        else:
+            inputs = as_tensor_variables(
+                *inputs, resolve_dtypes=self.scalar_op.resolve_dtypes
+            )
         out_dtypes, out_shapes, inputs = self.get_output_info(*inputs)
         outputs = [
             TensorType(dtype=dtype, shape=shape)()
@@ -641,9 +651,9 @@ class Elemwise(OpenMPOp):
 
         scalar_inputs = list(map(as_scalar, inputs))
         scalar_ograds = list(map(as_scalar, ograds))
-        scalar_outputs = self.scalar_op.make_node(
-            *[get_scalar_type(dtype=i.type.dtype).make_variable() for i in inputs]
-        ).outputs
+        scalar_outputs = [
+            get_scalar_type(out.type.dtype).make_variable() for out in outputs
+        ]
         scalar_igrads = self.scalar_op.pullback(
             scalar_inputs, scalar_outputs, scalar_ograds
         )
@@ -1454,6 +1464,8 @@ class CAReduce(COp):
         assert acc_dtype is not None
 
         axis = normalize_reduce_axis(self.axis, ndim=input.type.ndim)
+        if axis is not None:
+            axis = None if len(axis) == input.ndim else tuple(sorted(axis))
 
         if axis != self.axis or dtype != self.dtype or acc_dtype != self.acc_dtype:
             op = self.clone(axis=axis, dtype=dtype, acc_dtype=acc_dtype)
@@ -1471,33 +1483,17 @@ class CAReduce(COp):
 
         return Apply(op, [input], [output])
 
-    def clone(
-        self,
-        axis=None,
-        dtype=None,
-        acc_dtype=None,
-        upcast_discrete_output=None,
-        **kwargs,
-    ):
-        if axis is None:
-            axis = self.axis
-        if dtype is None:
-            dtype = self.dtype
-        if acc_dtype is None:
-            acc_dtype = self.acc_dtype
-        if upcast_discrete_output is None:
-            upcast_discrete_output = self.upcast_discrete_output
-
-        res = type(self)(
+    def clone(self, **kwargs):
+        return type(self)(
             self.scalar_op,
-            axis=axis,
-            dtype=dtype,
-            acc_dtype=acc_dtype,
-            upcast_discrete_output=None,
+            axis=kwargs.pop("axis", self.axis),
+            dtype=kwargs.pop("dtype", self.dtype),
+            acc_dtype=kwargs.pop("acc_dtype", self.acc_dtype),
+            upcast_discrete_output=kwargs.pop(
+                "upcast_discrete_output", self.upcast_discrete_output
+            ),
             **kwargs,
         )
-
-        return res
 
     def _axis_str(self):
         axis = self.axis

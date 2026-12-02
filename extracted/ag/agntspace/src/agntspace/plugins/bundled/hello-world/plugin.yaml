@@ -1,0 +1,11 @@
+name: hello-world
+version: "0.1.0"
+title: "Hello World"
+description: "Sample plugin demonstrating the AgntSpace plugin API. Registers a greet_user tool."
+author: "AgntSpace"
+license: MIT
+provides:
+  tools:
+    - greet_user
+contract_actions:
+  - canvas_push

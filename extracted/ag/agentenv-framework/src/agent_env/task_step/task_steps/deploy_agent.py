@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Iterable, Mapping
-from typing import ClassVar, Optional
+from typing import Any, ClassVar, Optional
 
 import httpx
 from agentenv_protocol.a2a_agent import (
@@ -29,8 +29,8 @@ from agent_env.a2a_agent.object_transfer import (
     snapshot_load_call,
 )
 from agent_env.a2a_agent.staging import StagedObjectStore, transfer_store
-from agent_env.config import get_config
-from agent_env.config.model import ModelRole, endpoint_host
+from agent_env.config import ConfigError, get_config
+from agent_env.config.model import ModelRole, endpoint_host, run_api_key, run_endpoint
 from agent_env.env.env import DeployedEnv, DeployedSandboxEnv, Env
 from agent_env.env.gateway import AGENT_ENV_ROLE_HEADER
 from agent_env.providers.sandbox_providers.local_docker.provider import host_url_for
@@ -136,6 +136,18 @@ def bound_deployment(
     return matches[0] if matches else None
 
 
+def picks_another_agent(user_overrides: Mapping, stored_id: Optional[str]) -> bool:
+    """Whether a run-wide ``a2a_agent_id`` names an agent other than the step's own, which the step's pinned version
+    says nothing about."""
+    picked = user_overrides.get("a2a_agent_id")
+    if not picked or stored_id:
+        return bool(picked) and picked != stored_id
+    try:
+        return picked != get_config().get_default_a2a_agent_id()
+    except ConfigError:  # a pick needs no default agent, so an unreadable one must not fail the run
+        return True
+
+
 def _skill_fields(skill: dict) -> dict:
     """A ``skills`` entry as ``A2AAgent.register_skill`` arguments. ``content`` is an older name for
     ``skill_md``, and ``skill_s3_url`` and ``s3_uri`` for ``object_url``; ``skill_md`` is sent verbatim."""
@@ -187,6 +199,8 @@ class DeployAgentTaskStep(TaskStep):
                     "env_vars": FieldScope.USER, "sandbox_type": FieldScope.USER, "litellm_base_url": FieldScope.USER}
     # Whether a card that can't take the step's system prompt fails the step; off, it is skipped with a warning.
     system_prompt_required: ClassVar[bool] = False
+    # The role the deployed agent's model calls play, whose run overrides name its endpoint and key.
+    model_role: ClassVar[ModelRole] = ModelRole.SOLVER
 
     def __init__(
         self,
@@ -338,6 +352,11 @@ class DeployAgentTaskStep(TaskStep):
             enable_docker=data.get("enable_docker", False),
         )
 
+    def run_fields(self, context: TaskStepContext) -> dict[str, Any]:
+        fields = super().run_fields(context)
+        fields["a2a_agent_id"], fields["a2a_agent_version"] = self._resolve_agent_ref(context)
+        return fields
+
     def _resolve_agent_ref(self, context: TaskStepContext) -> tuple[str, Optional[int]]:
         """Agent id and version for this run: this step's ``step_overrides`` win over the run-wide override and the stored values; an overridden id takes the override's version (latest when unset), never the stored agent's pin."""
         step_overrides = self.step_param_overrides(context)
@@ -349,7 +368,7 @@ class DeployAgentTaskStep(TaskStep):
             return agent_id, step_overrides["a2a_agent_version"]
         if "a2a_agent_version" in user_overrides:
             return agent_id, user_overrides["a2a_agent_version"]
-        return agent_id, self.a2a_agent_version
+        return agent_id, None if picks_another_agent(user_overrides, self.a2a_agent_id) else self.a2a_agent_version
 
     def _run_system_prompt(self, context: TaskStepContext) -> Optional[str]:
         """The system prompt this run sets on the agent: ``system_prompt`` with the run's ``<seed>`` placeholders
@@ -609,9 +628,9 @@ class DeployAgentTaskStep(TaskStep):
         step's."""
         overrides = {**context.metadata.get("user_overrides", {}), **self.step_param_overrides(context)}
         endpoint = {}
-        if overrides.get("litellm_api_key"):
-            endpoint["LITELLM_API_KEY"] = get_config().resolve_reference(overrides["litellm_api_key"])
-        if base_url := overrides.get("litellm_base_url") or self.litellm_base_url:
+        if api_key := run_api_key(self.model_role, overrides):
+            endpoint["LITELLM_API_KEY"] = get_config().resolve_reference(api_key)
+        if base_url := run_endpoint(self.model_role, overrides) or self.litellm_base_url:
             endpoint["LITELLM_BASE_URL"] = base_url
         return endpoint
 

@@ -1,0 +1,187 @@
+"""The git operations the bot needs, on a checkout whose remote is origin"""
+
+import datetime as dt
+import os
+import re
+import subprocess
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+from shipmill.config import CONFIG_PATH, branch_in
+from shipmill.errors import ReleaseError
+from shipmill.version import PATTERN, TAG_PREFIX, Version
+
+REMOTE = "origin"
+WORKFLOWS = ".github/workflows/"  # the CI a run resolves at its own commit, not at the tree it releases
+_SQUASHED = re.compile(r" \(#([1-9][0-9]*)\)$")  # a squash merge's subject ends with its number (D-96)
+_MERGED = re.compile(r"^Merge pull request #([1-9][0-9]*)\b")  # a merge commit's subject (D-96)
+
+
+def pull_numbers(subjects: list[str]) -> list[int]:
+    """The pull requests commit subjects name, each once, in the subjects' order: `<title>
+    (#N)` for a squash, `Merge pull request #N` for a merge commit; any other subject names none"""
+    found: list[int] = []
+    for subject in subjects:
+        named = _SQUASHED.search(subject) or _MERGED.match(subject)
+        if named is not None and int(named[1]) not in found:
+            found.append(int(named[1]))
+    return found
+
+
+@dataclass(frozen=True, slots=True)
+class Tag:
+    version: Version
+    commit: str
+    date: dt.datetime
+
+    @property
+    def name(self) -> str:
+        return self.version.tag
+
+
+class Git:
+    def __init__(self, root: Path, name: str = "", email: str = "") -> None:
+        self.root = root
+        self._identity = ("-c", f"user.name={name}", "-c", f"user.email={email}") if name else ()
+        self.env: dict[str, str] = {}  # extra environment for git, such as GIT_COMMITTER_DATE
+
+    def _proc(
+        self, args: tuple[str, ...], stdin: bytes | None = None, extra: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[bytes]:
+        added = {**self.env, **(extra or {})}
+        return subprocess.run(
+            ["git", "-C", str(self.root), *self._identity, *args],
+            input=stdin,
+            capture_output=True,
+            env={**os.environ, **added} if added else None,
+        )
+
+    def run(self, *args: str, stdin: bytes | None = None) -> str:
+        proc = self._proc(args, stdin)
+        if proc.returncode != 0:
+            err = proc.stderr.decode(errors="replace").strip()
+            raise ReleaseError(f"git {' '.join(args)} failed: {err}")
+        return proc.stdout.decode()
+
+    def run_bytes(self, *args: str) -> bytes:
+        proc = self._proc(args)
+        if proc.returncode != 0:
+            raise ReleaseError(f"git {' '.join(args)} failed: {proc.stderr.decode(errors='replace').strip()}")
+        return proc.stdout
+
+    def apply(self, patch: bytes) -> str:
+        """Apply a patch to the index and work tree with a 3-way merge; the error, or ''"""
+        proc = self._proc(("apply", "--3way", "--index", "-"), patch)
+        return "" if proc.returncode == 0 else proc.stderr.decode(errors="replace").strip()
+
+    def ok(self, *args: str, stdin: bytes | None = None) -> bool:
+        return self._proc(args, stdin).returncode == 0
+
+    def sha(self, rev: str = "HEAD") -> str:
+        return self.run("rev-parse", "--verify", f"{rev}^{{commit}}").strip()
+
+    def show(self, rev: str, path: str) -> str | None:
+        proc = self._proc(("show", f"{rev}:{path}"))
+        return proc.stdout.decode() if proc.returncode == 0 else None
+
+    def is_ancestor(self, ancestor: str, rev: str) -> bool:
+        return self.ok("merge-base", "--is-ancestor", ancestor, rev)
+
+    def first_parent(self, rev: str) -> str:
+        return self.sha(f"{rev}^1")
+
+    def first_parent_count(self, rev: str = "HEAD") -> int:
+        return int(self.run("rev-list", "--count", "--first-parent", rev).strip())
+
+    def commit_time(self, rev: str = "HEAD") -> dt.datetime:
+        return dt.datetime.fromisoformat(self.run("show", "-s", "--format=%cI", rev).strip())
+
+    def commits_since(self, since: str, rev: str) -> dict[str, dt.datetime]:
+        """The commits in rev and not in since, each with its committer time"""
+        out = self.run("log", "--format=%H %cI", rev, f"^{since}")
+        return {sha: dt.datetime.fromisoformat(when) for sha, when in (line.split(" ", 1) for line in out.splitlines())}
+
+    def merged_pulls(self, since: str, rev: str) -> list[int]:
+        """The pull requests merged between since and rev: those the subjects of the
+        first-parent commits in rev and not in since name, newest first (D-96)"""
+        return pull_numbers(self.run("log", "--first-parent", "--format=%s", f"{since}..{rev}").splitlines())
+
+    def changed_paths(self, since: str, rev: str = "HEAD") -> list[str]:
+        return [p for p in self.run("diff", "--name-only", f"{since}..{rev}").splitlines() if p]
+
+    def differs(self, a: str, b: str, path: str) -> bool:
+        """Whether the trees of a and b differ under path; a git error raises rather than read as unchanged"""
+        args = ("diff", "--quiet", "--no-ext-diff", a, b, "--", path)
+        proc = self._proc(args)
+        if proc.returncode not in (0, 1):
+            raise ReleaseError(f"git {' '.join(args)} failed: {proc.stderr.decode(errors='replace').strip()}")
+        return proc.returncode == 1
+
+    def tags(self) -> list[Tag]:
+        """Release tags (v + a version) with their commit and creation time, oldest first;
+        other tags are not the bot's and are skipped"""
+        out = self.run(
+            "for-each-ref",
+            "--format=%(refname:strip=2)%09%(*objectname)%09%(objectname)%09%(creatordate:iso-strict)",
+            "refs/tags",
+        )
+        found = []
+        for line in out.splitlines():
+            name, peeled, obj, date = line.split("\t")
+            if not name.startswith(TAG_PREFIX) or not PATTERN.fullmatch(name[len(TAG_PREFIX) :]):
+                continue
+            found.append(Tag(Version.of_tag(name), peeled or obj, dt.datetime.fromisoformat(date)))
+        return sorted(found, key=lambda t: t.date)
+
+    def default_branch(self) -> str:
+        """origin's default branch, as `git ls-remote --symref origin HEAD` names it"""
+        head = self.run("ls-remote", "--symref", REMOTE, "HEAD")
+        found = re.search(r"^ref: refs/heads/(\S+)\s+HEAD$", head, re.MULTILINE)
+        if found is None:
+            raise ReleaseError(f"origin of {self.root} names no default branch")
+        return found.group(1)
+
+    def landing_branch(self) -> str:
+        """The branch releases land on, which the landing checks compare against: the `branch`
+        the config at origin's default branch sets, else that default branch (#694). origin's
+        default branch is fetched first and its config read at the trusted ref, never from the
+        working tree, which a session may have left on a pull request's branch (D-16, D-48, #697)"""
+        trusted = self.default_branch()
+        ref = f"refs/remotes/{REMOTE}/{trusted}"
+        self.run("fetch", "-q", REMOTE, f"+refs/heads/{trusted}:{ref}")
+        text = self.show(ref, CONFIG_PATH.as_posix())
+        named = None if text is None else branch_in(text, f"{CONFIG_PATH} at {REMOTE}/{trusted}")
+        return trusted if named is None else named
+
+    def remote_branch(self, branch: str) -> str | None:
+        out = self.run("ls-remote", "--heads", REMOTE, f"refs/heads/{branch}").split()
+        return out[0] if out else None
+
+    def remote_tag(self, tag: str) -> bool:
+        return bool(self.run("ls-remote", "--tags", REMOTE, f"refs/tags/{tag}").strip())
+
+    def fetch(self, *refspecs: str) -> None:
+        self.run("fetch", "-q", "--tags", REMOTE, *refspecs)
+
+    def push(self, *refspecs: str, config: tuple[tuple[str, str], ...] = ()) -> str:
+        """Push to origin; git's error when the remote rejected it (such as a ref that
+        moved), else ''. config holds git settings for this push alone, passed through
+        GIT_CONFIG_* in git's environment, never its arguments, so a credential in them
+        appears in no process argument (spec 054); they follow any GIT_CONFIG_* entries
+        the environment already holds, which keep applying"""
+        extra: dict[str, str] = {}
+        if config:
+            count = {**os.environ, **self.env}.get("GIT_CONFIG_COUNT", "0")
+            if not count.isdecimal():
+                raise ReleaseError(f"GIT_CONFIG_COUNT is {count!r}, not a count; nothing was pushed")
+            start = int(count)
+            extra["GIT_CONFIG_COUNT"] = str(start + len(config))
+            for index, (key, value) in enumerate(config, start):
+                extra[f"GIT_CONFIG_KEY_{index}"] = key
+                extra[f"GIT_CONFIG_VALUE_{index}"] = value
+        proc = self._proc(("push", "-q", REMOTE, *refspecs), extra=extra)
+        return "" if proc.returncode == 0 else proc.stderr.decode(errors="replace").strip()
+
+    def dirty(self) -> bool:
+        return bool(self.run("status", "--porcelain").strip())

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: irepo-artifact
-Version: 0.2.6
+Version: 0.2.7
 Summary: Standalone HTTP artifact downloads
 Requires-Python: >=3.10
 Description-Content-Type: text/markdown
@@ -13,7 +13,7 @@ Python 3.10+ 的独立产物下载包。通过 AP 获取链接后 HTTP 下载，
 `instance-repo`、`ap-client`、`oss2` 或 STS。完整 SDK 与其他客户端
 可单向依赖此包，独立包不反向依赖上层 SDK。
 
-源码元数据版本为 `0.2.6`，与主包 `instance-repo` 的版本独立；这里不证明某渠道已发布。实际安装版本以部署方批准的制品库记录为准。本轮Go/Java功能补齐也不表示该独立包需要同步抬版本。
+源码元数据版本为 `0.2.7`，与主包 `instance-repo` 的版本独立；这里不证明某渠道已发布。实际安装版本以部署方批准的制品库记录为准。本轮Go/Java功能补齐也不表示该独立包需要同步抬版本。
 
 从获准索引选择兼容的已发布版本后安装：
 
@@ -58,22 +58,17 @@ group = client.download_group("group-a", output_dir="group-out")
 
 ## 文件筛选
 
-先读取完整 manifest，include 取并集，再排除 exclude。只传 exclude 时从全部文件中排除；
-两个列表都为空时下载完整包。带 `/` 的选择器匹配相对路径或目录前缀，不带 `/` 则匹配
-任意层级的完整路径段；不支持 glob。SDK 的每个列表元素是一个选择器，不拆分逗号。
+传入 include 或 exclude 时，SDK 先申请 OSS 下载地址并下载整个归档，在本地读取目录、筛选并提取文件。OSS 下载和解析成功时，manifest 接口的请求数为零，包括没有匹配文件的情况。
 
-筛选后先请求 OSS 整包链接，探测可达时下载完整压缩包，再按 manifest 的原始路径读取选中
-文件。只发布选中文件，临时压缩包清理；选中的安全链接保存为普通文件，不恢复归档的权限
-和修改时间。整包传输量不会随筛选文件数减少，manifest 仍使用原服务接口。
+include 取并集，exclude 优先。只传 exclude 时从全部文件中排除。带 `/` 的选择器匹配相对路径或目录前缀，不带 `/` 时匹配任意层级的完整路径段。每个列表元素代表一个选择器，不拆分逗号，也不展开 glob。
 
-OSS 签名 502/503、内网不可达、远端传输失败或归档无法可靠对应 manifest 时，回退为每批
-最多 500 个原始路径的单文件签名和下载，不下载 Dataplane 整包。归档缺失成员、成员重名、
-硬链接覆盖歧义和损坏格式属于可回退情况；AP 401/403、选中路径越界和本地写入错误直接失败。
-未选中链接不会写到输出目录。旧版单 URL 仅在标准 OSS 域名时尝试整包，其余沿用单文件路径。
+筛选结果只保留匹配的文件。临时归档在操作结束时清理。OSS 传输的字节数按整包计算。本地清单包含常规文件、安全指向文件的软链接和硬链接、目录及文件的隐式父目录，筛选沿用共同根目录的剥离规则。选中的链接按目标内容写成独立普通文件；其他特殊条目会被跳过。
 
-筛选与 `extract=True` 冲突，选中的压缩文件也按原样保存。无匹配文件时报告
-`NoMatchingFiles`，不下载整包，不覆盖旧输出。按完整 manifest 识别并去掉唯一共同根目录，
-目录条目不足时保留原路径；解压完整包也按 AP 风格归一化到 `artifacts/output/`。
+OSS 签名不可用、探测或传输失败、归档无法可靠解析时，SDK 才请求服务端 manifest，并按每批最多 500 个原始路径签发单文件下载地址。AP 鉴权失败、筛选路径无效和本地写入错误直接报错。
+
+归档包含目录链接、缺失目标、循环、越界或其他无法可靠解析的链接时，SDK 回退到服务端清单和单文件下载，避免漏掉链接后误报空匹配。回退失败时保留已有输出。
+
+筛选与 `extract=True` 互斥。没有匹配文件时，独立 SDK 抛出 `NoMatchingFiles` 并保留旧输出，AP 导出得到空的输出目录。两个选择器列表都为空时沿用整包下载流程。
 
 ## 传输与输出
 
@@ -134,7 +129,7 @@ client = ArtifactClient(
 `headers` 仅用于 AP 请求，显式 api_key/cluster 覆盖同名头，不传播到签名 URL。
 默认 layout="sdk" 保留旧版 SDK 的无匹配异常及共同根行为。
 `timeout` 是控制面与下载共用的 socket 等待上限，不是整个下载总时限。
-0.2.0 优先请求 `/jobs/{job_id}/artifacts/manifest`，收到 `202 preparing` 后按 `Retry-After`
+回退到单文件下载时，SDK 优先请求 `/jobs/{job_id}/artifacts/manifest`，收到 `202 preparing` 后按 `Retry-After`
 轮询（无效或缺省值使用 2 秒）。首次请求返回 404/405 时尝试旧接口
 `/jobs/{job_id}/artifacts-manifest?require_file_download=true`；旧接口仍只接受 200。
 权限错误、409、网络错误、429/5xx、无效响应及 preparing 后的失败均不触发协议回退。
@@ -153,7 +148,7 @@ HTTP 退避从 0.5 秒开始翻倍、上限 2 秒；与服务端 Retry-After（�
 0.1.2 及此前的 0.1.0.dev3 起版本仅请求旧接口。
 
 DownloadResult 与 ArtifactError 均提供 `artifacts_response`、`manifest_response`，未取得对应
-JSON 对象时为 None。原始对象保留未知字段，校验失败和产物缺失也可读取；批量失败结果提供同名字段。
+数据时为 None。按文件导出通过 OSS 成功时，`manifest_response` 含 `job_id`、从归档生成的完整文件清单 `manifest` 和 `source: "archive"`。回退时该字段保留服务端原始响应，包括附加字段。批量失败结果提供同名字段。
 链接刷新成功且通道可用时替换整份整包响应，刷新失败保留此前对象；文件 URL 刷新不覆盖 manifest。
 这些字段不出现在默认 repr/str 中。原始响应可能含签名链接，只用于内存中的获准操作；持久化或分享前必须去除 URL 查询参数及其他凭据字段，不把原始响应写入文档、命令历史或日志。
 

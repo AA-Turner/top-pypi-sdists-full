@@ -25,6 +25,7 @@ from raindrop.models import (
     TrackEvent,
     TrackAIEvent,
     Attachment,
+    ToolCall,
     SignalEvent,
     DefaultSignal,
     FeedbackSignal,
@@ -1698,7 +1699,14 @@ def track_ai(
     timestamp: Optional[str] = None,
     attachments: Optional[List[Attachment]] = None,
     state: Optional[RaindropState] = None,
+    tool_calls: Optional[List[Union[ToolCall, Dict[str, Any]]]] = None,
 ) -> str:
+    """Track one AI turn.
+
+    ``tool_calls`` records the tools the turn ran (``ToolCall`` objects or
+    dicts with the same keys) on the event itself, so they show as tool
+    calls and tool errors without tracing enabled.
+    """
     st = _resolve_state(state)
     app_git = _app_git_operation_snapshot(st)
     if not _check_write_key(state=st):
@@ -1718,11 +1726,18 @@ def track_ai(
                 input=_cap_text(input, state=st) if input is not None else None,
                 output=_cap_text(output, state=st) if output is not None else None,
                 convo_id=convo_id,
+                tool_calls=tool_calls or None,
             ),
             attachments=attachments,
         )
     except ValidationError as err:
-        logger.error(f"[raindrop] Invalid data passed to track_ai: {err}")
+        # The error's input echo can carry tool arguments and results, which
+        # haven't been redacted yet, so log only where and why it failed.
+        problems = "; ".join(
+            f"{'.'.join(str(part) for part in e['loc'])}: {e['msg']}"
+            for e in err.errors(include_input=False, include_url=False)
+        )
+        logger.error(f"[raindrop] Invalid data passed to track_ai: {problems}")
         return None
 
     if payload.properties is None:
@@ -1731,8 +1746,17 @@ def track_ai(
     if st._wizard_session is not None:
         payload.properties["raindrop.wizardSession"] = st._wizard_session
 
-    data = payload.model_dump(mode="json")
-    data["ai_data"] = payload.ai_data.model_dump(mode="json", exclude_none=True)
+    try:
+        data = payload.model_dump(mode="json")
+        data["ai_data"] = payload.ai_data.model_dump(mode="json", exclude_none=True)
+    except Exception as err:
+        # Tool arguments and results are Any, so a value such as non-UTF-8
+        # bytes can validate and still fail JSON serialization.
+        logger.error(
+            "[raindrop] Could not serialize data passed to track_ai (%s); event was not queued.",
+            type(err).__name__,
+        )
+        return None
 
     save_to_buffer(
         {

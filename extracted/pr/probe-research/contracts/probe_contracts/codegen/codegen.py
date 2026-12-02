@@ -1,5 +1,5 @@
 """Codegen: render every client view of the records, the event and surface catalogs, the client-message,
-transcript-switch, settings, pane API and pin vocabularies, the sample, live-event and trace-protocol contracts, then write it or check
+transcript-switch, settings, pane API, pin and trainer-key vocabularies, the sample, live-event and trace-protocol contracts, then write it or check
 it is current.
 
     python -m probe_contracts.codegen           # write every target
@@ -35,6 +35,7 @@ from .settings import (
     render_settings_stdlib,
     render_settings_typescript,
 )
+from .trainer_metrics import render_trainer_metrics_python, render_trainer_metrics_typescript
 from .transcript_switch import render_transcript_switch_stdlib
 from .typescript import render_typescript
 
@@ -78,6 +79,10 @@ TARGETS = (
     Target("app/projects/pins/generated/pins.py", render_pins_server),
     Target("agent/src/probe/generated/pins.py", render_pins_agent),
     Target("dashboard/src/shared/generated/pins.generated.ts", render_pins_typescript),
+    # Which curve is each RL trainer's reward (trainer_metrics/): the server's pins, the adapter tests, the dashboard.
+    Target("app/runs/telemetry/charts/key_metrics/generated/trainer_metrics.py", render_trainer_metrics_python),
+    Target("agent/src/probe/generated/trainer_metrics.py", render_trainer_metrics_python),
+    Target("dashboard/src/shared/generated/trainer-metrics.generated.ts", render_trainer_metrics_typescript),
     # The sample store's contract for the SDK (rl-data PR5): the same files, no TypeScript until the dashboard PR.
     *(Target(f"{SAMPLES_DESTINATION}/{name}", make_sample_copy_render(name)) for name in list_sample_files()),
     Target(f"{SAMPLES_DESTINATION}/record.py", render_record_copy),

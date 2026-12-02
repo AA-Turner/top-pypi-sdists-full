@@ -1,0 +1,24 @@
+identifiers:
+  cnames: []
+  ips:
+  - type: word
+    value: 3.13.222.255
+  - type: word
+    value: 3.13.246.91
+  - type: word
+    value: 3.130.60.26
+  nameservers: []
+  not_cnames: []
+matcher_rule:
+  matchers:
+  - condition: or
+    part: body
+    type: word
+    words:
+    - The page you were looking for doesn
+  - status: 404
+    type: status
+  matchers-condition: and
+mode: http
+service_name: Convert Pages
+source: dnsreaper

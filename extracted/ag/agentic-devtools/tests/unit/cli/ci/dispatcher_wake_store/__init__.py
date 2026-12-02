@@ -1,1 +1,0 @@
-"""Dispatcher wake persistence tests."""

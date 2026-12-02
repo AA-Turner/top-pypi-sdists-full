@@ -18,11 +18,13 @@ if typing.TYPE_CHECKING:
         GatewayRuleCreateContentFilter_Judge,
         GatewayRuleCreateContentFilter_Regex,
         GatewayRuleCreateContentFilter_SizeLimit,
+        GatewayRuleCreateTlsMode,
         GatewayRuleUpdateContentFilter,
         GatewayRuleUpdateContentFilter_ContentType,
         GatewayRuleUpdateContentFilter_Judge,
         GatewayRuleUpdateContentFilter_Regex,
         GatewayRuleUpdateContentFilter_SizeLimit,
+        GatewayRuleUpdateTlsMode,
     )
 _dynamic_imports: typing.Dict[str, str] = {
     "GatewayProfileCreateIntegrationPolicy": ".types",
@@ -36,11 +38,13 @@ _dynamic_imports: typing.Dict[str, str] = {
     "GatewayRuleCreateContentFilter_Judge": ".types",
     "GatewayRuleCreateContentFilter_Regex": ".types",
     "GatewayRuleCreateContentFilter_SizeLimit": ".types",
+    "GatewayRuleCreateTlsMode": ".types",
     "GatewayRuleUpdateContentFilter": ".types",
     "GatewayRuleUpdateContentFilter_ContentType": ".types",
     "GatewayRuleUpdateContentFilter_Judge": ".types",
     "GatewayRuleUpdateContentFilter_Regex": ".types",
     "GatewayRuleUpdateContentFilter_SizeLimit": ".types",
+    "GatewayRuleUpdateTlsMode": ".types",
 }
 
 
@@ -77,9 +81,11 @@ __all__ = [
     "GatewayRuleCreateContentFilter_Judge",
     "GatewayRuleCreateContentFilter_Regex",
     "GatewayRuleCreateContentFilter_SizeLimit",
+    "GatewayRuleCreateTlsMode",
     "GatewayRuleUpdateContentFilter",
     "GatewayRuleUpdateContentFilter_ContentType",
     "GatewayRuleUpdateContentFilter_Judge",
     "GatewayRuleUpdateContentFilter_Regex",
     "GatewayRuleUpdateContentFilter_SizeLimit",
+    "GatewayRuleUpdateTlsMode",
 ]

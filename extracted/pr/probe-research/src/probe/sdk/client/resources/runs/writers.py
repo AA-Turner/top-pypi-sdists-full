@@ -3,7 +3,10 @@ report a writer gone (twin: app/runs)."""
 
 from __future__ import annotations
 
-from ....delivery.transport.deadlines import disable_retries
+import time
+
+from .... import errors
+from ....delivery.transport.deadlines import deadline_scope, disable_retries
 from ....hardware.join_keys import get_beat_join_keys, mark_join_keys_sent
 
 
@@ -130,3 +133,23 @@ class RunWritersMixin:
         ``{run_id, applied, status, reason}``."""
         resp = self.transport.request("POST", f"/v1/runs/{run_id}/writer-gone", json_body=body)
         return resp.json() if resp.content else {}
+
+    def send_preemption_notice(self, run_id: str, body: dict, *, timeout: float = 3.0, tries: int = 2) -> dict:
+        """``POST /v1/runs/{id}/interruptions``: this machine got its cloud's preemption notice
+        (`run/launch/preempt_notice`). ``body``: ``session_id``, ``write_epoch``, ``source``, ``noticed_at``,
+        ``ends_by``. Returns ``{recorded, interruption_id}``. A network failure or a 5xx is tried ``tries``
+        times in all, ``timeout`` s of wall clock each at most (the machine may be gone in seconds). A 404
+        (an older server) or a 409 (a newer epoch owns the run) raises at once."""
+        attempts = max(1, tries)
+        with deadline_scope(time.monotonic() + timeout * attempts):
+            for attempt in range(1, attempts + 1):
+                try:
+                    with disable_retries():
+                        response = self.transport.request(
+                            "POST", f"/v1/runs/{run_id}/interruptions", json_body=body, timeout=timeout,
+                            idempotent=True,
+                        )
+                    return response.json() if response.content else {}
+                except (errors.TransportError, errors.ServerError):
+                    if attempt == attempts:
+                        raise

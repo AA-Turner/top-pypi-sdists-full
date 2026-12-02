@@ -157,7 +157,6 @@ _HOMES = {
     "_MAX_CARD_CONTRIBUTORS": "probe.mcp.tools.views.notes",
     "_SUB_NOTE_VIEW_EXCERPT": "probe.mcp.tools.views.notes",
     "_CARD_REFERENCE_SLUGS": "probe.mcp.tools.views.notes",
-    "_card_part_of": "probe.mcp.tools.views.notes",
     # probe.mcp.tools.shaping.shaping
     "_BYTES_PER_TOKEN": "probe.mcp.tools.shaping.shaping",
     "_CHARS_PER_TOKEN": "probe.mcp.tools.shaping.shaping",
@@ -237,11 +236,8 @@ _HOMES = {
     "_satisfies": "probe.mcp.tools.views.files",
     # probe.mcp.tools.views.runs
     "_SPAN_BACKEND_MAX": "probe.mcp.tools.views.runs",
-    "_TRIAL_ROUTE_PAGE": "probe.mcp.tools.views.runs",
-    "_TRIAL_BACKEND_MAX": "probe.mcp.tools.views.runs",
     "_METRIC_BACKEND_MAX": "probe.mcp.tools.views.runs",
     "_SAVED_VIEW_FIELDS": "probe.mcp.tools.views.runs",
-    "_span_subtree": "probe.mcp.tools.views.runs",
     # probe.mcp.tools.views.overview
     "_SUMMARY_VERSIONS_PAGE": "probe.mcp.tools.views.overview",
     "_SUMMARY_HISTORY_ROW_FIELDS": "probe.mcp.tools.views.overview",

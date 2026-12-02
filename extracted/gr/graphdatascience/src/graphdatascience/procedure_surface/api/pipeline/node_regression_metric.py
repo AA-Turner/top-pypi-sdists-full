@@ -1,7 +1,0 @@
-from enum import StrEnum
-
-
-class NodeRegressionMetric(StrEnum):
-    MEAN_SQUARED_ERROR = "MEAN_SQUARED_ERROR"
-    ROOT_MEAN_SQUARED_ERROR = "ROOT_MEAN_SQUARED_ERROR"
-    MEAN_ABSOLUTE_ERROR = "MEAN_ABSOLUTE_ERROR"

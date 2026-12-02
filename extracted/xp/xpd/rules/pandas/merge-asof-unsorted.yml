@@ -1,0 +1,44 @@
+id: merge-asof-unsorted
+language: python
+severity: warning
+message: merge_asof raises ValueError "left keys must be sorted" unless both frames are sorted by the key, and nothing here sorts them. Write $PD.merge_asof($L.sort_values($K), $R.sort_values($K), $$$A).
+rule:
+  kind: call
+  pattern: $PD.merge_asof($L, $R, $$$A)
+  all:
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: ^on$ } }, { has: { field: value, pattern: $K } }] } }
+    - has: { field: function, regex: '^(pd|pandas)\.merge_asof$' }
+    - any:
+        - inside: { stopBy: { kind: function_definition }, kind: function_definition, not: { has: { stopBy: end, matches: sorts } } }
+        - inside: { stopBy: { kind: function_definition }, kind: module, not: { has: { stopBy: end, matches: sorts } } }
+utils:
+  sorts:
+    kind: attribute
+    has: { field: attribute, regex: ^(sort_values|sort_index)$ }
+constraints:
+  L: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+  R: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+fix: $PD.merge_asof($L.sort_values($K), $R.sort_values($K), $$$A)
+metadata: { fix: unsafe }
+---
+id: merge-asof-unsorted
+language: python
+severity: warning
+message: merge_asof raises ValueError "left keys must be sorted" unless both frames are sorted by the key, and nothing here sorts them. Sort each side first, as in pd.merge_asof(left.sort_values("t"), right.sort_values("t"), on="t").
+rule:
+  kind: call
+  all:
+    - not:
+        all:
+          - pattern: $PD.merge_asof($L, $R, $$$A)
+          - has: { field: arguments, has: { nthChild: 1, not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } } }
+          - has: { field: arguments, has: { nthChild: 2, not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } } }
+          - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: ^on$ } } }
+    - has: { field: function, regex: '^(pd|pandas)\.merge_asof$' }
+    - any:
+        - inside: { stopBy: { kind: function_definition }, kind: function_definition, not: { has: { stopBy: end, matches: sorts } } }
+        - inside: { stopBy: { kind: function_definition }, kind: module, not: { has: { stopBy: end, matches: sorts } } }
+utils:
+  sorts:
+    kind: attribute
+    has: { field: attribute, regex: ^(sort_values|sort_index)$ }

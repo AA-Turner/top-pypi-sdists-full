@@ -1,0 +1,1450 @@
+import asyncio
+import csv
+import logging
+from contextlib import aclosing
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from googleapiclient.errors import HttpError
+from mcp.server.mcpserver import Context
+from mcp.types import ToolAnnotations
+
+from ...auth import execute_in_thread, invalidating
+from ...local_files import LocalFileAccessError, check_read
+from ..concurrency import gather_with_fallback, report_progress_safe
+from ..http_errors import is_storage_quota_error
+from ..pagination import iter_pages
+from ..response_limits import clamp_max_results
+from ..sheets.helpers import _quote_sheet_name
+from . import (
+    _escape_drive_query_mime_type,
+    _escape_drive_query_value,
+    _FolderInvalidation,
+    _quota_error_text,
+)
+
+logger = logging.getLogger(__name__)
+
+_CSV_IMPORT_CHUNK_ROWS = 5000
+
+# max_results caps list_drives at 200 drives (2 full pages); the page bound only
+# stops a nextPageToken that never goes falsy over empty pages (#615).
+_LIST_DRIVES_MAX_PAGES = 50
+
+
+def _corpora_kwargs(folder_id: str | None) -> dict[str, str]:
+    """files().list() corpus for a query that may or may not be folder-scoped.
+
+    Drive's default corpus is "user", which leaves out Shared Drive items the
+    caller hasn't created or opened, even with includeItemsFromAllDrives=True: a
+    service account's unscoped search found 2 of 14 matches (#1127). An
+    "in parents" query isn't affected (checked live under both identities), so it
+    keeps the default rather than paying for the slower allDrives corpus.
+    """
+    return {} if folder_id else {"corpora": "allDrives"}
+
+
+async def _list_drive_files(
+    drive_service,
+    q: str,
+    max_results: int,
+    error_prefix: str,
+    extra_kwargs: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Shared execute+map+error-handling body for list_shared_with_me/list_recent_files.
+
+    Both tools query files().list() against the same result field set and shape
+    the response identically; only the query string, page size, and (for
+    list_recent_files) the corpus differ, passed via extra_kwargs. Both include
+    Shared Drive items: without the all-drives flags, Drive leaves out a Shared
+    Drive file even when it was shared directly with the caller.
+    """
+    try:
+        results = await execute_in_thread(
+            drive_service.files()
+            .list(
+                q=q,
+                pageSize=max_results,
+                spaces="drive",
+                includeItemsFromAllDrives=True,
+                supportsAllDrives=True,
+                fields="files(id, name, mimeType, modifiedTime, owners, webViewLink)",
+                orderBy="modifiedTime desc",
+                **(extra_kwargs or {}),
+            )
+            .execute,
+            drive_service,
+        )
+        return [
+            {
+                "id": f["id"],
+                "name": f["name"],
+                "mime_type": f["mimeType"],
+                "modified_time": f.get("modifiedTime"),
+                "owners": [o.get("emailAddress") for o in f.get("owners", [])],
+                "web_link": f.get("webViewLink"),
+            }
+            for f in results.get("files", [])
+        ]
+    except Exception as e:
+        return [{"error": f"{error_prefix} failed: {e!s}"}]
+
+
+def register(tool):
+    @tool(annotations=ToolAnnotations(title="Create Spreadsheet", destructiveHint=True))
+    async def create_spreadsheet(
+        title: str, folder_id: str | None = None, ctx: Context = None
+    ) -> dict[str, Any]:
+        """
+        Create a new Google Spreadsheet.
+
+        Args:
+            title: The title of the new spreadsheet
+            folder_id: Optional Google Drive folder ID where the spreadsheet should be created.
+                      If not provided, uses the configured default folder or creates in root.
+
+        Returns:
+            Information about the newly created spreadsheet including its ID
+
+        Note:
+            Requires OAuth or ADC auth. Service accounts cannot create files in personal
+            Drive (no storage quota). Works on Shared Drives regardless of auth method.
+            Check server://auth-status for your current auth method.
+        """
+        lc = ctx.request_context.lifespan_context
+        drive_service = lc.drive_service
+        target_folder_id = folder_id or lc.folder_id
+
+        file_body = {
+            "name": title,
+            "mimeType": "application/vnd.google-apps.spreadsheet",
+        }
+        if target_folder_id:
+            file_body["parents"] = [target_folder_id]
+
+        invalidate = _FolderInvalidation(lc, target_folder_id)
+        try:
+            with invalidating(invalidate):
+                spreadsheet = await execute_in_thread(
+                    drive_service.files()
+                    .create(supportsAllDrives=True, body=file_body, fields="id, name, parents")
+                    .execute,
+                    drive_service,
+                )
+                invalidate.found(spreadsheet.get("parents"))
+        except HttpError as e:
+            if is_storage_quota_error(e):
+                return {"error": _quota_error_text(drive_service)}
+            raise
+
+        spreadsheet_id = spreadsheet.get("id")
+        parents = spreadsheet.get("parents")
+        logger.debug(
+            "Spreadsheet created with ID: %s%s",
+            spreadsheet_id,
+            f" in folder {target_folder_id}" if target_folder_id else " in root",
+        )
+
+        return {
+            "spreadsheetId": spreadsheet_id,
+            "title": spreadsheet.get("name", title),
+            "folder": parents[0] if parents else "root",
+        }
+
+    @tool(
+        annotations=ToolAnnotations(title="Import CSV to Sheet", destructiveHint=True),
+        local_only=True,
+    )
+    async def import_csv_to_sheet(
+        local_path: str,
+        title: str,
+        folder_id: str | None = None,
+        sheet_name: str = "Sheet1",
+        ctx: Context = None,
+    ) -> dict[str, Any]:
+        """
+        Create a new Google Spreadsheet populated from a local CSV file.
+        Not available when the server runs with LOCAL_FILE_ACCESS=off.
+
+        Reads the CSV, creates the spreadsheet, expands the sheet's grid to fit
+        the data (avoiding the default 1000-row/26-column limit), and writes
+        every row in one or more batched value updates.
+
+        Row chunks write concurrently rather than one at a time (#183). If the
+        caller supplied a progressToken, a `notifications/progress` update is sent
+        as each chunk finishes (#355).
+
+        Args:
+            local_path: Absolute path to the local .csv file.
+            title: Title for the new spreadsheet.
+            folder_id: Optional Google Drive folder ID where the spreadsheet should
+                      be created. If not provided, uses the configured default
+                      folder or creates in root.
+            sheet_name: Name of the sheet the data is written to (default "Sheet1").
+
+        Returns:
+            spreadsheetId, title, web_link, and rows_written on full success. Rows are
+            written in row-range chunks that run concurrently; if one or more chunks
+            fail, the spreadsheet (already created) may have some rows missing — not
+            necessarily a clean prefix. In that case returns an 'error' summary plus
+            spreadsheetId, title, web_link, rows_attempted, failed_ranges (start_row,
+            end_row, error per failed chunk), and written_ranges (start_row, end_row
+            per chunk that succeeded), so the missing rows can be retried precisely.
+
+        Note:
+            Requires OAuth or ADC auth. Service accounts cannot create files in personal
+            Drive (no storage quota). Works on Shared Drives regardless of auth method.
+            Check server://auth-status for your current auth method.
+        """
+        try:
+            # Before any stat, so a refused path reads the same whether or not it exists.
+            path = check_read(local_path)
+        except LocalFileAccessError as e:
+            return {"error": str(e)}
+        if not path.exists():
+            return {"error": f"File not found: {local_path}"}
+        suffix = Path(local_path).suffix
+        if suffix.lower() != ".csv":
+            return {"error": f"Unsupported file extension '{suffix}'. Use .csv"}
+
+        def _read_csv() -> list[list[str]]:
+            with path.open(newline="", encoding="utf-8") as f:
+                return list(csv.reader(f))
+
+        rows = await asyncio.to_thread(_read_csv)
+
+        if not rows:
+            return {"error": f"CSV file is empty: {local_path}"}
+
+        width = max(len(row) for row in rows)
+        rows = [row + [""] * (width - len(row)) for row in rows]
+
+        lc = ctx.request_context.lifespan_context
+        drive_service = lc.drive_service
+        sheets_service = lc.sheets_service
+        target_folder_id = folder_id or lc.folder_id
+
+        file_body = {"name": title, "mimeType": "application/vnd.google-apps.spreadsheet"}
+        if target_folder_id:
+            file_body["parents"] = [target_folder_id]
+
+        # Right after the create, not after the chunk writes: the spreadsheet is in
+        # the folder from here on, however the rest of the import ends.
+        invalidate = _FolderInvalidation(lc, target_folder_id)
+        try:
+            with invalidating(invalidate):
+                spreadsheet = await execute_in_thread(
+                    drive_service.files()
+                    .create(
+                        supportsAllDrives=True,
+                        body=file_body,
+                        fields="id, name, parents, webViewLink",
+                    )
+                    .execute,
+                    drive_service,
+                )
+                invalidate.found(spreadsheet.get("parents"))
+        except HttpError as e:
+            if is_storage_quota_error(e):
+                return {"error": _quota_error_text(drive_service)}
+            raise
+
+        spreadsheet_id = spreadsheet.get("id")
+        target_folder_id = target_folder_id or (spreadsheet.get("parents", [None])[0])
+
+        spreadsheet_meta = await execute_in_thread(
+            sheets_service.spreadsheets()
+            .get(
+                spreadsheetId=spreadsheet_id,
+                fields="sheets(properties(sheetId,title,gridProperties))",
+            )
+            .execute,
+            sheets_service,
+        )
+        default_sheet = spreadsheet_meta.get("sheets", [{}])[0]
+        default_props = default_sheet.get("properties", {})
+        sheet_id = default_props.get("sheetId", 0)
+        default_title = default_props.get("title")
+        grid = default_props.get("gridProperties", {})
+
+        requests: list[dict[str, Any]] = []
+        if default_title != sheet_name:
+            requests.append(
+                {
+                    "updateSheetProperties": {
+                        "properties": {"sheetId": sheet_id, "title": sheet_name},
+                        "fields": "title",
+                    }
+                }
+            )
+        needed_rows, needed_cols = len(rows), width
+        if needed_rows > grid.get("rowCount", 1000) or needed_cols > grid.get("columnCount", 26):
+            requests.append(
+                {
+                    "updateSheetProperties": {
+                        "properties": {
+                            "sheetId": sheet_id,
+                            "gridProperties": {
+                                "rowCount": max(needed_rows, grid.get("rowCount", 1000)),
+                                "columnCount": max(needed_cols, grid.get("columnCount", 26)),
+                            },
+                        },
+                        "fields": "gridProperties.rowCount,gridProperties.columnCount",
+                    }
+                }
+            )
+
+        if requests:
+            with invalidating(lambda: lc.cache.mark_dirty(spreadsheet_id)):
+                await execute_in_thread(
+                    sheets_service.spreadsheets()
+                    .batchUpdate(spreadsheetId=spreadsheet_id, body={"requests": requests})
+                    .execute,
+                    sheets_service,
+                )
+
+        quoted_sheet = _quote_sheet_name(sheet_name)
+
+        # Safe to parallelize: each chunk writes a disjoint row range of the same
+        # sheet (A{start+1} onward, non-overlapping), so there's no read-modify-write
+        # race between chunks. Unlike the old sequential loop — where a failure left a
+        # clean truncated prefix — a concurrent failure can leave a hole mid-sheet (an
+        # earlier chunk can still be in flight when a later one succeeds), so failures
+        # are reported per-range rather than as a single opaque exception.
+        chunks = [
+            (start, rows[start : start + _CSV_IMPORT_CHUNK_ROWS])
+            for start in range(0, len(rows), _CSV_IMPORT_CHUNK_ROWS)
+        ]
+        total_chunks = len(chunks)
+        completed = [0]
+
+        async def _write_chunk(item: tuple[int, list[list]]) -> dict[str, Any]:
+            start, chunk = item
+            row_range = {"start_row": start + 1, "end_row": start + len(chunk)}
+            try:
+                await execute_in_thread(
+                    sheets_service.spreadsheets()
+                    .values()
+                    .update(
+                        spreadsheetId=spreadsheet_id,
+                        range=f"{quoted_sheet}!A{start + 1}",
+                        valueInputOption="USER_ENTERED",
+                        body={"values": chunk},
+                    )
+                    .execute,
+                    sheets_service,
+                )
+                result = {**row_range, "ok": True}
+            except Exception as e:
+                result = {**row_range, "ok": False, "error": str(e)}
+
+            # Reported here, inside the per-item coroutine, so updates stream in as
+            # each concurrent chunk write finishes rather than arriving in one burst
+            # after asyncio.gather resolves — see #316/#319's original rationale,
+            # extended to this tool by #355.
+            completed[0] += 1
+            row_label = f"rows {row_range['start_row']}-{row_range['end_row']}"
+            await report_progress_safe(
+                ctx,
+                completed[0],
+                total_chunks,
+                f"{row_label}: {'ok' if result['ok'] else 'error'}",
+                row_label,
+            )
+            return result
+
+        def _chunk_fallback(item: tuple[int, list[list]], exc: BaseException) -> dict[str, Any]:
+            start, chunk = item
+            return {
+                "start_row": start + 1,
+                "end_row": start + len(chunk),
+                "ok": False,
+                "error": str(exc),
+            }
+
+        with invalidating(lambda: lc.sheet_data_cache.mark_dirty(spreadsheet_id)):
+            chunk_results: list[dict[str, Any]] = (
+                await gather_with_fallback(chunks, _write_chunk, _chunk_fallback) if chunks else []
+            )
+
+        failed_ranges = [
+            {"start_row": r["start_row"], "end_row": r["end_row"], "error": r["error"]}
+            for r in chunk_results
+            if not r["ok"]
+        ]
+        if failed_ranges:
+            written_ranges = [
+                {"start_row": r["start_row"], "end_row": r["end_row"]}
+                for r in chunk_results
+                if r["ok"]
+            ]
+            return {
+                "error": (
+                    f"{len(failed_ranges)} of {len(chunk_results)} row-range write(s) failed. "
+                    "The spreadsheet was already created and some rows may be missing "
+                    "(not necessarily a clean prefix — chunks write concurrently). See "
+                    "failed_ranges for exactly which rows need to be retried."
+                ),
+                "spreadsheetId": spreadsheet_id,
+                "title": spreadsheet.get("name", title),
+                "web_link": spreadsheet.get("webViewLink"),
+                "rows_attempted": len(rows),
+                "failed_ranges": failed_ranges,
+                "written_ranges": written_ranges,
+            }
+
+        logger.debug(
+            "Imported CSV %s into spreadsheet %s (%d rows, %d cols)",
+            local_path,
+            spreadsheet_id,
+            len(rows),
+            width,
+        )
+
+        return {
+            "spreadsheetId": spreadsheet_id,
+            "title": spreadsheet.get("name", title),
+            "web_link": spreadsheet.get("webViewLink"),
+            "rows_written": len(rows),
+        }
+
+    @tool(annotations=ToolAnnotations(title="List Spreadsheets", readOnlyHint=True))
+    async def list_spreadsheets(
+        folder_id: str | None = None, max_results: int = 100, ctx: Context = None
+    ) -> list[dict[str, str]]:
+        """
+        List all spreadsheets in the specified Google Drive folder.
+        If no folder is specified, uses the configured default folder; if that's
+        also unset, searches across 'My Drive' AND every shared drive the
+        authenticated account can access (corpora='allDrives') — not just
+        'My Drive'.
+
+        A strict, less-flexible special case of list_files pre-filtered to the
+        spreadsheet MIME type. For a different result cap or other file types, use
+        list_files(folder_id, mime_type='application/vnd.google-apps.spreadsheet', ...)
+        instead.
+
+        Args:
+            folder_id: Optional Google Drive folder ID to search in.
+                      If not provided, uses the configured default folder or searches
+                      'My Drive' and every shared drive the account can access.
+            max_results: Maximum number of results to return (default 100, max 1000).
+
+        Returns:
+            List of spreadsheets with their ID and title. Trashed files are excluded; to find one to restore, use
+            get_file_metadata or restore_file with its file ID.
+        """
+        drive_service = ctx.request_context.lifespan_context.drive_service
+        target_folder_id = folder_id or ctx.request_context.lifespan_context.folder_id
+        max_results = clamp_max_results(max_results, 1000)
+
+        query = "mimeType='application/vnd.google-apps.spreadsheet' and trashed=false"
+        if target_folder_id:
+            query += f" and '{_escape_drive_query_value(target_folder_id)}' in parents"
+            logger.debug("Searching for spreadsheets in folder: %s", target_folder_id)
+        else:
+            logger.debug("Searching for spreadsheets across 'My Drive' and shared drives")
+
+        results = await execute_in_thread(
+            drive_service.files()
+            .list(
+                q=query,
+                spaces="drive",
+                pageSize=max_results,
+                includeItemsFromAllDrives=True,
+                supportsAllDrives=True,
+                **_corpora_kwargs(target_folder_id),
+                fields="files(id, name)",
+                orderBy="modifiedTime desc",
+            )
+            .execute,
+            drive_service,
+        )
+
+        return [{"id": f["id"], "title": f["name"]} for f in results.get("files", [])]
+
+    @tool(annotations=ToolAnnotations(title="List Folders", readOnlyHint=True))
+    async def list_folders(
+        parent_folder_id: str | None = None, max_results: int = 100, ctx: Context = None
+    ) -> list[dict[str, str]]:
+        """
+        List all folders in the specified Google Drive folder.
+        If no parent is specified, uses the configured default folder
+        (DRIVE_FOLDER_ID); if that is also unset, searches across 'My Drive' AND
+        every shared drive the authenticated account can access
+        (corpora='allDrives') — not just 'My Drive'.
+
+        Args:
+            parent_folder_id: Optional Google Drive folder ID to search within.
+                             If not provided, uses the configured default folder
+                             or searches 'My Drive' and every shared drive the
+                             account can access.
+            max_results: Maximum number of results to return (default 100, max 1000).
+
+        Returns:
+            List of folders with their ID, name, and parent information
+        """
+        lc = ctx.request_context.lifespan_context
+        drive_service = lc.drive_service
+        target_folder_id = parent_folder_id or lc.folder_id
+        max_results = clamp_max_results(max_results, 1000)
+
+        query = "mimeType='application/vnd.google-apps.folder' and trashed=false"
+        if target_folder_id:
+            query += f" and '{_escape_drive_query_value(target_folder_id)}' in parents"
+            logger.debug("Searching for folders in parent folder: %s", target_folder_id)
+        else:
+            logger.debug("Searching for folders across 'My Drive' and shared drives")
+
+        results = await execute_in_thread(
+            drive_service.files()
+            .list(
+                q=query,
+                spaces="drive",
+                pageSize=max_results,
+                includeItemsFromAllDrives=True,
+                supportsAllDrives=True,
+                **_corpora_kwargs(target_folder_id),
+                fields="files(id, name, parents)",
+                orderBy="name",
+            )
+            .execute,
+            drive_service,
+        )
+
+        return [
+            {
+                "id": f["id"],
+                "name": f["name"],
+                "parent": f.get("parents", ["root"])[0] if f.get("parents") else "root",
+            }
+            for f in results.get("files", [])
+        ]
+
+    @tool(annotations=ToolAnnotations(title="List Shared Drives", readOnlyHint=True))
+    async def list_drives(
+        query: str | None = None,
+        max_results: int = 100,
+        ctx: Context = None,
+    ) -> list[dict[str, Any]]:
+        """
+        List shared (Team) Drives accessible to the authenticated account.
+
+        Args:
+            query: Optional filter string. Supports Drive query syntax, e.g.
+                   'name contains "Marketing"'. If omitted, all accessible
+                   shared drives are returned.
+            max_results: Maximum number of drives to return (default 100, max 200).
+
+        Returns:
+            List of shared drives, each with id, name, createdTime, and a
+            capabilities summary (canAddChildren, canManageMembers, etc.).
+        """
+        drive_service = ctx.request_context.lifespan_context.drive_service
+        max_results = clamp_max_results(max_results, 200)
+
+        kwargs: dict[str, Any] = {
+            "pageSize": min(max_results, 100),
+            "fields": "nextPageToken, drives(id, name, createdTime, capabilities)",
+        }
+        if query:
+            kwargs["q"] = query
+
+        drives: list[dict[str, Any]] = []
+        async with aclosing(
+            iter_pages(
+                lambda token: drive_service.drives().list(**kwargs, pageToken=token),
+                drive_service,
+                max_pages=_LIST_DRIVES_MAX_PAGES,
+            )
+        ) as pages:
+            async for result in pages:
+                for d in result.get("drives", []):
+                    drives.append(
+                        {
+                            "id": d["id"],
+                            "name": d["name"],
+                            "created_time": d.get("createdTime"),
+                            "capabilities": d.get("capabilities", {}),
+                        }
+                    )
+                if len(drives) >= max_results:
+                    break
+
+        logger.debug("Found %d shared drives", len(drives))
+        return drives[:max_results]
+
+    @tool(annotations=ToolAnnotations(title="List Files", readOnlyHint=True))
+    async def list_files(
+        folder_id: str,
+        mime_type: str | None = None,
+        max_results: int = 100,
+        ctx: Context = None,
+    ) -> list[dict[str, Any]]:
+        """
+        List files in a Google Drive folder, optionally filtered by MIME type.
+
+        For a spreadsheet-only listing, list_spreadsheets(folder_id) is a narrower
+        convenience wrapper around this same call pre-filtered to the spreadsheet
+        MIME type.
+
+        Args:
+            folder_id: The Google Drive folder ID to list files from.
+            mime_type: Optional MIME type filter. Common values:
+                       'application/vnd.google-apps.document' (Google Docs)
+                       'application/vnd.google-apps.spreadsheet' (Google Sheets)
+                       'application/vnd.google-apps.folder' (folders)
+            max_results: Maximum number of results to return (default 100, max 1000)
+
+        Returns:
+            List of files with their ID, name, MIME type, modified time, web link,
+            starred status, and md5_checksum. md5_checksum is only present for
+            binary files — Google Workspace files (Docs, Sheets, Slides, etc.) have
+            no fixed byte content and the Drive API omits the field for them, so
+            it's None for those. Compare it to a local file's md5 to detect real
+            content drift instead of inferring change from modifiedTime alone;
+            sync_folder(use_checksum=True) does that comparison itself (see its
+            docstring for the cases where modifiedTime misleads).
+            Results are cached; call refresh_cache(folder_id=folder_id) to invalidate,
+            or refresh_cache() to clear all caches.
+        """
+        lc = ctx.request_context.lifespan_context
+        drive_service = lc.drive_service
+        folder_cache = lc.drive_folder_cache
+        max_results = clamp_max_results(max_results, 1000)
+
+        cached = folder_cache.get(folder_id, mime_type, max_results)
+        if cached is not None:
+            return cached
+
+        query = f"'{_escape_drive_query_value(folder_id)}' in parents and trashed=false"
+        if mime_type:
+            safe_mime = _escape_drive_query_mime_type(mime_type)
+            query += f" and mimeType='{safe_mime}'"
+
+        try:
+            epoch = folder_cache.snapshot_epoch()
+            results = await execute_in_thread(
+                drive_service.files()
+                .list(
+                    q=query,
+                    pageSize=max_results,
+                    spaces="drive",
+                    includeItemsFromAllDrives=True,
+                    supportsAllDrives=True,
+                    fields="nextPageToken, incompleteSearch, files(id, name, mimeType, modifiedTime, webViewLink, starred, md5Checksum)",
+                    orderBy="name",
+                )
+                .execute,
+                drive_service,
+            )
+
+            files = [
+                {
+                    "id": f["id"],
+                    "name": f["name"],
+                    "mime_type": f["mimeType"],
+                    "modified_time": f.get("modifiedTime"),
+                    "web_link": f.get("webViewLink"),
+                    "starred": f.get("starred", False),
+                    "md5_checksum": f.get("md5Checksum"),
+                }
+                for f in results.get("files", [])
+            ]
+            # Complete only with no nextPageToken and no incompleteSearch flag. A short
+            # page alone doesn't prove it — Drive may return fewer than pageSize with
+            # more left — and incompleteSearch marks a possibly partial result.
+            folder_cache.store(
+                folder_id,
+                mime_type,
+                files,
+                max_results,
+                epoch=epoch,
+                exhaustive=not results.get("nextPageToken") and not results.get("incompleteSearch"),
+            )
+            return files
+        except Exception as e:
+            return [{"error": f"List files failed: {e!s}"}]
+
+    @tool(annotations=ToolAnnotations(title="Search Files", readOnlyHint=True))
+    async def search_files(
+        query: str,
+        mime_type: str | None = None,
+        folder_id: str | None = None,
+        max_results: int = 20,
+        ctx: Context = None,
+    ) -> list[dict[str, Any]]:
+        """
+        Search for files in Google Drive by name or content. Without folder_id,
+        searches 'My Drive' AND every shared drive the authenticated account can
+        access (corpora='allDrives').
+
+        For a spreadsheet-only search, search_spreadsheets(query, max_results) is a
+        narrower convenience wrapper around this same query pre-filtered to the
+        spreadsheet MIME type.
+
+        Args:
+            query: Search string matched against file name and full text.
+            mime_type: Optional MIME type filter, e.g.
+                       'application/vnd.google-apps.document',
+                       'application/vnd.google-apps.spreadsheet',
+                       'application/pdf'.
+            folder_id: Optional folder to restrict the search to.
+            max_results: Maximum results to return (default 20, max 100).
+
+        Returns:
+            List of matching files with id, name, mimeType, modified time, owners,
+            parent folder, webViewLink, and starred status. Trashed files are excluded; to find one to restore, use
+            get_file_metadata or restore_file with its file ID.
+        """
+        drive_service = ctx.request_context.lifespan_context.drive_service
+        max_results = clamp_max_results(max_results, 100)
+
+        safe_query = _escape_drive_query_value(query)
+        parts = [
+            f"(name contains '{safe_query}' or fullText contains '{safe_query}')",
+            "trashed=false",
+        ]
+        if mime_type:
+            safe_mime = _escape_drive_query_mime_type(mime_type)
+            parts.append(f"mimeType='{safe_mime}'")
+        if folder_id:
+            parts.append(f"'{_escape_drive_query_value(folder_id)}' in parents")
+
+        try:
+            results = await execute_in_thread(
+                drive_service.files()
+                .list(
+                    q=" and ".join(parts),
+                    pageSize=max_results,
+                    spaces="drive",
+                    includeItemsFromAllDrives=True,
+                    supportsAllDrives=True,
+                    **_corpora_kwargs(folder_id),
+                    fields="files(id, name, mimeType, createdTime, modifiedTime, owners, parents, webViewLink, starred)",
+                    orderBy="modifiedTime desc",
+                )
+                .execute,
+                drive_service,
+            )
+            return [
+                {
+                    "id": f["id"],
+                    "name": f["name"],
+                    "mimeType": f["mimeType"],
+                    "modified_time": f.get("modifiedTime"),
+                    "owners": [o.get("emailAddress") for o in f.get("owners", [])],
+                    "parent": f.get("parents", [None])[0],
+                    "web_link": f.get("webViewLink"),
+                    "starred": f.get("starred", False),
+                }
+                for f in results.get("files", [])
+            ]
+        except Exception as e:
+            return [{"error": f"Search failed: {e!s}"}]
+
+    @tool(
+        annotations=ToolAnnotations(
+            title="Search Spreadsheets by Name or Content", readOnlyHint=True
+        )
+    )
+    async def search_spreadsheets(
+        query: str, max_results: int = 20, ctx: Context = None
+    ) -> list[dict[str, Any]]:
+        """
+        Search for spreadsheets in Google Drive by name or content, across
+        'My Drive' AND every shared drive the authenticated account can access
+        (corpora='allDrives').
+
+        A strict, less-flexible special case of search_files pre-filtered to the
+        spreadsheet MIME type. For folder-scoped search or other file types, use
+        search_files(query, mime_type='application/vnd.google-apps.spreadsheet', ...)
+        instead.
+
+        Args:
+            query: Search query string. Searches in file name and content.
+                   Examples: "budget 2024", "sales report", "project tracker"
+            max_results: Maximum number of results to return (default 20, max 100)
+
+        Returns:
+            List of matching spreadsheets with their ID, name, metadata, and
+            starred status. Trashed files are excluded; to find one to restore, use
+            get_file_metadata or restore_file with its file ID.
+        """
+        drive_service = ctx.request_context.lifespan_context.drive_service
+        max_results = clamp_max_results(max_results, 100)
+
+        safe_query = _escape_drive_query_value(query)
+        search_query = (
+            f"mimeType='application/vnd.google-apps.spreadsheet' and trashed=false and "
+            f"(name contains '{safe_query}' or fullText contains '{safe_query}')"
+        )
+
+        try:
+            results = await execute_in_thread(
+                drive_service.files()
+                .list(
+                    q=search_query,
+                    pageSize=max_results,
+                    spaces="drive",
+                    includeItemsFromAllDrives=True,
+                    supportsAllDrives=True,
+                    **_corpora_kwargs(None),
+                    fields="files(id, name, createdTime, modifiedTime, owners, webViewLink, starred)",
+                    orderBy="modifiedTime desc",
+                )
+                .execute,
+                drive_service,
+            )
+
+            return [
+                {
+                    "id": f["id"],
+                    "name": f["name"],
+                    "created_time": f.get("createdTime"),
+                    "modified_time": f.get("modifiedTime"),
+                    "owners": [owner.get("emailAddress") for owner in f.get("owners", [])],
+                    "web_link": f.get("webViewLink"),
+                    "starred": f.get("starred", False),
+                }
+                for f in results.get("files", [])
+            ]
+        except Exception as e:
+            return [{"error": f"Search failed: {e!s}"}]
+
+    @tool(annotations=ToolAnnotations(title="Get File Metadata", readOnlyHint=True))
+    async def get_file_metadata(file_id: str, ctx: Context = None) -> dict[str, Any]:
+        """
+        Get metadata for any file or folder in Google Drive.
+
+        Args:
+            file_id: The Google Drive file or folder ID.
+
+        Returns:
+            id, name, mimeType, parents, createdTime, modifiedTime, size,
+            owners, webViewLink, trashed status, starred status, and md5_checksum.
+            md5_checksum (like size) is only present for binary files — Google
+            Workspace files have no fixed byte content and the Drive API omits it
+            for them. Compare it to a local file's md5 to detect real content
+            drift instead of inferring change from modifiedTime alone;
+            sync_folder(use_checksum=True) does that comparison itself (see its
+            docstring for the cases where modifiedTime misleads). starred reflects star_file/unstar_file's own effect
+            (#388) — previously there was no way to read a file's starred state
+            independently of calling one of those two mutating tools.
+        """
+        drive_service = ctx.request_context.lifespan_context.drive_service
+
+        f = await execute_in_thread(
+            drive_service.files()
+            .get(
+                fileId=file_id,
+                fields="id, name, mimeType, parents, createdTime, modifiedTime, size, owners, webViewLink, trashed, starred, md5Checksum",
+                supportsAllDrives=True,
+            )
+            .execute,
+            drive_service,
+        )
+        mime = f["mimeType"]
+        result: dict[str, Any] = {
+            "id": f["id"],
+            "name": f["name"],
+            "mimeType": mime,
+            "parents": f.get("parents", []),
+            "created_time": f.get("createdTime"),
+            "modified_time": f.get("modifiedTime"),
+            "owners": [o.get("emailAddress") for o in f.get("owners", [])],
+            "web_link": f.get("webViewLink"),
+            "trashed": f.get("trashed", False),
+            "starred": f.get("starred", False),
+            "md5_checksum": f.get("md5Checksum"),
+        }
+        # Workspace files (Docs, Sheets, Slides, etc.) don't consume storage quota;
+        # the Drive API returns quotaBytesUsed as "size", which is misleading.
+        if not mime.startswith("application/vnd.google-apps.") and f.get("size") is not None:
+            result["size"] = f["size"]
+        return result
+
+    @tool(annotations=ToolAnnotations(title="Create Folder", destructiveHint=True))
+    async def create_folder(
+        name: str, parent_folder_id: str | None = None, ctx: Context = None
+    ) -> dict[str, Any]:
+        """
+        Create a new folder in Google Drive.
+
+        Args:
+            name: The name of the new folder
+            parent_folder_id: Optional parent folder ID. If not provided, creates in
+                              the configured default folder or the root of My Drive.
+
+        Returns:
+            Information about the newly created folder including its ID
+        """
+        lc = ctx.request_context.lifespan_context
+        drive_service = lc.drive_service
+        target_parent_id = parent_folder_id or lc.folder_id
+
+        file_body = {
+            "name": name,
+            "mimeType": "application/vnd.google-apps.folder",
+        }
+        if target_parent_id:
+            file_body["parents"] = [target_parent_id]
+
+        invalidate = _FolderInvalidation(lc, target_parent_id)
+        with invalidating(invalidate):
+            folder = await execute_in_thread(
+                drive_service.files()
+                .create(supportsAllDrives=True, body=file_body, fields="id, name, parents")
+                .execute,
+                drive_service,
+            )
+            invalidate.found(folder.get("parents"))
+
+        folder_id = folder.get("id")
+        parents = folder.get("parents")
+        logger.debug("Folder created with ID: %s", folder_id)
+
+        return {
+            "folderId": folder_id,
+            "name": folder.get("name", name),
+            "parent": parents[0] if parents else "root",
+        }
+
+    @tool(annotations=ToolAnnotations(title="Create Shortcut", destructiveHint=True))
+    async def create_shortcut(
+        target_file_id: str,
+        folder_id: str | None = None,
+        name: str | None = None,
+        ctx: Context = None,
+    ) -> dict[str, Any]:
+        """
+        Create a Drive shortcut pointing to an existing file.
+
+        Args:
+            target_file_id: The ID of the file the shortcut should point to.
+            folder_id: Destination folder ID for the shortcut. If not provided, uses
+                      the configured default folder or creates in root.
+            name: Name for the shortcut. Defaults to the target file's own name.
+
+        Returns:
+            shortcutId, name, parent, targetId, and targetMimeType of the new shortcut.
+        """
+        lc = ctx.request_context.lifespan_context
+        drive_service = lc.drive_service
+        target_parent_id = folder_id or lc.folder_id
+
+        shortcut_name = name
+        if not shortcut_name:
+            target = await execute_in_thread(
+                drive_service.files()
+                .get(fileId=target_file_id, fields="name", supportsAllDrives=True)
+                .execute,
+                drive_service,
+            )
+            shortcut_name = target["name"]
+
+        file_body: dict[str, Any] = {
+            "name": shortcut_name,
+            "mimeType": "application/vnd.google-apps.shortcut",
+            "shortcutDetails": {"targetId": target_file_id},
+        }
+        if target_parent_id:
+            file_body["parents"] = [target_parent_id]
+
+        invalidate = _FolderInvalidation(lc, target_parent_id)
+        with invalidating(invalidate):
+            shortcut = await execute_in_thread(
+                drive_service.files()
+                .create(
+                    supportsAllDrives=True,
+                    body=file_body,
+                    fields="id, name, parents, shortcutDetails",
+                )
+                .execute,
+                drive_service,
+            )
+            invalidate.found(shortcut.get("parents"))
+
+        parents = shortcut.get("parents")
+        logger.debug(
+            "Shortcut created with ID: %s -> target %s", shortcut.get("id"), target_file_id
+        )
+
+        details = shortcut.get("shortcutDetails", {})
+        return {
+            "shortcutId": shortcut.get("id"),
+            "name": shortcut.get("name", shortcut_name),
+            "parent": parents[0] if parents else "root",
+            "targetId": details.get("targetId", target_file_id),
+            "targetMimeType": details.get("targetMimeType"),
+        }
+
+    @tool(annotations=ToolAnnotations(title="Copy File", destructiveHint=True))
+    async def copy_file(
+        file_id: str,
+        new_name: str | None = None,
+        folder_id: str | None = None,
+        ctx: Context = None,
+    ) -> dict[str, Any]:
+        """
+        Copy a file in Google Drive.
+
+        Args:
+            file_id: The ID of the file to copy.
+            new_name: Name for the copy. Defaults to 'Copy of <original name>'.
+            folder_id: Destination folder ID. Defaults to the same folder as the original.
+
+        Returns:
+            fileId, name, mimeType, parent, and webViewLink of the new copy.
+
+        Note:
+            Requires OAuth or ADC auth. Service accounts cannot copy files into personal
+            Drive (no storage quota). Works on Shared Drives regardless of auth method.
+            Check server://auth-status for your current auth method.
+        """
+        lc = ctx.request_context.lifespan_context
+        drive_service = lc.drive_service
+
+        body: dict[str, Any] = {}
+        if new_name:
+            body["name"] = new_name
+        if folder_id:
+            body["parents"] = [folder_id]
+
+        invalidate = _FolderInvalidation(lc, folder_id)
+        try:
+            with invalidating(invalidate):
+                copied = await execute_in_thread(
+                    drive_service.files()
+                    .copy(
+                        fileId=file_id,
+                        body=body,
+                        supportsAllDrives=True,
+                        fields="id, name, mimeType, parents, webViewLink",
+                    )
+                    .execute,
+                    drive_service,
+                )
+                invalidate.found(copied.get("parents"))
+        except HttpError as e:
+            if is_storage_quota_error(e):
+                return {"error": _quota_error_text(drive_service)}
+            raise
+
+        parents = copied.get("parents", [])
+        logger.debug("Copied file %s → %s", file_id, copied.get("id"))
+        return {
+            "fileId": copied.get("id"),
+            "name": copied.get("name"),
+            "mimeType": copied.get("mimeType"),
+            "parent": parents[0] if parents else "root",
+            "web_link": copied.get("webViewLink"),
+        }
+
+    @tool(annotations=ToolAnnotations(title="Move File", destructiveHint=True))
+    async def move_file(
+        file_id: str, destination_folder_id: str, ctx: Context = None
+    ) -> dict[str, Any]:
+        """
+        Move a file or folder to a different folder in Google Drive.
+
+        Args:
+            file_id: The ID of the file or folder to move
+            destination_folder_id: The ID of the destination folder
+
+        Returns:
+            Updated file metadata including new parent folder
+        """
+        lc = ctx.request_context.lifespan_context
+        drive_service = lc.drive_service
+
+        existing = await execute_in_thread(
+            drive_service.files()
+            .get(fileId=file_id, fields="parents", supportsAllDrives=True)
+            .execute,
+            drive_service,
+        )
+        previous_parents = ",".join(existing.get("parents", []))
+
+        with invalidating(
+            _FolderInvalidation(lc, destination_folder_id, *existing.get("parents", []))
+        ):
+            updated = await execute_in_thread(
+                drive_service.files()
+                .update(
+                    fileId=file_id,
+                    addParents=destination_folder_id,
+                    removeParents=previous_parents,
+                    supportsAllDrives=True,
+                    fields="id, name, parents, mimeType",
+                )
+                .execute,
+                drive_service,
+            )
+
+        logger.debug("Moved file %s to folder %s", file_id, destination_folder_id)
+
+        parents = updated.get("parents", [])
+        return {
+            "fileId": updated.get("id"),
+            "name": updated.get("name"),
+            "mimeType": updated.get("mimeType"),
+            "parent": parents[0] if parents else "root",
+        }
+
+    @tool(annotations=ToolAnnotations(title="Rename File", destructiveHint=True))
+    async def rename_file(file_id: str, new_name: str, ctx: Context = None) -> dict[str, Any]:
+        """
+        Rename a file or folder in Google Drive.
+
+        Args:
+            file_id: The ID of the file or folder to rename.
+            new_name: The new name.
+
+        Returns:
+            Updated fileId, name, and parent folder ID.
+        """
+        lc = ctx.request_context.lifespan_context
+        drive_service = lc.drive_service
+
+        invalidate = _FolderInvalidation(lc)
+        with invalidating(invalidate):
+            updated = await execute_in_thread(
+                drive_service.files()
+                .update(
+                    fileId=file_id,
+                    body={"name": new_name},
+                    supportsAllDrives=True,
+                    fields="id, name, parents",
+                )
+                .execute,
+                drive_service,
+            )
+            invalidate.found(updated.get("parents"))
+
+        parents = updated.get("parents", [])
+        logger.debug("Renamed file %s to %s", file_id, new_name)
+        return {
+            "fileId": updated.get("id"),
+            "name": updated.get("name"),
+            "parent": parents[0] if parents else "root",
+        }
+
+    @tool(annotations=ToolAnnotations(title="Star File"))
+    async def star_file(file_id: str, ctx: Context = None) -> dict[str, Any]:
+        """
+        Mark a file or folder as starred in Google Drive, for easy retrieval later.
+
+        Args:
+            file_id: The ID of the file or folder to star.
+
+        Returns:
+            fileId, name, and the resulting starred state.
+        """
+        lc = ctx.request_context.lifespan_context
+        drive_service = lc.drive_service
+
+        invalidate = _FolderInvalidation(lc)
+        with invalidating(invalidate):
+            updated = await execute_in_thread(
+                drive_service.files()
+                .update(
+                    fileId=file_id,
+                    body={"starred": True},
+                    supportsAllDrives=True,
+                    fields="id, name, starred, parents",
+                )
+                .execute,
+                drive_service,
+            )
+            invalidate.found(updated.get("parents"))
+        logger.debug("Starred file %s", file_id)
+        return {
+            "fileId": updated.get("id"),
+            "name": updated.get("name"),
+            "starred": updated.get("starred", False),
+        }
+
+    @tool(annotations=ToolAnnotations(title="Unstar File"))
+    async def unstar_file(file_id: str, ctx: Context = None) -> dict[str, Any]:
+        """
+        Remove a file or folder's starred marker in Google Drive.
+
+        Args:
+            file_id: The ID of the file or folder to unstar.
+
+        Returns:
+            fileId, name, and the resulting starred state.
+        """
+        lc = ctx.request_context.lifespan_context
+        drive_service = lc.drive_service
+
+        invalidate = _FolderInvalidation(lc)
+        with invalidating(invalidate):
+            updated = await execute_in_thread(
+                drive_service.files()
+                .update(
+                    fileId=file_id,
+                    body={"starred": False},
+                    supportsAllDrives=True,
+                    fields="id, name, starred, parents",
+                )
+                .execute,
+                drive_service,
+            )
+            invalidate.found(updated.get("parents"))
+        logger.debug("Unstarred file %s", file_id)
+        return {
+            "fileId": updated.get("id"),
+            "name": updated.get("name"),
+            "starred": updated.get("starred", False),
+        }
+
+    @tool(annotations=ToolAnnotations(title="List Shared With Me", readOnlyHint=True))
+    async def list_shared_with_me(
+        mime_type: str | None = None,
+        max_results: int = 50,
+        ctx: Context = None,
+    ) -> list[dict[str, Any]]:
+        """
+        List files explicitly shared with the authenticated user, including
+        shared drive files shared with them directly.
+
+        Args:
+            mime_type: Optional MIME type filter, e.g.
+                       'application/vnd.google-apps.spreadsheet'.
+            max_results: Maximum number of files to return (default 50, max 200).
+
+        Returns:
+            List of shared files with id, name, mime_type, modified_time, owners,
+            and web_link, ordered by modification time descending.
+            Note: With service account auth, returns files shared with the service
+            account email, not files shared with a personal user.
+        """
+        drive_service = ctx.request_context.lifespan_context.drive_service
+        max_results = clamp_max_results(max_results, 200)
+
+        parts = ["sharedWithMe=true", "trashed=false"]
+        if mime_type:
+            safe_mime = _escape_drive_query_mime_type(mime_type)
+            parts.append(f"mimeType='{safe_mime}'")
+
+        return await _list_drive_files(
+            drive_service, " and ".join(parts), max_results, "List shared with me"
+        )
+
+    @tool(annotations=ToolAnnotations(title="List Recent Files", readOnlyHint=True))
+    async def list_recent_files(
+        max_results: int = 20,
+        days: int | None = None,
+        mime_type: str | None = None,
+        ctx: Context = None,
+    ) -> list[dict[str, Any]]:
+        """
+        List recently modified files in Drive, newest first, across 'My Drive'
+        AND every shared drive the authenticated account can access
+        (corpora='allDrives').
+
+        Args:
+            max_results: Maximum number of files to return (default 20, max 100).
+            days: If provided, only return files modified within the last N days.
+            mime_type: Optional MIME type filter.
+
+        Returns:
+            List of files with id, name, mime_type, modified_time, owners, and web_link,
+            ordered by modification time descending.
+        """
+        drive_service = ctx.request_context.lifespan_context.drive_service
+        max_results = clamp_max_results(max_results, 100)
+
+        parts = ["trashed=false"]
+        if days is not None and days > 0:
+            cutoff = (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S")
+            parts.append(f"modifiedTime > '{cutoff}'")
+        if mime_type:
+            safe_mime = _escape_drive_query_mime_type(mime_type)
+            parts.append(f"mimeType='{safe_mime}'")
+
+        return await _list_drive_files(
+            drive_service,
+            " and ".join(parts),
+            max_results,
+            "List recent files",
+            extra_kwargs=_corpora_kwargs(None),
+        )
+
+    @tool(annotations=ToolAnnotations(title="Get Storage Quota", readOnlyHint=True))
+    async def get_storage_quota(ctx: Context = None) -> dict[str, Any]:
+        """
+        Get Drive storage usage and limits for the authenticated account.
+
+        Returns:
+            Storage quota with limit_bytes, usage_bytes, usage_in_drive_bytes,
+            usage_in_trash_bytes, email, and display_name. All byte values are
+            integers. limit_bytes is None if the key is absent, or 0 if the API
+            returns "0" (typical for service accounts with no personal quota).
+        """
+        drive_service = ctx.request_context.lifespan_context.drive_service
+
+        about = await execute_in_thread(
+            drive_service.about().get(fields="storageQuota,user").execute,
+            drive_service,
+        )
+
+        quota = about.get("storageQuota", {})
+        user = about.get("user", {})
+
+        return {
+            "email": user.get("emailAddress"),
+            "display_name": user.get("displayName"),
+            "limit_bytes": int(quota["limit"]) if quota.get("limit") else None,
+            "usage_bytes": int(quota.get("usage", 0)),
+            "usage_in_drive_bytes": int(quota.get("usageInDrive", 0)),
+            "usage_in_trash_bytes": int(quota.get("usageInDriveTrash", 0)),
+        }
+
+    @tool(annotations=ToolAnnotations(title="Trash or Delete File", destructiveHint=True))
+    async def delete_file(
+        file_id: str, permanent: bool = False, ctx: Context = None
+    ) -> dict[str, Any]:
+        """
+        Move a file to the trash or permanently delete it.
+
+        Args:
+            file_id: The ID of the file or folder to remove.
+            permanent: If False (default), moves to trash (recoverable).
+                       If True, permanently deletes — this cannot be undone.
+                       Raises ValueError, without deleting anything, if the
+                       caller can't permanently delete the file (e.g. a
+                       Content manager on a Shared Drive, who can only trash).
+
+        Returns:
+            Confirmation with fileId and action taken ('trashed' or 'deleted').
+        """
+        lc = ctx.request_context.lifespan_context
+        drive_service = lc.drive_service
+
+        # Fetch parents before deletion so we can invalidate the cache, plus
+        # capabilities: on a Shared Drive a Content manager can trash but not
+        # permanently delete, and Drive reports that missing permission as a
+        # misleading 404 "File not found" (#876).
+        existing = await execute_in_thread(
+            drive_service.files()
+            .get(
+                fileId=file_id,
+                fields="parents,driveId,capabilities(canDelete,canTrash)",
+                supportsAllDrives=True,
+            )
+            .execute,
+            drive_service,
+        )
+        capabilities = existing.get("capabilities", {})
+        if permanent and capabilities.get("canDelete") is False:
+            # canDelete is also false for a non-owner editor of a My Drive
+            # file, so only mention Shared Drive roles when the file is on one.
+            shared_drive_note = (
+                " On a Shared Drive this usually requires the Manager role."
+                if existing.get("driveId")
+                else ""
+            )
+            trash_hint = (
+                " Use permanent=False to move it to the trash instead."
+                if capabilities.get("canTrash")
+                else ""
+            )
+            raise ValueError(
+                f"Cannot permanently delete file {file_id}: the authenticated identity "
+                f"lacks permanent-delete permission on it.{shared_drive_note}{trash_hint}"
+            )
+        with invalidating(_FolderInvalidation(lc, *existing.get("parents", []))):
+            if permanent:
+                await execute_in_thread(
+                    drive_service.files().delete(fileId=file_id, supportsAllDrives=True).execute,
+                    drive_service,
+                )
+            else:
+                await execute_in_thread(
+                    drive_service.files()
+                    .update(
+                        fileId=file_id,
+                        body={"trashed": True},
+                        supportsAllDrives=True,
+                        fields="id",
+                    )
+                    .execute,
+                    drive_service,
+                )
+        if permanent:
+            logger.debug("Permanently deleted file %s", file_id)
+            return {"fileId": file_id, "action": "deleted"}
+        logger.debug("Trashed file %s", file_id)
+        return {"fileId": file_id, "action": "trashed"}
+
+    @tool(annotations=ToolAnnotations(title="Restore File", destructiveHint=True))
+    async def restore_file(file_id: str, ctx: Context = None) -> dict[str, Any]:
+        """
+        Restore a trashed file or folder back to its original location — undoes
+        `delete_file` when it was called without `permanent=True`. Raises an
+        API error (does not silently no-op) if the file was permanently
+        deleted or otherwise no longer exists — permanent deletion can't be
+        recovered from.
+
+        Args:
+            file_id: The ID of the trashed file or folder to restore.
+
+        Returns:
+            Confirmation with fileId and action taken ('restored').
+        """
+        lc = ctx.request_context.lifespan_context
+        drive_service = lc.drive_service
+
+        invalidate = _FolderInvalidation(lc)
+        with invalidating(invalidate):
+            result = await execute_in_thread(
+                drive_service.files()
+                .update(
+                    fileId=file_id,
+                    body={"trashed": False},
+                    supportsAllDrives=True,
+                    fields="id,parents",
+                )
+                .execute,
+                drive_service,
+            )
+            invalidate.found(result.get("parents"))
+
+        logger.debug("Restored file %s", file_id)
+        return {"fileId": file_id, "action": "restored"}
+
+    @tool(annotations=ToolAnnotations(title="Empty Trash", destructiveHint=True))
+    async def empty_trash(drive_id: str | None = None, ctx: Context = None) -> dict[str, Any]:
+        """
+        Permanently delete every trashed file in a single trash. This cannot
+        be undone — unlike `delete_file`'s default (recoverable) trash
+        behavior, there is no restoring a file after this.
+
+        Args:
+            drive_id: If omitted (default), empties the caller's own My Drive
+                trash only. If set to a Shared Drive's ID (see `list_drives`),
+                empties that Shared Drive's trash instead. A single call only
+                ever targets one trash — to empty several Shared Drives' trash,
+                call this once per `drive_id`.
+
+        Returns:
+            Confirmation that the trash was emptied, echoing which drive
+            (drive_id, or None for My Drive) was targeted.
+        """
+        lc = ctx.request_context.lifespan_context
+        drive_service = lc.drive_service
+
+        kwargs: dict[str, Any] = {}
+        if drive_id:
+            kwargs["driveId"] = drive_id
+
+        await execute_in_thread(
+            drive_service.files().emptyTrash(**kwargs).execute,
+            drive_service,
+        )
+        logger.debug("Emptied trash (drive_id=%s)", drive_id)
+        return {"action": "trash_emptied", "drive_id": drive_id}

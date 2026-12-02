@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: skylos
-Version: 5.8.0
+Version: 5.9.0
 Summary: Python dead code, security and secrets scanner with a pull-request gate; narrower checks for TypeScript, Java and more.
 Author-email: Aaron Oh <aaronoh2015@gmail.com>
 License-Expression: Apache-2.0
@@ -56,8 +56,6 @@ Provides-Extra: llm
 Requires-Dist: litellm<1.107.0,>=1.84.0; extra == "llm"
 Requires-Dist: aiohttp>=3.14.0; extra == "llm"
 Requires-Dist: filelock>=4.2.1; extra == "llm"
-Provides-Extra: lint
-Requires-Dist: ruff>=0.15.0; extra == "lint"
 Provides-Extra: test
 Requires-Dist: pytest>=9.0.2; extra == "test"
 Requires-Dist: packaging>=24.2; extra == "test"
@@ -65,19 +63,21 @@ Provides-Extra: verdict
 Requires-Dist: cryptography>=42; extra == "verdict"
 Provides-Extra: dart
 Requires-Dist: tree-sitter-dart-orchard<0.6,>=0.3.2; extra == "dart"
+Provides-Extra: postgres
+Requires-Dist: pglast<9,>=8.8; extra == "postgres"
 Provides-Extra: all
 Requires-Dist: filelock>=4.2.1; extra == "all"
 Requires-Dist: pytest>=9.0.2; extra == "all"
 Requires-Dist: packaging>=24.2; extra == "all"
 Requires-Dist: litellm<1.107.0,>=1.84.0; extra == "all"
 Requires-Dist: aiohttp>=3.14.0; extra == "all"
-Requires-Dist: ruff>=0.15.0; extra == "all"
 Requires-Dist: cryptography>=42; extra == "all"
 Requires-Dist: tree-sitter-dart-orchard<0.6,>=0.3.2; extra == "all"
+Requires-Dist: pglast<9,>=8.8; extra == "all"
 Dynamic: license-file
 
 <div align="center">
-    <img src="https://raw.githubusercontent.com/duriantaco/skylos/v5.8.0/assets/DOG_1.png" alt="Skylos" width="160">
+    <img src="https://raw.githubusercontent.com/duriantaco/skylos/v5.9.0/assets/DOG_1.png" alt="Skylos" width="160">
     <h1>Skylos</h1>
     <p><strong>Code checks that show their work.</strong></p>
 
@@ -88,9 +88,9 @@ Dynamic: license-file
 ![VS Code Marketplace](https://img.shields.io/visual-studio-marketplace/v/oha.skylos-vscode-extension)
 [![MCP Toplist](https://mcptoplist.com/badge/io.github.duriantaco%2Fskylos.svg)](https://mcptoplist.com/server/io.github.duriantaco%2Fskylos)
 
-[Docs](https://docs.skylos.dev) · [Quick start](#quick-start) · [Website](https://skylos.dev) · [VS Code](https://github.com/duriantaco/skylos/blob/v5.8.0/editors/vscode/README.md) · [Discord](https://discord.gg/Ftn9t9tErf)
+[Docs](https://docs.skylos.dev) · [Quick start](#quick-start) · [Website](https://skylos.dev) · [VS Code](https://github.com/duriantaco/skylos/blob/v5.9.0/editors/vscode/README.md) · [Discord](https://discord.gg/Ftn9t9tErf)
 
-**English** | [Deutsch](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/i18n/README.de.md) | [简体中文](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/i18n/README.zh-CN.md)
+**English** | [Deutsch](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/i18n/README.de.md) | [简体中文](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/i18n/README.zh-CN.md)
 
 </div>
 
@@ -165,11 +165,11 @@ The end of step 1 looks like this:
 
 A scan from your machine is saved for review but never blocks a merge; only CI
 scans do. Upload again any time with `skylos cloud`. Details:
-[Skylos Cloud](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/skylos-cloud.md).
+[Skylos Cloud](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/skylos-cloud.md).
 
 Working with a coding agent? `skylos setup` once per repo, then `skylos open`
 every day for a diagram of your code, what changed, and every check run. The
-[tutorial](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/workflow.md) walks through a real session.
+[tutorial](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/workflow.md) walks through a real session.
 
 ## How it works
 
@@ -220,7 +220,7 @@ skylos agent install-hooks --cursor   # Cursor
 - **At stop:** blocks "done" while issues the agent added are still open.
 
 If Skylos itself errors, the action is allowed and both you and the agent are
-told it went unchecked. See [agent hooks](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/agent-hooks.md).
+told it went unchecked. See [agent hooks](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/agent-hooks.md).
 
 ## Is the agent really done?
 
@@ -247,7 +247,11 @@ test_command = "npm test"
 
 It reads its settings from `main`, so a branch cannot loosen its own check.
 Exit codes: `0` pass, `1` blocked, `2` could not run. See the
-[done gate](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/done-gate.md) and what it [misses](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/done-gate-benchmark.md).
+[done gate](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/done-gate.md) and what it [misses](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/done-gate-benchmark.md).
+
+Use [`skylos done replay`](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/regression-replay-prototype.md) to check
+whether one pytest test catches a regression. It reruns the same test with
+selected source files restored from an earlier revision.
 
 <a id="cicd"></a>
 
@@ -266,7 +270,7 @@ git push -u origin add-skylos-gate
 The workflow reviews the changed lines of each pull request and runs
 `skylos done` when it finds your tests. `skylos cicd init` also sets up GitLab
 CI, Jenkins, Bitbucket Pipelines, Azure Pipelines and CircleCI
-([any CI](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/ci-platforms.md)).
+([any CI](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/ci-platforms.md)).
 
 The gate always fails on a critical security issue, a secret, or a critical
 AI-code issue such as an import of a package that doesn't exist. Everything
@@ -282,17 +286,18 @@ max_ai_defects = 10   # AI-code issues allowed
 The policy is read from the base branch, so a pull request cannot loosen its
 own gate. Each run ends with `Quality Gate: PASSED`, `FAILED` (exit 1) or
 `INCOMPLETE` (exit 2) and the reasons. Walkthrough:
-[your first gated pull request](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/first-gated-pr.md).
+[your first gated pull request](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/first-gated-pr.md).
 
 Need a person to sign off on risky changes? `skylos cicd init --risk-review`
 adds a check that waits for a human approval when a pull request deletes
 tests, removes auth checks, changes dependencies or weakens CI. See
-[risk review](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/risk-review.md).
+[risk review](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/risk-review.md).
 
 ## Scan a repository
 
 ```bash
 skylos .                         # dead code (fast, default)
+skylos lint                      # local import cycles and configured layers
 skylos . -a                      # every check
 skylos . -a --diff origin/main   # only findings on changed lines
 skylos . --format pretty         # grouped report with code snippets
@@ -304,7 +309,7 @@ skylos cleanup . --top 5         # a prioritized fix list
 
 Python dead code can be removed for you: `skylos clean . --dry-run` shows the
 plan, `--apply` edits files. Output modes and exit codes:
-[CLI output](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/cli-output.md).
+[CLI output](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/cli-output.md).
 
 ## What Skylos catches
 
@@ -319,8 +324,9 @@ plan, `--apply` edits files. Output modes and exit codes:
 | CI/CD and deployment | risky GitHub Actions and GitLab CI, Dockerfiles, Docker Compose, systemd, Kubernetes |
 | LLM apps | unsafe tool use, prompt-injection exposure, missing output validation |
 
-Every rule: [Rules Reference](https://docs.skylos.dev/rules-reference) and
-[rule dictionary](https://github.com/duriantaco/skylos/blob/v5.8.0/dictionary.md).
+Every rule has its own page at [skylos.dev/rules](https://skylos.dev/rules).
+See also the [Rules Reference](https://docs.skylos.dev/rules-reference) and the
+[rule dictionary](https://github.com/duriantaco/skylos/blob/v5.9.0/dictionary.md).
 
 ## Verify the AI apps you build
 
@@ -337,8 +343,8 @@ skylos defend . --format md -o evidence.md   # evidence report with OWASP LLM To
 It covers Python and TypeScript/JavaScript; `--owasp-framework agentic` reports
 against the OWASP Agentic Top 10. To test a running agent against
 expected answers and tool calls, use `skylos agent test`. See
-[agent verification](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/agent-verification.md) and
-[agent behavior testing](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/agent-behavior-testing.md).
+[agent verification](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/agent-verification.md) and
+[agent behavior testing](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/agent-behavior-testing.md).
 
 ## Language Support
 
@@ -353,16 +359,40 @@ expected answers and tool calls, use `skylos agent test`. See
 | Ruby | Partial | Partial | No |
 | Dart | Yes | Partial | No |
 | C# | Partial | Partial | Partial |
-| C++ | Partial | No | No |
+| C++ | Partial | Partial | No |
 | Kotlin | Partial | Partial | No |
-| Swift | Partial | No | No |
+| Swift | Partial | Partial | No |
 | Shell | No | Partial | No |
+| PostgreSQL | Unused CTE chains and unreachable CASE arms | Routine search paths, grants, login roles | Query filters, counts, index migrations and foreign keys |
 
 - Python has the deepest coverage.
 - Go needs the native `skylos-go` engine. It ships in the PyPI wheels for
   Linux, macOS and Windows; elsewhere `skylos doctor` prints the build command.
+- Standalone PostgreSQL `.sql` files need `pip install "skylos[postgres]"`. Use `--quality --danger`
+  and set the database dialect in the SQL folder or use a Prisma migration lock.
+  Eight query and migration checks cover unused CTE chains, unreachable CASE arms,
+  NULL filters, conditional counts, concurrent indexes and foreign keys. Four
+  security checks review privileged routines, PUBLIC grants and login roles.
+  All 12 checks are advisory in a regular scan. GitHub groups security findings
+  by rule and keeps query quality in the full report. Teams can require changed
+  production migrations to parse and optionally forbid new PUBLIC table writes.
+  See the [PostgreSQL guide](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/handbook/intro/03-languages.md#checking-postgresql-scripts)
+  for setup and the [benchmark](https://github.com/duriantaco/skylos/blob/v5.9.0/benchmarks/postgresql/README.md) for measured coverage.
 - Dart needs `pip install "skylos[dart]"`.
-- Rust dead code is hidden by default; `--confidence 40` shows it.
+- Rust dead-code checks are experimental. Use `skylos . --confidence 40` to
+  see candidates such as unused private functions and enum variants.
+- Rust security checks (`--danger`) follow request data into SQL execution
+  (rusqlite, SQLx and MySQL), shell commands, filesystem paths, HTML and
+  outgoing requests. They also cover disabled TLS verification, insecure
+  session cookies, authentication over HTTP and sensitive values in URLs.
+- Other Rust checks include exposed secrets in logs or password writes, weak
+  cryptography, Unix file permissions, regexes built from request text and
+  unbounded memory allocation. Coverage depends on the crate and call path.
+  For example, SSRF inside a dependency or through DNS can still be missed.
+  The [Rust security benchmark](https://github.com/duriantaco/skylos/blob/v5.9.0/benchmarks/security/rust_coverage/README.md)
+  lists the measured cases, missed detections, and results on 23 repositories.
+- Rust quality checks (`--quality`) include unreachable statements and duplicate
+  branch bodies.
 
 Full matrix and per-language limits:
 [language support](https://docs.skylos.dev/language-support).
@@ -399,12 +429,12 @@ and scan with `--baseline`. More: [configuration](https://docs.skylos.dev/config
 
 | Integration | What it does |
 |:---|:---|
-| [GitHub Action](https://github.com/duriantaco/skylos/blob/v5.8.0/action.yml) | Pull-request gate, optional container-image gate |
-| [GitLab, Bitbucket, Azure, Jenkins, CircleCI](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/ci-platforms.md) | Pull-request gate for that CI |
-| [Agent hooks](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/agent-hooks.md) | Claude Code, Codex and Cursor checked on every edit |
+| [GitHub Action](https://github.com/duriantaco/skylos/blob/v5.9.0/action.yml) | Pull-request gate, optional container-image gate |
+| [GitLab, Bitbucket, Azure, Jenkins, CircleCI](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/ci-platforms.md) | Pull-request gate for that CI |
+| [Agent hooks](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/agent-hooks.md) | Claude Code, Codex and Cursor checked on every edit |
 | [MCP server](https://docs.skylos.dev/mcp-server) | Skylos scans as tools for AI assistants |
-| [VS Code extension](https://github.com/duriantaco/skylos/blob/v5.8.0/editors/vscode/README.md) | Findings in the editor |
-| [Skylos Cloud](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/skylos-cloud.md) | Optional: findings and the gate per branch, over time |
+| [VS Code extension](https://github.com/duriantaco/skylos/blob/v5.9.0/editors/vscode/README.md) | Findings in the editor |
+| [Skylos Cloud](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/skylos-cloud.md) | Optional: findings and the gate per branch, over time |
 
 ## Install options
 
@@ -420,7 +450,10 @@ Or run the container image:
 docker run --rm -v "$PWD":/work -w /work ghcr.io/duriantaco/skylos:latest . -a
 ```
 
-Other extras (`lint`, `verdict`, `dart`), Python-specific image tags and
+The Go 1.26 build of the bundled engine requires macOS 12 or later. On earlier
+macOS versions, pip selects the pure Python wheel, which omits the Go engine.
+
+Other extras (`verdict`, `dart`), Python-specific image tags and
 source installs: [installation](https://docs.skylos.dev/installation).
 
 ## What leaves your machine
@@ -432,7 +465,7 @@ never uploads anything. There are no analytics.
 Dependency and package checks send package names and versions to OSV and the
 public registries, never source. LLM commands share code only with the model
 provider you configure. Every request, its trigger and how to turn it off:
-[privacy and network](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/privacy-and-network.md).
+[privacy and network](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/privacy-and-network.md).
 
 ## Results
 
@@ -442,11 +475,11 @@ branches of 19 open-source projects, including [Black](https://github.com/psf/bl
 [Optuna](https://github.com/optuna/optuna/pull/6547),
 [mitmproxy](https://github.com/mitmproxy/mitmproxy/pull/8136) and
 [pypdf](https://github.com/py-pdf/pypdf/pull/3685).
-[Real-World Results](https://github.com/duriantaco/skylos/blob/v5.8.0/REAL_WORLD_RESULTS.md) lists all 43 PRs we recorded,
+[Real-World Results](https://github.com/duriantaco/skylos/blob/v5.9.0/REAL_WORLD_RESULTS.md) lists all 43 PRs we recorded,
 including the ones that were closed or reverted. These are accepted cleanups,
 not endorsements.
 
-Methods, dated results and competitor comparisons: [BENCHMARK.md](https://github.com/duriantaco/skylos/blob/v5.8.0/BENCHMARK.md).
+Methods, dated results and competitor comparisons: [BENCHMARK.md](https://github.com/duriantaco/skylos/blob/v5.9.0/BENCHMARK.md).
 
 <a id="common-questions"></a>
 
@@ -481,30 +514,32 @@ More: [FAQ](https://docs.skylos.dev/faq).
 | Every command and flag | [CLI reference](https://docs.skylos.dev/cli-reference) |
 | Install, extras, Docker | [Installation](https://docs.skylos.dev/installation) |
 | Config files, ignores, baselines | [Configuration](https://docs.skylos.dev/configuration) |
-| Output formats and exit codes | [CLI output](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/cli-output.md) |
-| Agent hooks | [Agent hooks](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/agent-hooks.md) |
-| `skylos done` | [Done gate](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/done-gate.md) |
-| Pull-request gates | [First gated PR](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/first-gated-pr.md), [any CI](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/ci-platforms.md) |
+| Output formats and exit codes | [CLI output](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/cli-output.md) |
+| Architecture linting | [Linting with Skylos](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/python-linting.md) |
+| Agent hooks | [Agent hooks](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/agent-hooks.md) |
+| `skylos done` | [Done gate](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/done-gate.md) |
+| Pull-request gates | [First gated PR](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/first-gated-pr.md), [any CI](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/ci-platforms.md) |
 | Security and taint analysis | [Security](https://docs.skylos.dev/security-analysis) |
-| Dependencies, SBOM, licenses | [Dependency scanning](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/dependency-scanning.md), [licenses](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/license-compliance.md) |
-| AI-code checks | [AI code verification](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/ai-code-verification.md) |
-| Network requests | [Privacy and network](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/privacy-and-network.md) |
-| Rule IDs | [Rule dictionary](https://github.com/duriantaco/skylos/blob/v5.8.0/dictionary.md) |
+| Dependencies, SBOM, licenses | [Dependency scanning](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/dependency-scanning.md), [licenses](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/license-compliance.md) |
+| AI-code checks | [AI code verification](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/ai-code-verification.md) |
+| Network requests | [Privacy and network](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/privacy-and-network.md) |
+| Rule IDs | [Rule dictionary](https://github.com/duriantaco/skylos/blob/v5.9.0/dictionary.md) |
 
 ## Contributing
 
-- Read [CONTRIBUTING.md](https://github.com/duriantaco/skylos/blob/v5.8.0/CONTRIBUTING.md) before sending a pull request.
+- Read [CONTRIBUTING.md](https://github.com/duriantaco/skylos/blob/v5.9.0/CONTRIBUTING.md) before sending a pull request.
 - Report a bug with `skylos feedback` (no account needed), or open an issue
-  with a minimal repro.
-- Report security issues through [SECURITY.md](https://github.com/duriantaco/skylos/blob/v5.8.0/SECURITY.md).
+  with a minimal repro. For a wrong finding, run
+  `skylos feedback --rule <RULE-ID>`.
+- Report security issues through [SECURITY.md](https://github.com/duriantaco/skylos/blob/v5.9.0/SECURITY.md).
 - Analyzer changes are tested on real projects with
   [liveness_primer](https://github.com/mcdigman/liveness_primer), built by
   [Matthew Digman](https://github.com/mcdigman). See the
-  [guide](https://github.com/duriantaco/skylos/blob/v5.8.0/docs/liveness-primer.md).
-- Ideas to work on: [ROADMAP.md](https://github.com/duriantaco/skylos/blob/v5.8.0/ROADMAP.md). Chat: [Discord](https://discord.gg/Ftn9t9tErf).
+  [guide](https://github.com/duriantaco/skylos/blob/v5.9.0/docs/liveness-primer.md).
+- Ideas to work on: [ROADMAP.md](https://github.com/duriantaco/skylos/blob/v5.9.0/ROADMAP.md). Chat: [Discord](https://discord.gg/Ftn9t9tErf).
 
 ## License
 
-Apache License 2.0. See [LICENSE](https://github.com/duriantaco/skylos/blob/v5.8.0/LICENSE).
+Apache License 2.0. See [LICENSE](https://github.com/duriantaco/skylos/blob/v5.9.0/LICENSE).
 
 <!-- mcp-name: io.github.duriantaco/skylos -->

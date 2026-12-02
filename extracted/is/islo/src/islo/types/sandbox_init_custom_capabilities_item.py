@@ -10,6 +10,8 @@ T_Result = typing.TypeVar("T_Result")
 class SandboxInitCustomCapabilitiesItem(enum.StrEnum):
     SSH = "ssh"
     DOCKER = "docker"
+    BROWSER_USE = "browser-use"
+    SKILLS = "skills"
     _UNKNOWN = "__SANDBOXINITCUSTOMCAPABILITIESITEM_UNKNOWN__"
     """
     This member is used for forward compatibility. If the value is not recognized by the enum, it will be stored here, and the raw value is accessible through `.value`.
@@ -25,10 +27,16 @@ class SandboxInitCustomCapabilitiesItem(enum.StrEnum):
         self,
         ssh: typing.Callable[[], T_Result],
         docker: typing.Callable[[], T_Result],
+        browser_use: typing.Callable[[], T_Result],
+        skills: typing.Callable[[], T_Result],
         _unknown_member: typing.Callable[[str], T_Result],
     ) -> T_Result:
         if self is SandboxInitCustomCapabilitiesItem.SSH:
             return ssh()
         if self is SandboxInitCustomCapabilitiesItem.DOCKER:
             return docker()
+        if self is SandboxInitCustomCapabilitiesItem.BROWSER_USE:
+            return browser_use()
+        if self is SandboxInitCustomCapabilitiesItem.SKILLS:
+            return skills()
         return _unknown_member(self._value_)

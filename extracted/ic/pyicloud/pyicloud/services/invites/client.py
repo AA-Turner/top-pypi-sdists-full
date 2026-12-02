@@ -1,0 +1,446 @@
+"""Low-level CloudKit client for the Invites container.
+
+Invites operates across three CK database scopes, but the public scope's
+endpoints (``records/resolve`` / ``records/accept``) are shaped differently
+from the records-in-zones model used by ``private`` / ``shared``, so the
+composition isn't symmetric:
+
+* ``private`` — owner's own events. Held as a
+  :class:`CloudKitContainerClient` sub-client.
+* ``shared`` — events accepted as a guest. Held as a separate
+  :class:`CloudKitContainerClient` sub-client.
+* ``public`` — share resolution. No sub-client; reached through a small
+  dedicated ``_post_public`` helper that mirrors the common HTTP wrapper's
+  auth/rate-limit/error behavior. ``records/resolve`` and ``records/accept``
+  take shortGUIDs, not zoneIDs, so they don't fit the typed query/lookup/
+  modify abstraction.
+
+A follow-up PR may promote a ``scope=`` parameter to
+:class:`CloudKitContainerClient` and collapse this composition into a single
+client; see the Invites design doc.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator
+import logging
+from typing import Any, Literal, NoReturn, cast
+from urllib.parse import urlencode
+
+from pyicloud.common.cloudkit import (
+    CKLookupResponse,
+    CKModifyOperation,
+    CKModifyResponse,
+    CKQueryObject,
+    CKQueryResponse,
+    CKZoneChangesResponse,
+    CKZoneChangesZone,
+    CKZoneChangesZoneReq,
+    CKZoneIDReq,
+    CKZoneListResponse,
+    CKZoneModifyOperation,
+    CKZoneModifyResponse,
+    CloudKitExtraMode,
+)
+from pyicloud.common.cloudkit.client import (
+    CloudKitApiError,
+    CloudKitAuthError,
+    CloudKitContainerClient,
+    CloudKitRateLimited,
+    CloudKitZoneNotFoundError,
+)
+from pyicloud.common.cloudkit.errors import (
+    RATE_LIMITED_STATUS,
+    UNAUTHORIZED_STATUSES,
+    parse_retry_after,
+    retry_after_of,
+    status_of,
+)
+from pyicloud.exceptions import PyiCloudAPIResponseException
+from pyicloud.services.invites.entitlement import (
+    GATEWAY_BASE_URL,
+    FeatureAccess,
+    parse_feature_access,
+)
+
+from .exceptions import (
+    InvitesApiError,
+    InvitesAuthError,
+    InvitesCreationError,
+    InvitesEntitlementError,
+    InvitesError,
+    InvitesInvitationError,
+    InvitesRateLimited,
+    InvitesZoneNotFoundError,
+)
+
+__all__ = [
+    "InvitesApiError",
+    "InvitesAuthError",
+    "InvitesCreationError",
+    "InvitesEntitlementError",
+    "InvitesError",
+    "InvitesInvitationError",
+    "InvitesRateLimited",
+    "InvitesZoneNotFoundError",
+]
+
+LOGGER = logging.getLogger(__name__)
+DEFAULT_TIMEOUT = (10.0, 60.0)
+
+
+ScopeLiteral = Literal["private", "shared"]
+
+
+# ------------------------------ Raw client -----------------------------------
+
+
+class CloudKitInvitesClient:
+    """Raw CloudKit service for the Invites container.
+
+    Two :class:`CloudKitContainerClient` sub-clients are constructed at init
+    time (private + shared). Public methods take a ``scope`` argument to
+    select between them. ``resolve`` / ``accept`` are dedicated public-scope
+    helpers that issue their POST via :meth:`_post_public` rather than a
+    third sub-client (the public endpoints don't match the records-in-zones
+    shape the common client is built around).
+    """
+
+    def __init__(
+        self,
+        env_base_url: str,
+        session: Any,
+        base_params: dict[str, object],
+        *,
+        validation_extra: CloudKitExtraMode | None = None,
+        timeout: tuple[float, float] = DEFAULT_TIMEOUT,
+    ) -> None:
+        self._session = session
+        self._base_params = dict(base_params or {})
+        self._timeout = timeout
+        self._public_base = f"{env_base_url}/public"
+
+        common_kwargs: dict[str, Any] = {
+            "session": session,
+            "base_params": base_params,
+            "validation_extra": validation_extra,
+            "timeout": timeout,
+            "bool_param_style": "lower",
+            "redact_urls": True,
+        }
+        self._private = CloudKitContainerClient(
+            f"{env_base_url}/private", **common_kwargs
+        )
+        self._shared = CloudKitContainerClient(
+            f"{env_base_url}/shared", **common_kwargs
+        )
+        LOGGER.info("CloudKitInvitesClient initialized.")
+
+    def _client_for(self, scope: ScopeLiteral) -> CloudKitContainerClient:
+        if scope == "private":
+            return self._private
+        if scope == "shared":
+            return self._shared
+        raise ValueError(f"Unsupported scope: {scope!r}")
+
+    @staticmethod
+    def _raise_invites_error(exc: Exception) -> NoReturn:
+        """Translate shared CloudKit and session failures into Invites types.
+
+        The dedicated zone-not-found error keeps its payload and zone name;
+        transport errors that never reach the CloudKit HTTP layer are mapped
+        by HTTP status instead.
+        """
+        cause = exc.__cause__ or exc
+        if isinstance(exc, CloudKitAuthError):
+            raise InvitesAuthError(str(exc)) from cause
+        if isinstance(exc, CloudKitRateLimited):
+            raise InvitesRateLimited(str(exc), retry_after=exc.retry_after) from cause
+        if isinstance(exc, CloudKitZoneNotFoundError):
+            raise InvitesZoneNotFoundError(
+                str(exc), exc.payload, zone_name=exc.zone_name
+            ) from cause
+        if isinstance(exc, CloudKitApiError):
+            raise InvitesApiError(str(exc), payload=exc.payload) from cause
+        if isinstance(exc, PyiCloudAPIResponseException):
+            # CloudKitHttp.post() maps 4xx onto the CloudKit errors above, but
+            # never gets the chance: PyiCloudSession raises on a non-ok JSON
+            # response first, so the transport error arrives here untranslated
+            # and callers catching InvitesError never see it. Map it the same
+            # way the HTTP layer would have.
+            status = status_of(exc)
+            if status in UNAUTHORIZED_STATUSES:
+                raise InvitesAuthError(str(exc)) from cause
+            if status == RATE_LIMITED_STATUS:
+                raise InvitesRateLimited(
+                    str(exc), retry_after=retry_after_of(exc)
+                ) from cause
+            raise InvitesApiError(str(exc)) from cause
+        raise exc
+
+    # ----- Records-in-zones scoped wrappers ----------------------------------
+
+    def feature_access(self, feature: str) -> FeatureAccess:
+        """Ask Apple whether this account may use ``feature``, and for a token.
+
+        Not a CloudKit call: the gateway lives outside the container and is not
+        in the advertised webservices map, so it is reached directly.
+        """
+
+        dsid = self._base_params.get("dsid")
+        url = f"{GATEWAY_BASE_URL}/accounts/{dsid}/subscriptions/features"
+        try:
+            response = self._session.get(
+                url,
+                params=self._base_params,
+                headers={"x-apple-softwarecapabilityflags": feature},
+                timeout=self._timeout,
+            )
+            payload = response.json()
+        except PyiCloudAPIResponseException as exc:
+            self._raise_invites_error(exc)
+        except ValueError as exc:
+            raise InvitesApiError(
+                "Entitlement gateway returned a non-JSON response"
+            ) from exc
+        return parse_feature_access(payload, feature)
+
+    def zones_list(self, scope: ScopeLiteral) -> CKZoneListResponse:
+        """List the zones in the given scope.
+
+        The shared database rejects zone-wide queries, so enumerating it means
+        listing its zones first and reading each one.
+        """
+        try:
+            return self._client_for(scope).zones_list()
+        except (
+            CloudKitApiError,
+            CloudKitAuthError,
+            CloudKitRateLimited,
+            PyiCloudAPIResponseException,
+        ) as exc:
+            self._raise_invites_error(exc)
+
+    def zones_modify(
+        self, operations: list[CKZoneModifyOperation]
+    ) -> CKZoneModifyResponse:
+        """Create/delete zones only in the owner's private database."""
+        try:
+            return self._private.zones_modify(operations)
+        except (
+            CloudKitApiError,
+            CloudKitAuthError,
+            CloudKitRateLimited,
+            PyiCloudAPIResponseException,
+        ) as exc:
+            self._raise_invites_error(exc)
+
+    def iter_changes(
+        self,
+        scope: ScopeLiteral,
+        *,
+        zone_req: CKZoneChangesZoneReq,
+        results_limit: int | None = None,
+    ) -> Iterator[CKZoneChangesZone]:
+        """Yield every page of a zone's changes, not only the first.
+
+        ``changes()`` returns one page. A zone with ``moreComing`` set has more
+        behind it, and taking only the first page silently drops records.
+        """
+        try:
+            yield from self._client_for(scope).iter_changes(
+                zone_req=zone_req,
+                results_limit=results_limit,
+            )
+        except (
+            CloudKitApiError,
+            CloudKitAuthError,
+            CloudKitRateLimited,
+            PyiCloudAPIResponseException,
+        ) as exc:
+            self._raise_invites_error(exc)
+
+    def query(
+        self,
+        scope: ScopeLiteral,
+        *,
+        query: CKQueryObject,
+        zone_id: CKZoneIDReq | None = None,
+        desired_keys: list[str] | None = None,
+        results_limit: int | None = None,
+        continuation: str | None = None,
+        zone_wide: bool = False,
+    ) -> CKQueryResponse:
+        """Query records in the given scope, returning the typed response."""
+        try:
+            return self._client_for(scope).query(
+                query=query,
+                zone_id=zone_id,
+                desired_keys=desired_keys,
+                results_limit=results_limit,
+                continuation=continuation,
+                zone_wide=zone_wide,
+            )
+        except (
+            CloudKitApiError,
+            CloudKitAuthError,
+            CloudKitRateLimited,
+            PyiCloudAPIResponseException,
+        ) as exc:
+            self._raise_invites_error(exc)
+
+    def lookup(
+        self,
+        scope: ScopeLiteral,
+        record_names: Iterable[str],
+        *,
+        zone_id: CKZoneIDReq,
+        desired_keys: list[str] | None = None,
+    ) -> CKLookupResponse:
+        """Look up records by name in the given scope."""
+        try:
+            return self._client_for(scope).lookup(
+                record_names,
+                zone_id=zone_id,
+                desired_keys=desired_keys,
+            )
+        except (
+            CloudKitApiError,
+            CloudKitAuthError,
+            CloudKitRateLimited,
+            PyiCloudAPIResponseException,
+        ) as exc:
+            self._raise_invites_error(exc)
+
+    def modify(
+        self,
+        scope: ScopeLiteral,
+        *,
+        operations: list[CKModifyOperation],
+        zone_id: CKZoneIDReq,
+        atomic: bool | None = None,
+    ) -> CKModifyResponse:
+        """Create, update, or delete records in the given scope."""
+        try:
+            return self._client_for(scope).modify(
+                operations=operations,
+                zone_id=zone_id,
+                atomic=atomic,
+            )
+        except (
+            CloudKitApiError,
+            CloudKitAuthError,
+            CloudKitRateLimited,
+            PyiCloudAPIResponseException,
+        ) as exc:
+            self._raise_invites_error(exc)
+
+    def changes(
+        self,
+        scope: ScopeLiteral,
+        *,
+        zone_req: CKZoneChangesZoneReq,
+        results_limit: int | None = None,
+    ) -> CKZoneChangesResponse:
+        """Fetch a page of zone changes for the given scope."""
+        try:
+            return self._client_for(scope).changes(
+                zone_req=zone_req,
+                results_limit=results_limit,
+            )
+        except (
+            CloudKitApiError,
+            CloudKitAuthError,
+            CloudKitRateLimited,
+            PyiCloudAPIResponseException,
+        ) as exc:
+            self._raise_invites_error(exc)
+
+    # ----- Public-scope resolve / accept -------------------------------------
+
+    def resolve(self, short_guids: list[str]) -> dict[str, Any]:
+        """POST ``public/records/resolve`` — preview a share without joining."""
+        return self._post_public(
+            "/records/resolve",
+            {"shortGUIDs": [{"value": g} for g in short_guids]},
+        )
+
+    def accept(self, short_guids: list[str]) -> dict[str, Any]:
+        """POST ``public/records/accept`` — accept a share and gain access."""
+        return self._post_public(
+            "/records/accept",
+            {"shortGUIDs": [{"value": g} for g in short_guids]},
+        )
+
+    def _post_public(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """POST to the public-scope endpoint.
+
+        Mirrors the auth / rate-limit / error-response handling of the common
+        client's HTTP wrapper. Inlined here (rather than promoted to common)
+        to keep this PR scoped to the Invites service.
+        """
+        url = self._public_base + path
+        params = self._normalized_params()
+        if params:
+            url = f"{url}?{urlencode(params)}"
+        LOGGER.debug("CloudKit Invites POST %s", path)
+
+        try:
+            resp = self._session.post(url, json=payload, timeout=self._timeout)
+        except PyiCloudAPIResponseException as exc:
+            # Same trap as the scoped wrappers above: PyiCloudSession raises on
+            # a non-ok JSON response, so this is the path a real 4xx takes. The
+            # status checks below stay for session-like objects that return the
+            # response instead of raising; map the transport error the way
+            # those checks would have.
+            self._raise_invites_error(exc)
+        code = getattr(resp, "status_code", 0)
+        if not isinstance(code, int):
+            code = 200
+
+        if code in (401, 403):
+            raise InvitesAuthError(f"HTTP {code}: unauthorized")
+        if code == 429:
+            headers = getattr(resp, "headers", {})
+            raise InvitesRateLimited(
+                "HTTP 429: rate limited",
+                retry_after=parse_retry_after(headers.get("Retry-After")),
+            )
+        if code >= 400:
+            try:
+                body: Any = resp.json()
+            except Exception:
+                body = getattr(resp, "text", None)
+            raise InvitesApiError(f"HTTP {code}", payload=body)
+
+        try:
+            return cast(dict[str, Any], resp.json())
+        except Exception as exc:
+            raise InvitesApiError(
+                "Invalid JSON response",
+                payload=getattr(resp, "text", None),
+            ) from exc
+
+    def _normalized_params(self) -> dict[str, str]:
+        """Stringify base params the same way the common HTTP wrapper does."""
+        out: dict[str, str] = {}
+        for key, value in self._base_params.items():
+            if isinstance(value, bool):
+                out[key] = "true" if value else "false"
+            else:
+                out[key] = str(value)
+        return out
+
+    # ----- Asset helpers -----------------------------------------------------
+
+    def download_asset_bytes(self, url: str) -> bytes:
+        """Download raw bytes from a CloudKit asset URL via the private scope."""
+        try:
+            return self._private.download_asset_bytes(url)
+        except (
+            CloudKitApiError,
+            CloudKitAuthError,
+            CloudKitRateLimited,
+            PyiCloudAPIResponseException,
+        ) as exc:
+            self._raise_invites_error(exc)

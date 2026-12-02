@@ -6,10 +6,9 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
-import os
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from temporalio import activity
@@ -19,6 +18,7 @@ from temporalio.worker import (
     Interceptor,
 )
 
+from application_sdk._env import pod_name
 from application_sdk._runtime.offload import blocking_executor, run_in_thread
 from application_sdk.observability.cgroup import ContainerTrace, track_container_usage
 from application_sdk.observability.logger_adaptor import get_logger
@@ -38,7 +38,7 @@ def _pod_name() -> str | None:
     """Pod name — the join key for overlapping executions. Same source as the OTel
     resource attributes, so rows and metrics agree.
     """
-    return os.environ.get("K8S_POD_NAME") or os.environ.get("HOSTNAME") or None
+    return pod_name() or None
 
 
 #: Most time the input walk after the activity returns may take. The walk is
@@ -90,7 +90,7 @@ _WALKS = _WalkTracker()
 
 def _utc(moment: datetime) -> datetime:
     """Temporal's times are UTC; treat a naive one as UTC rather than fail on it."""
-    return moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
 
 
 def _walk_budget_seconds(info: Any, now: datetime) -> float:
@@ -275,7 +275,7 @@ class _SizingActivityInboundInterceptor(ActivityInboundInterceptor):
         set is still the one it reads.
         """
         input_data = input.args[1] if len(input.args) > 1 else None
-        budget = _walk_budget_seconds(info, datetime.now(timezone.utc))
+        budget = _walk_budget_seconds(info, datetime.now(UTC))
         if budget <= 0:
             logger.warning(
                 "No time left before activity %s's deadline to size its input; "

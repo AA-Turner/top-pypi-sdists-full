@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_boto3_lakeformation.type_defs import ResponseMetadataTypeDef
+    from types_boto3_lakeformation.type_defs import ConditionTypeDef
 
-    data: ResponseMetadataTypeDef = ...
+    data: ConditionTypeDef = ...
     ```
 """
 
@@ -24,8 +24,10 @@ from typing import Any, Union
 from botocore.response import StreamingBody
 
 from .literals import (
+    AnyResourceSupportedTypesType,
     ApplicationStatusType,
     ComparisonOperatorType,
+    ContextAttributeProviderTypeType,
     CredentialsScopeType,
     DataLakeResourceTypeType,
     EnableStatusType,
@@ -46,15 +48,19 @@ from .literals import (
 )
 
 if sys.version_info >= (3, 12):
-    from typing import Literal, NotRequired, TypedDict
+    from typing import NotRequired, TypedDict
 else:
-    from typing_extensions import Literal, NotRequired, TypedDict
+    from typing_extensions import NotRequired, TypedDict
 
 
 __all__ = (
+    "AccessContributionTypeDef",
+    "AccessDecisionTypeDef",
     "AddLFTagsToResourceRequestTypeDef",
     "AddLFTagsToResourceResponseTypeDef",
     "AddObjectInputTypeDef",
+    "AnalyzeAccessRequestTypeDef",
+    "AnalyzeAccessResponseTypeDef",
     "AnyResourceTypeDef",
     "AssumeDecoratedRoleWithSAMLRequestTypeDef",
     "AssumeDecoratedRoleWithSAMLResponseTypeDef",
@@ -70,6 +76,7 @@ __all__ = (
     "BatchRevokePermissionsResponseTypeDef",
     "CancelTransactionRequestTypeDef",
     "CatalogResourceTypeDef",
+    "CellFilterTypeDef",
     "ColumnLFTagTypeDef",
     "ColumnTypeDef",
     "ColumnWildcardOutputTypeDef",
@@ -77,6 +84,7 @@ __all__ = (
     "CommitTransactionRequestTypeDef",
     "CommitTransactionResponseTypeDef",
     "ConditionTypeDef",
+    "ContextAttributeTypeDef",
     "CreateDataCellsFilterRequestTypeDef",
     "CreateLFTagExpressionRequestTypeDef",
     "CreateLFTagRequestTypeDef",
@@ -155,6 +163,8 @@ __all__ = (
     "GetWorkUnitsRequestTypeDef",
     "GetWorkUnitsResponseTypeDef",
     "GrantPermissionsRequestTypeDef",
+    "IdpSettingsOutputTypeDef",
+    "IdpSettingsTypeDef",
     "LFTagErrorTypeDef",
     "LFTagExpressionResourceTypeDef",
     "LFTagExpressionTypeDef",
@@ -204,6 +214,7 @@ __all__ = (
     "PutDataLakeSettingsRequestTypeDef",
     "QueryPlanningContextTypeDef",
     "QuerySessionContextTypeDef",
+    "RLSContributionTypeDef",
     "RLSPolicyAttachmentTypeDef",
     "RLSPolicyResourceTypeDef",
     "RLSPolicyTypeDef",
@@ -226,6 +237,7 @@ __all__ = (
     "SearchTablesByLFTagsRequestPaginateTypeDef",
     "SearchTablesByLFTagsRequestTypeDef",
     "SearchTablesByLFTagsResponseTypeDef",
+    "SelectActionDetailsTypeDef",
     "ServiceIntegrationUnionOutputTypeDef",
     "ServiceIntegrationUnionTypeDef",
     "ServiceIntegrationUnionUnionTypeDef",
@@ -262,6 +274,14 @@ __all__ = (
 )
 
 
+class ConditionTypeDef(TypedDict):
+    Expression: NotRequired[str]
+
+
+class DataLakePrincipalTypeDef(TypedDict):
+    DataLakePrincipalIdentifier: NotRequired[str]
+
+
 class ResponseMetadataTypeDef(TypedDict):
     RequestId: str
     HTTPStatusCode: int
@@ -277,8 +297,14 @@ class AddObjectInputTypeDef(TypedDict):
     PartitionValues: NotRequired[Sequence[str]]
 
 
+class ContextAttributeTypeDef(TypedDict):
+    Key: NotRequired[str]
+    Value: NotRequired[str]
+    ProviderType: NotRequired[ContextAttributeProviderTypeType]
+
+
 class AnyResourceTypeDef(TypedDict):
-    ResourceType: Literal["TABLE"]
+    ResourceType: AnyResourceSupportedTypesType
     CatalogId: NotRequired[str]
 
 
@@ -287,14 +313,6 @@ class AssumeDecoratedRoleWithSAMLRequestTypeDef(TypedDict):
     RoleArn: str
     PrincipalArn: str
     DurationSeconds: NotRequired[int]
-
-
-class ConditionTypeDef(TypedDict):
-    Expression: NotRequired[str]
-
-
-class DataLakePrincipalTypeDef(TypedDict):
-    DataLakePrincipalIdentifier: NotRequired[str]
 
 
 class AuditContextTypeDef(TypedDict):
@@ -312,6 +330,11 @@ class CancelTransactionRequestTypeDef(TypedDict):
 
 class CatalogResourceTypeDef(TypedDict):
     Id: NotRequired[str]
+
+
+class CellFilterTypeDef(TypedDict):
+    ColumnName: NotRequired[str]
+    RowFilterExpression: NotRequired[str]
 
 
 class LFTagPairOutputTypeDef(TypedDict):
@@ -723,6 +746,26 @@ class UpdateTableStorageOptimizerRequestTypeDef(TypedDict):
     CatalogId: NotRequired[str]
 
 
+class IdpSettingsOutputTypeDef(TypedDict):
+    Scope: NotRequired[list[DataLakePrincipalTypeDef]]
+    UseIAMRoleGrants: NotRequired[bool]
+
+
+class IdpSettingsTypeDef(TypedDict):
+    Scope: NotRequired[Sequence[DataLakePrincipalTypeDef]]
+    UseIAMRoleGrants: NotRequired[bool]
+
+
+class PrincipalPermissionsOutputTypeDef(TypedDict):
+    Principal: NotRequired[DataLakePrincipalTypeDef]
+    Permissions: NotRequired[list[PermissionType]]
+
+
+class PrincipalPermissionsTypeDef(TypedDict):
+    Principal: NotRequired[DataLakePrincipalTypeDef]
+    Permissions: NotRequired[Sequence[PermissionType]]
+
+
 class AssumeDecoratedRoleWithSAMLResponseTypeDef(TypedDict):
     AccessKeyId: str
     SecretAccessKey: str
@@ -810,16 +853,6 @@ class UpdateTableStorageOptimizerResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-class PrincipalPermissionsOutputTypeDef(TypedDict):
-    Principal: NotRequired[DataLakePrincipalTypeDef]
-    Permissions: NotRequired[list[PermissionType]]
-
-
-class PrincipalPermissionsTypeDef(TypedDict):
-    Principal: NotRequired[DataLakePrincipalTypeDef]
-    Permissions: NotRequired[Sequence[PermissionType]]
-
-
 class GetTemporaryDataLocationCredentialsRequestTypeDef(TypedDict):
     DurationSeconds: NotRequired[int]
     AuditContext: NotRequired[AuditContextTypeDef]
@@ -888,6 +921,12 @@ class DataCellsFilterOutputTypeDef(TypedDict):
     ColumnNames: NotRequired[list[str]]
     ColumnWildcard: NotRequired[ColumnWildcardOutputTypeDef]
     VersionId: NotRequired[str]
+
+
+class SelectActionDetailsTypeDef(TypedDict):
+    AuthorizedColumns: NotRequired[list[str]]
+    RowFilter: NotRequired[RowFilterOutputTypeDef]
+    CellFilters: NotRequired[list[CellFilterTypeDef]]
 
 
 class DataCellsFilterTypeDef(TypedDict):
@@ -1093,6 +1132,7 @@ class DataLakeSettingsOutputTypeDef(TypedDict):
     AllowFullTableExternalDataAccess: NotRequired[bool]
     ExternalDataFilteringAllowList: NotRequired[list[DataLakePrincipalTypeDef]]
     AuthorizedSessionTagValueList: NotRequired[list[str]]
+    IdpSettings: NotRequired[IdpSettingsOutputTypeDef]
 
 
 class DataLakeSettingsTypeDef(TypedDict):
@@ -1106,6 +1146,7 @@ class DataLakeSettingsTypeDef(TypedDict):
     AllowFullTableExternalDataAccess: NotRequired[bool]
     ExternalDataFilteringAllowList: NotRequired[Sequence[DataLakePrincipalTypeDef]]
     AuthorizedSessionTagValueList: NotRequired[Sequence[str]]
+    IdpSettings: NotRequired[IdpSettingsTypeDef]
 
 
 class GetResourceLFTagsResponseTypeDef(TypedDict):
@@ -1309,6 +1350,14 @@ class UpdateDataCellsFilterRequestTypeDef(TypedDict):
     TableData: DataCellsFilterUnionTypeDef
 
 
+class AccessContributionTypeDef(TypedDict):
+    Principal: NotRequired[DataLakePrincipalTypeDef]
+    Resource: NotRequired[ResourceOutputTypeDef]
+    Actions: NotRequired[list[PermissionType]]
+    IssuingSource: NotRequired[str]
+    Condition: NotRequired[ConditionTypeDef]
+
+
 class BatchPermissionsRequestEntryOutputTypeDef(TypedDict):
     Id: str
     Principal: NotRequired[DataLakePrincipalTypeDef]
@@ -1335,6 +1384,14 @@ class PrincipalResourcePermissionsTypeDef(TypedDict):
     AdditionalDetails: NotRequired[DetailsMapTypeDef]
     LastUpdated: NotRequired[datetime]
     LastUpdatedBy: NotRequired[str]
+
+
+class RLSContributionTypeDef(TypedDict):
+    Principal: NotRequired[DataLakePrincipalTypeDef]
+    Resource: NotRequired[ResourceOutputTypeDef]
+    PolicyName: NotRequired[str]
+    IssuingSource: NotRequired[str]
+    Condition: NotRequired[ConditionTypeDef]
 
 
 class RLSPolicyAttachmentTypeDef(TypedDict):
@@ -1402,6 +1459,14 @@ class ListPermissionsResponseTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 
+class AccessDecisionTypeDef(TypedDict):
+    Principal: NotRequired[DataLakePrincipalTypeDef]
+    AuthorizedActions: NotRequired[list[PermissionType]]
+    SelectActionDetails: NotRequired[SelectActionDetailsTypeDef]
+    ContributingGrants: NotRequired[list[AccessContributionTypeDef]]
+    ContributingRLSPolicies: NotRequired[list[RLSContributionTypeDef]]
+
+
 class ListRLSPolicyAttachmentsResponseTypeDef(TypedDict):
     RLSPolicyAttachments: list[RLSPolicyAttachmentTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1417,6 +1482,13 @@ class AddLFTagsToResourceRequestTypeDef(TypedDict):
     Resource: ResourceUnionTypeDef
     LFTags: Sequence[LFTagPairUnionTypeDef]
     CatalogId: NotRequired[str]
+
+
+class AnalyzeAccessRequestTypeDef(TypedDict):
+    Principal: DataLakePrincipalTypeDef
+    Resource: ResourceUnionTypeDef
+    Groups: NotRequired[Sequence[str]]
+    ContextAttributes: NotRequired[Sequence[ContextAttributeTypeDef]]
 
 
 class AttachRLSPolicyRequestTypeDef(TypedDict):
@@ -1532,6 +1604,11 @@ class BatchGrantPermissionsResponseTypeDef(TypedDict):
 
 class BatchRevokePermissionsResponseTypeDef(TypedDict):
     Failures: list[BatchPermissionsFailureEntryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class AnalyzeAccessResponseTypeDef(TypedDict):
+    AccessDecision: AccessDecisionTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 

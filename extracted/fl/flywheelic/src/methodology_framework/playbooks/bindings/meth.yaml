@@ -1,0 +1,23 @@
+# Bindings for the METH project (methodology-framework).
+# Consumed by build_playbook.py to produce a concrete, project-bound playbook.
+# Added in v1.4.0 alongside the existing SCRUM binding in centralized-pipeline-ui.
+# 2026-07-15: REPO updated for the org port (whiteout59 -> invoice-cloud/Flywheel);
+# REQ_DOC_PATH fixed to the real requirements doc (docs/requirements.md never
+# existed in this repo). Keep in lock-step with .flywheel/playbook-bindings.yml.
+
+playbook_bindings:
+  PROJECT_KEY: "METH"
+  REPO: "invoice-cloud/Flywheel"
+  REQ_DOC_PATH: "methodology/methodology-requirements.md"
+  CONFIG_DOC_PATH: ".flywheel/playbook-bindings.yml"
+  STORY_PATH_PATTERN: "docs/stories/**/*.md"
+  PLAYBOOK_ID: "meth-router"
+
+# Cost and wave keys (METH-162) live at the top level, outside playbook_bindings,
+# because playbook_bindings values are string substitution tokens.
+# ACU_BUDGET_DEFAULT: 18      # metrics_report + acu-watcher-enforces-budget-with-recorded-override; unset = cohort-computed
+# ACU_USD_RATE: 0.0           # metrics_report blended `story cost $`; operator data, unset = no blend
+REQ_REGISTRY:                 # story-lint-r9-requirements-resolve-r10-validation-present
+  - {path: methodology/methodology-requirements.md, mode: section, prefix: REQ-METH}
+AGENT_COMMIT_IDENTITIES: ["devin-ai-integration\\[bot\\]", "flywheel-loop\\[bot\\]"]  # metrics-published-per-repo-with-time-to-main
+# STORY_POINTS_BY_ESTIMATE: {} # sync-projects-estimate-to-story-points; unset = package default

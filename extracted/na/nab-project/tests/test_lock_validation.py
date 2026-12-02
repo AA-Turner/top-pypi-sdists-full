@@ -42,6 +42,7 @@ from nab_provider.requirements_file import InvalidProjectTableError
 from nab_provider.tags import PlatformSpec
 from nab_provider.target import Matrix, MatrixInclude, ResolveTarget
 from nab_provider.testing import make_metadata, make_wheel
+from nab_provider.vcs_admission import VcsConfig, VcsPolicy
 from nab_test_support.coordinator import make_coordinator
 
 
@@ -71,6 +72,47 @@ def _write_input(path: Path, input_format: InputFormat) -> None:
         path.write_text(
             '# /// script\n# dependencies=["demo>=1"]\n# ///\n', encoding="utf-8"
         )
+
+
+def test_workspace_hints_keep_strict_validation_inputs(tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    member = tmp_path / "packages" / "demo"
+    member.mkdir(parents=True)
+    (member / "pyproject.toml").write_text(
+        '[project]\nname="demo"\nversion="1"\n', encoding="utf-8"
+    )
+
+    targets = _targets()
+    source = LocalSource("demo", str(member), editable=True)
+    before = snapshot_inputs(root, ResolveInputs(local_sources=(source,)), targets)
+    discovered = LocalSource(
+        "demo", str(member), editable=True, workspace_member_path="packages/demo"
+    )
+    strict = ResolveInputs(
+        local_sources=(discovered,), workspace_version_overrides=frozenset()
+    )
+
+    assert snapshot_inputs(root, strict, targets) == before
+    assert (
+        snapshot_inputs(
+            root,
+            strict.replace(workspace_version_overrides=frozenset({"demo"})),
+            targets,
+        )
+        != before
+    )
+
+    relaxed = LocalSource(
+        "demo",
+        str(member),
+        editable=True,
+        workspace_member_path="packages/demo",
+        workspace_version_overrides=frozenset({"demo"}),
+    )
+    assert (
+        snapshot_inputs(root, strict.replace(local_sources=(relaxed,)), targets)
+        != before
+    )
 
 
 @pytest.mark.parametrize("input_format", [InputFormat.PROJECT, InputFormat.SCRIPT])
@@ -164,6 +206,48 @@ def test_input_snapshot_ignores_formatting_and_search_preferences(
     assert snapshot_inputs(path, ResolveInputs(), _targets()) != first
 
 
+def test_workspace_root_snapshot_captures_a_members_build_system(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "pyproject.toml"
+    path.write_text("[dependency-groups]\n", encoding="utf-8")
+    member = tmp_path / "member"
+    member.mkdir()
+    member_path = member / "pyproject.toml"
+    project = '[project]\nname="member"\nversion="1"\n'
+    member_path.write_text(project, encoding="utf-8")
+    inputs = ResolveInputs(
+        local_sources=(LocalSource("member", str(member), editable=True),),
+        workspace_root_members=("member",),
+    )
+
+    virtual = snapshot_inputs(path, inputs, _targets())
+    member_path.write_text(
+        project + "\n[build-system]\nrequires=[]\n", encoding="utf-8"
+    )
+    editable = snapshot_inputs(path, inputs, _targets())
+
+    assert virtual["roots"]["base"] == editable["roots"]["base"] == ["member"]
+    assert virtual != editable
+
+
+def test_declared_default_keeps_the_fingerprint_without_vcs_sources(
+    tmp_path: Path,
+) -> None:
+    path = _project(tmp_path)
+    targets = _targets()
+    previous = snapshot_inputs(
+        path, ResolveInputs(vcs=VcsConfig(policy=VcsPolicy.BLOCK)), targets
+    )
+    declared = snapshot_inputs(path, ResolveInputs(), targets)
+    allowed = snapshot_inputs(
+        path, ResolveInputs(vcs=VcsConfig(policy=VcsPolicy.ALLOW)), targets
+    )
+
+    assert declared == previous
+    assert allowed["policy-sha256"] != declared["policy-sha256"]
+
+
 @pytest.mark.parametrize(
     "fragment", ["", "#sha256=" + "a" * 64 + "&subdirectory=first"]
 )
@@ -235,12 +319,21 @@ def test_local_metadata_is_read_fresh_and_credentials_are_removed(
     ]
 
 
-def test_metadata_policy_changes_the_selection_fingerprint(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        ResolveInputs(metadata_policy=MetadataPolicy.PREFER_WHEEL),
+        ResolveInputs(cache_built_metadata=True),
+    ],
+    ids=["metadata-policy", "cache-built-metadata"],
+)
+def test_policy_changes_the_selection_fingerprint(
+    tmp_path: Path, inputs: ResolveInputs
+) -> None:
     path = _project(tmp_path)
     first = snapshot_inputs(path, ResolveInputs(), _targets())
-    second = snapshot_inputs(
-        path, ResolveInputs(metadata_policy=MetadataPolicy.PREFER_WHEEL), _targets()
-    )
+    second = snapshot_inputs(path, inputs, _targets())
+
     assert selection_inputs_digest(first) != selection_inputs_digest(second)
 
 

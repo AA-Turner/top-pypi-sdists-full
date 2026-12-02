@@ -1,0 +1,71 @@
+name: Flywheel sync wrapper
+
+on:
+  workflow_call:
+    inputs:
+      project_key:
+        description: "Jira project key"
+        required: true
+        type: string
+      stories_dir:
+        description: "Relative path to stories directory"
+        required: false
+        type: string
+        default: "docs/stories"
+      phase_regex:
+        description: "Regex for phase directory matching. Empty disables phase labeling."
+        required: false
+        type: string
+        default: "^phase\\d+$"
+      mode:
+        description: "Sync mode: since-ref or all"
+        required: false
+        type: string
+        default: "since-ref"
+      writeback_mode:
+        description: "How jira_key frontmatter changes are persisted to git: direct, pull-request, or none"
+        required: false
+        type: string
+        default: "direct"
+      jira_base_url:
+        description: "Jira Cloud base URL retained for compatibility/logging"
+        required: false
+        type: string
+        default: ""
+      dedupe_strict:
+        description: "Fail closed on the pre-create duplicate search instead of warning only"
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  version-guard:
+    uses: ./.github/workflows/flywheel-version-guard.yml
+    with:
+      wrapper_file: .github/workflows/flywheel-sync.yml
+
+  sync:
+    needs: version-guard
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: invoice-cloud/Flywheel/.github/workflows/sync.yml@v1.3.3
+    with:
+      project_key: ${{ inputs.project_key }}
+      stories_dir: ${{ inputs.stories_dir }}
+      phase_regex: ${{ inputs.phase_regex }}
+      mode: ${{ inputs.mode }}
+      writeback_mode: ${{ inputs.writeback_mode }}
+      dedupe_strict: ${{ inputs.dedupe_strict }}
+      jira_base_url: ${{ inputs.jira_base_url }}
+      jira_cloud_id: ${{ vars.JIRA_CLOUD_ID }}
+      install_from_local: false
+      flywheel_version: "1.3.3"
+      # Loop identity for the direct-mode writeback push: an app installation is
+      # the only actor a branch ruleset can name as a bypass actor. Both values
+      # unset -> GITHUB_TOKEN, exactly as before.
+      app-id: ${{ vars.FLYWHEEL_LOOP_APP_ID }}
+    secrets:
+      JIRA_OAUTH_CLIENT_ID: ${{ secrets.JIRA_OAUTH_CLIENT_ID }}
+      JIRA_OAUTH_CLIENT_SECRET: ${{ secrets.JIRA_OAUTH_CLIENT_SECRET }}
+      APP_PRIVATE_KEY: ${{ secrets.FLYWHEEL_LOOP_APP_PRIVATE_KEY }}

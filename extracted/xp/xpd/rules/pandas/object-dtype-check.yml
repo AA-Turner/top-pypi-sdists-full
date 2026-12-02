@@ -1,0 +1,197 @@
+id: object-dtype-check
+language: python
+severity: error
+message: Text columns have dtype str in pandas 3, so this comparison with object is False for them. Write pd.api.types.is_string_dtype($X).
+rule: { pattern: $X.dtype == $O }
+constraints:
+  O: { matches: object-dtype }
+utils:
+  object-dtype: { regex: '^(object|["'']object["'']|["'']O["'']|np\.object_|np\.dtype\(["'']O["'']\))$' }
+fix: pd.api.types.is_string_dtype($X)
+metadata: { fix: unsafe }
+---
+id: object-dtype-check
+language: python
+severity: error
+message: Text columns have dtype str in pandas 3, so this comparison with object is True for them. Write not pd.api.types.is_string_dtype($X).
+rule: { pattern: $X.dtype != $O }
+constraints:
+  O: { matches: object-dtype }
+utils:
+  object-dtype: { regex: '^(object|["'']object["'']|["'']O["'']|np\.object_|np\.dtype\(["'']O["'']\))$' }
+fix: not pd.api.types.is_string_dtype($X)
+metadata: { fix: unsafe }
+---
+id: object-dtype-check
+language: python
+severity: error
+message: Text columns have dtype str in pandas 3, so comparing dtypes with object leaves them out. Select text columns with select_dtypes(include="str").
+rule:
+  any:
+    - pattern: $X.dtypes == $O
+    - pattern: $X.dtypes != $O
+constraints:
+  O: { matches: object-dtype }
+utils:
+  object-dtype: { regex: '^(object|["'']object["'']|["'']O["'']|np\.object_|np\.dtype\(["'']O["'']\))$' }
+---
+id: object-dtype-check
+language: python
+severity: error
+message: Text columns have dtype str in pandas 3. select_dtypes still matches them with object, but it warns that this will stop. Write ["object", "str"] to keep selecting both, or "str" for text columns only.
+rule:
+  all:
+    - any: [{ kind: string }, { kind: identifier }, { kind: attribute }]
+    - matches: object-dtype
+    - matches: select-argument
+utils:
+  object-dtype: { regex: '^(object|["'']object["'']|["'']O["'']|np\.object_)$' }
+  select-argument:
+    inside:
+      kind: keyword_argument
+      has: { field: name, regex: ^(include|exclude)$ }
+      inside:
+        kind: argument_list
+        inside: { kind: call, has: { field: function, regex: \.select_dtypes$ } }
+fix: '["object", "str"]'
+metadata: { fix: unsafe }
+---
+id: object-dtype-check
+language: python
+severity: error
+message: Text columns have dtype str in pandas 3. select_dtypes still matches them with object, but it warns that this will stop. Write $E, "str" to keep selecting both, or "str" for text columns only.
+rule:
+  pattern: $E
+  all:
+    - any: [{ kind: string }, { kind: identifier }, { kind: attribute }]
+    - matches: object-dtype
+    - inside: { any: [{ kind: list }, { kind: tuple }], matches: select-argument }
+    - not: { inside: { any: [{ kind: list }, { kind: tuple }], has: { regex: '^["'']str(ing)?["'']$' } } }
+utils:
+  object-dtype: { regex: '^(object|["'']object["'']|["'']O["'']|np\.object_)$' }
+  select-argument:
+    inside:
+      kind: keyword_argument
+      has: { field: name, regex: ^(include|exclude)$ }
+      inside:
+        kind: argument_list
+        inside: { kind: call, has: { field: function, regex: \.select_dtypes$ } }
+fix: $E, "str"
+metadata: { fix: unsafe }
+---
+id: object-dtype-check
+language: python
+severity: error
+message: Text columns have dtype str in pandas 3, so is_object_dtype is False for them. Write pd.api.types.is_string_dtype($X).
+rule:
+  pattern: $F($X)
+constraints:
+  F: { regex: '(^|\.)is_object_dtype$' }
+fix: pd.api.types.is_string_dtype($X)
+metadata: { fix: unsafe }
+---
+id: object-dtype-check
+language: python
+severity: error
+message: Text columns have dtype str in pandas 3, so this test against object leaves them out. Call pd.api.types.is_string_dtype.
+rule:
+  any:
+    - pattern: $X.dtype in $T
+    - pattern: $X.dtype not in $T
+    - pattern: $X.dtype.name in $T
+constraints:
+  T: { regex: '\bobject\b|["'']O["'']' }
+---
+id: object-dtype-check
+language: python
+severity: error
+message: Text columns have dtype str in pandas 3, so this test against object is False for them. Write pd.api.types.is_string_dtype($X).
+rule: { pattern: $X.dtype.name == $O }
+constraints:
+  O: { regex: '^["'']object["'']$' }
+fix: pd.api.types.is_string_dtype($X)
+metadata: { fix: unsafe }
+---
+id: object-dtype-check
+language: python
+severity: error
+message: Text columns have dtype str in pandas 3, so this test against object is True for them. Write not pd.api.types.is_string_dtype($X).
+rule: { pattern: $X.dtype.name != $O }
+constraints:
+  O: { regex: '^["'']object["'']$' }
+fix: not pd.api.types.is_string_dtype($X)
+metadata: { fix: unsafe }
+---
+id: object-dtype-check
+language: python
+severity: error
+message: Text columns have dtype str in pandas 3. select_dtypes still matches them with object, but it warns that this will stop. Write ["object", "str"] to keep selecting both, or "str" for text columns only.
+rule:
+  pattern: $DF.select_dtypes($FIRST, $$$REST)
+constraints:
+  FIRST: { regex: '^(object|["'']object["'']|["'']O["'']|np\.object_)$' }
+fix: $DF.select_dtypes(["object", "str"], $$$REST)
+metadata: { fix: unsafe }
+---
+id: object-dtype-check
+language: python
+severity: error
+message: Text columns have dtype str in pandas 3. select_dtypes still matches them with object, but it warns that this will stop. Write "str" beside object to keep selecting both, or "str" for text columns only.
+rule:
+  pattern: $DF.select_dtypes($FIRST, $$$REST)
+constraints:
+  FIRST:
+    any: [{ kind: list }, { kind: tuple }]
+    regex: '(object|["'']object["'']|["'']O["'']|np\.object_)\s*[,\])]'
+    not: { regex: '["'']str(ing)?["'']' }
+transform:
+  NEW: { replace: { source: $FIRST, replace: '(object|["'']object["'']|["'']O["'']|np\.object_)(\s*[,\])])', by: '${1}, "str"${2}' } }
+fix: $DF.select_dtypes($NEW, $$$REST)
+metadata: { fix: unsafe }
+---
+id: object-dtype-check
+language: python
+severity: error
+message: Text columns have dtype str in pandas 3. select_dtypes still matches them with object, but it warns that this will stop. Write ["object", "str"] to keep selecting both, or "str" for text columns only.
+rule:
+  pattern: $DF.select_dtypes($FIRST)
+constraints:
+  FIRST: { regex: '^(object|["'']object["'']|["'']O["'']|np\.object_)$' }
+fix: $DF.select_dtypes(["object", "str"])
+metadata: { fix: unsafe }
+---
+id: object-dtype-check
+language: python
+severity: error
+message: Text columns have dtype str in pandas 3. select_dtypes still matches them with object, but it warns that this will stop. Write "str" beside object to keep selecting both, or "str" for text columns only.
+rule:
+  pattern: $DF.select_dtypes($FIRST)
+constraints:
+  FIRST:
+    any: [{ kind: list }, { kind: tuple }]
+    regex: '(object|["'']object["'']|["'']O["'']|np\.object_)\s*[,\])]'
+    not: { regex: '["'']str(ing)?["'']' }
+transform:
+  NEW: { replace: { source: $FIRST, replace: '(object|["'']object["'']|["'']O["'']|np\.object_)(\s*[,\])])', by: '${1}, "str"${2}' } }
+fix: $DF.select_dtypes($NEW)
+metadata: { fix: unsafe }
+---
+id: object-dtype-check
+language: python
+severity: error
+message: Text columns have dtype str in pandas 3. select_dtypes still matches them with object, but it warns that this will stop. Write ["object", "str"] to keep selecting both, or "str" for text columns only.
+rule:
+  any:
+    - pattern: $DF.select_dtypes($FIRST, $$$REST)
+    - pattern: $DF.select_dtypes($FIRST)
+constraints:
+  FIRST:
+    regex: '\bobject\b|["'']O["'']'
+    not:
+      any:
+        - kind: keyword_argument
+        - regex: '["'']str(ing)?["'']'
+        - regex: '^(object|["'']object["'']|["'']O["'']|np\.object_)$'
+        - all:
+            - any: [{ kind: list }, { kind: tuple }]
+            - regex: '(object|["'']object["'']|["'']O["'']|np\.object_)\s*[,\])]'

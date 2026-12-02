@@ -1,0 +1,18 @@
+identifiers:
+  cnames: []
+  ips: []
+  nameservers: []
+  not_cnames: []
+matcher_rule:
+  matchers:
+  - condition: and
+    part: body
+    type: word
+    words:
+    - Error 404 - AnnounceKit
+  - status: 404
+    type: status
+  matchers-condition: and
+mode: http
+service_name: Announcekit Takeover Detection
+source: nucleitemplates

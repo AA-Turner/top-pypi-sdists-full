@@ -1,0 +1,56 @@
+id: spline-line
+language: python
+severity: info
+message: This setting selects spline interpolation. When the trace draws a line, its curve can pass through values the data does not hold. A markers-only trace draws no curve. For the values 0, 0, 10, 10, 0, 0 a go.Scatter line at the default size rose to 10.55 and fell to -0.37. Tufte asks above all else to show the data. Use line_shape="linear" when a line should join measured points with straight segments.
+rule:
+  kind: string
+  regex: '^["'']spline["'']$'
+  inside:
+    kind: keyword_argument
+    all:
+      - has: { field: name, regex: '^line_shape$' }
+      - inside:
+          kind: argument_list
+          inside:
+            kind: call
+            any:
+              - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(area|line|line_polar|line_ternary)$' } }, { has: { field: object, matches: { px: { ALIAS: { pattern: $PX } } } } }] }
+              - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(Scatter|Scattercarpet|Scatterpolar|Scattersmith|Scatterternary)$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+              - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^update_traces$' } }, { has: { field: object, matches: figure } }] }
+utils:
+  figure-type:
+    kind: type
+    has: { kind: attribute, all: [{ has: { field: attribute, regex: '^Figure(Widget)?$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+  figure-expr:
+    any:
+      - matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } }
+      - kind: call
+        all:
+          - has: { field: function, kind: attribute, has: { field: attribute, regex: '^(update_|add_|for_each_)' } }
+          - has: { stopBy: { not: { any: [{ kind: call }, { kind: attribute }] } }, matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } } }
+  figure:
+    any:
+      - matches: figure-expr
+      - { kind: identifier, pattern: $FIG }
+fix: '"linear"'
+metadata: { style: house, fix: unsafe, holds: { FIG: { any: [{ matches: figure-expr }, { matches: figure-type }] } } }
+---
+id: spline-line
+language: python
+severity: info
+message: This setting selects spline interpolation. When the trace draws a line, its curve can pass through values the data does not hold. A markers-only trace draws no curve. For the values 0, 0, 10, 10, 0, 0 a go.Scatter line at the default size rose to 10.55 and fell to -0.37. Tufte asks above all else to show the data. Use shape="linear" when a line should join measured points with straight segments.
+rule:
+  kind: string
+  regex: '^["'']spline["'']$'
+  inside:
+    any: [{ kind: keyword_argument, has: { field: name, regex: '^shape$' } }, { kind: pair, has: { field: key, regex: '^["'']shape["'']$' } }]
+    inside:
+      any: [{ kind: argument_list, inside: { kind: call, has: { field: function, regex: '^dict$' } } }, { kind: dictionary }]
+      inside:
+        stopBy: { kind: argument_list }
+        kind: keyword_argument
+        all:
+          - has: { field: name, regex: '^line$' }
+          - inside: { kind: argument_list, inside: { kind: call, has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(Scatter|Scattercarpet|Scatterpolar|Scattersmith|Scatterternary)$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] } } }
+fix: '"linear"'
+metadata: { style: house, fix: unsafe }

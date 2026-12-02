@@ -32,6 +32,7 @@ __all__ = (
     "EFSServiceName",
     "IpAddressTypeType",
     "LifeCycleStateType",
+    "NetworkOriginType",
     "PaginatorName",
     "PerformanceModeType",
     "RegionName",
@@ -57,6 +58,7 @@ DescribeReplicationConfigurationsPaginatorName = Literal["describe_replication_c
 DescribeTagsPaginatorName = Literal["describe_tags"]
 IpAddressTypeType = Literal["DUAL_STACK", "IPV4_ONLY", "IPV6_ONLY"]
 LifeCycleStateType = Literal["available", "creating", "deleted", "deleting", "error", "updating"]
+NetworkOriginType = Literal["AWS_NETWORK", "EXTERNAL_NETWORK"]
 PerformanceModeType = Literal["generalPurpose", "maxIO"]
 ReplicationOverwriteProtectionType = Literal["DISABLED", "ENABLED", "REPLICATING"]
 ReplicationStatusType = Literal["DELETING", "ENABLED", "ENABLING", "ERROR", "PAUSED", "PAUSING"]
@@ -103,12 +105,14 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
     "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -118,6 +122,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -130,6 +135,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -162,6 +168,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -205,6 +212,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",

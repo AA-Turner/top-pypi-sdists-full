@@ -727,7 +727,20 @@ INDEX_VERSION = 17
 #   on UNCHANGED content (the generation-25 shape). The resolver half
 #   (a nested crate's `tests/`, a crate with lib.rs and main.rs) needs
 #   none. Sibling workspace crates are NOT resolved (L-367).
-PARSER_GENERATION = 35
+# 36 (#1629): a Rust `use` whose brace group holds a `//` or `/* */`
+#   comment is an edge; the first `/` ended the match and the statement
+#   made none. A body also stops at the next `use` keyword. `files.imports`
+#   changes on UNCHANGED content (the generation-25 shape).
+# 37 (L-377): a Scala import rename records `aliases: {local: imported}`
+#   (`import a.b.{C => D}`, `{C as D}`, and Scala 3's `import a.b.C as D`,
+#   now recorded as `a.b` with names `[C]`, like the brace form).
+#   `files.imports` changes on UNCHANGED content (the generation-25 shape).
+# 38 (L-386): a Scala import below column 0 (in a nested `package` block,
+#   an `object`, a `class` or a method) is recorded; only `^import` was.
+#   Comments and strings are removed before matching, so an indented
+#   `import` line inside one is not. `files.imports` changes on UNCHANGED
+#   content (the generation-25 shape).
+PARSER_GENERATION = 38
 
 
 @dataclass(frozen=True)
@@ -926,8 +939,9 @@ class CodeIndex:
         # gains an edge to the declaring file, the same ADDED-edge shape as
         # Racket's. Derived from the symbols on every construction, so a
         # declaration that moved files moves its edge.
+        # (L-382) Scala too: one file may declare any number of top-level names.
         langs = self.languages or {}
-        if self.imports and ("kotlin" in langs or "java" in langs):
+        if self.imports and ("kotlin" in langs or "java" in langs or "scala" in langs):
             try:
                 from ..parser.imports import augment_jvm_declaration_edges
                 augment_jvm_declaration_edges(self.imports, self.symbols, self._source_file_set)

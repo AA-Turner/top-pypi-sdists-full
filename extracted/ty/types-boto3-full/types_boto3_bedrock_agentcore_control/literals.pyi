@@ -27,8 +27,11 @@ __all__ = (
     "AgentInsightStoreEncryptionModeType",
     "AgentInsightStoreStatusType",
     "AgentManagedRuntimeTypeType",
+    "AgentRuntimeArchitectureType",
     "AgentRuntimeEndpointStatusType",
     "AgentRuntimeStatusType",
+    "AmazonPayEnvironmentTypeType",
+    "AmazonPayRegionTypeType",
     "ApiKeyCredentialLocationType",
     "AuthorizerTypeType",
     "BedrockAgentCoreControlServiceName",
@@ -147,6 +150,7 @@ __all__ = (
     "OverrideTypeType",
     "PaginatorName",
     "PassthroughProtocolTypeType",
+    "PayPalEnvironmentTypeType",
     "PaymentConnectorProvisionModeType",
     "PaymentConnectorStatusType",
     "PaymentConnectorTypeType",
@@ -200,12 +204,15 @@ AgentInsightStoreStatusType = Literal["ACTIVE", "ERROR", "INACTIVE", "UPDATING"]
 AgentManagedRuntimeTypeType = Literal[
     "NODE_22", "PYTHON_3_10", "PYTHON_3_11", "PYTHON_3_12", "PYTHON_3_13", "PYTHON_3_14"
 ]
+AgentRuntimeArchitectureType = Literal["ARM64", "X86_64"]
 AgentRuntimeEndpointStatusType = Literal[
     "CREATE_FAILED", "CREATING", "DELETE_FAILED", "DELETING", "READY", "UPDATE_FAILED", "UPDATING"
 ]
 AgentRuntimeStatusType = Literal[
     "CREATE_FAILED", "CREATING", "DELETE_FAILED", "DELETING", "READY", "UPDATE_FAILED", "UPDATING"
 ]
+AmazonPayEnvironmentTypeType = Literal["LIVE", "SANDBOX"]
+AmazonPayRegionTypeType = Literal["EU", "NA"]
 ApiKeyCredentialLocationType = Literal["HEADER", "QUERY_PARAMETER"]
 AuthorizerTypeType = Literal["AUTHENTICATE_ONLY", "AWS_IAM", "CUSTOM_JWT", "NONE"]
 BrowserEnterprisePolicyTypeType = Literal["MANAGED", "RECOMMENDED"]
@@ -409,6 +416,7 @@ OverrideTypeType = Literal[
     "USER_PREFERENCE_OVERRIDE",
 ]
 PassthroughProtocolTypeType = Literal["A2A", "CUSTOM", "INFERENCE", "MCP"]
+PayPalEnvironmentTypeType = Literal["LIVE", "SANDBOX"]
 PaymentConnectorProvisionModeType = Literal["MANUAL", "QUICK_CREATE"]
 PaymentConnectorStatusType = Literal[
     "AUTHENTICATION_EXPIRED",
@@ -424,8 +432,12 @@ PaymentConnectorStatusType = Literal[
     "UPDATE_FAILED",
     "UPDATING",
 ]
-PaymentConnectorTypeType = Literal["AwsBilling", "CoinbaseCDP", "StripePrivy"]
-PaymentCredentialProviderVendorTypeType = Literal["CoinbaseCDP", "StripePrivy"]
+PaymentConnectorTypeType = Literal[
+    "AmazonPay", "AwsBilling", "CoinbaseCDP", "PayPal", "Stripe", "StripePrivy"
+]
+PaymentCredentialProviderVendorTypeType = Literal[
+    "AmazonPay", "CoinbaseCDP", "PayPal", "Stripe", "StripePrivy"
+]
 PaymentManagerStatusType = Literal[
     "CREATE_FAILED", "CREATING", "DELETE_FAILED", "DELETING", "READY", "UPDATE_FAILED", "UPDATING"
 ]
@@ -522,6 +534,7 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",

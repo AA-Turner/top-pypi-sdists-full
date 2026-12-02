@@ -894,8 +894,15 @@ pub const Connection = struct {
         // subsequent peer DATA on the closed stream would be classified valid and
         // surfaced instead of rejected as STREAM_CLOSED.
         if (!self.isIdle(id)) return;
-        if (id > self.highest_local_id) self.highest_local_id = id;
         self.openStream(id) catch return error.OutOfMemory;
+        // Only once the stream exists: a failed insert must leave the id idle so a retry can open it.
+        if (id > self.highest_local_id) self.highest_local_id = id;
+    }
+
+    /// Reserve room for one more stream, so a `registerSendStream` that follows cannot fail. Call it before
+    /// framing a request's HEADERS, so an allocation failure cannot leave HEADERS queued for an unregistered stream.
+    pub fn reserveSendStream(self: *Connection) error{OutOfMemory}!void {
+        try self.streams.ensureUnusedCapacity(self.gpa, 1);
     }
 
     /// Mark that the response on `id` will carry no body (the request method is
@@ -1102,8 +1109,10 @@ pub const Connection = struct {
         // Flush every stream, then evict the ones that fully closed in a SEPARATE
         // pass. Removing entries while the value iterator is live would be fragile
         // (it happens to work only because the hash map tombstones rather than
-        // back-shifts on remove), so the eviction ids are collected first.
+        // back-shifts on remove), so the eviction ids are collected first. Deferred so
+        // streams that finished still go when a later stream's flush fails.
         self.evict_scratch.clearRetainingCapacity();
+        defer for (self.evict_scratch.items) |id| self.evictStream(id);
         var it = self.streams.iterator();
         while (it.next()) |e| {
             try self.flushStreamPtr(writer, e.value_ptr);
@@ -1112,7 +1121,6 @@ pub const Connection = struct {
                 self.evict_scratch.append(self.gpa, e.key_ptr.*) catch return error.OutOfMemory;
             }
         }
-        for (self.evict_scratch.items) |id| self.evictStream(id);
     }
 
     fn flushStream(self: *Connection, writer: *writer_mod.Writer, id: u32) writer_mod.WriteError!void {
@@ -1125,6 +1133,13 @@ pub const Connection = struct {
         const id = s.id;
         const max_frame = writer.peerMaxFrame();
         var off: usize = 0;
+        // Drop the emitted bytes even if a later frame fails, so a retry neither resends them nor debits the
+        // windows twice.
+        defer if (off > 0) {
+            const rest = s.send_pending.items.len - off;
+            std.mem.copyForwards(u8, s.send_pending.items[0..rest], s.send_pending.items[off..]);
+            s.send_pending.shrinkRetainingCapacity(rest);
+        };
         while (off < s.send_pending.items.len) {
             const stream_room: i64 = s.send_window;
             const conn_room: i64 = self.conn_send_window;
@@ -1143,13 +1158,8 @@ pub const Connection = struct {
                 s.sendApply(true);
             }
         }
-        // Drop the bytes we emitted; keep what the window could not admit.
-        if (off > 0) {
-            const rest = s.send_pending.items.len - off;
-            std.mem.copyForwards(u8, s.send_pending.items[0..rest], s.send_pending.items[off..]);
-            s.send_pending.shrinkRetainingCapacity(rest);
-        }
-        if (s.send_pending.items.len == 0 and s.send_end_pending) {
+        if (off < s.send_pending.items.len) return;
+        if (s.send_end_pending) {
             if (s.send_trailers) |block| {
                 try writer.frameHeaderBlock(id, block, true);
                 self.gpa.free(block);
@@ -2660,6 +2670,136 @@ test "trailer framing can resume after each writer allocation failure" {
         if (!failing.has_induced_failure) break;
     }
     try testing.expect(failures >= 2);
+}
+
+test "flushSendable evicts the streams it finished when a later flush fails" {
+    var client = writer_mod.Writer.init(testing.allocator, .client);
+    defer client.deinit();
+    try client.sendPreface(&.{.{ 0x4, 0 }}); // INITIAL_WINDOW_SIZE = 0 parks every response body
+    const first = try client.sendRequest("GET", "/", "https", "example.org", &.{}, true);
+    const second = try client.sendRequest("GET", "/", "https", "example.org", &.{}, true);
+
+    var conn = Connection.init(testing.allocator, .server);
+    defer conn.deinit();
+    try conn.feed(client.pending());
+    while (try conn.nextEvent() != .need_data) {}
+    client.clear();
+
+    var failing = testing.FailingAllocator.init(testing.allocator, .{});
+    var writer = writer_mod.Writer.init(failing.allocator(), .server);
+    defer writer.deinit();
+    const body = "x" ** 10000;
+    try conn.sendStreamData(&writer, first, body, true);
+    try conn.sendStreamData(&writer, second, body, true);
+
+    try client.sendWindowUpdate(first, body.len);
+    try client.sendWindowUpdate(second, body.len);
+    try conn.feed(client.pending());
+    while (try conn.nextEvent() != .need_data) {}
+
+    // Each DATA frame outgrows the writer's buffer, so the second stream's frame is the failing allocation.
+    failing.fail_index = failing.alloc_index + 1;
+    failing.resize_fail_index = failing.resize_index;
+    try testing.expectError(error.OutOfMemory, conn.flushSendable(&writer));
+    const first_evicted = conn.streamPendingBytes(first) == null;
+    const second_evicted = conn.streamPendingBytes(second) == null;
+    try testing.expect(first_evicted != second_evicted);
+    try testing.expect(conn.hasPendingSend());
+
+    failing.fail_index = std.math.maxInt(usize);
+    failing.resize_fail_index = std.math.maxInt(usize);
+    try conn.flushSendable(&writer);
+    try testing.expectEqual(@as(?usize, null), conn.streamPendingBytes(first));
+    try testing.expectEqual(@as(?usize, null), conn.streamPendingBytes(second));
+}
+
+test "registerSendStream can be retried after an allocation failure" {
+    var failing = testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 0 });
+    var conn = Connection.init(failing.allocator(), .client);
+    defer conn.deinit();
+    var writer = writer_mod.Writer.init(testing.allocator, .client);
+    defer writer.deinit();
+    try writer.sendPreface(&.{});
+    const id = try writer.sendRequest("POST", "/", "https", "example.org", &.{}, false);
+
+    try testing.expectError(error.OutOfMemory, conn.registerSendStream(id));
+    try testing.expectEqual(@as(?usize, null), conn.streamPendingBytes(id));
+
+    failing.fail_index = std.math.maxInt(usize);
+    try conn.registerSendStream(id);
+    try conn.sendStreamData(&writer, id, "hello", true);
+    try testing.expectEqual(@as(?usize, 0), conn.streamPendingBytes(id));
+}
+
+test "registerSendStream does not allocate after reserveSendStream" {
+    var failing = testing.FailingAllocator.init(testing.allocator, .{});
+    var conn = Connection.init(failing.allocator(), .client);
+    defer conn.deinit();
+    var writer = writer_mod.Writer.init(testing.allocator, .client);
+    defer writer.deinit();
+    try writer.sendPreface(&.{});
+
+    try conn.reserveSendStream();
+    const id = try writer.sendRequest("GET", "/", "https", "example.org", &.{}, true);
+    failing.fail_index = failing.alloc_index;
+    try conn.registerSendStream(id);
+    try testing.expectEqual(@as(?usize, 0), conn.streamPendingBytes(id));
+}
+
+test "DATA flushing can resume after each writer allocation failure" {
+    // Distinct bytes, so retaining the wrong part of the queue cannot pass on length alone.
+    const body: [60000]u8 = comptime blk: {
+        @setEvalBranchQuota(200_000);
+        var b: [60000]u8 = undefined;
+        for (&b, 0..) |*c, i| c.* = @intCast(i % 251);
+        break :blk b;
+    };
+    var failures: usize = 0;
+    var failures_after_a_frame: usize = 0;
+    for (0..8) |fail_index| {
+        var failing = testing.FailingAllocator.init(testing.allocator, .{});
+        var writer = writer_mod.Writer.init(failing.allocator(), .client);
+        defer writer.deinit();
+        var conn = Connection.init(testing.allocator, .client);
+        defer conn.deinit();
+        try writer.sendPreface(&.{});
+        const id = try writer.sendRequest("POST", "/", "https", "example.org", &.{}, false);
+        failing.fail_index = failing.alloc_index + fail_index;
+        failing.resize_fail_index = failing.resize_index;
+        conn.sendStreamData(&writer, id, &body, true) catch |err| {
+            try testing.expectEqual(error.OutOfMemory, err);
+            const sent: usize = @intCast(65535 - conn.connSendWindow());
+            try testing.expectEqual(body.len - sent, conn.streamPendingBytes(id).?);
+            if (sent > 0) failures_after_a_frame += 1;
+            failing.fail_index = std.math.maxInt(usize);
+            failing.resize_fail_index = std.math.maxInt(usize);
+            try conn.flushSendable(&writer);
+            failures += 1;
+        };
+        try testing.expectEqual(@as(i32, 65535 - body.len), conn.connSendWindow());
+        try testing.expect(!conn.hasPendingSend());
+
+        var peer = Connection.init(testing.allocator, .server);
+        defer peer.deinit();
+        try peer.feed(writer.pending());
+        var received: std.ArrayList(u8) = .empty;
+        defer received.deinit(testing.allocator);
+        var endings: usize = 0;
+        while (true) {
+            switch (try peer.nextEvent()) {
+                .need_data => break,
+                .data => |d| try received.appendSlice(testing.allocator, d.data),
+                .end_of_message => endings += 1,
+                .rst_stream, .goaway => return error.TestUnexpectedResult,
+                else => {},
+            }
+        }
+        try testing.expectEqualSlices(u8, &body, received.items);
+        try testing.expectEqual(@as(usize, 1), endings);
+        if (!failing.has_induced_failure) break;
+    }
+    try testing.expect(failures >= 2);
+    try testing.expect(failures_after_a_frame >= 1);
 }
 
 test "request trailers register a stream without preceding body data" {

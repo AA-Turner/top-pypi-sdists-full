@@ -1,0 +1,39 @@
+name: Flywheel docs-only classifier wrapper
+
+# Wire this from your own ci.yml: one caller job (conventionally `changes`) with
+# your repo's docs globs, then `needs: [changes]` +
+# `if: needs.changes.outputs.code == 'true'` on each heavy lane. Never change
+# `on:` triggers and never rename an existing job — required-check names are
+# load-bearing, and a gated job that SKIPS is what satisfies them.
+#
+# Classification is fail-closed: an empty `docs-globs`, a non-PR event, an
+# unresolvable diff, or any error yields code=true.
+
+on:
+  workflow_call:
+    inputs:
+      docs-globs:
+        description: "Newline- or comma-separated docs path globs for this repo. Empty classifies every diff as code."
+        required: false
+        type: string
+        default: ""
+    outputs:
+      code:
+        description: "'true' when the diff must be treated as code (heavy lanes run)."
+        value: ${{ jobs.classify-docs-only.outputs.code }}
+
+jobs:
+  version-guard:
+    uses: ./.github/workflows/flywheel-version-guard.yml
+    with:
+      wrapper_file: .github/workflows/flywheel-classify-docs-only.yml
+
+  classify-docs-only:
+    needs: version-guard
+    permissions:
+      contents: read
+    uses: invoice-cloud/Flywheel/.github/workflows/classify-docs-only.yml@v1.3.3
+    with:
+      docs-globs: ${{ inputs.docs-globs }}
+      install_from_local: false
+      flywheel_version: "1.3.3"

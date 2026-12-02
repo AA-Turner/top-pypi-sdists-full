@@ -1,0 +1,22 @@
+id: recurrence-loop
+language: python
+severity: warning
+message: This loop computes $OUT[$T] from $OUT[$T - 1] one step per pass. For a linear step use scipy.signal.lfilter, as in lfilter([1.0], [1.0, -slope], shocks, zi=[slope * first]), and for a running total np.cumsum. Keep the loop only when the step is not linear.
+rule:
+  kind: for_statement
+  all:
+    - has: { field: left, kind: identifier, pattern: $T }
+    - has: { field: right, pattern: range($$$) }
+    - has:
+        field: body
+        has:
+          kind: expression_statement
+          has:
+            kind: assignment
+            all:
+              - has: { field: left, pattern: '$OUT[$T]' }
+              - has:
+                  field: right
+                  any:
+                    - pattern: $OUT[$T - 1]
+                    - has: { stopBy: end, pattern: '$OUT[$T - 1]' }

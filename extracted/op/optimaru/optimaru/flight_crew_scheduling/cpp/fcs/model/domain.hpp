@@ -1,0 +1,180 @@
+#ifndef FCS_DOMAIN_HPP
+#define FCS_DOMAIN_HPP
+
+#include <cstdint>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "optimaru/solution/solution_traits.hpp"
+#include "optimaru/score/score.hpp"
+
+namespace fcs {
+
+// ---------------------------------------------------------------------------
+// Time
+// ---------------------------------------------------------------------------
+// A timestamp is int64 minutes from an arbitrary reference (day 0, 00:00
+// UTC), so overlap and ordering are plain integer math. A calendar date is
+// the day index = floor(minutes / MINUTES_PER_DAY) — the UTC calendar date
+// as long as one consistent reference is used (the Python models use the
+// Unix epoch).
+using Minutes = std::int64_t;
+using DayIndex = std::int64_t;
+
+constexpr Minutes MINUTES_PER_DAY = 24 * 60;
+
+inline DayIndex dayOf(Minutes m) {
+    // Floor division (minutes may in principle be negative).
+    return m >= 0 ? m / MINUTES_PER_DAY : -((-m + MINUTES_PER_DAY - 1) / MINUTES_PER_DAY);
+}
+
+// ---------------------------------------------------------------------------
+// Score
+// ---------------------------------------------------------------------------
+// The domain scores with the engine's Score(int64 hard, double soft)
+// directly; there is no medium level (no optimaru::MediumFoldOf
+// specialization). The default weights
+// (100 / 10 / 1 / 10 hard, 1000 / 1000 soft) are the components'
+// kDefaultWeight (fcs/constraints/*_cost.hpp), declared there once; the
+// monolithic calculators read the same constants.
+using Score = optimaru::Score;
+
+// ---------------------------------------------------------------------------
+// Airport  (problem fact)
+// ---------------------------------------------------------------------------
+// Referenced everywhere by index into FlightCrewSchedule::airports; two
+// airports are the same airport iff their indices are equal.
+struct Airport {
+    std::string code;  // IATA 3-letter code
+    std::string name;
+    double latitude = 0.0;
+    double longitude = 0.0;
+};
+
+// ---------------------------------------------------------------------------
+// Employee  (problem fact, the value range)
+// ---------------------------------------------------------------------------
+struct Employee {
+    std::string id;
+    std::string name;
+    int homeAirport = -1;  // index into airports
+    std::vector<std::string> skills;
+    std::set<DayIndex> unavailableDays;
+};
+
+// ---------------------------------------------------------------------------
+// Flight  (problem fact)
+// ---------------------------------------------------------------------------
+struct Flight {
+    std::string flightNumber;
+    int departureAirport = -1;  // index into airports
+    Minutes departureUTC = 0;
+    int arrivalAirport = -1;  // index into airports
+    Minutes arrivalUTC = 0;
+};
+
+// ---------------------------------------------------------------------------
+// FlightAssignment  (entity)
+// ---------------------------------------------------------------------------
+// One crew seat on one flight. `employee` is the decision variable:
+// which employee fills the seat. -1 means unassigned.
+struct FlightAssignment {
+    std::string id;
+    int flight = -1;  // index into flights
+    int indexInFlight = 0;
+    std::string requiredSkill;
+
+    int employee = -1;  // decision variable; -1 == unassigned
+
+    // Pinned assignments keep their employee fixed (e.g. a captain confirmed on a leg). They are
+    // scored like any assignment but never moved/reassigned by the solver.
+    bool pinned = false;
+
+    // Precomputed by ScoreCalculator::prepare (kept at the end so the
+    // 4-field brace-initialisers elsewhere still compile):
+    int requiredSkillId = -1;  // interned requiredSkill
+};
+
+// ---------------------------------------------------------------------------
+// FlightCrewSchedule  (solution)
+// ---------------------------------------------------------------------------
+struct FlightCrewSchedule {
+    std::vector<Airport> airports;
+    std::vector<Employee> employees;
+    std::vector<Flight> flights;
+    std::vector<FlightAssignment> flightAssignments;
+
+    Score score;
+
+    // Set once by ScoreCalculator::prepare; guards against re-interning the
+    // skill ids on every score call.
+    bool prepared = false;
+
+    // Filled by ScoreCalculator::prepare:
+    int skillCount = 0;
+    // employeeIndex * skillCount + skillId -> has skill
+    std::vector<char> employeeSkillFlat;
+    // Calendar-day window covered by the flights; unavailability outside the
+    // window can never intersect a flight, so it is not stored.
+    DayIndex minDay = 0;
+    int dayCount = 0;
+    // employeeIndex * dayCount + (day - minDay) -> unavailable
+    std::vector<char> employeeUnavailableFlat;
+    std::vector<DayIndex> flightDepDay;
+    std::vector<DayIndex> flightArrDay;
+
+    // --- prepared-lookup helpers ---
+    bool employeeHasSkill(int employeeIndex, int skillId) const {
+        return employeeSkillFlat[static_cast<std::size_t>(employeeIndex) * skillCount + skillId] !=
+               0;
+    }
+    bool employeeUnavailableOn(int employeeIndex, DayIndex day) const {
+        if (day < minDay || day >= minDay + dayCount) return false;
+        return employeeUnavailableFlat[static_cast<std::size_t>(employeeIndex) * dayCount +
+                                       static_cast<std::size_t>(day - minDay)] != 0;
+    }
+
+    // --- assignment-side convenience ---
+    Minutes departureOf(int assignmentIndex) const {
+        return flights[flightAssignments[assignmentIndex].flight].departureUTC;
+    }
+    Minutes arrivalOf(int assignmentIndex) const {
+        return flights[flightAssignments[assignmentIndex].flight].arrivalUTC;
+    }
+    int departureAirportOf(int assignmentIndex) const {
+        return flights[flightAssignments[assignmentIndex].flight].departureAirport;
+    }
+    int arrivalAirportOf(int assignmentIndex) const {
+        return flights[flightAssignments[assignmentIndex].flight].arrivalAirport;
+    }
+};
+
+}  // namespace fcs
+
+// ---------------------------------------------------------------------------
+// SolutionTraits specialization: entities are flight assignments, the
+// decision variable is FlightAssignment::employee, the value range is the
+// employee list.
+// ---------------------------------------------------------------------------
+template <>
+struct optimaru::SolutionTraits<fcs::FlightCrewSchedule> {
+    static constexpr optimaru::Shape shape = optimaru::Shape::Assignment;
+    static int entity_count(const fcs::FlightCrewSchedule& s) {
+        return static_cast<int>(s.flightAssignments.size());
+    }
+    static int value_count(const fcs::FlightCrewSchedule& s) {
+        return static_cast<int>(s.employees.size());
+    }
+    static int value_of(const fcs::FlightCrewSchedule& s, int assignmentIndex) {
+        return s.flightAssignments[assignmentIndex].employee;
+    }
+    static void assign(fcs::FlightCrewSchedule& s, int assignmentIndex, int employeeIndex) {
+        s.flightAssignments[assignmentIndex].employee = employeeIndex;
+    }
+    static bool is_pinned(const fcs::FlightCrewSchedule& s, int assignmentIndex) {
+        return s.flightAssignments[assignmentIndex].pinned;
+    }
+};
+
+#endif  // FCS_DOMAIN_HPP

@@ -18,6 +18,7 @@ from teddy_executor.core.ports.inbound.run_plan_use_case import IRunPlanUseCase
 from teddy_executor.core.ports.outbound.session_manager import EXECUTION_STARTED_MARKER
 from teddy_executor.core.domain.models.orchestrator_ports import OrchestratorPorts
 from teddy_executor.core.utils.interrupt_guard import INTERRUPT_REASON
+from teddy_executor.core.utils.paths import session_root_from_plan_path
 
 logger = logging.getLogger(__name__)
 
@@ -68,8 +69,9 @@ class ExecutionOrchestrator(IRunPlanUseCase):
         # stale hashes from previous turns from causing false pre-check failures.
         self._action_executor.reset_file_hashes()
 
-        action_logs = []
+        action_logs: list[tuple[ActionLog, int]] = []
         halt_execution = False
+        self._emit_preexecuted_console_prelude(plan)
         with ExitStack() as stack:
             if self._interrupt_guard is not None:
                 # EXECUTING phase (two-phase Ctrl+C): a signal during dispatch
@@ -87,18 +89,65 @@ class ExecutionOrchestrator(IRunPlanUseCase):
                     # exits normally so the report keeps the full audit
                     # trail (finalize_turn still runs at the boundary).
                     action_logs.append(
-                        self._action_executor.handle_skipped_action(
-                            action, INTERRUPT_REASON
+                        (
+                            self._action_executor.handle_skipped_action(
+                                action, INTERRUPT_REASON
+                            ),
+                            self._stamp_action(plan, action),
                         )
                     )
                     continue
                 action_log, should_halt = self._handle_action_in_loop(
                     action, plan, require_approval, halt_execution, pipeline
                 )
-                action_logs.append(action_log)
+                action_logs.append((action_log, self._stamp_action(plan, action)))
                 if should_halt:
                     halt_execution = True
-        return action_logs
+        return self._order_logs_by_sequence(action_logs)
+
+    def _stamp_action(self, plan: Plan, action: ActionData) -> int:
+        """Records where the action entered this run's execution order.
+
+        An action that already carries a sequence keeps it: a hand-executed
+        action was numbered when the reviewer ran it, so re-stamping would
+        collapse the interleaving between it and the batch that followed.
+        """
+        sequence = action.execution_sequence
+        if sequence is None:
+            sequence = plan.next_execution_sequence()
+            action.execution_sequence = sequence
+        return sequence
+
+    def _emit_preexecuted_console_prelude(self, plan: Plan) -> None:
+        """Announces reused actions before the batch's lines stream.
+
+        A hand-executed action ran before anything the loop dispatches, so its
+        lines belong ahead of the batch's, in the order the stamps record. An
+        action carrying no sequence is numbered here first, so its
+        announcement and its position in the report cannot disagree.
+        """
+        reused = [
+            action
+            for action in plan.actions
+            if action.executed and action.action_log is not None
+        ]
+        for action in reused:
+            self._stamp_action(plan, action)
+        reused.sort(key=lambda action: action.execution_sequence or 0)
+        for action in reused:
+            assert action.action_log is not None, "A reused action must carry a log."
+            self._emit_preexecuted_console_log(action, action.action_log)
+
+    def _order_logs_by_sequence(
+        self, action_logs: list[tuple[ActionLog, int]]
+    ) -> list[ActionLog]:
+        """Returns the logs in the order their actions actually ran.
+
+        Stamping happens at the single append site, so every entry carries a
+        sequence; a stable sort leaves equally numbered entries in the order
+        they were appended.
+        """
+        return [log for log, _sequence in sorted(action_logs, key=lambda e: e[1])]
 
     def _emit_preexecuted_console_log(
         self, action: ActionData, action_log: ActionLog
@@ -137,7 +186,6 @@ class ExecutionOrchestrator(IRunPlanUseCase):
             )
 
         if action.executed and action.action_log:
-            self._emit_preexecuted_console_log(action, action.action_log)
             should_halt = (
                 action.action_log.status == ActionStatus.FAILURE
                 and not action.params.get("allow_failure")
@@ -176,6 +224,11 @@ class ExecutionOrchestrator(IRunPlanUseCase):
     ) -> tuple[ActionLog, str]:
         """Handles the review and dispatch of a single action."""
         agent_name = plan.metadata.get("Agent") or plan.metadata.get("agent")
+        session_root = (
+            session_root_from_plan_path(plan.plan_path)
+            if plan.is_session and plan.plan_path
+            else None
+        )
         reviewer_handled = False
         should_dispatch = True
         captured_message = ""
@@ -205,6 +258,7 @@ class ExecutionOrchestrator(IRunPlanUseCase):
                 total_actions=len(plan.actions),
                 agent_name=agent_name,
                 is_session=plan.is_session,
+                session_root=session_root,
                 skip_isolation=True,
                 pipeline=pipeline,
             )
@@ -217,6 +271,7 @@ class ExecutionOrchestrator(IRunPlanUseCase):
             total_actions=len(plan.actions),
             agent_name=agent_name,
             is_session=plan.is_session,
+            session_root=session_root,
             pipeline=pipeline,
         )
 
@@ -254,15 +309,20 @@ class ExecutionOrchestrator(IRunPlanUseCase):
 
         raise ValueError("Must provide either plan, plan_content, or plan_path")
 
-    def _handle_aborted_execution(
+    def _handle_interrupted_execution(
         self, plan: Plan, start_time: datetime, message: Optional[str]
     ) -> ExecutionReport:
-        """Generates a report for an execution aborted by the user."""
+        """Generates a report for an execution interrupted by the user."""
         from dataclasses import replace
         from teddy_executor.core.domain.models import RunStatus
 
         # If a message was captured in the TUI (via 'm' key), propagate it.
         resolved_message = message or plan.metadata.get("user_request")
+
+        # A hand-executed action ran silently inside the reviewer, so its lines
+        # are replayed here before the untouched actions are skipped: the quit
+        # path must narrate what actually ran, exactly as the batch path does.
+        self._emit_preexecuted_console_prelude(plan)
 
         action_logs = []
         for a in plan.actions:
@@ -270,10 +330,16 @@ class ExecutionOrchestrator(IRunPlanUseCase):
                 action_logs.append(a.action_log)
             else:
                 action_logs.append(
-                    self._action_executor.handle_skipped_action(
-                        a, "Execution aborted by user."
-                    )
+                    self._action_executor.handle_skipped_action(a, INTERRUPT_REASON)
                 )
+
+        # The pressed key travels on the report so the session boundary names the
+        # key instead of defaulting to Ctrl+C. The guard is process-global, so the
+        # source is consumed here: a leftover press must not label a later one.
+        guard = self._interrupt_guard
+        if guard is not None and guard.source is not None:
+            plan.metadata["interrupt_source"] = guard.source
+            guard.clear_source()
 
         report = self._report_assembler.assemble(
             ReportAssemblyData(
@@ -284,7 +350,8 @@ class ExecutionOrchestrator(IRunPlanUseCase):
             )
         )
         return replace(
-            report, run_summary=replace(report.run_summary, status=RunStatus.ABORTED)
+            report,
+            run_summary=replace(report.run_summary, status=RunStatus.INTERRUPTED),
         )
 
     def _write_execution_started_marker(
@@ -334,7 +401,7 @@ class ExecutionOrchestrator(IRunPlanUseCase):
                 plan, require_approval, project_context=project_context
             )
             if reviewed_plan is None:
-                return self._handle_aborted_execution(plan, start_time, message)
+                return self._handle_interrupted_execution(plan, start_time, message)
 
             if reviewed_plan.is_session:
                 self._write_execution_started_marker(reviewed_plan, plan_path)

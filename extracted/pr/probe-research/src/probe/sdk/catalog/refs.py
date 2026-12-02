@@ -110,9 +110,9 @@ _CHECKPOINT_MOVING = ("latest", "best")
 def is_moving_ref(ref: Any) -> bool:
     """Whether `ref` names whatever is newest when the use is RECORDED, not one version:
     a dataset with no version or `@latest`, a checkpoint `@latest`/`@best[:<callback>]`,
-    a source key with no `@<revision>`. The server resolves a ref when it arrives, so a
-    later link (agent, or replayed from the outbox) could name a newer version than the
-    run used (D16, D17). Unreadable forms are left to the server to refuse."""
+    a source key with no `@<revision>`, an eval with no `@<version>`. The server resolves a
+    ref when it arrives, so a later link (agent, or replayed from the outbox) could name a
+    newer version than the run used (D16, D17). Unreadable forms are left to the server to refuse."""
     raw = ref_of(ref) or ""
     kind, sep, body = raw.partition(":")
     kind, body = kind.strip().lower(), body.strip()
@@ -128,6 +128,8 @@ def is_moving_ref(ref: Any) -> bool:
         return selector.partition(":")[0] in _CHECKPOINT_MOVING
     if kind == "source":
         return not at and not _UUID.fullmatch(body)
+    if kind == "eval":
+        return not at
     return False
 
 
@@ -147,6 +149,11 @@ def moving_ref_refusal(ref: str) -> str:
         return (
             f"{ref} names whichever revision is newest when the link is made, not the one the run used. "
             f"Name the revision: source:{body}@<revision> or source:<id> (`probe source list` lists them)."
+        )
+    if kind == "eval":
+        return (
+            f"{ref} names whichever version is newest when the link is made, not the one the run used. "
+            f"Name the version: eval:{body}@<version>."
         )
     name = head or "NAME"
     return (

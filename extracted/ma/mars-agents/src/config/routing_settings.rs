@@ -1,0 +1,208 @@
+use super::targets::HarnessScope;
+use mars_schema::HarnessId;
+
+use super::Settings;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoutingConfigDiagnostic {
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedRoutingSettings {
+    pub harness_order: Option<ParsedHarnessOrder>,
+    pub provider_order: Option<ParsedProviderOrder>,
+    pub default_harness: Option<ParsedHarnessValue>,
+    pub harness_scope: HarnessScope,
+    pub target_source: super::targets::TargetSource,
+    pub diagnostics: Vec<RoutingConfigDiagnostic>,
+}
+
+impl ResolvedRoutingSettings {
+    pub fn from_settings(settings: &Settings) -> Self {
+        resolve(settings)
+    }
+
+    pub fn harness_order_names(&self) -> Option<Vec<String>> {
+        self.harness_order.as_ref().map(|order| {
+            order
+                .candidates
+                .iter()
+                .map(|c| c.harness.to_string())
+                .collect()
+        })
+    }
+
+    pub fn default_harness_name(&self) -> Option<String> {
+        self.default_harness
+            .as_ref()
+            .map(|value| value.harness.to_string())
+    }
+
+    pub fn provider_order_names(&self) -> Option<Vec<String>> {
+        self.provider_order
+            .as_ref()
+            .map(|order| order.providers.clone())
+    }
+
+    pub fn diagnostic_messages(&self) -> Vec<String> {
+        self.diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.message.clone())
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedHarnessValue {
+    pub harness: HarnessId,
+    pub original: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedHarnessOrder {
+    pub candidates: Vec<OrderedHarnessCandidate>,
+    pub failure: Option<HarnessOrderFailure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedProviderOrder {
+    pub providers: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HarnessOrderFailure {
+    Empty,
+    AllInvalid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrderedHarnessCandidate {
+    pub harness: HarnessId,
+    pub original: String,
+    pub position: usize,
+}
+
+fn harness_order_input(settings: &Settings) -> Option<Vec<String>> {
+    match &settings.harness_order {
+        Some(order) => Some(order.clone()),
+        None => Some(crate::harness::registry::default_harness_order_names()),
+    }
+}
+
+pub fn resolve(settings: &Settings) -> ResolvedRoutingSettings {
+    let mut diagnostics = Vec::new();
+
+    let harness_order = harness_order_input(settings).map(|order| {
+        if order.is_empty() {
+            diagnostics.push(RoutingConfigDiagnostic {
+                message:
+                    "settings.harness_order is empty; trying default and remaining permitted harnesses"
+                        .to_string(),
+            });
+            return ParsedHarnessOrder {
+                candidates: Vec::new(),
+                failure: Some(HarnessOrderFailure::Empty),
+            };
+        }
+
+        let mut candidates = Vec::new();
+        for (position, candidate) in order.iter().enumerate() {
+            let Some(harness) = mars_schema::harness::parse(candidate) else {
+                diagnostics.push(RoutingConfigDiagnostic {
+                    message: format!(
+                        "settings.harness_order contains unrecognized harness `{candidate}`; skipping (valid: {})",
+                        mars_schema::harness::names()
+                    ),
+                });
+                continue;
+            };
+            candidates.push(OrderedHarnessCandidate {
+                harness,
+                original: candidate.clone(),
+                position,
+            });
+        }
+
+        let failure = if candidates.is_empty() {
+            diagnostics.push(RoutingConfigDiagnostic {
+                message:
+                    "settings.harness_order has no valid candidates; trying default and remaining permitted harnesses"
+                        .to_string(),
+            });
+            Some(HarnessOrderFailure::AllInvalid)
+        } else {
+            None
+        };
+
+        ParsedHarnessOrder {
+            candidates,
+            failure,
+        }
+    });
+
+    let default_harness = settings.default_harness.as_ref().and_then(|value| {
+        match mars_schema::harness::parse(value) {
+            Some(harness) => Some(ParsedHarnessValue {
+                harness,
+                original: value.clone(),
+            }),
+            None => {
+                diagnostics.push(RoutingConfigDiagnostic {
+                    message: format!(
+                        "settings.default_harness `{value}` is invalid; expected one of: {}",
+                        mars_schema::harness::names()
+                    ),
+                });
+                None
+            }
+        }
+    });
+
+    let provider_order = settings
+        .provider_order
+        .as_ref()
+        .map(|order| ParsedProviderOrder {
+            providers: order
+                .iter()
+                .filter_map(|provider| {
+                    let normalized = provider.trim().to_ascii_lowercase();
+                    if normalized.is_empty() {
+                        return None;
+                    }
+                    Some(normalized)
+                })
+                .collect(),
+        });
+
+    let harness_scope = crate::config::targets::effective_links(settings).harness_scope();
+
+    ResolvedRoutingSettings {
+        harness_order,
+        provider_order,
+        default_harness,
+        harness_scope,
+        target_source: Default::default(),
+        diagnostics,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn settings_with_links(targets: Option<Vec<&str>>) -> Settings {
+        Settings {
+            targets: targets.map(|values| values.into_iter().map(str::to_string).collect()),
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn linked_harnesses_come_from_known_links_only() {
+        let settings = settings_with_links(Some(vec![".opencode", ".agents", "foo/bar"]));
+        let resolved = resolve(&settings);
+
+        assert!(resolved.harness_scope.permits("opencode"));
+        assert!(!resolved.harness_scope.permits("codex"));
+    }
+}

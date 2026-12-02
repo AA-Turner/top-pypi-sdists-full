@@ -39,8 +39,7 @@ from .data import (
 
 # SHA-1 of "test"
 TEST_DIGEST = (
-    "PEM string with SHA-1 digest "
-    "'a94a8fe5ccb19ba61c4c0873d391e987982fbbd3'"
+    "PEM string with SHA-1 digest 'a94a8fe5ccb19ba61c4c0873d391e987982fbbd3'"
 )
 
 
@@ -394,7 +393,7 @@ cGF5bG9hZF9kYXRhMQ==
         ]
 
         for pem1, pem2 in combinations(pems, 2):
-            assert not pem1 == pem2  # noqa[SIM201]
+            assert not pem1 == pem2  # noqa: SIM201
             assert pem1 != pem2
 
     def test_incompatible_types(self):
@@ -403,7 +402,7 @@ cGF5bG9hZF9kYXRhMQ==
         """
         cert = pem.Certificate(b"test")
 
-        assert not cert == object()  # noqa[SIM201]
+        assert not cert == object()  # noqa: SIM201
         assert cert != object()
         assert object() != cert
 
@@ -513,6 +512,81 @@ class TestParse:
 
         assert all(isinstance(c, pem.Certificate) for c in certs)
         assert CERT_PEMS_NO_NEW_LINE == [cert.as_bytes() for cert in certs]
+
+    def test_unterminated_begin(self):
+        """
+        A BEGIN line without an END line is dropped and the PEM object that
+        follows it is parsed on its own.
+        """
+        (cert,) = pem.parse(b"-----BEGIN CERTIFICATE-----\n" + CERT_PEMS[0])
+
+        assert isinstance(cert, pem.Certificate)
+        assert CERT_PEMS[0] == cert.as_bytes()
+
+    def test_unknown_begin_ends_object(self):
+        """
+        A BEGIN line with an unknown label ends an open PEM object too, so an
+        END line after it does not complete that object.
+        """
+        rv = pem.parse(
+            b"-----BEGIN CERTIFICATE-----\n"
+            b"AAAA\n"
+            b"-----BEGIN UNKNOWN-----\n"
+            b"BBBB\n"
+            b"-----END CERTIFICATE-----\n"
+        )
+
+        assert [] == rv
+
+    def test_many_unterminated_begins(self):
+        """
+        Many BEGIN lines without END lines are parsed in linear time. With
+        quadratic time, this input takes minutes.
+        """
+        rv = pem.parse(b"-----BEGIN CERTIFICATE-----\n" * 50_000)
+
+        assert [] == rv
+
+    def test_end_shares_dashes_with_begin(self):
+        """
+        A PEM object is found if the first dashes of its BEGIN line are also
+        the last dashes of a stray END line.
+        """
+        (cert,) = pem.parse(b"-----END CERTIFICATE----" + CERT_PEMS[0])
+
+        assert isinstance(cert, pem.Certificate)
+        assert CERT_PEMS[0] == cert.as_bytes()
+
+    def test_end_with_different_label(self):
+        """
+        An END line with a different label than the BEGIN line does not end
+        the PEM object.
+        """
+        pem_bytes = CERT_PEMS[0].replace(
+            b"-----END CERTIFICATE-----",
+            b"-----END RSA PRIVATE KEY-----\n-----END CERTIFICATE-----",
+        )
+
+        (cert,) = pem.parse(pem_bytes)
+
+        assert isinstance(cert, pem.Certificate)
+        assert pem_bytes == cert.as_bytes()
+
+    @pytest.mark.parametrize(
+        "pem_bytes",
+        [
+            b"-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n",
+            b"-----BEGIN CERTIFICATE-----\n\n-----END CERTIFICATE-----\n",
+            b"-----BEGIN CERTIFICATE-----\nAAAA-----END CERTIFICATE-----\n",
+            b"-----BEGIN CERTIFICATE-----AAAA\n-----END CERTIFICATE-----\n",
+        ],
+    )
+    def test_malformed_object(self, pem_bytes):
+        """
+        Objects with an empty payload, or with a BEGIN or END line that
+        shares its line with the payload, are not parsed.
+        """
+        assert [] == pem.parse(pem_bytes)
 
     def test_certificate_openssl_trusted(self):
         """

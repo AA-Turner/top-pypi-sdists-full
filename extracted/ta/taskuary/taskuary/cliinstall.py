@@ -1,0 +1,568 @@
+"""The Install button for the coding CLIs: get claude / codex / gemini / copilot / cursor onto
+this machine, and onto PATH, without sending the owner to a terminal first.
+
+Every road into Taskuary's coding side started with "install the CLI yourself, then come back".
+On the one install most people download - a double-clicked Taskuary.exe on a Windows box with no
+Node - that is not a small ask, and the wizard's answer to it was a sentence: "No AI CLI found on
+your PATH." A dead end at the exact step the product exists to get past.
+
+WHAT IT RUNS is a closed table, for the same reason deps.OPTIONAL is closed: this executes an
+installer, and an open field would be "run anything on this machine" wearing a button's clothes.
+POST /api/cli/install is on guard.DENIED beside it - an agent reads untrusted mail, and an agent
+that can install software can be talked into installing anything.
+
+THREE WAYS IN, best first, because the machine that needs this most has no npm:
+  script   the vendor's own installer (claude, cursor). Downloads their binary and runs their
+           setup - claude's `claude install` does the launcher and PATH itself.
+  npm      `npm install -g <pkg>`. Its global bin is already on PATH from Node's own installer.
+  binary   the release archive, extracted into ~/.taskuary/bin (codex, where npm is the only
+           other road). Nothing puts that on PATH but us.
+
+AND PATH IS THREE THINGS, not one. A user-PATH write reaches no process that is already running
+- not this server, not a terminal the owner already has open - so on its own it looks broken for
+the rest of the day:
+  1. os.environ here, so the agent runner can spawn what was just installed, now, no restart;
+  2. the absolute path saved as the agent profile's `cmd` (server side), so nothing the app does
+     depends on PATH at all;
+  3. the registry (Windows) or the shell rc file (posix), so a terminal opened tomorrow has it.
+Only (3) is what people mean by "on PATH", and it is the one that helps least today.
+"""
+import os, platform, shutil, subprocess, threading, time
+from pathlib import Path
+
+from loguru import logger
+
+from . import config, pathcache, spawn
+
+WINDOWS = os.name == 'nt'
+MARK = '# added by Taskuary'                       # the rc line's fingerprint, so we append once
+
+
+def powershell_installer(url):
+    """Read and parse the complete vendor script before executing any of it."""
+    quoted = "'" + url.replace("'", "''") + "'"
+    return ("$ErrorActionPreference = 'Stop'; "
+            "$taskuaryInstallerText = (Invoke-WebRequest -UseBasicParsing -Uri " + quoted + ").Content; "
+            "if ([string]::IsNullOrWhiteSpace($taskuaryInstallerText)) { throw 'The vendor returned an empty installer' }; "
+            "$taskuaryInstallerTokens = $null; $taskuaryInstallerErrors = $null; "
+            "[System.Management.Automation.Language.Parser]::ParseInput($taskuaryInstallerText, "
+            "[ref]$taskuaryInstallerTokens, [ref]$taskuaryInstallerErrors) | Out-Null; "
+            "if ($taskuaryInstallerErrors.Count) { throw ('The downloaded installer could not be parsed; nothing was executed: ' "
+            "+ ($taskuaryInstallerErrors.Message -join '; ')) }; "
+            "Invoke-Expression $taskuaryInstallerText")
+
+# name -> the ways in, best first. `os` narrows a recipe to a platform; absent means anywhere.
+# npm package names and their bins verified against the registry, 2026-09-09.
+RECIPES = {
+    'claude': [
+        {'how': 'script', 'os': 'nt', 'cmd': ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+                                              '-Command', 'irm https://claude.ai/install.ps1 | iex']},
+        {'how': 'script', 'os': 'posix', 'cmd': ['bash', '-lc', 'curl -fsSL https://claude.ai/install.sh | bash']},
+        {'how': 'npm', 'pkg': '@anthropic-ai/claude-code'},
+    ],
+    'codex': [
+        {'how': 'npm', 'pkg': '@openai/codex'},
+        # no vendor script anywhere, so the Node-less machine gets the release archive
+        {'how': 'binary', 'repo': 'openai/codex', 'stem': 'codex'},
+    ],
+    'gemini': [{'how': 'npm', 'pkg': '@google/gemini-cli'}],
+    # The standalone installer includes its runtime; npm requires Node 22+.
+    'qwen': [
+        {'how': 'script', 'os': 'nt', 'cmd': ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+            '-Command', powershell_installer('https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.ps1')]},
+        {'how': 'script', 'os': 'posix', 'cmd': ['bash', '-lc',
+            'curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash']},
+        {'how': 'npm', 'pkg': '@qwen-code/qwen-code'},
+    ],
+    'copilot': [{'how': 'npm', 'pkg': '@github/copilot'}],
+    'opencode': [
+        {'how': 'script', 'os': 'posix', 'cmd': ['bash', '-lc', 'curl -fsSL https://opencode.ai/install | bash']},
+        {'how': 'npm', 'pkg': 'opencode-ai'},
+    ],
+    'kimi': [
+        {'how': 'script', 'os': 'nt', 'cmd': ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+            '-Command', powershell_installer('https://code.kimi.com/kimi-code/install.ps1')]},
+        {'how': 'script', 'os': 'posix', 'cmd': ['bash', '-lc', 'curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash']},
+        {'how': 'npm', 'pkg': '@moonshot-ai/kimi-code'},
+    ],
+    # cursor-agent IS on npm but ships no bin, so npm is not a road; its installer is bash-only
+    'cursor': [{'how': 'script', 'os': 'posix', 'cmd': ['bash', '-lc', 'curl https://cursor.com/install -fsS | bash']}],
+    # muse is a static binary behind a vendor script - no npm package, and no release archive named by
+    # platform triple, so `binary` is not a road. Windows got its own installer on 2026-09-16 (install.ps1:
+    # a muse.cmd shim under %LOCALAPPDATA%\Programs\muse, added to the USER path, no prompts); the bash
+    # script still exits `unsupported platform` on Git Bash. `powershell` is Windows PowerShell 5.1 on
+    # purpose: run from PowerShell 7 the vendor shim leaks pwsh's module path and Get-FileHash goes missing.
+    'muse': [
+        {'how': 'script', 'os': 'nt', 'cmd': ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+            '-Command', powershell_installer('https://dev.meta.ai/install.ps1')]},
+        {'how': 'script', 'os': 'posix', 'cmd': ['bash', '-lc', 'curl -fsSL https://dev.meta.ai/install.sh | bash']},
+    ],
+    # devin publishes a script per OS and nothing else - no npm package, and its releases are
+    # laid out by the installer's own versioned scheme rather than as triple-named archives, so
+    # `binary` is not a road. Both scripts END BY RUNNING `devin setup`, the CLI's interactive
+    # wizard, which has no terminal to run in when it is spawned from here: the short timeout is
+    # how long we wait for a wizard that may never return, and install() treats a timeout with a
+    # binary on disk as the success it is.
+    'devin': [
+        {'how': 'script', 'os': 'nt', 'timeout': 300,
+         'cmd': ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+                 '-Command', powershell_installer('https://static.devin.ai/cli/setup.ps1')]},
+        {'how': 'script', 'os': 'posix', 'timeout': 300,
+         'cmd': ['bash', '-lc', 'curl -fsSL https://cli.devin.ai/install.sh | bash']},
+    ],
+}
+
+# what to look for once an installer says it is done - the bin name, not the profile's nickname
+BINARY = {'claude': 'claude', 'codex': 'codex', 'gemini': 'gemini', 'copilot': 'copilot', 'cursor': 'cursor-agent',
+          'muse': 'muse', 'devin': 'devin', 'qwen': 'qwen', 'opencode': 'opencode', 'kimi': 'kimi'}
+CMD2NAME = {v: k for k, v in BINARY.items()}       # cursor-agent -> cursor: the bin is not the recipe
+
+# A FILE ON DISK IS NOT A CLI THAT STARTS. codex, claude, gemini and copilot ship on npm as a small
+# JavaScript launcher plus the real binary as an OPTIONAL dependency per platform
+# (@openai/codex-win32-x64 and friends), and npm drops an optional dependency without an error when
+# its download fails or the machine's npm config omits optionals. What is left is a `codex` that
+# resolves on PATH, passes find(), and throws "Missing optional dependency" the moment it runs -
+# which it first did inside the set-up pane, in front of someone we had just told it was installed
+# (TQ-0726). So these are asked for their version before anything calls them installed.
+# Only CLIs verified to answer `--version` and exit: a probe that hangs or errors on a healthy CLI
+# would turn every install of it into a failure.
+PROBE = {'codex': ['--version'], 'claude': ['--version'], 'gemini': ['--version'], 'copilot': ['--version']}
+
+
+def broken(name: str, path: str) -> str:
+    """Why the CLI at `path` does not start, or '' when it does (or has no probe to ask)."""
+    if name not in PROBE: return ''
+    try: r = spawn.run([path, *PROBE[name]], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)
+    except subprocess.TimeoutExpired: return f'{Path(path).name} did not answer {" ".join(PROBE[name])} within a minute'
+    except OSError as e: return f'{Path(path).name} could not be started: {e}'
+    if r.returncode == 0: return ''
+    lines = [l.strip() for l in f"{r.stderr or ''}\n{r.stdout or ''}".splitlines() if l.strip()]
+    # the vendor's own sentence ("Error: Missing optional dependency ... Reinstall Codex: ..."), not the stack under it
+    return next((l for l in lines if 'error:' in l.lower() and not l.startswith('at ')), lines[-1] if lines else f'exited {r.returncode}')
+
+
+def local(name: str) -> str:
+    """The copy the release-archive road put in ~/.taskuary/bin, or ''."""
+    p = bin_dir() / (BINARY.get(name, name) + ('.exe' if WINDOWS else ''))
+    return str(p) if p.exists() else ''
+
+
+def working(name: str) -> tuple:
+    """(a path to this CLI that starts, '') or ('', why the one here does not). PATH's copy first,
+    then ours: when npm left a launcher without its binary, the install falls through to the release
+    archive, and that archive sits behind the broken launcher on PATH."""
+    why = ''
+    for p in dict.fromkeys(p for p in (find(name), local(name)) if p):
+        why = broken(name, p)
+        if not why: return p, ''
+    return '', why
+
+
+def npm_install(pkg: str) -> list:
+    """`npm install -g`, with the optional dependencies asked for by name: a config that omits them
+    (`omit=optional`, a corporate .npmrc) is exactly how codex arrives without its binary."""
+    return [npm() or 'npm', 'install', '-g', '--include=optional', pkg]
+
+
+def recipe_for(cmd: str) -> str:
+    """Which recipe a profile's `cmd` is an install OF, or ''.
+
+    A profile is named for its job - every install ships one called `coding` - so the name to
+    install is read off the command it runs, never off the row's own name. Asking to install
+    'coding' is a 422, and `coding` is the first row an owner sees."""
+    base = str(cmd or '').replace('\\', '/').rsplit('/', 1)[-1].lower()   # both separators, on either OS
+    for ext in ('.exe', '.cmd', '.bat', '.ps1'):
+        if base.endswith(ext): base = base[:-len(ext)]
+    return base if base in RECIPES else CMD2NAME.get(base, '')
+
+
+# UPDATING IS NOT INSTALLING AGAIN. A CLI that ships its own updater is the one thing that knows
+# where it put itself - codex keeps its releases under ~/.codex/packages/standalone/<version>
+# behind a junction, and an `npm -g` over that leaves a second copy with the old one still first
+# on PATH. So the vendor's updater first, the package manager only as the fallback.
+#
+# The button exists because a CLI too old for its own configured model fails every single run and
+# says so only in the JSON it writes to stdout: codex 0.148.0 answering "The 'gpt-6-astra' model
+# requires a newer version of Codex" to everything Taskuary asked it (the owner, 2026-09-11).
+# A closed table, for the same reason RECIPES is one: this runs a program on the owner's machine.
+UPDATES = {
+    'claude': [{'how': 'self', 'args': ['update']}, {'how': 'npm', 'pkg': '@anthropic-ai/claude-code@latest'}],
+    'codex': [{'how': 'self', 'args': ['update']}, {'how': 'npm', 'pkg': '@openai/codex@latest'}],
+    'gemini': [{'how': 'npm', 'pkg': '@google/gemini-cli@latest'}],
+    'qwen': [{'how': 'self', 'args': ['update']}],
+    'opencode': [{'how': 'self', 'args': ['upgrade']}],
+    'kimi': [{'how': 'self', 'args': ['upgrade']}],
+    'copilot': [{'how': 'npm', 'pkg': '@github/copilot@latest'}],
+}
+
+_STATE = {'phase': 'idle', 'name': '', 'verb': 'install', 'detail': '', 'path': '', 'at': 0.0}   # idle|installing|done|failed
+_LOCK = threading.Lock()
+
+
+def state() -> dict: return dict(_STATE)
+def reset() -> None:
+    _STATE.clear()
+    _STATE.update(phase='idle', name='', verb='install', detail='', path='', at=0.0)
+def _set(phase, name='', detail='', path='', verb='install'):
+    pathcache.forget()      # an install/update starts or ends: the next look at PATH is a fresh scan, whoever asks
+    _STATE.update(phase=phase, name=name, verb=verb, detail=str(detail)[-400:], path=path, at=time.time())
+
+
+def update_plan(name: str, has_npm: bool = None) -> list:
+    """The update roads that could run here, best first. Pure, like `plan` - `updatable` in the UI
+    is `bool(update_plan(...))`, so a button is never drawn over a road that does not exist."""
+    have_npm = bool(npm()) if has_npm is None else has_npm
+    return [r for r in UPDATES.get(name, ()) if r['how'] != 'npm' or have_npm]
+
+
+def update(name: str, runner=None) -> dict:
+    """Bring an already-installed CLI up to date. Synchronous - `start_update` is the API's."""
+    roads = update_plan(name)
+    if not roads:
+        _set('failed', name, f'Taskuary has no updater for {name} - reinstall it the way you installed it', verb='update')
+        return state()
+    # An update is not an install: with nothing here there is nothing to bring up to date, and
+    # running a package manager would quietly become an install the owner did not press.
+    exe = find(name)
+    if not exe:
+        _set('failed', name, f'{name} is not on this machine - install it first', verb='update')
+        return state()
+    _set('installing', name, f'updating {name}…', verb='update')
+    last = ''
+    for r in roads:
+        try:
+            cmd = [exe] + list(r['args']) if r['how'] == 'self' else npm_install(r['pkg'])
+            rc, out = (runner or _run)(cmd, timeout=r.get('timeout', 900))
+        except Exception as e:
+            pathcache.forget()
+            last = str(e); logger.warning(f'{name}: {r["how"]} update raised - {e}'); continue
+        pathcache.forget()              # the updater just ran: find() below must see what it left, not what was there
+        if rc != 0:
+            last = (f'{r["how"]} exited {rc}. See the installation terminal for full output.' if runner
+                    else out or f'{r["how"]} exited {rc}')
+            logger.warning(f'{name}: {r["how"]} update failed - {last[-200:]}'); continue
+        now = find(name) or exe
+        why = broken(name, now)
+        if why:                                         # "up to date" over a CLI that cannot start is no update
+            last = f'{now} still does not start: {why}'
+            logger.warning(f'{name}: {r["how"]} update left a CLI that does not start - {why}'); continue
+        said = _connector(name, runner, verb='update')
+        _set('done', name, (out.strip()[-300:] or f'{name} is up to date') + (f'. {said}' if said else ''), now, verb='update')
+        logger.info(f'updated {name}')
+        return state()
+    _set('failed', name, f'could not update {name}: {last}', verb='update')
+    return state()
+
+
+def _connector(name: str, runner=None, verb: str = 'install') -> str:
+    """ONE MORE STEP for a CLI whose agents run through an adapter (acpadapter): its connector, pinned, right behind the CLI. What it
+    said, or '' for a CLI with none. Never what decides the CLI's own install - without it agents still start, slower."""
+    from . import acpadapter
+    if not acpadapter.row(name): return ''
+    _set('installing', name, acpadapter.STEP, verb=verb)
+    try: return acpadapter.install(name, runner=runner).get('said', '')
+    except Exception as e:
+        logger.warning(f'{name}: the agent connector step raised - {e}'); return ''
+
+
+def connector(name: str, runner=None) -> dict:
+    """The card's own Install / Update press for the connector alone, on the install's one phase, so the page polls it the same way."""
+    from . import acpadapter
+    if not acpadapter.row(name):
+        _set('failed', name, f'{name} needs no agent connector', verb='connector'); return state()
+    _set('installing', name, acpadapter.STEP, verb='connector')
+    try: st = acpadapter.install(name, runner=runner)
+    except Exception as e: st = {'said': f'the agent connector did not install: {e}'}
+    _set('done' if st.get('status') == 'installed' else 'failed', name, st.get('said', ''), verb='connector')
+    return state()
+
+
+def start_connector(name: str) -> dict:
+    with _LOCK:
+        if _STATE['phase'] == 'installing': return state()
+        _STATE.pop('sid', None); _STATE.pop('taskId', None)
+        _set('installing', name, 'installing the agent connector…', verb='connector')
+    threading.Thread(target=connector, args=(name,), daemon=True, name=f'connector-{name}').start()
+    return state()
+
+
+def start_update(name: str, **kw) -> dict:
+    """Update in the background, for the same reason `start` installs in one."""
+    with _LOCK:
+        if _STATE['phase'] == 'installing': return state()
+        _STATE.pop('sid', None); _STATE.pop('taskId', None)
+        _set('installing', name, f'updating {name}…', verb='update')
+    threading.Thread(target=update, args=(name,), kwargs=kw, daemon=True, name=f'update-{name}').start()
+    return state()
+
+
+# NODE FIRST, when a CLI only installs through npm and Windows has no Node yet (the owner, 2026-10-14: "if ai is not installed
+# let them choose one, use the power shell to install, any errors it should handle"). Gemini's only road is npm, so a machine
+# without Node showed it as "not installed" with nothing to press. winget ships with Windows 10/11.
+NODE_WINGET = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+               'winget install -e --id OpenJS.NodeJS.LTS --silent --accept-package-agreements --accept-source-agreements']
+
+
+def can_get_node() -> bool: return WINDOWS and bool(pathcache.which('winget'))
+
+
+def get_node(runner=None) -> str:
+    """Install Node with winget and put it on this process's PATH. '' when npm answers after, else what went wrong."""
+    rc, out = (runner or _run)(NODE_WINGET, timeout=600)
+    pathcache.forget()
+    for d in (os.path.join(os.environ.get('ProgramFiles', r'C:\Program Files'), 'nodejs'),
+              os.path.join(os.environ.get('APPDATA', ''), 'npm')):
+        if os.path.isdir(d): ensure_on_path(d)
+    if npm(): return ''
+    return f'Node.js did not install (winget exited {rc}: {out[-200:]}). Install it from nodejs.org, then press Install again.'
+
+
+def npm() -> str:
+    """The npm launcher, or ''. `npm` on Windows is npm.cmd, which which() finds only with the
+    extension on some PATHs."""
+    return pathcache.which('npm') or (pathcache.which('npm.cmd') if WINDOWS else '') or ''
+
+
+def bin_dir() -> Path:
+    """Where a downloaded binary lands: beside the owner's data, never inside a frozen exe's
+    temp unpack directory, which lasts exactly one run."""
+    from .config import home
+    return home() / 'bin'
+
+
+def plan(name: str, has_npm: bool = None, system: str = None) -> list:
+    """The recipes that could actually run on this machine, best first. Pure - `installable` in
+    the UI is just `bool(plan(name))`, so a button is never drawn over a road that does not exist."""
+    nt = (system or platform.system()) == 'Windows' if system else WINDOWS
+    have_npm = bool(npm()) if has_npm is None else has_npm
+    out = []
+    for r in RECIPES.get(name, ()):
+        if r.get('os') == 'nt' and not nt: continue
+        if r.get('os') == 'posix' and nt: continue
+        if r['how'] == 'npm' and not have_npm and not (has_npm is None and can_get_node()): continue
+        out.append(r)
+    return out
+
+
+def why_not(name: str, has_npm: bool = None, system: str = None) -> str:
+    """Why `plan` came back empty, in the owner's words - or '' when there IS a road.
+
+    A row that simply vanished was the worse answer: the CLI exists, Taskuary knows about it,
+    and "it is not in the list" reads as "Taskuary does not support it" rather than "your
+    operating system cannot run its installer". Said out loud, the owner knows what to do
+    (turn on WSL2, install Node) instead of wondering whether the app is broken."""
+    if name not in RECIPES: return ''
+    if plan(name, has_npm=has_npm, system=system): return ''
+    nt = (system or platform.system()) == 'Windows' if system else WINDOWS
+    hows = {r['how'] for r in RECIPES[name]}
+    if nt and not any(r.get('os') != 'posix' for r in RECIPES[name]):
+        return ("its installer does not run on Windows - install it inside WSL2 "
+                "(wsl --install), or use this vendor's API connector instead")
+    if 'npm' in hows and not (bool(npm()) if has_npm is None else has_npm):
+        return 'it installs through npm, and Node is not on this machine yet - install Node first (nodejs.org)'
+    return 'its installer does not support this operating system'
+
+
+def find(name: str) -> str:
+    """Where the CLI is NOW - PATH first, then the places installers put things when the PATH
+    this process inherited predates them (a GUI app keeps the environment it was launched with)."""
+    cmd = BINARY.get(name, name)
+    # ...the LIVE PATH included, which is the one a vendor's own installer writes to. codex puts
+    # itself under %LOCALAPPDATA%\Programs\OpenAI\Codex\bin and adds that to the user path; this
+    # process never sees it, so `update` refused with "not on this machine" for a CLI that was
+    # running agent sessions at the time (the owner, 2026-09-11).
+    from .clis import which
+    found = which(cmd)
+    if found: return found
+    home = Path.home()
+    roots = [bin_dir(), home / '.local' / 'bin', home / 'bin',
+             home / '.opencode' / 'bin', home / '.kimi-code' / 'bin']
+    # devin's own scheme: %LOCALAPPDATA%\devin\cli\bin on Windows, which its installer puts on the
+    # USER path - a path this long-running process will not see until it is restarted, so looking
+    # there is the difference between "installed" and "the installer said yes and left nothing"
+    if WINDOWS: roots += [Path(os.getenv('APPDATA', '')) / 'npm', home / '.local' / 'bin',
+                          Path(os.getenv('LOCALAPPDATA', '')) / 'devin' / 'cli' / 'bin',
+                          Path(os.getenv('LOCALAPPDATA', '')) / 'qwen-code' / 'bin',
+                          Path(os.getenv('LOCALAPPDATA', '')) / 'Programs' / 'muse']
+    else: roots += [Path('/usr/local/bin'), Path('/opt/homebrew/bin')]
+    for d in roots:
+        for ext in ('.exe', '.cmd', '.bat', '') if WINDOWS else ('',):
+            p = d / f'{cmd}{ext}'
+            if p.exists(): return str(p)
+    return ''
+
+
+def _run(cmd: list, timeout: int = 900) -> tuple:
+    """(returncode, output). One place, so a test can stand in front of every installer at once."""
+    try:
+        r = spawn.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout)
+    except PermissionError as e:
+        # Defender can reject CreateProcess itself (WinError 5), before there is stderr.
+        # Do not mistake this for an installer that needs administrator permissions.
+        raise RuntimeError(f'Permission denied starting {Path(cmd[0]).name}; the installer did not start. '
+                           'Check Windows Security > Protection history or your organization\'s app restrictions '
+                           'for the reason.' if WINDOWS else f'Permission denied starting {cmd[0]}; the installer did not start.') from e
+    return int(r.returncode or 0), ((r.stdout or '') + (r.stderr or '')).strip()
+
+
+def _triple() -> str:
+    """The release-asset platform tag. Rust triples, which is what these projects publish under."""
+    m = (platform.machine() or '').lower()
+    arch = 'aarch64' if m in ('arm64', 'aarch64') else 'x86_64'
+    if WINDOWS: return f'{arch}-pc-windows-msvc'
+    if platform.system() == 'Darwin': return f'{arch}-apple-darwin'
+    return f'{arch}-unknown-linux-musl'
+
+
+def _binary(name: str, recipe: dict) -> str:
+    """Download the latest release archive and put the one binary in it into ~/.taskuary/bin.
+
+    /releases/latest/download/<asset> is a permanent redirect to whatever the newest release is,
+    so nothing here has to call the API or know a version number."""
+    import io, tarfile, urllib.request, zipfile
+    stem, dst = recipe['stem'], bin_dir()
+    asset = f"{stem}-{_triple()}" + ('.exe.zip' if WINDOWS else '.tar.gz')
+    url = f"https://github.com/{recipe['repo']}/releases/latest/download/{asset}"
+    dst.mkdir(parents=True, exist_ok=True)
+    logger.info(f'downloading {url}')
+    with urllib.request.urlopen(url, timeout=300) as r: blob = r.read()      # noqa: S310 - a pinned vendor host
+    out = dst / (f'{stem}.exe' if WINDOWS else stem)
+    if asset.endswith('.zip'):
+        with zipfile.ZipFile(io.BytesIO(blob)) as z:
+            member = next(n for n in z.namelist() if n.lower().endswith('.exe'))
+            out.write_bytes(z.read(member))
+    else:
+        with tarfile.open(fileobj=io.BytesIO(blob), mode='r:gz') as t:
+            member = next(m for m in t.getmembers() if m.isfile())
+            out.write_bytes(t.extractfile(member).read())
+    if not WINDOWS: out.chmod(0o755)
+    ensure_on_path(dst)
+    return str(out)
+
+
+def ensure_on_path(d, persist: bool = True) -> bool:
+    """Put `d` on PATH: this process first (the only one that helps today), then durably.
+
+    Returns whether anything changed. Idempotent on both halves - a PATH with the same directory
+    in it four times is how the 1024-char Windows PATH limit gets hit."""
+    d = Path(d)
+    here = os.environ.get('PATH', '').split(os.pathsep)
+    changed = str(d) not in here
+    if changed: os.environ['PATH'] = os.pathsep.join([*here, str(d)]) if here != [''] else str(d)
+    pathcache.forget()
+    # ...and never from a test: a suite that installs a fake CLI into a temp folder left that folder on the real user PATH for good
+    if persist and not config._under_test():
+        try: (persist_windows(d) if WINDOWS else persist_posix(d, Path.home()))
+        except Exception as e: logger.warning(f'could not put {d} on the durable PATH: {e}')
+    return changed
+
+
+def persist_posix(d, home) -> str:
+    """Append the export to the shell's rc file - the only PATH a new terminal reads. Written
+    once: an rc file with forty identical lines in it is the bug this guards."""
+    d, home = str(Path(d)), Path(home)
+    rc = next((home / n for n in ('.zshrc', '.bashrc', '.profile') if (home / n).exists()), home / '.profile')
+    if d in rc.read_text(encoding='utf-8', errors='replace') if rc.exists() else False: return str(rc)
+    with rc.open('a', encoding='utf-8') as f: f.write(f'\n{MARK}\nexport PATH="{d}:$PATH"\n')
+    return str(rc)
+
+
+def persist_windows(d) -> str:
+    """The USER PATH in the registry, then a broadcast so new processes read it without a logout.
+
+    Deliberately not `setx PATH "%PATH%;..."`: that truncates at 1024 characters and writes the
+    expanded SYSTEM path into the user's, which is a well-known way to wreck an environment."""
+    import winreg
+    d = str(Path(d))
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, 'Environment', 0, winreg.KEY_READ | winreg.KEY_WRITE) as k:
+        try: cur, kind = winreg.QueryValueEx(k, 'Path')
+        except FileNotFoundError: cur, kind = '', winreg.REG_EXPAND_SZ
+        if d in [p for p in str(cur).split(os.pathsep) if p]: return cur
+        new = (str(cur).rstrip(os.pathsep) + os.pathsep + d) if cur else d
+        winreg.SetValueEx(k, 'Path', 0, kind or winreg.REG_EXPAND_SZ, new)
+    try:                                                   # tell everyone else, or it waits for a logout
+        import ctypes
+        ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, 'Environment', 0x0002, 5000, None)
+    except Exception as e: logger.warning(f'PATH written but not broadcast: {e}')
+    return new
+
+
+def install(name: str, has_npm: bool = None, system: str = None, runner=None) -> dict:
+    """Try each road in turn until the CLI actually answers to its name. Synchronous - `start`
+    is the one the API calls."""
+    if name not in RECIPES:
+        _set('failed', name, f'{name} is not one of the CLIs Taskuary installs ({", ".join(sorted(RECIPES))})')
+        return state()
+    roads = plan(name, has_npm=has_npm, system=system)
+    if not roads:
+        _set('failed', name, f'there is no way to install {name} on this machine automatically - '
+                             + ('it needs Node (npm) first' if any(r['how'] == 'npm' for r in RECIPES[name])
+                                else 'its installer does not support this operating system'))
+        return state()
+    _set('installing', name, f'installing {name}…')
+    last = ''
+    for r in roads:
+        got = ''
+        try:
+            if r['how'] == 'binary':
+                if runner: runner.message(f'Downloading {name} from GitHub releases ({r["repo"]}) into {bin_dir()}')
+                got = _binary(name, r)
+            else:
+                if r['how'] == 'npm' and not npm():
+                    _set('installing', name, 'installing Node.js first…')
+                    why = get_node(runner)
+                    if why: last = why; continue
+                cmd = list(r['cmd']) if r['how'] == 'script' else npm_install(r['pkg'])
+                rc, out = (runner or _run)(cmd, timeout=r.get('timeout', 900))
+                if rc != 0:
+                    last = (f'{r["how"]} exited {rc}. See the installation terminal for full output.' if runner
+                            else out or f'{r["how"]} exited {rc}')
+                    logger.warning(f'{name}: {r["how"]} failed - {last[-200:]}'); continue
+                last = out
+        except Exception as e:
+            pathcache.forget()
+            last = str(e); logger.warning(f'{name}: {r["how"]} raised - {e}')
+            # A TIMEOUT IS NOT PROOF OF FAILURE. An installer that ends by starting the CLI's own
+            # interactive wizard (devin's does) never returns when it is spawned with no terminal
+            # - while the binary it wrote a second earlier is installed and runnable. Only a
+            # timeout gets this second look: any other exception left the install where it fell.
+            if not (isinstance(e, subprocess.TimeoutExpired) and find(name)): continue
+            last = 'the installer finished but its setup wizard needed a terminal'
+        pathcache.forget()              # the installer just ran: find() below must see what it left, not what was there
+        # rc 0 proves the installer ran, not that anything is runnable: only a binary that starts does
+        # that. The archive road names its own file - PATH's first copy may be the broken one it replaces.
+        found = got or find(name)
+        why = broken(name, found) if found else ''
+        if why:
+            last = f'{found} is there but does not start: {why}'
+            logger.warning(f'{name}: {r["how"]} left a CLI that does not start - {why}')
+            if runner:
+                try: runner.message(f'{name} was installed but does not start ({why}). Trying the next way in.')
+                except RuntimeError: pass
+            continue
+        if found:
+            ensure_on_path(Path(found).parent)
+            said = _connector(name, runner)
+            _set('done', name, f'{name} is installed' + (f'. {said}' if said else ''), found)
+            # ...and its hooks, right behind it (the owner, 2026-09-20: "add it to the install after
+            # installing the cli"). User scope, so no checkout has to exist yet; a session refreshes them.
+            try:
+                from . import hooks
+                if name in hooks.HOOKED: hooks.install_user(name, cmd=found)
+            except Exception as e: logger.warning(f'{name} installed but its hooks were not: {e}')
+            logger.info(f'installed {name} at {found}')
+            return state()
+        last = last or 'the installer reported success but left nothing to run'
+    _set('failed', name, f'could not install {name}: {last}')
+    return state()
+
+
+def start(name: str, **kw) -> dict:
+    """Install in the background. An npm -g of a whole CLI is a minute on a slow line, and no
+    HTTP request should be holding the browser open for it (wabridge.start, same shape)."""
+    with _LOCK:
+        if _STATE['phase'] == 'installing': return state()
+        _STATE.pop('sid', None); _STATE.pop('taskId', None)
+        _set('installing', name, f'installing {name}…')
+    threading.Thread(target=install, args=(name,), kwargs=kw, daemon=True, name=f'install-{name}').start()
+    return state()

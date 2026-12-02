@@ -12,9 +12,9 @@ import sys
 import sysconfig
 import tempfile
 
-if not ssl.HAS_TLSv1_2:
+if not ssl.HAS_TLSv1_2 and not ssl.HAS_TLSv1_3:
     error = """
-The `ssl` module does not advertise support for TLS 1.2.
+The `ssl` module does not advertise support for TLS 1.2 or later.
 Please make sure that your Python installation was compiled against an OpenSSL
 version enabling these features (likely this requires the OpenSSL version to
 be at least 1.0.1).
@@ -1286,11 +1286,25 @@ if os.name != 'nt':
 sys.path.insert(0, 'contrib/python-zstandard')
 import setup_zstd
 
-zstd = setup_zstd.get_c_extension(
-    name='mercurial.zstd', root=os.path.abspath(os.path.dirname(__file__))
-)
-zstd.extra_compile_args += common_cflags
-extmodules.append(zstd)
+# Configuring the zstd extension looks up the C compiler, which fails when
+# there is none (MSVC on Windows). A --pure build does not need it, but
+# setup() parses --pure too late for this, so look for it in the arguments.
+if '--pure' not in sys.argv:
+    zstd = setup_zstd.get_c_extension(
+        name='mercurial.zstd', root=os.path.abspath(os.path.dirname(__file__))
+    )
+    zstd.extra_compile_args += common_cflags
+    # The bundled zstd library is not among the extension's sources: it is
+    # compiled through `#include <zstd.c>` in `c-ext/python-zstandard.h`.
+    # Declare it so that updating it rebuilds the extension.
+    zstd_library_dir = os.path.join('contrib', 'python-zstandard', 'zstd')
+    zstd_library_files = sorted(
+        os.path.join(zstd_library_dir, name)
+        for name in os.listdir(zstd_library_dir)
+        if name.endswith(('.c', '.h'))
+    )
+    zstd.depends += zstd_library_files
+    extmodules.append(zstd)
 
 try:
     from distutils import cygwinccompiler

@@ -380,7 +380,7 @@ StorageTypeType = Literal["EBS", "FSX_ONTAP"]
 TargetDeploymentType = Literal["MULTI_ACCOUNT", "SINGLE_ACCOUNT"]
 TargetInstanceTypeRightSizingMethodType = Literal["BASIC", "NONE"]
 TargetNetworkTopologyType = Literal["HUB_AND_SPOKE", "ISOLATED_VPC"]
-VolumeTypeType = Literal["gp2", "gp3", "io1", "io2", "sc1", "st1", "standard"]
+VolumeTypeType = Literal["gp2", "gp3", "gp3a", "io1", "io2", "io2a", "sc1", "st1", "standard"]
 VpcProvisioningStrategyType = Literal["CREATE_NEW", "USE_EXISTING"]
 WaveHealthStatusType = Literal["ERROR", "HEALTHY", "LAGGING"]
 WaveProgressStatusType = Literal["COMPLETED", "IN_PROGRESS", "NOT_STARTED"]
@@ -400,12 +400,14 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
     "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -415,6 +417,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -427,6 +430,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -459,6 +463,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -502,6 +507,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",

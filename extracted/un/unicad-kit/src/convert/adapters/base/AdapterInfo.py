@@ -1,0 +1,169 @@
+from __future__ import annotations
+
+from dataclasses import dataclass as DataClass
+from inspect import Parameter as SigParam
+from inspect import Signature as CallSignature
+
+from interchange import Capability
+
+from convert.adapters.base.AdapterInfoView import AdapterInfoView
+from convert.adapters.base.ContractCompat import ContractBase
+
+
+# legacy extension keywords need one strict translation point before document kind lookup
+def IsAssemblyFlag(NamedValues: dict[str, object]) -> bool:
+    AllowedNames = {"assembly", "Assembly"}
+    UnknownNames = tuple(
+        NameText for NameText in NamedValues if NameText not in AllowedNames
+    )
+    if UnknownNames:
+        raise TypeError(
+            "AdapterInfo.extensions_for() got an unexpected keyword argument "
+            + f"{UnknownNames[0]!r}"
+        )
+    if "assembly" in NamedValues and "Assembly" in NamedValues:
+        raise TypeError(
+            "AdapterInfo.extensions_for() got multiple values for 'assembly'"
+        )
+    if not NamedValues:
+        raise TypeError(
+            "AdapterInfo.extensions_for() missing required keyword only argument "
+            + "'assembly'"
+        )
+    Assembly = NamedValues.get("assembly", NamedValues.get("Assembly"))
+    if not isinstance(Assembly, bool):
+        raise TypeError("assembly must be a boolean")
+    return Assembly
+
+
+# adapter metadata gives discovery and selection one immutable format description
+@DataClass(frozen=True, slots=True)
+class AdapterInfo(AdapterInfoView, ContractBase):
+    format_id: str
+    name: str
+    version: str
+    extensions: tuple[str, ...]
+    aliases: tuple[str, ...] = ()
+    capabilities: frozenset[Capability] = frozenset()
+    media_types: tuple[str, ...] = ()
+    native_capabilities: frozenset[Capability] = frozenset()
+    part_extensions: tuple[str, ...] = ()
+    assembly_extensions: tuple[str, ...] = ()
+
+    # canonical extension access remains typed because selectors consume this storage field
+    @property
+    def Extensions(self) -> tuple[str, ...]:
+        return self.extensions
+
+    # document kind lookup belongs here so clients need no format specific branching
+    def ExtensionsFor(self, **NamedValues: object) -> tuple[str, ...]:
+        Assembly = IsAssemblyFlag(NamedValues)
+        return self.assembly_extensions if Assembly else self.part_extensions
+
+    # historical keyword lookup remains typed because api consumers call this public selector
+    def extensions_for(self, **NamedValues: object) -> tuple[str, ...]:
+        return self.ExtensionsFor(**NamedValues)
+
+    # historical representation keeps logs and diagnostics comparable across package upgrades
+    def RenderIdentity(self) -> str:
+        FieldValues = ", ".join(
+            f"{ModelName}={getattr(self, ModelName)!r}" for ModelName in KModelFields
+        )
+        return f"AdapterInfo({FieldValues})"
+
+    __repr__ = RenderIdentity
+
+
+# canonical field order remains necessary for immutable slot pickle restoration
+KModelFields: tuple[str, ...] = (
+    "format_id",
+    "name",
+    "version",
+    "extensions",
+    "aliases",
+    "capabilities",
+    "media_types",
+    "native_capabilities",
+    "part_extensions",
+    "assembly_extensions",
+)
+
+
+# immutable slot pickles read canonical storage despite historical field reflection
+def GetPickleState(SelfValue: AdapterInfo) -> tuple[object, ...]:
+    return tuple(getattr(SelfValue, ModelName) for ModelName in KModelFields)
+
+
+# canonical restoration prevents historical reflected names from targeting invalid slots
+def SetPickleState(SelfValue: AdapterInfo, FieldValues: tuple[object, ...]) -> None:
+    for ModelName, FieldValue in zip(KModelFields, FieldValues):
+        object.__setattr__(SelfValue, ModelName, FieldValue)
+
+
+setattr(AdapterInfo, "__getstate__", GetPickleState)
+setattr(AdapterInfo, "__setstate__", SetPickleState)
+
+
+# reflected signatures keep the historical keyword only assembly contract introspectable
+def ApplySignatures() -> None:
+    setattr(AdapterInfo.extensions_for, "__module__", "convert.adapters.base")
+    setattr(
+        AdapterInfo.extensions_for,
+        "__annotations__",
+        {"assembly": "bool", "return": "tuple[str, ...]"},
+    )
+    setattr(
+        AdapterInfo.extensions_for,
+        "__signature__",
+        CallSignature(
+            (
+                SigParam("self", SigParam.POSITIONAL_OR_KEYWORD),
+                SigParam(
+                    "assembly",
+                    SigParam.KEYWORD_ONLY,
+                    annotation="bool",
+                ),
+            ),
+            return_annotation="tuple[str, ...]",
+        ),
+    )
+
+
+ApplySignatures()
+
+setattr(
+    AdapterInfo,
+    "__match_args__",
+    (
+        "format_id",
+        "name",
+        "version",
+        "extensions",
+        "aliases",
+        "capabilities",
+        "media_types",
+        "native_capabilities",
+        "part_extensions",
+        "assembly_extensions",
+    ),
+)
+
+setattr(
+    AdapterInfo.__init__,
+    "__signature__",
+    CallSignature(
+        (
+            SigParam("self", SigParam.POSITIONAL_OR_KEYWORD),
+            *AdapterInfo.__signature__.parameters.values(),
+        ),
+        return_annotation=None,
+    ),
+)
+setattr(
+    AdapterInfo.__init__,
+    "__annotations__",
+    {
+        **AdapterInfo.__annotations__,
+        "return": None,
+    },
+)

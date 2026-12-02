@@ -1,0 +1,2194 @@
+doc: |
+  ===================
+  CF Standard indices
+  ===================
+
+  Indicators found here are defined by the `clix-meta project <https://github.com/clix-meta/clix-meta>`_.
+  Adapted documentation from that repository follows:
+
+  This repository aims to provide a platform for thinking about, and developing, a unified view of metadata
+  elements required to describe climate indices (aka climate indicators).
+
+  All indicators defined here use generic functions defined in :py:mod:`xclim.compute.clix`.
+  This module tries to follow the clix-meta definitions as closely, which meansit can have meaningful differences
+  with the rest of xclim.
+
+  For example, indicators where a number of occurrences (usually days) is counted will use units "1",
+  instead of having temporal dimensions (i.e. "days") like xclim does elsewhere.
+
+  However, indicators calculating a date will have no units in this module. "clix-meta" suggests "day", but that
+  already means something else.
+realm: atmos
+references: clix-meta https://github.com/clix-meta/clix-meta
+indicators:
+  cdd:
+    compute: clix.spell_length
+    context: hydro
+    input:
+      data: pr
+    outputs:
+    - attrs:
+        long_name: Maximum consecutive dry days (Precip < 1mm)
+        proposed_standard_name: spell_length_with_lwe_thickness_of_precipitation_amount_below_threshold
+        standard_name: spell_length_of_days_with_lwe_thickness_of_precipitation_amount_below_threshold
+      var_name: cdd
+    parameters:
+      condition: <
+      freq:
+        default: YS
+      statistic: max
+      threshold: 1 mm day-1
+    references: ETCCDI
+    title: Maximum consecutive dry days (Precip < 1mm)
+  cddcoldTT:
+    compute: clix.temperature_sum
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: "Cooling Degree Days (sum of Tmean \u2013 {threshold}C, for days\
+          \ when Tmean > {threshold}C)"
+        standard_name: integral_wrt_time_of_air_temperature_excess
+      units: degree_Celsius day
+      var_name: cddcold{threshold}
+    parameters:
+      condition: '>'
+      freq:
+        default: YS
+    references: ET-SCI
+    title: "Cooling Degree Days (sum of Tmean \u2013 {threshold}C, for days when Tmean\
+      \ > {threshold}C)"
+  cfd:
+    compute: clix.spell_length
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: maximum over days'
+        long_name: Maximum number of consecutive frost days (Tmin < 0 C)
+        proposed_standard_name: spell_length_with_air_temperature_below_threshold
+        standard_name: spell_length_of_days_with_air_temperature_below_threshold
+      var_name: cfd
+    parameters:
+      condition: <
+      freq:
+        default: YS
+      statistic: max
+      threshold: 0 degree_Celsius
+    references: ECA&D
+    title: Maximum number of consecutive frost days (Tmin < 0 C)
+  csu:
+    compute: clix.spell_length
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        cell_methods: 'time: maximum over days'
+        long_name: Maximum number of consecutive summer days (Tmax >25 C)
+        proposed_standard_name: spell_length_with_air_temperature_above_threshold
+        standard_name: spell_length_of_days_with_air_temperature_above_threshold
+      var_name: csu
+    parameters:
+      condition: '>'
+      freq:
+        default: YS
+      statistic: max
+      threshold: 25 degree_Celsius
+    references: ECA&D
+    title: Maximum number of consecutive summer days (Tmax >25 C)
+  ctmgeTT:
+    compute: clix.spell_length
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: maximum over days'
+        long_name: Maximum number of consecutive days with Tmean >= {threshold}C
+        proposed_standard_name: spell_length_with_air_temperature_at_or_above_threshold
+        standard_name: spell_length_of_days_with_air_temperature_above_threshold
+      var_name: ctmge{threshold}
+    parameters:
+      condition: '>='
+      freq:
+        default: YS
+      statistic: max
+    references: CLIPC
+    title: Maximum number of consecutive days with Tmean >= {threshold}C
+  ctmgtTT:
+    compute: clix.spell_length
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: maximum over days'
+        long_name: Maximum number of consecutive days with Tmean > {threshold}C
+        proposed_standard_name: spell_length_with_air_temperature_above_threshold
+        standard_name: spell_length_of_days_with_air_temperature_above_threshold
+      var_name: ctmgt{threshold}
+    parameters:
+      condition: '>'
+      freq:
+        default: YS
+      statistic: max
+    references: CLIPC
+    title: Maximum number of consecutive days with Tmean > {threshold}C
+  ctmleTT:
+    compute: clix.spell_length
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: maximum over days'
+        long_name: Maximum number of consecutive days with Tmean <= {threshold}C
+        proposed_standard_name: spell_length_with_air_temperature_at_or_below_threshold
+        standard_name: spell_length_of_days_with_air_temperature_below_threshold
+      var_name: ctmle{threshold}
+    parameters:
+      condition: <=
+      freq:
+        default: YS
+      statistic: max
+    references: CLIPC
+    title: Maximum number of consecutive days with Tmean <= {threshold}C
+  ctmltTT:
+    compute: clix.spell_length
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: maximum over days'
+        long_name: Maximum number of consecutive days with Tmean < {threshold}C
+        proposed_standard_name: spell_length_with_air_temperature_below_threshold
+        standard_name: spell_length_of_days_with_air_temperature_below_threshold
+      var_name: ctmlt{threshold}
+    parameters:
+      condition: <
+      freq:
+        default: YS
+      statistic: max
+    references: CLIPC
+    title: Maximum number of consecutive days with Tmean < {threshold}C
+  ctngeTT:
+    compute: clix.spell_length
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: maximum over days'
+        long_name: Maximum number of consecutive days with Tmin >= {threshold}C
+        proposed_standard_name: spell_length_with_air_temperature_at_or_above_threshold
+        standard_name: spell_length_of_days_with_air_temperature_above_threshold
+      var_name: ctnge{threshold}
+    parameters:
+      condition: '>='
+      freq:
+        default: YS
+      statistic: max
+    references: CLIPC
+    title: Maximum number of consecutive days with Tmin >= {threshold}C
+  ctngtTT:
+    compute: clix.spell_length
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: maximum over days'
+        long_name: Maximum number of consecutive days with Tmin > {threshold}C
+        proposed_standard_name: spell_length_with_air_temperature_above_threshold
+        standard_name: spell_length_of_days_with_air_temperature_above_threshold
+      var_name: ctngt{threshold}
+    parameters:
+      condition: '>'
+      freq:
+        default: YS
+      statistic: max
+    references: CLIPC
+    title: Maximum number of consecutive days with Tmin > {threshold}C
+  ctnleTT:
+    compute: clix.spell_length
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: maximum over days'
+        long_name: Maximum number of consecutive days with Tmin <= {threshold}C
+        proposed_standard_name: spell_length_with_air_temperature_at_or_below_threshold
+        standard_name: spell_length_of_days_with_air_temperature_below_threshold
+      var_name: ctnle{threshold}
+    parameters:
+      condition: <=
+      freq:
+        default: YS
+      statistic: max
+    references: CLIPC
+    title: Maximum number of consecutive days with Tmin <= {threshold}C
+  ctnltTT:
+    compute: clix.spell_length
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: maximum over days'
+        long_name: Maximum number of consecutive days with Tmin < {threshold}C
+        proposed_standard_name: spell_length_with_air_temperature_below_threshold
+        standard_name: spell_length_of_days_with_air_temperature_below_threshold
+      var_name: ctnlt{threshold}
+    parameters:
+      condition: <
+      freq:
+        default: YS
+      statistic: max
+    references: CLIPC
+    title: Maximum number of consecutive days with Tmin < {threshold}C
+  ctxgeTT:
+    compute: clix.spell_length
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        cell_methods: 'time: maximum over days'
+        long_name: Maximum number of consecutive days with Tmax >= {threshold}C
+        proposed_standard_name: spell_length_with_air_temperature_at_or_above_threshold
+        standard_name: spell_length_of_days_with_air_temperature_above_threshold
+      var_name: ctxge{threshold}
+    parameters:
+      condition: '>='
+      freq:
+        default: YS
+      statistic: max
+    references: CLIPC
+    title: Maximum number of consecutive days with Tmax >= {threshold}C
+  ctxgtTT:
+    compute: clix.spell_length
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        cell_methods: 'time: maximum over days'
+        long_name: Maximum number of consecutive days with Tmax > {threshold}C
+        proposed_standard_name: spell_length_with_air_temperature_above_threshold
+        standard_name: spell_length_of_days_with_air_temperature_above_threshold
+      var_name: ctxgt{threshold}
+    parameters:
+      condition: '>'
+      freq:
+        default: YS
+      statistic: max
+    references: CLIPC
+    title: Maximum number of consecutive days with Tmax > {threshold}C
+  ctxleTT:
+    compute: clix.spell_length
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        cell_methods: 'time: maximum over days'
+        long_name: Maximum number of consecutive days with Tmax <= {threshold}C
+        proposed_standard_name: spell_length_with_air_temperature_at_or_below_threshold
+        standard_name: spell_length_of_days_with_air_temperature_below_threshold
+      var_name: ctxle{threshold}
+    parameters:
+      condition: <=
+      freq:
+        default: YS
+      statistic: max
+    references: CLIPC
+    title: Maximum number of consecutive days with Tmax <= {threshold}C
+  ctxltTT:
+    compute: clix.spell_length
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        cell_methods: 'time: maximum over days'
+        long_name: Maximum number of consecutive days with Tmax < {threshold}C
+        proposed_standard_name: spell_length_with_air_temperature_below_threshold
+        standard_name: spell_length_of_days_with_air_temperature_below_threshold
+      var_name: ctxlt{threshold}
+    parameters:
+      condition: <
+      freq:
+        default: YS
+      statistic: max
+    references: CLIPC
+    title: Maximum number of consecutive days with Tmax < {threshold}C
+  cwd:
+    compute: clix.spell_length
+    context: hydro
+    input:
+      data: pr
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Maximum consecutive wet days (Precip >= 1mm)
+        proposed_standard_name: spell_length_with_lwe_thickness_of_precipitation_amount_at_or_above_threshold
+        standard_name: spell_length_of_days_with_lwe_thickness_of_precipitation_amount_above_threshold
+      var_name: cwd
+    parameters:
+      condition: '>='
+      freq:
+        default: YS
+      statistic: max
+      threshold: 1 mm day-1
+    references: ETCCDI
+    title: Maximum consecutive wet days (Precip >= 1mm)
+  ddgtTT:
+    compute: clix.temperature_sum
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Degree Days above threshold {threshold}C
+        standard_name: integral_wrt_time_of_air_temperature_excess
+      units: degree_Celsius day
+      var_name: ddgt{threshold}
+    parameters:
+      condition: '>'
+      freq:
+        default: YS
+    references: CLIPC
+    title: Degree Days above threshold {threshold}C
+  ddltTT:
+    compute: clix.temperature_sum
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Degree Days below threshold {threshold}C
+        standard_name: integral_wrt_time_of_air_temperature_deficit
+      units: degree_Celsius day
+      var_name: ddlt{threshold}
+    parameters:
+      condition: <
+      freq:
+        default: YS
+    references: CLIPC
+    title: Degree Days below threshold {threshold}C
+  dtr:
+    compute: clix.diurnal_temperature_range
+    input:
+      high_data: tasmax
+      low_data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: range within days time: mean over days'
+        long_name: Mean Diurnal Temperature Range
+        proposed_standard_name: air_temperature_range
+      units: degree_Celsius
+      var_name: dtr
+    parameters:
+      freq:
+        default: MS
+      statistic: mean
+    references: ETCCDI
+    title: Mean Diurnal Temperature Range
+  etr:
+    compute: clix.extreme_temperature_range
+    input:
+      high_data: tasmax
+      low_data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: range'
+        long_name: Intra-period extreme temperature range
+        proposed_standard_name: air_temperature_range
+      units: degree_Celsius
+      var_name: etr
+    parameters:
+      freq:
+        default: MS
+    references: ECA&D
+    title: Intra-period extreme temperature range
+  faf:
+    compute: clix.first_occurrence
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        long_name: First Autumn Frost (day-of-year during Jul-Dec when Tmin < 0 degC)
+        proposed_standard_name: first_occurrence_of_air_temperature_below_threshold
+      var_name: faf
+    parameters:
+      after_date: 07-01
+      condition: <
+      freq:
+        default: YS
+      threshold: 0 degree_Celsius
+    references: B4EST
+    title: First Autumn Frost (day-of-year during Jul-Dec when Tmin < 0 degC)
+  fd:
+    compute: clix.count_occurrences
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of Frost Days (Tmin < 0C)
+        proposed_standard_name: number_of_occurrences_with_air_temperature_below_threshold
+        standard_name: number_of_days_with_air_temperature_below_threshold
+      units: '1'
+      var_name: fd
+    parameters:
+      condition: <
+      freq:
+        default: YS
+      threshold: 0 degree_Celsius
+    references: ETCCDI
+    title: Number of Frost Days (Tmin < 0C)
+  fg:
+    compute: clix.statistics
+    input:
+      data: sfcWind
+    outputs:
+    - attrs:
+        cell_methods: 'time: mean'
+        long_name: Mean of daily mean wind strength
+        standard_name: wind_speed
+      units: meter second-1
+      var_name: fg
+    parameters:
+      freq:
+        default: MS
+      statistic: mean
+    references: ECA&D
+    title: Mean of daily mean wind strength
+  fg6bft:
+    compute: clix.count_occurrences
+    input:
+      data: sfcWind
+    outputs:
+    - attrs:
+        cell_methods: 'time: mean within days time: sum over days'
+        long_name: Days with daily averaged wind strength >= 6 Bft (>=10.8 m/s)
+        proposed_standard_name: number_of_occurrences_with_wind_speed_at_or_above_threshold
+        standard_name: number_of_days_with_wind_speed_above_threshold
+      units: '1'
+      var_name: fg6bft
+    parameters:
+      condition: '>='
+      freq:
+        default: MS
+      threshold: 10.8 meter second-1
+    references: ECA&D
+    title: Days with daily averaged wind strength >= 6 Bft (>=10.8 m/s)
+  fgcalm:
+    compute: clix.count_occurrences
+    input:
+      data: sfcWind
+    outputs:
+    - attrs:
+        cell_methods: 'time: mean within days time: sum over days'
+        long_name: Calm days (daily mean wind strength <= 2 m/s)
+        proposed_standard_name: number_of_occurrences_with_wind_speed_at_or_below_threshold
+        standard_name: number_of_days_with_wind_speed_below_threshold
+      units: '1'
+      var_name: fgcalm
+    parameters:
+      condition: <=
+      freq:
+        default: MS
+      threshold: 2 meter second-1
+    references: ECA&D
+    title: Calm days (daily mean wind strength <= 2 m/s)
+  fxx:
+    compute: clix.statistics
+    input:
+      data: wsgsmax
+    outputs:
+    - attrs:
+        cell_methods: 'time: maximum'
+        long_name: Maximum value of daily maximum wind gust strength
+        standard_name: wind_speed_of_gust
+      units: meter second-1
+      var_name: fxx
+    parameters:
+      freq:
+        default: MS
+      statistic: max
+    references: ECA&D
+    title: Maximum value of daily maximum wind gust strength
+  gd4:
+    compute: clix.temperature_sum
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: "Growing degree days (sum of Tmean \u2013 4C, for days when Tmean\
+          \ > 4C)"
+        standard_name: integral_wrt_time_of_air_temperature_excess
+      units: degree_Celsius day
+      var_name: gd4
+    parameters:
+      condition: '>'
+      freq:
+        default: YS
+      threshold: 4 degree_Celsius
+    references: ECA&D
+    title: "Growing degree days (sum of Tmean \u2013 4C, for days when Tmean > 4C)"
+  gddgrowTT:
+    compute: clix.temperature_sum
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: "Annual Growing Degree Days (sum of Tmean \u2013 {threshold}C,\
+          \ for days when Tmean > {threshold}C)"
+        standard_name: integral_wrt_time_of_air_temperature_excess
+      units: degree_Celsius day
+      var_name: gddgrow{threshold}
+    parameters:
+      condition: '>'
+      freq:
+        default: YS
+    references: ET-SCI
+    title: "Annual Growing Degree Days (sum of Tmean \u2013 {threshold}C, for days\
+      \ when Tmean > {threshold}C)"
+  hd17:
+    compute: clix.temperature_sum
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: "Heating degree days (sum of 17C \u2013 Tmean, for days when Tmean\
+          \ < 17C)"
+        standard_name: integral_wrt_time_of_air_temperature_deficit
+      units: degree_Celsius day
+      var_name: hd17
+    parameters:
+      condition: <
+      freq:
+        default: YS
+      threshold: 17 degree_Celsius
+    references: ECA&D
+    title: "Heating degree days (sum of 17C \u2013 Tmean, for days when Tmean < 17C)"
+  hddheatTT:
+    compute: clix.temperature_sum
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Heating Degree Days (sum of {threshold}C  - Tmean, for days when
+          Tmean < {threshold}C )
+        standard_name: integral_wrt_time_of_air_temperature_deficit
+      units: degree_Celsius day
+      var_name: hddheat{threshold}
+    parameters:
+      condition: <
+      freq:
+        default: YS
+    references: ET-SCI
+    title: Heating Degree Days (sum of {threshold}C  - Tmean, for days when Tmean
+      < {threshold}C )
+  id:
+    compute: clix.count_occurrences
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of sharp Ice Days (Tmax < 0C)
+        proposed_standard_name: number_of_occurrences_with_air_temperature_below_threshold
+        standard_name: number_of_days_with_air_temperature_below_threshold
+      units: '1'
+      var_name: id
+    parameters:
+      condition: <
+      freq:
+        default: YS
+      threshold: 0 degree_Celsius
+    references: ETCCDI
+    title: Number of sharp Ice Days (Tmax < 0C)
+  lsf:
+    compute: clix.last_occurrence
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        long_name: Last Spring Frost (day-of-year during Jan-Jun when Tmin < 0 degC)
+        proposed_standard_name: last_occurrence_of_air_temperature_below_threshold
+      var_name: lsf
+    parameters:
+      before_date: 07-01
+      condition: <
+      freq:
+        default: YS
+      threshold: 0 degree_Celsius
+    references: B4EST
+    title: Last Spring Frost (day-of-year during Jan-Jun when Tmin < 0 degC)
+  maxdtr:
+    compute: clix.diurnal_temperature_range
+    input:
+      high_data: tasmax
+      low_data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: range within days time: maximum over days'
+        long_name: Maximum Diurnal Temperature Range
+        proposed_standard_name: air_temperature_range
+      units: degree_Celsius
+      var_name: maxdtr
+    parameters:
+      freq:
+        default: MS
+      statistic: max
+    references: SMHI
+    title: Maximum Diurnal Temperature Range
+  nzero:
+    compute: clix.count_level_crossings
+    input:
+      high_data: tasmax
+      low_data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of zero-crossing days (days when Tmin < 0 degC < Tmax)
+        proposed_standard_name: number_of_occurrences_with_air_temperature_level_crossings
+      units: '1'
+      var_name: nzero
+    parameters:
+      freq:
+        default: YS
+      threshold: 0 degree_Celsius
+    references: SMHI
+    title: Number of zero-crossing days (days when Tmin < 0 degC < Tmax)
+  pp:
+    compute: clix.statistics
+    input:
+      data: psl
+    outputs:
+    - attrs:
+        cell_methods: 'time: mean'
+        long_name: Mean of daily sea level pressure
+        standard_name: air_pressure_at_sea_level
+      units: hPa
+      var_name: pp
+    parameters:
+      freq:
+        default: MS
+      statistic: mean
+    references: ECA&D
+    title: Mean of daily sea level pressure
+  prcptot:
+    compute: clix.thresholded_statistics
+    context: hydro
+    input:
+      data: pr
+    outputs:
+    - attrs:
+        cell_methods: 'time: mean over days'
+        long_name: Total precipitation during Wet Days
+        standard_name: lwe_thickness_of_precipitation_amount
+      units: mm
+      var_name: prcptot
+    parameters:
+      condition: '>='
+      freq:
+        default: YS
+      statistic: sum
+      threshold: 1 mm day-1
+    references: ETCCDI
+    title: Total precipitation during Wet Days
+  r10mm:
+    compute: clix.count_occurrences
+    context: hydro
+    input:
+      data: pr
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of heavy precipitation days (Precip >=10mm)
+        proposed_standard_name: number_of_occurrences_with_lwe_thickness_of_precipitation_amount_at_or_above_threshold
+        standard_name: number_of_days_with_lwe_thickness_of_precipitation_amount_above_threshold
+      units: '1'
+      var_name: r10mm
+    parameters:
+      condition: '>='
+      freq:
+        default: YS
+      threshold: 10 mm day-1
+    references: ETCCDI
+    title: Number of heavy precipitation days (Precip >=10mm)
+  r20mm:
+    compute: clix.count_occurrences
+    context: hydro
+    input:
+      data: pr
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of very heavy precipitation days (Precip >= 20mm)
+        proposed_standard_name: number_of_occurrences_with_lwe_thickness_of_precipitation_amount_at_or_above_threshold
+        standard_name: number_of_days_with_lwe_thickness_of_precipitation_amount_above_threshold
+      units: '1'
+      var_name: r20mm
+    parameters:
+      condition: '>='
+      freq:
+        default: YS
+      threshold: 20 mm day-1
+    references: ETCCDI
+    title: Number of very heavy precipitation days (Precip >= 20mm)
+  rPRCpDAYS:
+    compute: clix.count_thresholded_percentile_occurrences
+    context: hydro
+    input:
+      data: pr
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of days when precipitation is above the {per}th percentile
+        standard_name: number_of_days_with_lwe_thickness_of_precipitation_amount_above_threshold
+      units: '1'
+      var_name: r{per}pDAYS
+    parameters:
+      data_condition: '>='
+      data_threshold: 1 mm day-1
+      freq:
+        default: YS
+      per_condition: '>'
+      reference_period:
+      - '1961'
+      - '1990'
+    references: 2022 Ad hoc group
+    title: Number of days when precipitation is above the {per}th percentile
+  rPRCpPCT:
+    compute: clix.count_thresholded_percentile_occurrences
+    context: hydro
+    input:
+      data: pr
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Percentage of total precipitation amount from days above the {per}th
+          percentile
+      units: '%'
+      var_name: r{per}pPCT
+    parameters:
+      data_condition: '>='
+      data_threshold: 1 mm day-1
+      freq:
+        default: YS
+      per_condition: '>'
+      reference_period:
+      - '1961'
+      - '1990'
+    references: 2022 Ad hoc group
+    title: Percentage of total precipitation amount from days above the {per}th
+      percentile
+  rPRCpSUM:
+    compute: clix.count_thresholded_percentile_occurrences
+    context: hydro
+    input:
+      data: pr
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Total precipitation amount from days above the {per}th percentile
+        standard_name: lwe_thickness_of_precipitation_amount
+      units: mm
+      var_name: r{per}pSUM
+    parameters:
+      data_condition: '>='
+      data_threshold: 1 mm day-1
+      freq:
+        default: YS
+      per_condition: '>'
+      reference_period:
+      - '1961'
+      - '1990'
+    references: 2022 Ad hoc group
+    title: Total precipitation amount from days above the {per}th percentile
+  rPRCpctl:
+    compute: clix.thresholded_percentile
+    context: hydro
+    input:
+      data: pr
+    outputs:
+    - attrs:
+        long_name: '{percentiles}th percentile of precipitation during wet days (Precip
+          >= 1mm)'
+        standard_name: lwe_thickness_of_precipitation_amount
+      units: mm
+      var_name: r{percentiles}pctl
+    parameters:
+      condition: '>='
+      freq:
+        default: YS
+      threshold: 1 mm day-1
+    references: CLIPC
+    title: '{percentiles}th percentile of precipitation during wet days (Precip >=
+      1mm)'
+  rRTmm:
+    compute: clix.count_occurrences
+    context: hydro
+    input:
+      data: pr
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of days with daily Precip >= {threshold}mm)
+        proposed_standard_name: number_of_occurrences_with_lwe_thickness_of_precipitation_amount_at_or_above_threshold
+        standard_name: number_of_days_with_lwe_thickness_of_precipitation_amount_above_threshold
+      units: '1'
+      var_name: r{threshold}mm
+    parameters:
+      condition: '>='
+      freq:
+        default: YS
+    references: ETCCDI
+    title: Number of days with daily Precip >= {threshold}mm)
+  rh:
+    compute: clix.statistics
+    input:
+      data: hurs
+    outputs:
+    - attrs:
+        cell_methods: 'time: mean'
+        long_name: Mean of daily relative humidity
+        standard_name: relative_humidity
+      units: '%'
+      var_name: rh
+    parameters:
+      freq:
+        default: MS
+      statistic: mean
+    references: ECA&D
+    title: Mean of daily relative humidity
+  rr:
+    compute: clix.thresholded_statistics
+    context: hydro
+    input:
+      data: pr
+    outputs:
+    - attrs:
+        cell_methods: 'time: mean within days time: mean over days'
+        long_name: Precipitation sum
+        standard_name: lwe_thickness_of_precipitation_amount
+      units: mm
+      var_name: rr
+    parameters:
+      condition: '>='
+      freq:
+        default: MS
+      statistic: sum
+      threshold: 1 mm day-1
+    references: ECA&D
+    title: Precipitation sum
+  rr1:
+    compute: clix.count_occurrences
+    context: hydro
+    input:
+      data: pr
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of Wet Days (precip >= 1 mm)
+        proposed_standard_name: number_of_occurrences_with_lwe_thickness_of_precipitation_amount_at_or_above_threshold
+        standard_name: number_of_days_with_lwe_thickness_of_precipitation_amount_above_threshold
+      units: '1'
+      var_name: rr1
+    parameters:
+      condition: '>='
+      freq:
+        default: YS
+      threshold: 1 mm day-1
+    references: ECA&D
+    title: Number of Wet Days (precip >= 1 mm)
+  rx1day:
+    compute: clix.thresholded_statistics
+    context: hydro
+    input:
+      data: pr
+    outputs:
+    - attrs:
+        cell_methods: 'time: maximum over days'
+        long_name: Maximum 1-day precipitation
+        standard_name: lwe_thickness_of_precipitation_amount
+      units: mm
+      var_name: rx1day
+    parameters:
+      condition: '>='
+      freq:
+        default: YS
+      statistic: max
+      threshold: 1 mm day-1
+    references: ETCCDI
+    title: Maximum 1-day precipitation
+  rx5day:
+    compute: clix.thresholded_running_statistics
+    context: hydro
+    input:
+      data: pr
+    outputs:
+    - attrs:
+        long_name: Maximum 5-day precipitation
+        standard_name: lwe_thickness_of_precipitation_amount
+      units: mm
+      var_name: rx5day
+    parameters:
+      condition: '>='
+      freq:
+        default: YS
+      overall_statistic: max
+      rolling_aggregator: sum
+      threshold: 1 mm day-1
+      window_size: 5
+    references: ETCCDI
+    title: Maximum 5-day precipitation
+  rxNDday:
+    compute: clix.thresholded_running_statistics
+    context: hydro
+    input:
+      data: pr
+    outputs:
+    - attrs:
+        long_name: Maximum {window_size}-day precipitation
+        standard_name: lwe_thickness_of_precipitation_amount
+      units: mm
+      var_name: rx{window_size}day
+    parameters:
+      condition: '>='
+      freq:
+        default: YS
+      overall_statistic: max
+      rolling_aggregator: sum
+      threshold: 1 mm day-1
+    references: ET-SCI
+    title: Maximum {window_size}-day precipitation
+  sd:
+    compute: clix.statistics
+    input:
+      data: snd
+    outputs:
+    - attrs:
+        cell_methods: 'time: mean'
+        long_name: Mean of daily snow depth
+        standard_name: surface_snow_thickness
+      units: cm
+      var_name: sd
+    parameters:
+      freq:
+        default: MS
+      statistic: mean
+    references: ECA&D
+    title: Mean of daily snow depth
+  sd1:
+    compute: clix.count_occurrences
+    input:
+      data: snd
+    outputs:
+    - attrs:
+        cell_methods: 'time: mean within days time: sum over days'
+        long_name: Snow days (SD >= 1 cm)
+        proposed_standard_name: number_of_occurrences_with_surface_snow_thickness_at_or_above_threshold
+        standard_name: number_of_days_with_surface_snow_thickness_above_threshold
+      units: '1'
+      var_name: sd1
+    parameters:
+      condition: '>='
+      freq:
+        default: MS
+      threshold: 1 cm
+    references: ECA&D
+    title: Snow days (SD >= 1 cm)
+  sd50cm:
+    compute: clix.count_occurrences
+    input:
+      data: snd
+    outputs:
+    - attrs:
+        cell_methods: 'time: mean within days time: sum over days'
+        long_name: Number of days with snow depth >= 50 cm
+        proposed_standard_name: number_of_occurrences_with_surface_snow_thickness_at_or_above_threshold
+        standard_name: number_of_days_with_surface_snow_thickness_above_threshold
+      units: '1'
+      var_name: sd50cm
+    parameters:
+      condition: '>='
+      freq:
+        default: MS
+      threshold: 50 cm
+    references: ECA&D
+    title: Number of days with snow depth >= 50 cm
+  sd5cm:
+    compute: clix.count_occurrences
+    input:
+      data: snd
+    outputs:
+    - attrs:
+        cell_methods: 'time: mean within days time: sum over days'
+        long_name: Number of days with snow depth >= 5 cm
+        proposed_standard_name: number_of_occurrences_with_surface_snow_thickness_at_or_above_threshold
+        standard_name: number_of_days_with_surface_snow_thickness_above_threshold
+      units: '1'
+      var_name: sd5cm
+    parameters:
+      condition: '>='
+      freq:
+        default: MS
+      threshold: 5 cm
+    references: ECA&D
+    title: Number of days with snow depth >= 5 cm
+  sdDcm:
+    compute: clix.count_occurrences
+    input:
+      data: snd
+    outputs:
+    - attrs:
+        cell_methods: 'time: mean within days time: sum over days'
+        long_name: Number of days with snow depth >= {threshold} cm
+        proposed_standard_name: number_of_occurrences_with_surface_snow_thickness_at_or_above_threshold
+        standard_name: number_of_days_with_surface_snow_thickness_above_threshold
+      units: '1'
+      var_name: sd{threshold}cm
+    parameters:
+      condition: '>='
+      freq:
+        default: MS
+    references: ECA&D
+    title: Number of days with snow depth >= {threshold} cm
+  sdii:
+    compute: clix.thresholded_statistics
+    context: hydro
+    input:
+      data: pr
+    outputs:
+    - attrs:
+        cell_methods: 'time: mean over days'
+        long_name: Average precipitation during Wet Days (SDII)
+        standard_name: lwe_precipitation_rate
+      units: mm day-1
+      var_name: sdii
+    parameters:
+      condition: '>='
+      freq:
+        default: YS
+      statistic: mean
+      threshold: 1 mm day-1
+    references: ETCCDI
+    title: Average precipitation during Wet Days (SDII)
+  ss:
+    compute: clix.statistics
+    input:
+      data: sund
+    outputs:
+    - attrs:
+        long_name: Sunshine duration, sum
+        standard_name: duration_of_sunshine
+      units: hour
+      var_name: ss
+    parameters:
+      freq:
+        default: MS
+      statistic: sum
+    references: ECA&D
+    title: Sunshine duration, sum
+  su:
+    compute: clix.count_occurrences
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of Summer Days (Tmax > 25C)
+        proposed_standard_name: number_of_occurrences_with_air_temperature_above_threshold
+        standard_name: number_of_days_with_air_temperature_above_threshold
+      units: '1'
+      var_name: su
+    parameters:
+      condition: '>'
+      freq:
+        default: YS
+      threshold: 25 degree_Celsius
+    references: ETCCDI
+    title: Number of Summer Days (Tmax > 25C)
+  tg:
+    compute: clix.statistics
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: mean'
+        long_name: Mean of daily mean temperature
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: tg
+    parameters:
+      freq:
+        default: MS
+      statistic: mean
+    references: ECA&D
+    title: Mean of daily mean temperature
+  tg10p:
+    compute: clix.count_percentile_occurrences
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        long_name: Percentage of days when Tmean < 10th percentile
+      units: '%'
+      var_name: tg10p
+    parameters:
+      condition: <
+      freq:
+        default: YS
+      per: 10
+      reference_period:
+      - '1961'
+      - '1990'
+    references: ECA&D
+    title: Percentage of days when Tmean < 10th percentile
+  tg90p:
+    compute: clix.count_percentile_occurrences
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        long_name: Percentage of days when Tmean > 90th percentile
+      units: '%'
+      var_name: tg90p
+    parameters:
+      condition: '>'
+      freq:
+        default: YS
+      per: 90
+      reference_period:
+      - '1961'
+      - '1990'
+    references: ECA&D
+    title: Percentage of days when Tmean > 90th percentile
+  tmPRCpctl:
+    compute: clix.percentile
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        long_name: '{percentiles}th percentile of Tmean'
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: tm{percentiles}pctl
+    parameters:
+      freq:
+        default: YS
+    references: CLIPC
+    title: '{percentiles}th percentile of Tmean'
+  tmge10:
+    compute: clix.count_occurrences
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of days with Tmean >= 10C
+        proposed_standard_name: number_of_occurrences_with_air_temperature_at_or_above_threshold
+        standard_name: number_of_days_with_air_temperature_above_threshold
+      units: '1'
+      var_name: tmge10
+    parameters:
+      condition: '>='
+      freq:
+        default: YS
+      threshold: 10 degree_Celsius
+    references: ET-SCI
+    title: Number of days with Tmean >= 10C
+  tmge5:
+    compute: clix.count_occurrences
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of days with Tmean >= 5C
+        proposed_standard_name: number_of_occurrences_with_air_temperature_at_or_above_threshold
+        standard_name: number_of_days_with_air_temperature_above_threshold
+      units: '1'
+      var_name: tmge5
+    parameters:
+      condition: '>='
+      freq:
+        default: YS
+      threshold: 5 degree_Celsius
+    references: ET-SCI
+    title: Number of days with Tmean >= 5C
+  tmgeTT:
+    compute: clix.count_occurrences
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of days with Tmean >= {threshold}C
+        proposed_standard_name: number_of_occurrences_with_air_temperature_at_or_above_threshold
+        standard_name: number_of_days_with_air_temperature_above_threshold
+      units: '1'
+      var_name: tmge{threshold}
+    parameters:
+      condition: '>='
+      freq:
+        default: YS
+    references: CLIPC
+    title: Number of days with Tmean >= {threshold}C
+  tmgtPRCp:
+    compute: clix.count_percentile_occurrences
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        long_name: Percentage of days when Tmean > {per}th percentile
+      units: '%'
+      var_name: tmgt{per}p
+    parameters:
+      condition: '>'
+      freq:
+        default: YS
+      reference_period:
+      - '1961'
+      - '1990'
+    references: CLIPC
+    title: Percentage of days when Tmean > {per}th percentile
+  tmgtTT:
+    compute: clix.count_occurrences
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of days with Tmean > {threshold}C
+        proposed_standard_name: number_of_occurrences_with_air_temperature_above_threshold
+        standard_name: number_of_days_with_air_temperature_above_threshold
+      units: '1'
+      var_name: tmgt{threshold}
+    parameters:
+      condition: '>'
+      freq:
+        default: YS
+    references: CLIPC
+    title: Number of days with Tmean > {threshold}C
+  tmleTT:
+    compute: clix.count_occurrences
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of days with Tmean <= {threshold}C
+        proposed_standard_name: number_of_occurrences_with_air_temperature_at_or_below_threshold
+        standard_name: number_of_days_with_air_temperature_below_threshold
+      units: '1'
+      var_name: tmle{threshold}
+    parameters:
+      condition: <=
+      freq:
+        default: YS
+    references: CLIPC
+    title: Number of days with Tmean <= {threshold}C
+  tmlt10:
+    compute: clix.count_occurrences
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of days with Tmean < 10C
+        proposed_standard_name: number_of_occurrences_with_air_temperature_below_threshold
+        standard_name: number_of_days_with_air_temperature_below_threshold
+      units: '1'
+      var_name: tmlt10
+    parameters:
+      condition: <
+      freq:
+        default: YS
+      threshold: 10 degree_Celsius
+    references: ET-SCI
+    title: Number of days with Tmean < 10C
+  tmlt5:
+    compute: clix.count_occurrences
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of days with Tmean < 5C
+        proposed_standard_name: number_of_occurrences_with_air_temperature_below_threshold
+        standard_name: number_of_days_with_air_temperature_below_threshold
+      units: '1'
+      var_name: tmlt5
+    parameters:
+      condition: <
+      freq:
+        default: YS
+      threshold: 5 degree_Celsius
+    references: ET-SCI
+    title: Number of days with Tmean < 5C
+  tmltPRCp:
+    compute: clix.count_percentile_occurrences
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        long_name: Percentage of days when Tmean < {per}th percentile
+      units: '%'
+      var_name: tmlt{per}p
+    parameters:
+      condition: <
+      freq:
+        default: YS
+      reference_period:
+      - '1961'
+      - '1990'
+    references: CLIPC
+    title: Percentage of days when Tmean < {per}th percentile
+  tmltTT:
+    compute: clix.count_occurrences
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of days with Tmean < {threshold}C
+        proposed_standard_name: number_of_occurrences_with_air_temperature_below_threshold
+        standard_name: number_of_days_with_air_temperature_below_threshold
+      units: '1'
+      var_name: tmlt{threshold}
+    parameters:
+      condition: <
+      freq:
+        default: YS
+    references: CLIPC
+    title: Number of days with Tmean < {threshold}C
+  tmm:
+    compute: clix.statistics
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: mean over days'
+        long_name: Mean daily mean temperature
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: tmm
+    parameters:
+      freq:
+        default: YS
+      statistic: mean
+    references: ET-SCI
+    title: Mean daily mean temperature
+  tmmax:
+    compute: clix.statistics
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: maximum over days'
+        long_name: Maximum daily mean temperature
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: tmmax
+    parameters:
+      freq:
+        default: YS
+      statistic: max
+    references: CLIPC
+    title: Maximum daily mean temperature
+  tmmean:
+    compute: clix.statistics
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: mean over days'
+        long_name: Mean daily mean temperature
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: tmmean
+    parameters:
+      freq:
+        default: YS
+      statistic: mean
+    references: CLIPC
+    title: Mean daily mean temperature
+  tmmin:
+    compute: clix.statistics
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: minimum over days'
+        long_name: Minimum daily mean temperature
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: tmmin
+    parameters:
+      freq:
+        default: YS
+      statistic: min
+    references: CLIPC
+    title: Minimum daily mean temperature
+  tmn:
+    compute: clix.statistics
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: minimum over days'
+        long_name: Minimum daily mean temperature
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: tmn
+    parameters:
+      freq:
+        default: YS
+      statistic: min
+    references: ET-SCI
+    title: Minimum daily mean temperature
+  tmx:
+    compute: clix.statistics
+    input:
+      data: tas
+    outputs:
+    - attrs:
+        cell_methods: 'time: maximum over days'
+        long_name: Maximum daily mean temperature
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: tmx
+    parameters:
+      freq:
+        default: YS
+      statistic: max
+    references: ET-SCI
+    title: Maximum daily mean temperature
+  tn:
+    compute: clix.statistics
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: mean'
+        long_name: Mean of daily minimum temperature
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: tn
+    parameters:
+      freq:
+        default: MS
+      statistic: mean
+    references: ECA&D
+    title: Mean of daily minimum temperature
+  tn10p:
+    compute: clix.count_percentile_occurrences
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        long_name: Percentage of days when Tmin < 10th percentile
+      units: '%'
+      var_name: tn10p
+    parameters:
+      condition: <
+      freq:
+        default: YS
+      per: 10
+      reference_period:
+      - '1961'
+      - '1990'
+    references: ETCCDI
+    title: Percentage of days when Tmin < 10th percentile
+  tn90p:
+    compute: clix.count_percentile_occurrences
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        long_name: Percentage of days when Tmin > 90th percentile
+      units: '%'
+      var_name: tn90p
+    parameters:
+      condition: '>'
+      freq:
+        default: YS
+      per: 90
+      reference_period:
+      - '1961'
+      - '1990'
+    references: ETCCDI
+    title: Percentage of days when Tmin > 90th percentile
+  tnPRCpctl:
+    compute: clix.percentile
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        long_name: '{percentiles}th percentile of Tmin'
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: tn{percentiles}pctl
+    parameters:
+      freq:
+        default: YS
+    references: CLIPC
+    title: '{percentiles}th percentile of Tmin'
+  tngeTT:
+    compute: clix.count_occurrences
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of days with Tmin >= {threshold}C
+        proposed_standard_name: number_of_occurrences_with_air_temperature_at_or_above_threshold
+        standard_name: number_of_days_with_air_temperature_above_threshold
+      units: '1'
+      var_name: tnge{threshold}
+    parameters:
+      condition: '>='
+      freq:
+        default: YS
+    references: CLIPC
+    title: Number of days with Tmin >= {threshold}C
+  tngtPRCp:
+    compute: clix.count_percentile_occurrences
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        long_name: Percentage of days when Tmin > {per}th percentile
+      units: '%'
+      var_name: tngt{per}p
+    parameters:
+      condition: '>'
+      freq:
+        default: YS
+      reference_period:
+      - '1961'
+      - '1990'
+    references: CLIPC
+    title: Percentage of days when Tmin > {per}th percentile
+  tngtTT:
+    compute: clix.count_occurrences
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of days with Tmin > {threshold}C
+        proposed_standard_name: number_of_occurrences_with_air_temperature_above_threshold
+        standard_name: number_of_days_with_air_temperature_above_threshold
+      units: '1'
+      var_name: tngt{threshold}
+    parameters:
+      condition: '>'
+      freq:
+        default: YS
+    references: CLIPC
+    title: Number of days with Tmin > {threshold}C
+  tnleTT:
+    compute: clix.count_occurrences
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of days with Tmin <= {threshold}C
+        proposed_standard_name: number_of_occurrences_with_air_temperature_at_or_below_threshold
+        standard_name: number_of_days_with_air_temperature_below_threshold
+      units: '1'
+      var_name: tnle{threshold}
+    parameters:
+      condition: <=
+      freq:
+        default: YS
+    references: CLIPC
+    title: Number of days with Tmin <= {threshold}C
+  tnlt2:
+    compute: clix.count_occurrences
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of weak Frost Days (Tmin < +2C)
+        proposed_standard_name: number_of_occurrences_with_air_temperature_below_threshold
+        standard_name: number_of_days_with_air_temperature_below_threshold
+      units: '1'
+      var_name: tnlt2
+    parameters:
+      condition: <
+      freq:
+        default: YS
+      threshold: 2 degree_Celsius
+    references: ET-SCI
+    title: Number of weak Frost Days (Tmin < +2C)
+  tnltPRCp:
+    compute: clix.count_percentile_occurrences
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        long_name: Percentage of days when Tmin < {per}th percentile
+      units: '%'
+      var_name: tnlt{per}p
+    parameters:
+      condition: <
+      freq:
+        default: YS
+      reference_period:
+      - '1961'
+      - '1990'
+    references: CLIPC
+    title: Percentage of days when Tmin < {per}th percentile
+  tnltTT:
+    compute: clix.count_occurrences
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of days with Tmin < {threshold}C
+        proposed_standard_name: number_of_occurrences_with_air_temperature_below_threshold
+        standard_name: number_of_days_with_air_temperature_below_threshold
+      units: '1'
+      var_name: tnlt{threshold}
+    parameters:
+      condition: <
+      freq:
+        default: YS
+    references: CLIPC
+    title: Number of days with Tmin < {threshold}C
+  tnltm2:
+    compute: clix.count_occurrences
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of sharp Frost Days (Tmin < -2C)
+        proposed_standard_name: number_of_occurrences_with_air_temperature_below_threshold
+        standard_name: number_of_days_with_air_temperature_below_threshold
+      units: '1'
+      var_name: tnltm2
+    parameters:
+      condition: <
+      freq:
+        default: YS
+      threshold: -2 degree_Celsius
+    references: ET-SCI
+    title: Number of sharp Frost Days (Tmin < -2C)
+  tnltm20:
+    compute: clix.count_occurrences
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        proposed_standard_name: number_of_occurrences_with_air_temperature_below_threshold
+        standard_name: number_of_days_with_air_temperature_below_threshold
+      units: '1'
+      var_name: tnltm20
+    parameters:
+      condition: <
+      freq:
+        default: YS
+      threshold: -20 degree_Celsius
+    references: ET-SCI
+  tnm:
+    compute: clix.statistics
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: mean over days'
+        long_name: Mean daily minimum temperature
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: tnm
+    parameters:
+      freq:
+        default: YS
+      statistic: mean
+    references: ET-SCI
+    title: Mean daily minimum temperature
+  tnmax:
+    compute: clix.statistics
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: maximum over days'
+        long_name: Maximum daily minimum temperature
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: tnmax
+    parameters:
+      freq:
+        default: YS
+      statistic: max
+    references: CLIPC
+    title: Maximum daily minimum temperature
+  tnmean:
+    compute: clix.statistics
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: mean over days'
+        long_name: Mean daily minimum temperature
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: tnmean
+    parameters:
+      freq:
+        default: YS
+      statistic: mean
+    references: CLIPC
+    title: Mean daily minimum temperature
+  tnmin:
+    compute: clix.statistics
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: minimum over days'
+        long_name: Minimum daily minimum temperature
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: tnmin
+    parameters:
+      freq:
+        default: YS
+      statistic: min
+    references: CLIPC
+    title: Minimum daily minimum temperature
+  tnn:
+    compute: clix.statistics
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: minimum over days'
+        long_name: Minimum daily minimum temperature
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: tnn
+    parameters:
+      freq:
+        default: YS
+      statistic: min
+    references: ETCCDI
+    title: Minimum daily minimum temperature
+  tnx:
+    compute: clix.statistics
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: maximum over days'
+        long_name: Maximum daily minimum temperature
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: tnx
+    parameters:
+      freq:
+        default: YS
+      statistic: max
+    references: ETCCDI
+    title: Maximum daily minimum temperature
+  tr:
+    compute: clix.count_occurrences
+    input:
+      data: tasmin
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of Tropical Nights (Tmin > 20C)
+        proposed_standard_name: number_of_occurrences_with_air_temperature_above_threshold
+        standard_name: number_of_days_with_air_temperature_above_threshold
+      units: '1'
+      var_name: tr
+    parameters:
+      condition: '>'
+      freq:
+        default: YS
+      threshold: 20 degree_Celsius
+    references: ETCCDI
+    title: Number of Tropical Nights (Tmin > 20C)
+  tx:
+    compute: clix.statistics
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        cell_methods: 'time: mean'
+        long_name: Mean of daily maximum temperature
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: tx
+    parameters:
+      freq:
+        default: MS
+      statistic: mean
+    references: ECA&D
+    title: Mean of daily maximum temperature
+  tx10p:
+    compute: clix.count_percentile_occurrences
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        long_name: Percentage of days when Tmax < 10th percentile
+      units: '%'
+      var_name: tx10p
+    parameters:
+      condition: <
+      freq:
+        default: YS
+      per: 10
+      reference_period:
+      - '1961'
+      - '1990'
+    references: ETCCDI
+    title: Percentage of days when Tmax < 10th percentile
+  tx90p:
+    compute: clix.count_percentile_occurrences
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        long_name: Percentage of days when Tmax > 90th percentile
+      units: '%'
+      var_name: tx90p
+    parameters:
+      condition: '>'
+      freq:
+        default: YS
+      per: 90
+      reference_period:
+      - '1961'
+      - '1990'
+    references: ETCCDI
+    title: Percentage of days when Tmax > 90th percentile
+  txPRCpctl:
+    compute: clix.percentile
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        long_name: '{percentiles}th percentile of Tmax'
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: tx{percentiles}pctl
+    parameters:
+      freq:
+        default: YS
+    references: CLIPC
+    title: '{percentiles}th percentile of Tmax'
+  txge30:
+    compute: clix.count_occurrences
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of Hot Days (Tmax >= 35C)
+        proposed_standard_name: number_of_occurrences_with_air_temperature_at_or_above_threshold
+        standard_name: number_of_days_with_air_temperature_above_threshold
+      units: '1'
+      var_name: txge30
+    parameters:
+      condition: '>='
+      freq:
+        default: YS
+      threshold: 30 degree_Celsius
+    references: ET-SCI
+    title: Number of Hot Days (Tmax >= 35C)
+  txge35:
+    compute: clix.count_occurrences
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of Very Hot Days (Tmax >= 35C)
+        proposed_standard_name: number_of_occurrences_with_air_temperature_at_or_above_threshold
+        standard_name: number_of_days_with_air_temperature_above_threshold
+      units: '1'
+      var_name: txge35
+    parameters:
+      condition: '>='
+      freq:
+        default: YS
+      threshold: 35 degree_Celsius
+    references: ET-SCI
+    title: Number of Very Hot Days (Tmax >= 35C)
+  txgeTT:
+    compute: clix.count_occurrences
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of days with Tmax >= {threshold}C
+        proposed_standard_name: number_of_occurrences_with_air_temperature_at_or_above_threshold
+        standard_name: number_of_days_with_air_temperature_above_threshold
+      units: '1'
+      var_name: txge{threshold}
+    parameters:
+      condition: '>='
+      freq:
+        default: YS
+    references: CLIPC
+    title: Number of days with Tmax >= {threshold}C
+  txgt50p:
+    compute: clix.count_percentile_occurrences
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        long_name: Percentage of days when Tmax > 50th percentile
+      units: '%'
+      var_name: txgt50p
+    parameters:
+      condition: '>'
+      freq:
+        default: YS
+      per: 50
+      reference_period:
+      - '1961'
+      - '1990'
+    references: ET-SCI
+    title: Percentage of days when Tmax > 50th percentile
+  txgtPRCp:
+    compute: clix.count_percentile_occurrences
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        long_name: Percentage of days when Tmax > {per}th percentile
+      units: '%'
+      var_name: txgt{per}p
+    parameters:
+      condition: '>'
+      freq:
+        default: YS
+      reference_period:
+      - '1961'
+      - '1990'
+    references: CLIPC
+    title: Percentage of days when Tmax > {per}th percentile
+  txgtTT:
+    compute: clix.count_occurrences
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of days with Tmax > {threshold}C
+        proposed_standard_name: number_of_occurrences_with_air_temperature_above_threshold
+        standard_name: number_of_days_with_air_temperature_above_threshold
+      units: '1'
+      var_name: txgt{threshold}
+    parameters:
+      condition: '>'
+      freq:
+        default: YS
+    references: CLIPC
+    title: Number of days with Tmax > {threshold}C
+  txleTT:
+    compute: clix.count_occurrences
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of days with Tmax <= {threshold}C
+        proposed_standard_name: number_of_occurrences_with_air_temperature_at_or_below_threshold
+        standard_name: number_of_days_with_air_temperature_below_threshold
+      units: '1'
+      var_name: txle{threshold}
+    parameters:
+      condition: <=
+      freq:
+        default: YS
+    references: CLIPC
+    title: Number of days with Tmax <= {threshold}C
+  txltPRCp:
+    compute: clix.count_percentile_occurrences
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        long_name: Percentage of days when Tmax < {per}th percentile
+      units: '%'
+      var_name: txlt{per}p
+    parameters:
+      condition: <
+      freq:
+        default: YS
+      reference_period:
+      - '1961'
+      - '1990'
+    references: CLIPC
+    title: Percentage of days when Tmax < {per}th percentile
+  txltTT:
+    compute: clix.count_occurrences
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of days with Tmax < {threshold}C
+        proposed_standard_name: number_of_occurrences_with_air_temperature_below_threshold
+        standard_name: number_of_days_with_air_temperature_below_threshold
+      units: '1'
+      var_name: txlt{threshold}
+    parameters:
+      condition: <
+      freq:
+        default: YS
+    references: CLIPC
+    title: Number of days with Tmax < {threshold}C
+  txm:
+    compute: clix.statistics
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        cell_methods: 'time: mean over days'
+        long_name: Mean daily maximum temperature
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: txm
+    parameters:
+      freq:
+        default: YS
+      statistic: mean
+    references: ET-SCI
+    title: Mean daily maximum temperature
+  txmax:
+    compute: clix.statistics
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        cell_methods: 'time: maximum over days'
+        long_name: Maximum daily maximum temperature
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: txmax
+    parameters:
+      freq:
+        default: YS
+      statistic: max
+    references: CLIPC
+    title: Maximum daily maximum temperature
+  txmean:
+    compute: clix.statistics
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        cell_methods: 'time: mean over days'
+        long_name: Mean daily maximum temperature
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: txmean
+    parameters:
+      freq:
+        default: YS
+      statistic: mean
+    references: CLIPC
+    title: Mean daily maximum temperature
+  txmin:
+    compute: clix.statistics
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        cell_methods: 'time: minimum over days'
+        long_name: Minimum daily maximum temperature
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: txmin
+    parameters:
+      freq:
+        default: YS
+      statistic: min
+    references: CLIPC
+    title: Minimum daily maximum temperature
+  txn:
+    compute: clix.statistics
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        cell_methods: 'time: minimum over days'
+        long_name: Minimum daily maximum temperature
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: txn
+    parameters:
+      freq:
+        default: YS
+      statistic: min
+    references: ETCCDI
+    title: Minimum daily maximum temperature
+  txx:
+    compute: clix.statistics
+    input:
+      data: tasmax
+    outputs:
+    - attrs:
+        cell_methods: 'time: maximum over days'
+        long_name: Maximum daily maximum temperature
+        standard_name: air_temperature
+      units: degree_Celsius
+      var_name: txx
+    parameters:
+      freq:
+        default: YS
+      statistic: max
+    references: ETCCDI
+    title: Maximum daily maximum temperature
+  vdtr:
+    compute: clix.interday_diurnal_temperature_range
+    input:
+      high_data: tasmax
+      low_data: tasmin
+    outputs:
+    - attrs:
+        long_name: Mean day-to-day variation in Diurnal Temperature Range
+        proposed_standard_name: air_temperature_difference
+      units: degree_Celsius
+      var_name: vdtr
+    parameters:
+      freq:
+        default: MS
+    references: ECA&D
+    title: Mean day-to-day variation in Diurnal Temperature Range
+  wetdays:
+    compute: clix.count_occurrences
+    context: hydro
+    input:
+      data: pr
+    outputs:
+    - attrs:
+        cell_methods: 'time: sum over days'
+        long_name: Number of Wet Days (precip >= 1 mm)
+        proposed_standard_name: number_of_occurrences_with_lwe_thickness_of_precipitation_amount_at_or_above_threshold
+        standard_name: number_of_days_with_lwe_thickness_of_precipitation_amount_above_threshold
+      units: '1'
+      var_name: wetdays
+    parameters:
+      condition: '>='
+      freq:
+        default: YS
+      threshold: 1 mm day-1
+    references: CLIPC
+    title: Number of Wet Days (precip >= 1 mm)

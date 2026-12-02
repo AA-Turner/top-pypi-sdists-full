@@ -1,0 +1,34 @@
+id: scorer-called-as-metric
+language: python
+severity: error
+message: $S returns a scorer that takes (estimator, X, y), and make_scorer calls it with (y_true, y_pred), which raises IndexError or TypeError and makes every score of a search NaN. Pass the scorer itself to scoring=.
+rule:
+  pattern: $M($S($$$B))
+constraints:
+  M: { regex: '(^|\.)make_scorer$' }
+  S: { regex: '(^|\.)(p_percent_score|equal_opportunity_score|correlation_score|subset_score)$' }
+fix: $S($$$B)
+metadata: { fix: unsafe }
+---
+id: scorer-called-as-metric
+language: python
+severity: error
+message: $S returns a scorer that takes (estimator, X, y), and make_scorer calls it with (y_true, y_pred), which raises IndexError or TypeError and makes every score of a search NaN. Pass the scorer itself to scoring=.
+rule:
+  pattern: $M($S($$$B), $$$A)
+  has: { field: arguments, has: { nthChild: 2 } }
+constraints:
+  M: { regex: '(^|\.)make_scorer$' }
+  S: { regex: '(^|\.)(p_percent_score|equal_opportunity_score|correlation_score|subset_score)$' }
+---
+id: scorer-called-as-metric
+language: python
+severity: error
+message: $S($Y, $P) does not compute a score. It reads $Y as the sensitive column and returns a function. Call $S(column)(model, X, y), where column names the sensitive column of X.
+rule:
+  pattern: $F($Y, $P)
+  has: { field: function, any: [{ kind: attribute, has: { field: attribute, pattern: $S } }, { pattern: $S }] }
+constraints:
+  S: { regex: '^(p_percent_score|equal_opportunity_score)$' }
+  Y: { kind: identifier, regex: '^(y|Y|y_?(true|test|val|valid|train)|labels?|targets?)$' }
+  P: { kind: identifier }

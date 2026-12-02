@@ -996,6 +996,7 @@ class WindowAggregation(_message.Message):
         "approx_top_k_arg_counters",
         "cached_values_only",
         "offline_continuous_buffer_duration",
+        "visibility_feature",
     )
     NAMESPACE_FIELD_NUMBER: _ClassVar[int]
     GROUP_BY_FIELD_NUMBER: _ClassVar[int]
@@ -1022,6 +1023,7 @@ class WindowAggregation(_message.Message):
     APPROX_TOP_K_ARG_COUNTERS_FIELD_NUMBER: _ClassVar[int]
     CACHED_VALUES_ONLY_FIELD_NUMBER: _ClassVar[int]
     OFFLINE_CONTINUOUS_BUFFER_DURATION_FIELD_NUMBER: _ClassVar[int]
+    VISIBILITY_FEATURE_FIELD_NUMBER: _ClassVar[int]
     namespace: str
     group_by: _containers.RepeatedCompositeFieldContainer[FeatureReference]
     bucket_duration: _duration_pb2.Duration
@@ -1047,6 +1049,7 @@ class WindowAggregation(_message.Message):
     approx_top_k_arg_counters: int
     cached_values_only: bool
     offline_continuous_buffer_duration: _duration_pb2.Duration
+    visibility_feature: FeatureReference
     def __init__(
         self,
         namespace: _Optional[str] = ...,
@@ -1074,6 +1077,7 @@ class WindowAggregation(_message.Message):
         approx_top_k_arg_counters: _Optional[int] = ...,
         cached_values_only: bool = ...,
         offline_continuous_buffer_duration: _Optional[_Union[_duration_pb2.Duration, _Mapping]] = ...,
+        visibility_feature: _Optional[_Union[FeatureReference, _Mapping]] = ...,
     ) -> None: ...
 
 class BackfillTagSet(_message.Message):

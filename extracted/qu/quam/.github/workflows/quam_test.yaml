@@ -1,0 +1,12 @@
+name: QUAM pytest
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  run-tests:
+    uses: ./.github/workflows/run_tests.yaml
+    secrets: inherit

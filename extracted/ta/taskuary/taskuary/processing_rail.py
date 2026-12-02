@@ -1,0 +1,180 @@
+"""The rail's incremental read: re-project only the roots a write touched, reuse the rest.
+
+A rail read used to re-project every root in the window (~1,100 on the owner's store, ~20 queries
+each) after ANY write, because the display cache was keyed on one write counter - and a Next press
+writes (its receipts, the surfaced mark), so every press paid two full rebuilds, 1.5-2 s each
+(2026-09-17, docs/superpowers/specs/2026-09-17-rail-ranks-assistant-takes-design.md).
+
+The triggers below record WHICH row changed (`processing_dirty_row`) beside the generation counter
+the census already bumps. They live in the database, so a write from the sync process or the
+membership worker is seen exactly as the counter is. `touched()` turns those rows into the roots
+whose projection can have changed; the store re-projects those and hands back the others by
+reference.
+"""
+import hashlib, json
+
+# table -> the (kind, id) pairs one of its rows belongs to. A kind in quotes is a literal; bare, it is a
+# column of the row. A review names its message and its task too: the projection reads reviews by
+# those before the census has filed the review as a member of its own.
+DIRTY_ROWS = {
+    'message': [("'message'", 'MessageId')],
+    'task': [("'task'", 'TaskId')],
+    'review': [("'review'", 'ReviewId'), ("'message'", 'MessageId'), ("'task'", 'TaskId')],
+    'idea': [("'idea'", 'IdeaId')],
+    'attachment': [("'message'", 'MessageId')],
+    'run': [("'task'", 'TaskId')],
+    'route': [("'message'", 'MessageId'), ("'task'", 'TaskId')],
+    'comment': [("'task'", 'TaskId')],
+    # ...and the two tables only the card's display backing reads (funnel_presentation): the stamp cache
+    # is valid exactly while no backing table has been written, so every one of them must leave a row here
+    'waitroom': [("'task'", 'TaskId')],
+    # ...and the start queue, which the task's state reads (taskstate: "Waiting its turn", a start that failed): a queued start wrote no
+    # row, and the rail kept the task's old state for up to PILE_EVERY
+    'dispatchq': [("'task'", 'TaskId')],
+    'connector': [("'connector'", 'ConnectorId')],
+    'task_artifact': [("'task'", 'TaskId')],
+    'transcript': [("'task'", 'TaskId')],
+    'report_run': [("'message'", 'MessageId')],
+    'funnel_state': [("'state'", 'Key')],
+    'processing_display_summary': [("'state'", 'Key')],
+    'processing_item': [("'item'", 'ItemId')],
+    'processing_member': [("'item'", 'ItemId'), ('EntityKind', 'LocalId')],
+    'processing_read_defer': [("'item'", 'TargetItemId')],
+    'processing_read_receipt': [('EntityKind', 'LocalId')],
+    'processing_alias': [('EntityKind', 'LocalId')],
+    'processing_relation': [('FromEntityKind', 'FromLocalId'), ('ToEntityKind', 'ToLocalId')],
+}
+# A healthy connector's heartbeat is the one write nothing here reads: touch_connector stamps LastSyncAt on every check-in
+# (~2/s while WhatsApp is connected), and each stamp left a dirty row that moved rail_top and threw the cached pile away -
+# 0 of 1,050 production pile reads came back warm (2026-10-12). So the connector's UPDATE leaves a row only when a column
+# other than the stamp moved, or the connector is failing (once the rail's "stopped answering" row; that row is gone, 2026-10-26).
+# Every other column stays in: a column added to the table must be added here (test_rail_incremental pins the list).
+CONNECTOR_COLUMNS = ('ConnectorId', 'Type', 'Name', 'ConfigJson', 'Secret', 'Active', 'LastError', 'LastErrorAt', 'Roles', 'Scope', 'Workstream')
+UPDATE_WHEN = {'connector': 'NEW.LastError IS NOT NULL OR ' + ' OR '.join(f'OLD.{c} IS NOT NEW.{c}' for c in CONNECTOR_COLUMNS)}
+ENTITY_KINDS = ('message', 'task', 'review', 'idea')
+KEEP_ROWS = 10_000     # a rail older than this many dirty rows rebuilds in full
+
+
+def follow(redirect, item_id):
+    """The root of an item, walked in Python over the redirect map (one query per hop used to be the
+    cost: ~8,000 SELECTs per build on the owner's store). None for an unknown id."""
+    seen, current = set(), item_id
+    while current and current not in seen:
+        seen.add(current)
+        if current not in redirect: return None
+        if not redirect[current]: return current
+        current = redirect[current]
+    raise ValueError(f'processing item redirect cycle at {item_id}')
+
+
+def _ref(kind, row):
+    return kind if kind.startswith("'") else f'{row}.{kind}'
+
+
+def triggers(setting_names):
+    """The CREATE TRIGGER statements: one per table and action, each writing the row's (kind, id) pairs."""
+    out = []
+    for table, pairs in DIRTY_ROWS.items():
+        for action, rows in (('INSERT', ('NEW',)), ('UPDATE', ('NEW', 'OLD')), ('DELETE', ('OLD',))):
+            # an UPDATE names its old key only when the key moved: a plain edit is one dirty row, not two
+            body = ''.join(f"INSERT INTO processing_dirty_row(Kind, LocalId) SELECT {_ref(k, r)}, CAST({r}.{i} AS TEXT) WHERE {r}.{i} IS NOT NULL"
+                           + (f" AND OLD.{i} IS NOT NEW.{i}" if action == 'UPDATE' and r == 'OLD' else '') + ";\n"
+                           for r in rows for k, i in pairs)
+            when = f' WHEN {UPDATE_WHEN[table]}' if action == 'UPDATE' and table in UPDATE_WHEN else ''
+            out.append(f'CREATE TRIGGER IF NOT EXISTS rail_dirty_{table}_{action.lower()} AFTER {action} ON {table}{when} BEGIN\n{body}END')
+    names = ','.join("'" + n + "'" for n in setting_names)
+    for action, row in (('INSERT', 'NEW'), ('UPDATE', 'NEW'), ('DELETE', 'OLD')):
+        out.append(f'''CREATE TRIGGER IF NOT EXISTS rail_dirty_setting_{action.lower()} AFTER {action} ON setting
+            WHEN {row}.Name IN ({names}) BEGIN
+              INSERT INTO processing_dirty_row(Kind, LocalId) VALUES ('setting', {row}.Name);
+            END''')
+    return out
+
+
+def install(cx, setting_names):
+    """Create the triggers, replacing any whose stored text is not today's. CREATE TRIGGER IF NOT EXISTS never reaches
+    an existing database, so the connector's new WHEN (2026-10-12) - or a setting added to the dirty list - would
+    otherwise never arrive on an install made before it. SQLite keeps the text as written, minus IF NOT EXISTS."""
+    have = dict(cx.execute("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'rail_dirty_%'"))
+    for sql in triggers(setting_names):
+        name = sql.split()[5]
+        if have.get(name, sql.replace(' IF NOT EXISTS', '', 1)) != sql.replace(' IF NOT EXISTS', '', 1):
+            # one savepoint: a write from another process between the DROP and the CREATE would leave no dirty row
+            cx.execute('SAVEPOINT rail_trigger')
+            try: cx.execute(f'DROP TRIGGER {name}'); cx.execute(sql); cx.execute('RELEASE rail_trigger')
+            except Exception: cx.execute('ROLLBACK TO rail_trigger'); cx.execute('RELEASE rail_trigger'); raise
+        else: cx.execute(sql)
+
+
+def dirty_since(cur, mark):
+    """(top, rows): the newest dirty id and the distinct (kind, id) pairs written after `mark` - or
+    rows=None when rows between were trimmed away, so what happened is unknown and the rail rebuilds."""
+    top = cur.execute('SELECT COALESCE(MAX(Id),0) FROM processing_dirty_row').fetchone()[0]
+    if top <= mark: return top, ()
+    low = cur.execute('SELECT MIN(Id) FROM processing_dirty_row WHERE Id>?', (mark,)).fetchone()[0]
+    if low is None or low > mark + 1: return top, None
+    return top, [(r[0], r[1]) for r in cur.execute(
+        'SELECT DISTINCT Kind, LocalId FROM processing_dirty_row WHERE Id>?', (mark,))]
+
+
+def trim(cx):
+    cx.execute('DELETE FROM processing_dirty_row WHERE Id < (SELECT COALESCE(MAX(Id),0) FROM processing_dirty_row) - ?', (KEEP_ROWS,))
+
+
+def touched(cur, rows, follow):
+    """The roots whose projection can have changed, given dirty (kind, id) pairs; `follow(item_id)`
+    resolves redirects. Returns (roots, structural) - roots None means everything: a setting every
+    projection reads, or a state key no root can be named for."""
+    roots, structural, entities = set(), False, set()
+    for kind, local in rows:
+        if kind == 'setting': return None, True
+        if kind == 'item':
+            # a meeting's Later/Next defer names no processing item (its target id is ''): the calendar card is
+            # built fresh on every read, so there is no root to touch - it used to raise "redirect cycle at"
+            if not local: continue
+            structural = True
+            root = follow(local)
+            if root: roots.add(root)
+        elif kind == 'state':
+            if local.startswith('processing:'):
+                root = follow(local[len('processing:'):])
+                if root: roots.add(root)
+            else:
+                # a legacy funnel key is an alias of exactly one entity; a key that is neither is
+                # not a root's business (a batch key, a chat mark) - nothing in a projection reads it
+                for r in cur.execute("SELECT EntityKind, LocalId FROM processing_alias WHERE Value=? AND RetiredAt IS NULL", (local,)):
+                    entities.add((r[0], r[1]))
+        else:
+            entities.add((kind, local))
+    # an entity's root, and the roots of whatever is related to it: a related idea is read into the
+    # projection of the item it points at, member or not
+    for kind, local in list(entities):
+        for r in cur.execute('''SELECT FromEntityKind, FromLocalId, ToEntityKind, ToLocalId FROM processing_relation
+            WHERE RetiredAt IS NULL AND ((FromEntityKind=? AND FromLocalId=?) OR (ToEntityKind=? AND ToLocalId=?))''',
+                             (kind, local, kind, local)):
+            entities.add((r[0], r[1])); entities.add((r[2], r[3]))
+    for kind, local in entities:
+        for r in cur.execute('SELECT ItemId FROM processing_member WHERE EntityKind=? AND LocalId=?', (kind, local)):
+            root = follow(r[0])
+            if root: roots.add(root)
+    return roots, structural
+
+
+def revision(snapshot, hashes):
+    """The snapshot's fingerprint from per-root fingerprints - never a json.dumps of 12.8 MB."""
+    h = hashlib.sha256()
+    for item in snapshot['items']:
+        h.update(hashes.get(item['item_id'], '').encode()); h.update(str(item.get('view_revision')).encode()); h.update(b'\n')
+    h.update(json.dumps({k: v for k, v in snapshot.items() if k != 'items'}, ensure_ascii=False, sort_keys=True,
+                        separators=(',', ':'), allow_nan=False, default=str).encode())
+    return h.hexdigest()
+
+
+def root_hash(projection):
+    """A root's fingerprint. Its view and context are already hashed whole - view_revision covers the view, and the
+    context is drawn from the view's own rows - so they are named by those revisions, not encoded a second time:
+    that second encoding of every message body was a fifth of a cold rail build (2026-10-21)."""
+    covered = projection.get('view_revision') and projection.get('context_revision')
+    body = {k: v for k, v in projection.items() if k not in ('view', 'context')} if covered else projection
+    return hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(',', ':'),
+                                     allow_nan=False).encode()).hexdigest()

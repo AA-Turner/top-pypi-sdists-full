@@ -103,7 +103,11 @@ async def async_read_event(reader: asyncio.StreamReader) -> Optional[Event]:
         return Event(
             type=event_dict[_TYPE], data=event_dict.get(_DATA, {}), payload=payload
         )
-    except (KeyboardInterrupt, ValueError):
+    except asyncio.IncompleteReadError:
+        # Stream closed before all data was read
+        pass
+    except (KeyboardInterrupt, TypeError, ValueError):
+        # TypeError: malformed header (e.g. non-integer data/payload_length)
         pass
 
     return None
@@ -186,7 +190,8 @@ def read_event(reader: Optional[BinaryIO] = None) -> Optional[Event]:
         return Event(
             type=event_dict[_TYPE], data=event_dict.get(_DATA, {}), payload=payload
         )
-    except (KeyboardInterrupt, ValueError):
+    except (KeyboardInterrupt, TypeError, ValueError):
+        # TypeError: malformed header (e.g. non-integer data/payload_length)
         pass
 
     return None

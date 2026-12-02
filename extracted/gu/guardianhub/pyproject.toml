@@ -1,0 +1,128 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "guardianhub"
+version = "0.1.777"  # This will be overridden by Hatch's dynamic version
+# Note: Keep _version.py as the source of truth for version
+description = "Unified SDK for YantramOps Operating System"
+authors = [
+    {name = "Jayant Kaushal", email = "jayant@yantramops.com"}
+]
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+# BARE MINIMUM: Every service needs these just to exist/communicate
+dependencies = [
+    "httpx>=0.24.0",
+    "pydantic>=2.0.0",
+    "pydantic-settings>=2.0.0",
+    "click>=8.0.0",
+    "opentelemetry-api>=1.38.0",  # Light wrapper for context propagation
+    "httpcore>=0.17.0",
+    "python-dotenv>=1.0.0",       # Almost always needed for config hydration
+    "PyYAML>=6.0.0",
+    "hvac>=2.4.0",  # <--- MOVE IT HERE# Required by graph_db_client for YAML parsing
+]
+
+
+# 🔌 MCP: The Protocol Bridge (Essential for Skill Hooking)
+[project.optional-dependencies]
+
+# 🔌 MCP: The Protocol Bridge (Essential for Skill Hooking)
+mcp = [
+    "mcp==2.1.1"  # Pin strictly to v1 to preserve fastmcp imports
+]
+
+obs = [
+    "opentelemetry-sdk>=1.38.0",
+    "opentelemetry-exporter-otlp-proto-http>=1.38.0",
+    "prometheus-client>=0.23.1",
+    "langfuse==3.10.1",
+    "opentelemetry-semantic-conventions>=0.40b0" # Essential for Langfuse/OTel mapping logic
+]
+
+# 🌐 SERVER: The "Gateway" (FastAPI + Instrumentation)
+# Use this for the Auth Service, Registry, or any API endpoint.
+server = [
+    "fastapi>=0.123.0",
+    "uvicorn>=0.23.0",
+    "opentelemetry-instrumentation-fastapi>=0.59b0",
+    "opentelemetry-instrumentation-httpx>=0.59b0",
+    "opentelemetry-util-http>=0.59b0",
+    "python-multipart>=0.0.6", # Often missed but required for Form/File uploads in FastAPI
+]
+
+# TODO Jayant - Database Tier extra
+#fastapi-users
+#fastapi-users[sqlalchemy]
+
+
+# 🧠 BRAIN: The "Identity" (DB + Encryption)
+brain = [
+    "asyncpg>=0.31.0",
+    "sqlalchemy>=2.0.0",
+    "alembic>=1.11.0",
+    "psycopg2-binary>=2.9.12",
+    "pycryptodome>=3.18.0",
+    "bcrypt>=4.0.0",
+    "psycopg-pool>=3.2.4",
+    "psycopg[binary]>=3.1.18",
+    "redis>=8.0.1"
+]
+# 🧠 BRAIN: The "Identity" (DB + Encryption)
+langgraph = [
+    "langgraph>=1.0.2,<1.1.0",
+    "langgraph-checkpoint>=2.1.0,<4.0.0"
+]
+
+# 🧠 MIND: The "Intelligence" (LangChain + LangGraph + LLMs)
+mind = [
+    "langchain-core>=1.1.0",
+    "langchain>=1.1.0",
+    "langchain-community>=0.4.1",
+    "langchain-openai>=1.1.0",
+    "llama-index>=0.10.0",
+    "llama-index-llms-ollama>=0.1.0",
+    "python-dateutil>=2.9.0",
+    "pytz>=2024.1",
+    "backoff>=2.2.1",
+    "h2>=4.0.0,<5.0.0",
+    "langgraph-checkpoint-postgres>=1.0.9",
+]
+# MUSCLE: Execution and Workflow
+muscle = [
+    "temporalio>=1.5.0",
+    "toposort>=1.0.0",
+
+]
+# ALL: For local development convenience
+full = [
+    "guardianhub[obs,server,brain,mind,mcp,muscle]"
+]
+
+# 🛠️ DEV/TEST
+test = [
+    "pytest>=7.0.0",
+    "pytest-asyncio>=0.20.0",
+    "pytest-httpx>=0.25.0"
+]
+
+# 🚀 ENTRY POINTS: Command Line Satya
+[project.scripts]
+guardianhub-bridge = "guardianhub.mcp.skills_bridge:main"
+
+[project.urls]
+Homepage = "https://github.com/YantramOps/yantramops-sdk"
+Source = "https://github.com/YantramOps/yantramops-sdk"
+
+[tool.hatch.version]
+path = "src/guardianhub/_version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/guardianhub"]
+artifacts = ["src/guardianhub/config/*.json"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/guardianhub", "src/guardianhub/config/*.json"]

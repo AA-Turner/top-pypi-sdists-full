@@ -908,16 +908,20 @@ class MPCClass(BaseQuery):
 
         if id_type is None:
 
-            pat = ('(^[0-9]*$)|'  # [0] asteroid number
-                   '(^[0-9]{1,3}[PIA]$)'  # [1] periodic comet number
-                   '(-[1-9A-Z]{0,2})?$|'  # [2] fragment
-                   '(^[PDCXAI]/[- 0-9A-Za-z]*)'
-                   # [3] comet designation
-                   '(-[1-9A-Z]{0,2})?$|'  # [4] fragment
+            # [0] asteroid number
+            # [1] periodic comet or interstellar object: 1P, 2P, 1I, 2I, 85D, etc.
+            # [2] fragment clause for [1]
+            # [3] cometary designation
+            # [4] fragment clause for [3]
+            # [5] asteroidal designation (old/new/Palomar-Leiden style)
+            pat = ('(^[0-9]*$)|'                          # [0]
+                   '(^[0-9]{1,3}[PDI]$)'                  # [1]
+                   '(-[A-Z]{0,2})?$|'                     # [2]
+                   '(^[PDCXA]/[- 0-9A-Za-z]*)'            # [3]
+                   '(-[A-Z]{0,2})?$|'                     # [4]
                    '(^([1A][8-9][0-9]{2}[ _][A-Z]{2}[0-9]{0,3}$|'
                    '^20[0-9]{2}[ _][A-Z]{2}[0-9]{0,3}$)|'
-                   '(^[1-9][0-9]{3}[ _](P-L|T-[1-3]))$)'
-                   # asteroid designation [5] (old/new/Palomar-Leiden style)
+                   '(^[1-9][0-9]{3}[ _](P-L|T-[1-3]))$)'  # [5]
                    )
 
             # comet fragments are extracted here, but the MPC server does
@@ -928,19 +932,23 @@ class MPCClass(BaseQuery):
             if len(m) == 0:
                 raise ValueError(('Cannot interpret target '
                                   'identifier "{}".').format(targetid))
-            else:
-                m = m[0]
 
+            m = m[0]
+
+            # assume asteroid (minor planet) unless proven otherwise
             request_payload['object_type'] = 'M'
+
             if m[1] != '':
-                request_payload['object_type'] = 'P'
+                # numbered periodic comet or interstellar object
+                request_payload['object_type'] = m[1][-1]
             if m[3] != '':
+                # comet-style temporary designation
                 request_payload['object_type'] = m[3][0]
 
             if m[0] != '':
                 request_payload['number'] = m[0]  # asteroid number
             elif m[1] != '':
-                request_payload['number'] = m[1][:-1]  # per.  comet number
+                request_payload['number'] = m[1][:-1]  # periodic comet or interstellar object number
             elif m[3] != '':
                 request_payload['designation'] = m[3]  # comet designation
             elif m[5] != '':
@@ -961,8 +969,8 @@ class MPCClass(BaseQuery):
                 if len(m) == 0:
                     raise ValueError(('Cannot parse comet type '
                                       'from "{}".').format(targetid))
-                else:
-                    m = m[0]
+
+                m = m[0]
 
                 if m[0] != '':
                     request_payload['object_type'] = m[0][-1]
@@ -1080,9 +1088,35 @@ class MPCClass(BaseQuery):
             if SKY:
                 names = ('Date', 'RA', 'Dec', 'Delta',
                          'r', 'Elongation', 'Phase', 'V')
-                col_starts = (0, 18, 29, 39, 47, 56, 62, 69)
-                col_ends = (17, 28, 38, 46, 55, 61, 68, 72)
+                col_starts = [0, 18, 29, 39, 47, 56, 62, 69]
+                col_ends = [17, 28, 38, 46, 55, 61, 68, 72]
                 units = (None, None, None, 'au', 'au', 'deg', 'deg', 'mag')
+
+                # The column division between Delta and r is variable: the enn
+                # column of a very small delta is greater than the start column
+                # of a very large r.
+                #
+                # Also note that high rates of motion will collide with the V mag.
+                #
+                # For examples, compare 2008 TC3 with 2018 AG37:
+                #
+                #      K08T03C       [H=30.72]
+                # Date       UT      R.A. (J2000) Decl.    Delta     r     El.    Ph.   V      Sky Motion   ...
+                #             h m s                                                            "/min    P.A....
+                # 2008 10 07 025000 08 00 22.2 +12 14 07   0.00004 0.999   74.6 105.4  12.426720.01    110.1...
+                #
+                #      K18A37G       [H= 4.22]
+                # Date       UT      R.A. (J2000) Decl.    Delta     r     El.    Ph.   V      Sky Motion   ...
+                #             h m s                                                            "/min    P.A....
+                # 2008 10 07 000000 08 21 45.7 +34 31 18 131.948 131.692   74.9   0.4  25.5    0.0074  063.7...
+                #
+                # It seems that there may always be a space between the Delta
+                # and r columns, so identify the split based on that assumption.
+
+                delta_rh = first_row[col_starts[3]:col_ends[4]]
+                delta_string = delta_rh.strip().split()[0]
+                col_ends[3] = col_starts[3] + delta_rh.index(delta_string) + len(delta_string)
+                col_starts[4] = col_ends[3] + 1
 
                 if 's=t' in result.request.body:    # total motion
                     names += ('Proper motion', 'Direction')
@@ -1094,7 +1128,7 @@ class MPCClass(BaseQuery):
                     names += ('dRA cos(Dec)', 'dDec')
                     units += ('arcsec/h', 'arcsec/h')
                 col_starts += (73, 82)
-                col_ends += (81, 91)
+                col_ends += (81, 90)
 
                 if 'Moon' in columns:
                     # table includes Alt, Az, Sun and Moon geometry
@@ -1135,7 +1169,8 @@ class MPCClass(BaseQuery):
             tab = ascii.read(text_table, format='fixed_width_no_header',
                              names=names, col_starts=col_starts,
                              col_ends=col_ends, data_start=data_start,
-                             fill_values=(('N/A', np.nan),), fast_reader=False)
+                             fill_values=(('N/A', np.nan), ("********", np.nan)),
+                             fast_reader=False)
 
             for col, unit in zip(names, units):
                 tab[col].unit = unit

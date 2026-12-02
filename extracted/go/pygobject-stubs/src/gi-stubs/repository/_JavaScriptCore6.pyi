@@ -1,0 +1,528 @@
+from typing import Any
+from typing import Final
+
+from collections.abc import Callable
+from collections.abc import Sequence
+from enum import IntEnum
+from enum import IntFlag
+
+from gi.repository import GLib
+from gi.repository import GObject
+
+MAJOR_VERSION: Final[int]
+MICRO_VERSION: Final[int]
+MINOR_VERSION: Final[int]
+OPTIONS_USE_DFG: Final = "useDFGJIT"
+OPTIONS_USE_FTL: Final = "useFTLJIT"
+OPTIONS_USE_JIT: Final = "useJIT"
+OPTIONS_USE_LLINT: Final = "useLLInt"
+
+def get_major_version() -> int: ...
+def get_micro_version() -> int: ...
+def get_minor_version() -> int: ...
+def options_foreach(function: Callable[..., bool], *user_data: Any) -> None: ...
+def options_get_boolean(option: str) -> tuple[bool, bool]: ...
+def options_get_double(option: str) -> tuple[bool, float]: ...
+def options_get_int(option: str) -> tuple[bool, int]: ...
+def options_get_option_group() -> GLib.OptionGroup: ...
+def options_get_range_string(option: str) -> tuple[bool, str]: ...
+def options_get_size(option: str) -> tuple[bool, int]: ...
+def options_get_string(option: str) -> tuple[bool, str]: ...
+def options_get_uint(option: str) -> tuple[bool, int]: ...
+def options_set_boolean(option: str, value: bool) -> bool: ...
+def options_set_double(option: str, value: float) -> bool: ...
+def options_set_int(option: str, value: int) -> bool: ...
+def options_set_range_string(option: str, value: str) -> bool: ...
+def options_set_size(option: str, value: int) -> bool: ...
+def options_set_string(option: str, value: str) -> bool: ...
+def options_set_uint(option: str, value: int) -> bool: ...
+
+class Class(GObject.Object):
+    """
+    :Constructors:
+
+    ::
+
+        Class(**properties)
+
+    Object JSCClass
+
+    Properties from JSCClass:
+      context -> JSCContext: context
+      name -> gchararray: name
+      parent -> JSCClass: parent
+
+    Signals from GObject:
+      notify (GParam)
+    """
+
+    class Props(GObject.Object.Props):
+        name: str
+        parent: Class
+        context: Context
+
+    @property
+    def props(self) -> Props: ...
+    def __init__(
+        self, context: Context = ..., name: str = ..., parent: Class = ...
+    ): ...
+    def add_constructor(
+        self,
+        name: str | None,
+        callback: Callable[..., None],
+        return_type: type,
+        parameter_types: Sequence[type] | None = None,
+        *user_data: Any,
+    ) -> Value: ...
+    def add_constructor_variadic(
+        self,
+        name: str | None,
+        callback: Callable[..., None],
+        return_type: type,
+        *user_data: Any,
+    ) -> Value: ...
+    def add_method(
+        self,
+        name: str,
+        callback: Callable[..., None],
+        return_type: type,
+        parameter_types: Sequence[type] | None = None,
+        *user_data: Any,
+    ) -> None: ...
+    def add_method_variadic(
+        self,
+        name: str,
+        callback: Callable[..., None],
+        return_type: type,
+        *user_data: Any,
+    ) -> None: ...
+    def add_property(
+        self,
+        name: str,
+        property_type: type,
+        getter: Callable[[], None] | None = None,
+        setter: Callable[..., None] | None = None,
+        *user_data: Any,
+    ) -> None: ...
+    def get_name(self) -> str: ...
+    def get_parent(self) -> Class: ...
+
+class ClassClass(GObject.GPointer):
+    """
+    :Constructors:
+
+    ::
+
+        ClassClass()
+    """
+    @property
+    def parent_class(self) -> GObject.ObjectClass: ...
+
+class ClassVTable(GObject.GPointer):
+    """
+    :Constructors:
+
+    ::
+
+        ClassVTable()
+    """
+
+    get_property: Callable[[Class, Context, None, str], Value | None]
+    set_property: Callable[[Class, Context, None, str, Value], bool]
+    has_property: Callable[[Class, Context, None, str], bool]
+    delete_property: Callable[[Class, Context, None, str], bool]
+    enumerate_properties: Callable[[Class, Context, None], list[str] | None]
+
+class Context(GObject.Object):
+    """
+    :Constructors:
+
+    ::
+
+        Context(**properties)
+        new() -> JavaScriptCore.Context
+        new_with_virtual_machine(vm:JavaScriptCore.VirtualMachine) -> JavaScriptCore.Context
+
+    Object JSCContext
+
+    Properties from JSCContext:
+      virtual-machine -> JSCVirtualMachine: virtual-machine
+
+    Signals from GObject:
+      notify (GParam)
+    """
+
+    class Props(GObject.Object.Props):
+        virtual_machine: VirtualMachine
+
+    @property
+    def props(self) -> Props: ...
+    def __init__(self, virtual_machine: VirtualMachine = ...): ...
+    def check_syntax(
+        self, code: str, length: int, mode: CheckSyntaxMode, uri: str, line_number: int
+    ) -> tuple[CheckSyntaxResult, Exception]: ...
+    def clear_exception(self) -> None: ...
+    def evaluate(self, code: str, length: int) -> Value: ...
+    def evaluate_in_object(
+        self,
+        code: str,
+        length: int,
+        object_instance: None,
+        object_class: Class | None,
+        uri: str,
+        line_number: int,
+    ) -> tuple[Value, Value]: ...
+    def evaluate_with_source_uri(
+        self, code: str, length: int, uri: str, line_number: int
+    ) -> Value: ...
+    @staticmethod
+    def get_current() -> Context | None: ...
+    def get_exception(self) -> Exception | None: ...
+    def get_global_object(self) -> Value: ...
+    def get_value(self, name: str) -> Value: ...
+    def get_virtual_machine(self) -> VirtualMachine: ...
+    @classmethod
+    def new(cls) -> Context: ...
+    @classmethod
+    def new_with_virtual_machine(cls, vm: VirtualMachine) -> Context: ...
+    def pop_exception_handler(self) -> None: ...
+    def push_exception_handler(
+        self, handler: Callable[..., None], *user_data: Any
+    ) -> None: ...
+    def register_class(
+        self,
+        name: str,
+        parent_class: Class | None = None,
+        vtable: ClassVTable | None = None,
+        destroy_notify: Callable[[None], None] | None = None,
+    ) -> Class: ...
+    def set_value(self, name: str, value: Value) -> None: ...
+    def throw(self, error_message: str) -> None: ...
+    def throw_exception(self, exception: Exception) -> None: ...
+    def throw_with_name(self, error_name: str, error_message: str) -> None: ...
+
+class ContextClass(GObject.GPointer):
+    """
+    :Constructors:
+
+    ::
+
+        ContextClass()
+    """
+    @property
+    def parent_class(self) -> GObject.ObjectClass: ...
+
+class Exception(GObject.Object):
+    """
+    :Constructors:
+
+    ::
+
+        Exception(**properties)
+        new(context:JavaScriptCore.Context, message:str) -> JavaScriptCore.Exception
+        new_with_name(context:JavaScriptCore.Context, name:str, message:str) -> JavaScriptCore.Exception
+
+    Object JSCException
+
+    Signals from GObject:
+      notify (GParam)
+    """
+
+    def get_backtrace_string(self) -> str | None: ...
+    def get_column_number(self) -> int: ...
+    def get_line_number(self) -> int: ...
+    def get_message(self) -> str: ...
+    def get_name(self) -> str: ...
+    def get_source_uri(self) -> str | None: ...
+    @classmethod
+    def new(cls, context: Context, message: str) -> Exception: ...
+    @classmethod
+    def new_with_name(cls, context: Context, name: str, message: str) -> Exception: ...
+    def report(self) -> str: ...
+    def to_string(self) -> str: ...
+
+class ExceptionClass(GObject.GPointer):
+    """
+    :Constructors:
+
+    ::
+
+        ExceptionClass()
+    """
+    @property
+    def parent_class(self) -> GObject.ObjectClass: ...
+
+class Value(GObject.Object):
+    """
+    :Constructors:
+
+    ::
+
+        Value(**properties)
+        new_array_buffer(context:JavaScriptCore.Context, data=None, size:int, destroy_notify:GLib.DestroyNotify=None, user_data=None) -> JavaScriptCore.Value or None
+        new_array_from_garray(context:JavaScriptCore.Context, array:list=None) -> JavaScriptCore.Value
+        new_array_from_strv(context:JavaScriptCore.Context, strv:list) -> JavaScriptCore.Value
+        new_boolean(context:JavaScriptCore.Context, value:bool) -> JavaScriptCore.Value
+        new_from_json(context:JavaScriptCore.Context, json:str) -> JavaScriptCore.Value
+        new_function_variadic(context:JavaScriptCore.Context, name:str=None, callback:GObject.Callback, user_data=None, return_type:GType) -> JavaScriptCore.Value
+        new_function(context:JavaScriptCore.Context, name:str=None, callback:GObject.Callback, user_data=None, return_type:GType, parameter_types:list=None) -> JavaScriptCore.Value
+        new_null(context:JavaScriptCore.Context) -> JavaScriptCore.Value
+        new_number(context:JavaScriptCore.Context, number:float) -> JavaScriptCore.Value
+        new_object(context:JavaScriptCore.Context, instance=None, jsc_class:JavaScriptCore.Class=None) -> JavaScriptCore.Value
+        new_string(context:JavaScriptCore.Context, string:str=None) -> JavaScriptCore.Value
+        new_string_from_bytes(context:JavaScriptCore.Context, bytes:GLib.Bytes=None) -> JavaScriptCore.Value
+        new_typed_array(context:JavaScriptCore.Context, type:JavaScriptCore.TypedArrayType, length:int) -> JavaScriptCore.Value
+        new_undefined(context:JavaScriptCore.Context) -> JavaScriptCore.Value
+
+    Object JSCValue
+
+    Properties from JSCValue:
+      context -> JSCContext: context
+
+    Signals from GObject:
+      notify (GParam)
+    """
+
+    class Props(GObject.Object.Props):
+        context: Context
+
+    @property
+    def props(self) -> Props: ...
+    def __init__(self, context: Context = ...): ...
+    def array_buffer_get_data(self, size: int | None = None) -> None: ...
+    def array_buffer_get_size(self) -> int: ...
+    def constructor_call(self, parameters: Sequence[Value] | None = None) -> Value: ...
+    def function_call(self, parameters: Sequence[Value] | None = None) -> Value: ...
+    def get_context(self) -> Context: ...
+    def is_array(self) -> bool: ...
+    def is_array_buffer(self) -> bool: ...
+    def is_boolean(self) -> bool: ...
+    def is_constructor(self) -> bool: ...
+    def is_function(self) -> bool: ...
+    def is_null(self) -> bool: ...
+    def is_number(self) -> bool: ...
+    def is_object(self) -> bool: ...
+    def is_string(self) -> bool: ...
+    def is_typed_array(self) -> bool: ...
+    def is_undefined(self) -> bool: ...
+    @classmethod
+    def new_array_buffer(
+        cls,
+        context: Context,
+        data: None,
+        size: int,
+        destroy_notify: Callable[..., None] | None = None,
+        *user_data: Any,
+    ) -> Value | None: ...
+    @classmethod
+    def new_array_from_garray(
+        cls, context: Context, array: Sequence[Value] | None = None
+    ) -> Value: ...
+    @classmethod
+    def new_array_from_strv(cls, context: Context, strv: Sequence[str]) -> Value: ...
+    @classmethod
+    def new_boolean(cls, context: Context, value: bool) -> Value: ...
+    @classmethod
+    def new_from_json(cls, context: Context, json: str) -> Value: ...
+    @classmethod
+    def new_function(
+        cls,
+        context: Context,
+        name: str | None,
+        callback: Callable[..., None],
+        return_type: type,
+        parameter_types: Sequence[type] | None = None,
+        *user_data: Any,
+    ) -> Value: ...
+    @classmethod
+    def new_function_variadic(
+        cls,
+        context: Context,
+        name: str | None,
+        callback: Callable[..., None],
+        return_type: type,
+        *user_data: Any,
+    ) -> Value: ...
+    @classmethod
+    def new_null(cls, context: Context) -> Value: ...
+    @classmethod
+    def new_number(cls, context: Context, number: float) -> Value: ...
+    @classmethod
+    def new_object(
+        cls, context: Context, instance: None, jsc_class: Class | None = None
+    ) -> Value: ...
+    @classmethod
+    def new_string(cls, context: Context, string: str | None = None) -> Value: ...
+    @classmethod
+    def new_string_from_bytes(
+        cls, context: Context, bytes: GLib.Bytes | None = None
+    ) -> Value: ...
+    @classmethod
+    def new_typed_array(
+        cls, context: Context, type: TypedArrayType, length: int
+    ) -> Value: ...
+    def new_typed_array_with_buffer(
+        self, type: TypedArrayType, offset: int, length: int
+    ) -> Value: ...
+    @classmethod
+    def new_undefined(cls, context: Context) -> Value: ...
+    def object_define_property_accessor(
+        self,
+        property_name: str,
+        flags: ValuePropertyFlags,
+        property_type: type,
+        getter: Callable[..., None] | None = None,
+        setter: Callable[..., None] | None = None,
+        *user_data: Any,
+    ) -> None: ...
+    def object_define_property_data(
+        self,
+        property_name: str,
+        flags: ValuePropertyFlags,
+        property_value: Value | None = None,
+    ) -> None: ...
+    def object_delete_property(self, name: str) -> bool: ...
+    def object_enumerate_properties(self) -> list[str] | None: ...
+    def object_get_property(self, name: str) -> Value: ...
+    def object_get_property_at_index(self, index: int) -> Value: ...
+    def object_has_property(self, name: str) -> bool: ...
+    def object_invoke_method(
+        self, name: str, parameters: Sequence[Value] | None = None
+    ) -> Value: ...
+    def object_is_instance_of(self, name: str) -> bool: ...
+    def object_set_property(self, name: str, property: Value) -> None: ...
+    def object_set_property_at_index(self, index: int, property: Value) -> None: ...
+    def to_boolean(self) -> bool: ...
+    def to_double(self) -> float: ...
+    def to_int32(self) -> int: ...
+    def to_json(self, indent: int) -> str: ...
+    def to_string(self) -> str: ...
+    def to_string_as_bytes(self) -> GLib.Bytes: ...
+    def typed_array_get_buffer(self) -> Value: ...
+    def typed_array_get_data(self) -> int: ...
+    def typed_array_get_length(self) -> int: ...
+    def typed_array_get_offset(self) -> int: ...
+    def typed_array_get_size(self) -> int: ...
+    def typed_array_get_type(self) -> TypedArrayType: ...
+
+class ValueClass(GObject.GPointer):
+    """
+    :Constructors:
+
+    ::
+
+        ValueClass()
+    """
+    @property
+    def parent_class(self) -> GObject.ObjectClass: ...
+
+class VirtualMachine(GObject.Object):
+    """
+    :Constructors:
+
+    ::
+
+        VirtualMachine(**properties)
+        new() -> JavaScriptCore.VirtualMachine
+
+    Object JSCVirtualMachine
+
+    Signals from GObject:
+      notify (GParam)
+    """
+
+    @classmethod
+    def new(cls) -> VirtualMachine: ...
+
+class VirtualMachineClass(GObject.GPointer):
+    """
+    :Constructors:
+
+    ::
+
+        VirtualMachineClass()
+    """
+    @property
+    def parent_class(self) -> GObject.ObjectClass: ...
+
+class WeakValue(GObject.Object):
+    """
+    :Constructors:
+
+    ::
+
+        WeakValue(**properties)
+        new(value:JavaScriptCore.Value) -> JavaScriptCore.WeakValue
+
+    Object JSCWeakValue
+
+    Signals from JSCWeakValue:
+      cleared ()
+
+    Properties from JSCWeakValue:
+      value -> JSCValue: value
+
+    Signals from GObject:
+      notify (GParam)
+    """
+
+    class Props(GObject.Object.Props):
+        value: Value
+
+    @property
+    def props(self) -> Props: ...
+    def __init__(self, value: Value = ...): ...
+    def get_value(self) -> Value: ...
+    @classmethod
+    def new(cls, value: Value) -> WeakValue: ...
+
+class WeakValueClass(GObject.GPointer):
+    """
+    :Constructors:
+
+    ::
+
+        WeakValueClass()
+    """
+    @property
+    def parent_class(self) -> GObject.ObjectClass: ...
+
+class ValuePropertyFlags(IntFlag):
+    CONFIGURABLE = 1
+    ENUMERABLE = 2
+    WRITABLE = 4
+
+class CheckSyntaxMode(IntEnum):
+    MODULE = 1
+    SCRIPT = 0
+
+class CheckSyntaxResult(IntEnum):
+    IRRECOVERABLE_ERROR = 2
+    OUT_OF_MEMORY_ERROR = 4
+    RECOVERABLE_ERROR = 1
+    STACK_OVERFLOW_ERROR = 5
+    SUCCESS = 0
+    UNTERMINATED_LITERAL_ERROR = 3
+
+class OptionType(IntEnum):
+    BOOLEAN = 0
+    DOUBLE = 4
+    INT = 1
+    RANGE_STRING = 6
+    SIZE = 3
+    STRING = 5
+    UINT = 2
+
+class TypedArrayType(IntEnum):
+    FLOAT32 = 10
+    FLOAT64 = 11
+    INT16 = 2
+    INT32 = 3
+    INT64 = 4
+    INT8 = 1
+    NONE = 0
+    UINT16 = 7
+    UINT32 = 8
+    UINT64 = 9
+    UINT8 = 5
+    UINT8_CLAMPED = 6

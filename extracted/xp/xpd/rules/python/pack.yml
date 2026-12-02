@@ -1,0 +1,5 @@
+defaultCategory: workflow
+
+everyFile: true
+members:
+  Counter: collections

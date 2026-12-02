@@ -9,16 +9,21 @@ class Conf(_config.ConfigNamespace):
     """
     Configuration parameters for `astroquery.eso`.
     """
-
-    row_limit = _config.ConfigItem(
-        50,
-        'Maximum number of rows returned (set to -1 for unlimited).')
+    MAX_ROW_LIMIT = _config.ConfigItem(
+        15000000,
+        'Maximum number of rows allowed by the TAP service.')
+    ROW_LIMIT = _config.ConfigItem(
+        1000,
+        'Maximum number of rows returned (set to -1 for maximum allowed via TAP service).')
     username = _config.ConfigItem(
         "",
         'Optional default username for ESO archive.')
-    query_instrument_url = _config.ConfigItem(
-        "http://archive.eso.org/wdb/wdb/eso",
-        'Root query URL for main and instrument queries.')
+    tap_obs_url = _config.ConfigItem(
+        "https://archive.eso.org/tap_obs",
+        'URL for TAP observation queries.')
+    tap_cat_url = _config.ConfigItem(
+        "https://archive.eso.org/tap_cat",
+        'URL for TAP catalogue queries.')
 
 
 conf = Conf()

@@ -4,7 +4,11 @@ from typing import List, Union, Optional
 
 from pydantic import BaseModel
 
-from traveltimepy.requests.common import Coordinates, FullRange
+from traveltimepy.requests.common import (
+    Coords,
+    FullRange,
+    Snapping,
+)
 from traveltimepy.requests.request import TravelTimeRequest
 from traveltimepy.responses.zones import (
     PostcodesDistrictsResponse,
@@ -30,7 +34,7 @@ class ZonesProperty(str, Enum):
 
 class PostcodeFilterArrivalSearch(BaseModel):
     id: str
-    coords: Coordinates
+    coords: Coords
     travel_time: int
     arrival_time: datetime
     transportation: Union[
@@ -45,11 +49,12 @@ class PostcodeFilterArrivalSearch(BaseModel):
     properties: List[ZonesProperty]
     reachable_postcodes_threshold: float = 0
     range: Optional[FullRange] = None
+    snapping: Optional[Snapping] = None
 
 
 class PostcodeFilterDepartureSearch(BaseModel):
     id: str
-    coords: Coordinates
+    coords: Coords
     travel_time: int
     departure_time: datetime
     transportation: Union[
@@ -64,6 +69,7 @@ class PostcodeFilterDepartureSearch(BaseModel):
     properties: List[ZonesProperty]
     reachable_postcodes_threshold: float = 0
     range: Optional[FullRange] = None
+    snapping: Optional[Snapping] = None
 
 
 class PostcodesSectorsRequest(TravelTimeRequest[PostcodesSectorsResponse]):

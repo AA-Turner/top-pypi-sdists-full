@@ -1,0 +1,12 @@
+confidence: MEDIUM
+identifiers:
+  cnames: []
+  ips: []
+  nameservers:
+  - type: word
+    value: googledomains
+  not_cnames: []
+matcher_rule: null
+mode: dns_nosoa
+service_name: cloud.google.com
+source: dnsreaper

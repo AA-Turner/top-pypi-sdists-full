@@ -1,0 +1,42 @@
+from enum import StrEnum
+
+
+class TrialStartApp(StrEnum):
+    ABANTECART = "abantecart"
+    CAKEPHP = "cakephp"
+    CONCRETECMS = "concretecms"
+    CRAFT = "craft"
+    DOLIBARR = "dolibarr"
+    DOTNET = "dotnet"
+    DRUPAL = "drupal"
+    JOOMLA = "joomla"
+    LARAVEL = "laravel"
+    MATOMO = "matomo"
+    MAUTIC = "mautic"
+    MEDIAWIKI = "mediawiki"
+    MODX = "modx"
+    MOODLE = "moodle"
+    NEXTCLOUD = "nextcloud"
+    NODE = "node"
+    OPENCART = "opencart"
+    OSCOMMERCE = "oscommerce"
+    OSTICKET = "osticket"
+    OWNCLOUD = "owncloud"
+    PAYLOAD = "payload"
+    PHP = "php"
+    PHPBB = "phpbb"
+    PIWIGO = "piwigo"
+    PRESTASHOP = "prestashop"
+    PYTHON = "python"
+    SILVERSTRIPE = "silverstripe"
+    STRAPI = "strapi"
+    SUITECRM = "suitecrm"
+    TYPO3 = "typo3"
+    VALUE_0 = ""
+    WHMCS = "whmcs"
+    WOOCOMMERCE = "woocommerce"
+    WORDPRESS = "wordpress"
+    ZENPHOTO = "zenphoto"
+
+    def __str__(self) -> str:
+        return str(self.value)

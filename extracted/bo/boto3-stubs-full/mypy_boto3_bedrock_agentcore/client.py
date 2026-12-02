@@ -42,19 +42,29 @@ from .paginator import (
     RetrieveMemoryRecordsPaginator,
 )
 from .type_defs import (
+    AuthorizePaymentIntentRequestTypeDef,
+    AuthorizePaymentIntentResponseTypeDef,
     BatchCreateMemoryRecordsInputTypeDef,
     BatchCreateMemoryRecordsOutputTypeDef,
     BatchDeleteMemoryRecordsInputTypeDef,
     BatchDeleteMemoryRecordsOutputTypeDef,
     BatchUpdateMemoryRecordsInputTypeDef,
     BatchUpdateMemoryRecordsOutputTypeDef,
+    CancelPaymentIntentRequestTypeDef,
+    CancelPaymentIntentResponseTypeDef,
+    CapturePaymentIntentRequestTypeDef,
+    CapturePaymentIntentResponseTypeDef,
     CompleteResourceTokenAuthRequestTypeDef,
     CreateABTestRequestTypeDef,
     CreateABTestResponseTypeDef,
+    CreateBuyerApprovalUrlRequestTypeDef,
+    CreateBuyerApprovalUrlResponseTypeDef,
     CreateEventInputTypeDef,
     CreateEventOutputTypeDef,
     CreatePaymentInstrumentRequestTypeDef,
     CreatePaymentInstrumentResponseTypeDef,
+    CreatePaymentIntentRequestTypeDef,
+    CreatePaymentIntentResponseTypeDef,
     CreatePaymentSessionRequestTypeDef,
     CreatePaymentSessionResponseTypeDef,
     DeleteABTestRequestTypeDef,
@@ -99,6 +109,8 @@ from .type_defs import (
     GetPaymentInstrumentBalanceResponseTypeDef,
     GetPaymentInstrumentRequestTypeDef,
     GetPaymentInstrumentResponseTypeDef,
+    GetPaymentIntentRequestTypeDef,
+    GetPaymentIntentResponseTypeDef,
     GetPaymentSessionRequestTypeDef,
     GetPaymentSessionResponseTypeDef,
     GetRecommendationRequestTypeDef,
@@ -117,6 +129,8 @@ from .type_defs import (
     GetWorkloadAccessTokenResponseTypeDef,
     IngestDataInputTypeDef,
     IngestDataOutputTypeDef,
+    InitiatePaymentIntentRequestTypeDef,
+    InitiatePaymentIntentResponseTypeDef,
     InvokeAgentRuntimeCommandRequestTypeDef,
     InvokeAgentRuntimeCommandResponseTypeDef,
     InvokeAgentRuntimeRequestTypeDef,
@@ -257,6 +271,16 @@ class BedrockAgentCoreClient(BaseClient):
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore/client/#generate_presigned_url)
         """
 
+    def authorize_payment_intent(
+        self, **kwargs: Unpack[AuthorizePaymentIntentRequestTypeDef]
+    ) -> AuthorizePaymentIntentResponseTypeDef:
+        """
+        Authorize a payment intent with its stored payment connector.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/authorize_payment_intent.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore/client/#authorize_payment_intent)
+        """
+
     def batch_create_memory_records(
         self, **kwargs: Unpack[BatchCreateMemoryRecordsInputTypeDef]
     ) -> BatchCreateMemoryRecordsOutputTypeDef:
@@ -290,6 +314,27 @@ class BedrockAgentCoreClient(BaseClient):
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore/client/#batch_update_memory_records)
         """
 
+    def cancel_payment_intent(
+        self, **kwargs: Unpack[CancelPaymentIntentRequestTypeDef]
+    ) -> CancelPaymentIntentResponseTypeDef:
+        """
+        Cancel a payment intent.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/cancel_payment_intent.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore/client/#cancel_payment_intent)
+        """
+
+    def capture_payment_intent(
+        self, **kwargs: Unpack[CapturePaymentIntentRequestTypeDef]
+    ) -> CapturePaymentIntentResponseTypeDef:
+        """
+        Capture previously-authorized funds for a payment intent (FUTURE capture
+        strategy).
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/capture_payment_intent.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore/client/#capture_payment_intent)
+        """
+
     def complete_resource_token_auth(
         self, **kwargs: Unpack[CompleteResourceTokenAuthRequestTypeDef]
     ) -> dict[str, Any]:
@@ -311,6 +356,17 @@ class BedrockAgentCoreClient(BaseClient):
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore/client/#create_ab_test)
         """
 
+    def create_buyer_approval_url(
+        self, **kwargs: Unpack[CreateBuyerApprovalUrlRequestTypeDef]
+    ) -> CreateBuyerApprovalUrlResponseTypeDef:
+        """
+        Create an opaque URL for collecting buyer approval of the current PaymentIntent
+        version.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/create_buyer_approval_url.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore/client/#create_buyer_approval_url)
+        """
+
     def create_event(self, **kwargs: Unpack[CreateEventInputTypeDef]) -> CreateEventOutputTypeDef:
         """
         Creates an event in an AgentCore Memory resource.
@@ -327,6 +383,16 @@ class BedrockAgentCoreClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/create_payment_instrument.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore/client/#create_payment_instrument)
+        """
+
+    def create_payment_intent(
+        self, **kwargs: Unpack[CreatePaymentIntentRequestTypeDef]
+    ) -> CreatePaymentIntentResponseTypeDef:
+        """
+        Create a new payment intent.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/create_payment_intent.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore/client/#create_payment_intent)
         """
 
     def create_payment_session(
@@ -548,6 +614,16 @@ class BedrockAgentCoreClient(BaseClient):
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore/client/#get_payment_instrument_balance)
         """
 
+    def get_payment_intent(
+        self, **kwargs: Unpack[GetPaymentIntentRequestTypeDef]
+    ) -> GetPaymentIntentResponseTypeDef:
+        """
+        Get a payment intent by ID.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/get_payment_intent.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore/client/#get_payment_intent)
+        """
+
     def get_payment_session(
         self, **kwargs: Unpack[GetPaymentSessionRequestTypeDef]
     ) -> GetPaymentSessionResponseTypeDef:
@@ -640,6 +716,16 @@ class BedrockAgentCoreClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/ingest_data.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore/client/#ingest_data)
+        """
+
+    def initiate_payment_intent(
+        self, **kwargs: Unpack[InitiatePaymentIntentRequestTypeDef]
+    ) -> InitiatePaymentIntentResponseTypeDef:
+        """
+        Initiate the approved payment intent with its stored payment connector.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/initiate_payment_intent.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore/client/#initiate_payment_intent)
         """
 
     def invoke_agent_runtime(

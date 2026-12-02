@@ -1,0 +1,45 @@
+id: filter-ladder
+language: python
+severity: info
+message: '$DF is filtered three or more times in a row, each time into itself, so every line leaves a half-filtered frame under the final name. Write one chain, as in $DF = $DF.loc[lambda d: ...].loc[lambda d: ...].loc[lambda d: ...].'
+rule:
+  kind: expression_statement
+  all:
+    - has: { any: [{ pattern: '$DF = $DF[$I1]' }, { pattern: '$DF = $DF.loc[$I1]' }] }
+    - precedes:
+        stopBy: { matches: ladder-end }
+        kind: expression_statement
+        all:
+          - has: { any: [{ pattern: '$DF = $DF[$I2]' }, { pattern: '$DF = $DF.loc[$I2]' }] }
+          - precedes:
+              stopBy: { matches: ladder-end }
+              kind: expression_statement
+              has: { any: [{ pattern: '$DF = $DF[$I3]' }, { pattern: '$DF = $DF.loc[$I3]' }] }
+    - not:
+        follows:
+          stopBy: { matches: ladder-end }
+          kind: expression_statement
+          has: { any: [{ pattern: '$DF = $DF[$I0]' }, { pattern: '$DF = $DF.loc[$I0]' }] }
+constraints:
+  DF: { kind: identifier }
+  I1: { matches: condition }
+  I2: { matches: condition }
+  I3: { matches: condition }
+  I0: { matches: condition }
+utils:
+  condition:
+    any:
+      - matches: bare-condition
+      - { kind: parenthesized_expression, has: { matches: bare-condition } }
+  bare-condition:
+    any:
+      - kind: comparison_operator
+      - { kind: binary_operator, has: { field: operator, regex: '^[&|^]$' } }
+      - { kind: unary_operator, regex: '^~' }
+      - kind: lambda
+      - kind: call
+        has:
+          field: function
+          kind: attribute
+          has: { field: attribute, regex: ^(between|contains|duplicated|endswith|eq|fullmatch|ge|gt|isin|isna|isnull|le|lt|match|ne|notna|notnull|startswith)$ }
+metadata: { style: house, frame: { DF: any } }

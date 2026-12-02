@@ -19,6 +19,7 @@ from teddy_executor.core.ports.outbound.session_manager import (
     EXECUTION_STARTED_MARKER,
     SessionState,
 )
+from teddy_executor.core.utils.context_paths import decode_pruned_context
 from teddy_executor.core.utils.io import Tee as _Tee
 from teddy_executor.core.utils.markdown import embed_in_fence
 
@@ -771,6 +772,47 @@ class SessionLifecycleManager:
         self._replanner.trigger_replan_turn(next_turn_dir)
         return report
 
+    def persist_report(self, plan_path: str, report: ExecutionReport) -> None:
+        """Writes the turn's ``report.md`` and clears the in-flight marker.
+
+        The persistence half of ``finalize_turn``, exposed on its own because an
+        interrupt that ends the session must record what ran without creating a
+        successor turn. It is called only for a turn that executed something: a
+        turn that ran nothing keeps its reviewed plan and gains no report, so
+        resume re-presents that plan instead of consuming the turn.
+        """
+        turn_dir = Path(plan_path).parent
+
+        formatted_report = self._report_formatter.format(report)
+        # Use root-relative path for report persistence to ensure context discovery
+        report_file_path = self._session_service.to_root_relative(turn_dir, "report.md")
+        self._file_system_manager.write_file(report_file_path, formatted_report)
+
+        # Clear the in-flight marker only AFTER the report exists: the marker
+        # tells a mid-execution kill from a never-dispatched turn, and the
+        # report now answers that for good. A kill between the two writes
+        # leaves a stale marker that no resume path reads, because
+        # get_session_state resolves COMPLETE_TURN from report.md first.
+        self.clear_execution_marker(plan_path)
+
+    def _execution_marker_path(self, plan_path: str) -> str:
+        """The turn-scoped ``execution.started`` marker path for a plan."""
+        return (Path(plan_path).parent / EXECUTION_STARTED_MARKER).as_posix()
+
+    def clear_execution_marker(self, plan_path: str) -> None:
+        """Removes the turn's in-flight marker, tolerating its absence.
+
+        Exposed on its own because a turn that ran nothing and was abandoned
+        records no report yet must still drop the marker: a survivor outranks
+        the pending plan and would send resume into hard-kill recovery,
+        finalizing exactly the turn the quit gate left open. Idempotent and
+        absent-tolerant, because a plan rejected by pre-flight validation, or
+        a quit before dispatch, never marked its turn at all.
+        """
+        marker_path = self._execution_marker_path(plan_path)
+        if self._file_system_manager.path_exists(marker_path):
+            self._file_system_manager.remove_path(marker_path)
+
     def finalize_turn(
         self,
         plan_path: str,
@@ -778,7 +820,9 @@ class SessionLifecycleManager:
         is_validation_failure: bool = False,
         plan: Optional[Any] = None,
     ) -> str:
-        """Persists the report and transitions to the next turn."""
+        """Persists the report, then transitions to the next turn."""
+        self.persist_report(plan_path, report)
+
         turn_dir = Path(plan_path).parent
         meta_path = turn_dir / "meta.yaml"
 
@@ -790,20 +834,13 @@ class SessionLifecycleManager:
             meta = meta_loaded if isinstance(meta_loaded, dict) else {}
             turn_cost = meta.get("turn_cost", 0.0)
 
-        # 1. Persist the report to the current turn directory
-        formatted_report = self._report_formatter.format(report)
-        # Use root-relative path for report persistence to ensure context discovery
-        report_file_path = self._session_service.to_root_relative(turn_dir, "report.md")
-        self._file_system_manager.write_file(report_file_path, formatted_report)
-
         # Extract manual pruning paths from plan metadata
-        pruned_paths = []
+        pruned_paths: list[str] = []
         if plan:
-            raw_pruned = plan.metadata.get("pruned_context", "")
-            if raw_pruned:
-                pruned_paths = [p.strip() for p in raw_pruned.split(",") if p.strip()]
+            pruned_paths = decode_pruned_context(
+                plan.metadata.get("pruned_context", "")
+            )
 
-        # 2. Transition to next turn
         return self._session_service.transition_to_next_turn(
             plan_path=plan_path,
             execution_report=report,

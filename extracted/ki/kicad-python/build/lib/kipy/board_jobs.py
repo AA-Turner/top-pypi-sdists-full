@@ -24,7 +24,7 @@ from collections.abc import Sequence
 
 from kipy.geometry import Vector2, Vector3D
 from kipy.proto.board import board_jobs_pb2, board_types_pb2
-from kipy.proto.common.types import enums_pb2, jobs_pb2
+from kipy.proto.common.types import enums_pb2
 from kipy.wrapper import Wrapper
 
 
@@ -266,11 +266,12 @@ class Export3DSettings(Wrapper):
 
     @property
     def origin(self) -> Vector2:
-        return Vector2(proto_ref=self._proto.origin)
+        return Vector2(self._proto.origin)
 
     @origin.setter
     def origin(self, value: Vector2):
         self._proto.origin.CopyFrom(value.proto)
+        self._proto.has_user_origin = True
 
     @property
     def overwrite(self) -> bool:
@@ -578,7 +579,7 @@ class RenderSettings(Wrapper):
 
     @property
     def rotation(self) -> Vector3D:
-        return Vector3D(proto_ref=self._proto.rotation)
+        return Vector3D(self._proto.rotation)
 
     @rotation.setter
     def rotation(self, value: Vector3D):
@@ -586,7 +587,7 @@ class RenderSettings(Wrapper):
 
     @property
     def pan(self) -> Vector3D:
-        return Vector3D(proto_ref=self._proto.pan)
+        return Vector3D(self._proto.pan)
 
     @pan.setter
     def pan(self, value: Vector3D):
@@ -594,7 +595,7 @@ class RenderSettings(Wrapper):
 
     @property
     def pivot(self) -> Vector3D:
-        return Vector3D(proto_ref=self._proto.pivot)
+        return Vector3D(self._proto.pivot)
 
     @pivot.setter
     def pivot(self, value: Vector3D):
@@ -634,7 +635,7 @@ class RenderSettings(Wrapper):
 
     @property
     def light_top_intensity(self) -> Vector3D:
-        return Vector3D(proto_ref=self._proto.light_top_intensity)
+        return Vector3D(self._proto.light_top_intensity)
 
     @light_top_intensity.setter
     def light_top_intensity(self, value: Vector3D):
@@ -642,7 +643,7 @@ class RenderSettings(Wrapper):
 
     @property
     def light_bottom_intensity(self) -> Vector3D:
-        return Vector3D(proto_ref=self._proto.light_bottom_intensity)
+        return Vector3D(self._proto.light_bottom_intensity)
 
     @light_bottom_intensity.setter
     def light_bottom_intensity(self, value: Vector3D):
@@ -650,7 +651,7 @@ class RenderSettings(Wrapper):
 
     @property
     def light_camera_intensity(self) -> Vector3D:
-        return Vector3D(proto_ref=self._proto.light_camera_intensity)
+        return Vector3D(self._proto.light_camera_intensity)
 
     @light_camera_intensity.setter
     def light_camera_intensity(self, value: Vector3D):
@@ -658,7 +659,7 @@ class RenderSettings(Wrapper):
 
     @property
     def light_side_intensity(self) -> Vector3D:
-        return Vector3D(proto_ref=self._proto.light_side_intensity)
+        return Vector3D(self._proto.light_side_intensity)
 
     @light_side_intensity.setter
     def light_side_intensity(self, value: Vector3D):
@@ -1160,77 +1161,6 @@ class PsExportSettings(Wrapper):
         self._proto.use_global_settings = value
 
 
-class PngExportSettings(Wrapper):
-    """Settings for PNG export job."""
-
-    def __init__(
-        self,
-        proto: board_jobs_pb2.RunBoardJobExportPng | None = None,
-        proto_ref: board_jobs_pb2.RunBoardJobExportPng | None = None,
-    ):
-        self._proto = proto_ref if proto_ref is not None else board_jobs_pb2.RunBoardJobExportPng()
-        if proto is not None:
-            self._proto.CopyFrom(proto)
-
-    @property
-    def plot_settings(self) -> PlotSettings:
-        return PlotSettings(proto_ref=self._proto.plot_settings)
-
-    @plot_settings.setter
-    def plot_settings(self, value: PlotSettings):
-        self._proto.plot_settings.CopyFrom(value.proto)
-
-    @property
-    def dpi(self) -> int | None:
-        """Resolution of the generated image.
-
-        When omitted, the GUI default of 300 DPI is used.  KiCad accepts between 72 and 2400
-        DPI."""
-        if not self._proto.HasField("dpi"):
-            return None
-        return self._proto.dpi
-
-    @dpi.setter
-    def dpi(self, value: int | None):
-        if value is None:
-            self._proto.ClearField("dpi")
-            return
-        self._proto.dpi = value
-
-    @property
-    def antialiasing(self) -> jobs_pb2.AntialiasingMode.ValueType:
-        return self._proto.antialiasing
-
-    @antialiasing.setter
-    def antialiasing(self, value: jobs_pb2.AntialiasingMode.ValueType):
-        self._proto.antialiasing = value
-
-    @property
-    def page_mode(self) -> board_jobs_pb2.BoardJobPaginationMode.ValueType:
-        """Supports ``BJPM_ALL_LAYERS_ONE_PAGE`` and ``BJPM_EACH_LAYER_OWN_FILE``."""
-        return self._proto.page_mode
-
-    @page_mode.setter
-    def page_mode(self, value: board_jobs_pb2.BoardJobPaginationMode.ValueType):
-        self._proto.page_mode = value
-
-    @property
-    def plot_background_color(self) -> bool | None:
-        """Whether to plot using the background color from the theme in :attr:`plot_settings`.
-
-        When false or unset, the background is transparent."""
-        if not self._proto.HasField("plot_background_color"):
-            return None
-        return self._proto.plot_background_color
-
-    @plot_background_color.setter
-    def plot_background_color(self, value: bool | None):
-        if value is None:
-            self._proto.ClearField("plot_background_color")
-            return
-        self._proto.plot_background_color = value
-
-
 class GerberExportSettings(Wrapper):
     """Settings for Gerber export job."""
 
@@ -1482,22 +1412,16 @@ class DrillExportSettings(Wrapper):
 
     @property
     def report_filename(self) -> str | None:
-        """Path of the drill report file.
-
-        Setting a non-empty path also selects :attr:`report_format` (``DRF_STANDARD``) when no
-        format is set, because KiCad only generates a report when a format is selected."""
         if not self._proto.HasField("report_filename"):
             return None
         return self._proto.report_filename
 
     @report_filename.setter
     def report_filename(self, value: str | None):
-        if not value:
+        if value is None:
             self._proto.ClearField("report_filename")
             return
         self._proto.report_filename = value
-        if self._proto.report_format == board_jobs_pb2.DRF_UNKNOWN:
-            self._proto.report_format = board_jobs_pb2.DRF_STANDARD
 
 
 class GencadExportSettings(Wrapper):

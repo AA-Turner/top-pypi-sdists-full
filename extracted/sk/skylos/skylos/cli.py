@@ -889,13 +889,20 @@ LOCAL_PRECOMMIT_ADVISORY_QUALITY_RULE_IDS = {"SKY-Q802", "SKY-Q803"}
 
 
 def _precommit_blocks_finding(finding: dict) -> bool:
+    from skylos.reporting.listing import (
+        POSTGRESQL_QUALITY_ADVISORIES,
+        POSTGRESQL_SECURITY_REVIEWS,
+    )
+
     category = str(finding.get("category", "")).lower()
-    if category in {"security", "secrets"}:
-        return True
+    rule_id = str(finding.get("rule_id", ""))
+    if category == "security" and rule_id in POSTGRESQL_SECURITY_REVIEWS:
+        return False
     if category != "quality":
         return True
 
-    rule_id = str(finding.get("rule_id", ""))
+    if rule_id in POSTGRESQL_QUALITY_ADVISORIES:
+        return False
     if (
         rule_id in LOCAL_PRECOMMIT_ADVISORY_QUALITY_RULE_IDS
         and finding.get("advisory") is True
@@ -1889,8 +1896,23 @@ def _filter_architecture_advisories(result, filtered, keep_signal):
     filtered["architecture_metrics"] = selected_metrics
 
 
+def _standalone_aws_access_key_id(item):
+    return (
+        isinstance(item, dict)
+        and item.get("provider") == "aws_access_key_id"
+        and not item.get("structured_credential")
+        and not item.get("credential_context")
+    )
+
+
 def _apply_display_filters(
-    result, severity=None, category=None, file_filter=None, *, preserve_grade=True
+    result,
+    severity=None,
+    category=None,
+    file_filter=None,
+    *,
+    preserve_grade=True,
+    secrets_credential_material_only=False,
 ):
     import copy
 
@@ -1898,6 +1920,7 @@ def _apply_display_filters(
     allowed_cats = _display_filter_allowed_categories(category)
 
     filtered = copy.copy(result)
+    hidden_aws_ids = 0
 
     for key, cat in _DISPLAY_FILTER_CATEGORY_MAP.items():
         items = result.get(key, []) or []
@@ -1908,7 +1931,12 @@ def _apply_display_filters(
             filtered[key] = []
             continue
 
-        filtered[key] = _display_filter_items(items, file_filter, min_rank, key)
+        visible = _display_filter_items(items, file_filter, min_rank, key)
+        if key == "secrets" and secrets_credential_material_only:
+            unfiltered_count = len(visible)
+            visible = [item for item in visible if not _standalone_aws_access_key_id(item)]
+            hidden_aws_ids = unfiltered_count - len(visible)
+        filtered[key] = visible
 
     _filter_architecture_advisories(
         result,
@@ -1936,6 +1964,13 @@ def _apply_display_filters(
                 [item], file_filter, min_rank, str(item.get("section") or "")
             ):
                 continue
+            if (
+                secrets_credential_material_only
+                and reviewed_category == "secret"
+                and _standalone_aws_access_key_id(item)
+            ):
+                hidden_aws_ids += 1
+                continue
             reviewed_kept.append(item)
         filtered["reviewed_findings"] = reviewed_kept
         reviewed_summary = copy.copy(result.get("reviewed_findings_summary") or {})
@@ -1943,12 +1978,16 @@ def _apply_display_filters(
         filtered["reviewed_findings_summary"] = reviewed_summary
 
     summary = copy.copy(result.get("analysis_summary") or {})
-    incomplete_grep_verify = _incomplete_grep_verify_report(summary)
+    if secrets_credential_material_only:
+        summary["secrets_display_scope"] = "credential_material_only"
+        summary["aws_access_key_identifiers_hidden"] = hidden_aws_ids
     summary.pop("by_directory", None)
-    summary.pop("dead_code_evidence", None)
-    summary.pop("grep_verify", None)
-    if incomplete_grep_verify is not None:
-        summary["grep_verify"] = incomplete_grep_verify
+    if not secrets_credential_material_only or severity or category or file_filter:
+        incomplete_grep_verify = _incomplete_grep_verify_report(summary)
+        summary.pop("dead_code_evidence", None)
+        summary.pop("grep_verify", None)
+        if incomplete_grep_verify is not None:
+            summary["grep_verify"] = incomplete_grep_verify
     for key, count_key in _RULE_SELECTION_SUMMARY_COUNTS.items():
         if key in result or count_key in summary:
             summary[count_key] = len(filtered.get(key) or [])
@@ -2087,6 +2126,12 @@ def _apply_selected_rule_analysis_flags(args) -> None:
     args.select = selected_rules
     if not selected_rules:
         return
+
+    if "SKY-D414" in selected_rules:
+        raise ConfigError(
+            "SKY-D414 requires a Terraform plan. "
+            "Run 'skylos rules terraform-plan PLAN.json' to evaluate it."
+        )
 
     from skylos.rules.catalog import get_rule_catalog
 
@@ -2339,6 +2384,12 @@ def _run_image_command(argv):
     from skylos.commands.image_cmd import run_image_command
 
     return run_image_command(argv)
+
+
+def _run_secrets_history_command(argv):
+    from skylos.commands.secret_history_cmd import run_secret_history_command
+
+    return run_secret_history_command(argv, console_factory=Console)
 
 
 def run_provenance_command(argv):
@@ -3026,15 +3077,19 @@ CONCISE_FINDING_CATEGORIES = (
 
 def _has_concise_findings(result: dict) -> bool:
     from skylos.reporting.assessment_display import is_repository_policy_finding
+    from skylos.reporting.listing import is_informational_quality_finding
 
     for category, _label in CONCISE_FINDING_CATEGORIES:
         if category == "publisher_change_findings":
             continue
         items = result.get(category)
         if category == "quality" and isinstance(items, list):
-            # Repository-policy advice alone (no mypy/Ruff/gate/pre-commit
-            # config) is not a finding in the code; it does not fail the scan.
-            items = [item for item in items if not is_repository_policy_finding(item)]
+            items = [
+                item
+                for item in items
+                if not is_repository_policy_finding(item)
+                and not is_informational_quality_finding(item)
+            ]
         if items:
             return True
     return False
@@ -3054,7 +3109,11 @@ def _concise_line(
     except (TypeError, ValueError):
         line = 1
     rule_id = _finding_rule_id(item, category)
-    prefix = f"{_shorten_path(file_path, root_path)}:{line}"
+    prefix = (
+        "Repository"
+        if item.get("scope") == "repository"
+        else f"{_shorten_path(file_path, root_path)}:{line}"
+    )
     if rule_id:
         return f"{prefix}  {rule_id}  {label}"
     return f"{prefix}  {label}"
@@ -4568,7 +4627,26 @@ def _build_agent_parser():
         help="Trusted browser origin for the agent API CORS allow-list. Repeatable.",
     )
 
+    _hide_agent_subcommands(agent_sub)
     return agent_parser
+
+
+# Still run for anyone who uses them, but left out of `skylos agent --help`
+# and `skylos commands`. security-quick is `agent scan --security`; the VS Code
+# extension runs status and triage, and suggests watch.
+HIDDEN_AGENT_COMMANDS = frozenset(
+    {"security-quick", "watch", "status", "serve", "triage"}
+)
+
+
+def _hide_agent_subcommands(agent_sub) -> None:
+    agent_sub._choices_actions = [
+        action
+        for action in agent_sub._choices_actions
+        if action.dest not in HIDDEN_AGENT_COMMANDS
+    ]
+    # Without a metavar, usage would list every choice, hidden ones included.
+    agent_sub.metavar = "COMMAND"
 
 
 def _configure_agent_dead_code_review(
@@ -4630,7 +4708,6 @@ def main() -> None:
         sys.exit(dispatch_result)
 
     if len(sys.argv) > 1 and sys.argv[1] == "agent":
-        # from skylos.llm.merger import merge_findings
         agent_parser = _build_agent_parser()
         agent_args = agent_parser.parse_args(sys.argv[2:])
         console = Console()
@@ -5301,8 +5378,8 @@ def main() -> None:
                 if suppressed_local_findings and agent_args.format != "json":
                     console.print(
                         "[dim]Local pre-commit suppressed "
-                        f"{suppressed_local_findings} non-blocking quality finding(s); "
-                        "full quality enforcement still runs in CI.[/dim]"
+                        f"{suppressed_local_findings} non-blocking quality finding(s) or "
+                        "security review(s). See the full scan for details.[/dim]"
                     )
                 console.print(
                     "[good]No staged security, reliability, secrets, quality, or AI-defect issues[/good]"

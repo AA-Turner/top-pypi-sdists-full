@@ -15,6 +15,7 @@ from robot.errors import DataError
 
 from robocop.files import resolve_path
 from robocop.linter.utils.misc import normalize_robot_name
+from robocop.parsing.run_keywords import bdd_prefixes_for
 from robocop.project.collector import ProjectFileCollector
 from robocop.project.definitions import ImportStatus, ImportType, KeywordDefinition
 from robocop.project.imports import ImportResolver, build_search_paths
@@ -66,6 +67,19 @@ class ProjectFile:
         return not self.collected.is_suite and not self.collected.is_init_file
 
     @property
+    def has_suite_namespace(self) -> bool:
+        """
+        Check if Robot Framework runs the file as a suite or a suite initialization file, with its own namespace.
+
+        Like in Robot Framework, an initialization file has exactly the ``__init__`` name (with any extension), so
+        for example ``my__init__.resource`` or ``my__init__.robot`` without tests are not suites. Other checks still
+        treat any name containing ``__init__`` as an initialization file, see #2006.
+        """
+        if self.collected.is_suite:
+            return True
+        return self.path.stem.lower() == "__init__"
+
+    @property
     def keywords(self) -> list[KeywordDefinition]:
         return self.collected.keywords
 
@@ -112,6 +126,20 @@ class ProjectFile:
                 yield imported
 
 
+def split_owner_name(name: str) -> list[tuple[str, str]]:
+    """
+    Split the name into the resource or library prefix and the keyword name, at every dot.
+
+    For example ``a.b.Keyword`` gives ``("a", "b.Keyword")`` and ``("a.b", "Keyword")``.
+
+    Returns:
+        List of ``(prefix, keyword name)`` pairs. Empty if the name does not contain a dot.
+
+    """
+    parts = name.split(".")
+    return [(".".join(parts[:index]), ".".join(parts[index:])) for index in range(1, len(parts))]
+
+
 class KeywordIndex:
     """Index of keyword definitions in the whole project, allowing lookup by name."""
 
@@ -130,7 +158,9 @@ class KeywordIndex:
         Find all definitions that can be called using given name.
 
         Names prefixed with a resource or library name (``Resource.Keyword``) are looked up using the name without
-        the prefix, but only definitions coming from the matching resource file or library are returned.
+        the prefix, but only definitions coming from the matching resource file or library are returned. Like in
+        Robot Framework, the name is split at every dot, since both the prefix (``module.Library``) and the keyword
+        name (``Go To example.com``) can contain dots. Matches from all splits are returned.
 
         Returns:
             List of matching keyword definitions. Empty if no definition matches.
@@ -139,8 +169,14 @@ class KeywordIndex:
         matches = self._find_by_name(name)
         if matches or "." not in name:
             return matches
-        prefix, _, without_prefix = name.rpartition(".")
-        return [keyword for keyword in self._find_by_name(without_prefix) if keyword.matches_owner(prefix)]
+        found: list[KeywordDefinition] = []
+        for prefix, without_prefix in split_owner_name(name):
+            found.extend(
+                keyword
+                for keyword in self._find_by_name(without_prefix)
+                if keyword.matches_owner(prefix) and not any(keyword is other for other in found)
+            )
+        return found
 
     def _find_by_name(self, name: str) -> list[KeywordDefinition]:
         """
@@ -179,6 +215,7 @@ class ProjectContext:
     library_loader: LibraryLoader | None = None
     _visible_keywords: dict[Path, KeywordIndex] = field(default_factory=dict, repr=False)
     _library_keywords: dict[Path, list[KeywordDefinition]] = field(default_factory=dict, repr=False)
+    _importers: dict[Path, list[ProjectFile]] | None = field(default=None, repr=False)
 
     def get_file(self, path: Path) -> ProjectFile | None:
         """
@@ -222,6 +259,44 @@ class ProjectContext:
                 visible.append(imported_file)
                 queue.append(imported_file)
         return visible
+
+    def importers(self, path: Path) -> list[ProjectFile]:
+        """
+        Return files that see given file through resource imports, directly or through other resource files.
+
+        It is the reverse of :meth:`imported_files`. The map is built once, on the first call.
+
+        Returns:
+            List of project files importing the file, including the file itself. Empty if the file is not part of
+            the project.
+
+        """
+        if self._importers is None:
+            importers: dict[Path, list[ProjectFile]] = {}
+            for project_file in self.files.values():
+                for visible in self.imported_files(project_file.path):
+                    importers.setdefault(visible.resolved_path, []).append(project_file)
+            self._importers = importers
+        return self._importers.get(resolve_path(path), [])
+
+    def importing_suites(self, path: Path) -> list[ProjectFile]:
+        """
+        Return suite files that import given file, directly or through other resource files.
+
+        Robot Framework resolves keyword calls in the namespace of the executed suite, so a keyword called from
+        a resource file can be provided by any suite importing it. Suite initialization files (``__init__.robot``)
+        are suites with their own namespace as well.
+
+        Returns:
+            List of suite and suite initialization files importing the file, without the file itself.
+
+        """
+        resolved = resolve_path(path)
+        return [
+            project_file
+            for project_file in self.importers(path)
+            if project_file.has_suite_namespace and project_file.resolved_path != resolved
+        ]
 
     def visible_keywords(self, path: Path) -> KeywordIndex:
         """
@@ -278,9 +353,14 @@ class ProjectContext:
         self._library_keywords[resolved] = keywords
         return keywords
 
-    def resolve_keyword(self, usage: KeywordUsage) -> list[KeywordDefinition]:
+    def resolve_keyword(self, usage: KeywordUsage, namespace: Path | None = None) -> list[KeywordDefinition]:
         """
         Find definitions matching the keyword usage, using imports of the file the usage comes from.
+
+        Args:
+            usage: Keyword call to resolve.
+            namespace: File whose keywords and imports are used instead of the file with the call, for example
+                the suite importing the resource file with the call.
 
         Returns:
             List of matching definitions. Empty when the keyword is not defined in the project, for example when it
@@ -289,7 +369,7 @@ class ProjectContext:
         """
         if usage.name_contains_variable:
             return []
-        index = self.visible_keywords(usage.location.source)
+        index = self.visible_keywords(namespace or usage.location.source)
         for name in usage.names_to_check():
             matches = index.find(name)
             if matches:
@@ -365,7 +445,9 @@ def collect_file(source_file: SourceFile, cache: RobocopCache | None, config_has
             collected = collected_file_from_dict(cached, source_file.path)
             if collected is not None:
                 return collected
-    collected = ProjectFileCollector(source_file.path).collect(source_file.model)
+    model = source_file.model  # parsing adds languages from the ``Language:`` header to the file languages
+    bdd_prefixes = bdd_prefixes_for(source_file.languages)
+    collected = ProjectFileCollector(source_file.path, bdd_prefixes=bdd_prefixes).collect(model)
     if cache is not None:
         cache.set_project_entry(source_file.path, config_hash, collected_file_to_dict(collected))
     return collected
@@ -398,9 +480,14 @@ def build_project_context(config_manager: ConfigManager, silent: bool = False) -
     global_scope = VariableScope()
     global_scope.add_variable_files(config.variable_files, search_paths)
     global_scope.add_command_line(config.variables)
-    config_hash = collection_hash(config.languages)
+    # files can use different configuration files, each with its own languages
+    config_hashes: dict[int, str] = {}
 
     for source_file in config_manager.project_paths:
+        file_languages = source_file.config.languages
+        config_hash = config_hashes.get(id(file_languages))
+        if config_hash is None:
+            config_hash = config_hashes.setdefault(id(file_languages), collection_hash(file_languages))
         try:
             collected = collect_file(source_file, cache, config_hash)
         except DataError as error:

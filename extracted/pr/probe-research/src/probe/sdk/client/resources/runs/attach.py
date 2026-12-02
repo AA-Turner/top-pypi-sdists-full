@@ -194,7 +194,7 @@ class RunAttachMixin:
                 maybe_hidden_hint(getattr(self.settings, "workspace_limit", None)),
             )
         if slug.startswith("id:"):
-            # Only ever the id (a session home's, Codex O1): found wherever it is filed, so
+            # Only ever the id (Codex O1): found wherever it is filed, so
             # `run()` names a mismatch with `project`; the slug lookups below match slugs.
             from probe.sdk.client.ids import _is_uuid
 

@@ -431,6 +431,21 @@ std::vector<cdouble> reg_window_dense(const std::vector<double> &s_q, const std:
     return std::vector<cdouble>(A_reg.data(), A_reg.data() + A_reg.size());
 }
 
+// `_same_edge_band` (momwire#2187): the largest |j - i| of a near same-edge
+// pair of a uniform edge, |j - i| h < reuse::NEAR_LENGTHS max(h, a), the
+// pair_reuse plan's same-edge near rule; -1 when the band spans the edge and
+// the whole-edge fixup runs. Past it the fixup's correction is below the
+// same-edge routine's own error (`bspline.py`, `_SAME_EDGE_NEAR_LENGTHS`).
+int64_t same_edge_band_offsets(const std::vector<double> &arc, double a) {
+    const int64_t n = static_cast<int64_t>(arc.size()) - 1;
+    if (n < 2) return -1;
+    const double h = arc[1] - arc[0];
+    const double reach = reuse::NEAR_LENGTHS * std::max(h, a);
+    int64_t b = 0;
+    while (b + 1 < n && !(static_cast<double>(b + 1) * h >= reach)) b++;
+    return b >= n - 1 ? -1 : b;
+}
+
 // The Toeplitz form (`_seg_seg_reg_geometry_toeplitz`, `_toeplitz_reg_gather`):
 // rows [r0, r1) of a uniform edge's (nd, nd, n, n) reg block, every entry
 // read from one observer row, the centre of a 2n - 1 segment edge of
@@ -1345,6 +1360,56 @@ std::vector<cdouble> compute_Z_chunked(const Geometry &g, const Basis &b,
             const std::vector<int64_t> e_idx = touching(s0, s1);
             const std::vector<size_t> cols = range(s0, s1);
             const int64_t corr_chunk = mb_rows(static_cast<int64_t>(nd * nd) * static_cast<int64_t>(n) * 16);
+            const int64_t band_b = same_edge_band_offsets(arc, a_w);
+            if (band_b >= 0) {
+                // `_fix_edge_banded` (momwire#2187): rows in SAME_EDGE_VALUE_ROWS
+                // windows, each against the columns within the band, the
+                // correction of every pair farther apart zero
+                const int64_t rows_per = std::min<int64_t>(corr_chunk, SAME_EDGE_VALUE_ROWS);
+                const size_t T = 2 * n - 1;
+                for (int64_t r0 = s0; r0 < s1; r0 += rows_per) {
+                    const int64_t r1 = std::min(r0 + rows_per, s1);
+                    const int64_t c0 = std::max(s0, r0 - band_b), c1 = std::min(s1, r1 + band_b);
+                    const size_t lo = static_cast<size_t>(r0 - s0), hi = static_cast<size_t>(r1 - s0);
+                    const size_t l0 = static_cast<size_t>(c0 - s0), l1 = static_cast<size_t>(c1 - s0);
+                    const size_t m = hi - lo, nb = l1 - l0;
+                    // `_seg_seg_static_moments_window`: the table's entry j - i
+                    std::vector<double> st(static_cast<size_t>(nd * nd) * m * nb);
+                    const double *sp = tab.data();
+                    for (size_t pq = 0; pq < static_cast<size_t>(nd * nd); pq++)
+                        for (size_t i = 0; i < m; i++)
+                            for (size_t j = 0; j < nb; j++)
+                                st[(pq * m + i) * nb + j] = sp[pq * T + (l0 + j + n - 1 - (lo + i))];
+                    std::vector<cdouble> rg;
+                    if (toep) {
+                        // the Toeplitz form's rows, the band's columns
+                        const std::vector<cdouble> full = reg_rows_toeplitz(h, n, fp.n_qp_same_edge, nd, a_w, fp.k,
+                                                                            fp.extended_kernel, lo, hi);
+                        rg.resize(static_cast<size_t>(nd * nd) * m * nb);
+                        for (size_t pq = 0; pq < static_cast<size_t>(nd * nd); pq++)
+                            for (size_t i = 0; i < m; i++)
+                                std::copy(full.begin() + static_cast<std::ptrdiff_t>((pq * m + i) * n + l0),
+                                          full.begin() + static_cast<std::ptrdiff_t>((pq * m + i) * n + l1),
+                                          rg.begin() + static_cast<std::ptrdiff_t>((pq * m + i) * nb));
+                    } else {
+                        rg = reg_window_dense(s_q, wu, q, n, nd, a_w, fp.k, fp.extended_kernel, lo, hi, l0, l1);
+                    }
+                    const Block J_win = moments(r0, r1, c0, c1);
+                    using CC = nd::array_t<std::complex<double>, nd::array::c_style | nd::array::forcecast>;
+                    const CF stw = borrow(st, {nd, nd, static_cast<nd::ssize_t>(m), static_cast<nd::ssize_t>(nb)});
+                    const CC regw = borrow(rg, {nd, nd, static_cast<nd::ssize_t>(m), static_cast<nd::ssize_t>(nb)});
+                    const CC Jw = borrow(J_win, {nd, nd, static_cast<nd::ssize_t>(m), static_cast<nd::ssize_t>(nb)});
+                    Block corr = Block::adopt(same_edge_corr_combine(stw, regw, Jw));
+                    for (size_t pq = 0; pq < static_cast<size_t>(nd * nd); pq++)
+                        for (size_t i = 0; i < m; i++)
+                            for (size_t j = 0; j < nb; j++) {
+                                const int64_t off = (c0 + static_cast<int64_t>(j)) - (r0 + static_cast<int64_t>(i));
+                                if (off > band_b || -off > band_b) corr[(pq * m + i) * nb + j] = cdouble(0.0, 0.0);
+                            }
+                    accumulate(corr, r0, r1, c0, c1, touching(r0, r1), touching(c0, c1));
+                }
+                continue;
+            }
             for (int64_t r0 = s0; r0 < s1; r0 += corr_chunk) {
                 const int64_t r1 = std::min(r0 + corr_chunk, s1);
                 const std::vector<size_t> rows = range(r0, r1);
@@ -1507,6 +1572,31 @@ void count_kcl_route(const std::string &route) {
 // numpy's complex add (`+=`, `np.add.at`): each part on its own
 inline cdouble c_add(cdouble x, cdouble y) { return cdouble(x.real() + y.real(), x.imag() + y.imag()); }
 
+// The n x n buffer transposed in place, a tile pair at a time on the fill's
+// OpenMP threads (momwire#2187). Every off-diagonal pair is swapped exactly
+// once, by the tile row of its smaller index, so no two threads touch one
+// entry; values move without arithmetic, so the bits are the serial swap's.
+// The serial element-pair swap walks one operand at a stride of n entries:
+// at n = 11947 (the bs2 whip) it took 0.8 to 1.2 s, the tiles 0.3 to 0.7 s
+// on four threads (a laptop i7).
+void transpose_in_place(cdouble *z, size_t n) {
+    constexpr size_t T = 32;  // two 32 x 32 complex tiles: 32 KiB
+    const std::ptrdiff_t nt = static_cast<std::ptrdiff_t>((n + T - 1) / T);
+#if defined(_OPENMP)
+    #pragma omp parallel for schedule(dynamic, 1)
+#endif
+    for (std::ptrdiff_t bi = 0; bi < nt; bi++) {
+        const size_t i0 = static_cast<size_t>(bi) * T, i1 = std::min(i0 + T, n);
+        for (size_t i = i0; i < i1; i++)
+            for (size_t j = i + 1; j < i1; j++) std::swap(z[i * n + j], z[j * n + i]);
+        for (size_t j0 = i1; j0 < n; j0 += T) {
+            const size_t j1 = std::min(j0 + T, n);
+            for (size_t i = i0; i < i1; i++)
+                for (size_t j = j0; j < j1; j++) std::swap(z[i * n + j], z[j * n + i]);
+        }
+    }
+}
+
 // `BSplineSolver._solve_reduced(Z, V, plan, overwrite)` on the F-order Z
 // (ld n_b) this call owns, then `Y = B.T @ X` as `compute_port_solution`.
 // Every product is numpy's (a float operand promoted to (a, 0) and the full
@@ -1599,8 +1689,7 @@ PortSolve solve_ports(std::vector<cdouble> Z, int64_t n_b, const std::vector<dou
     // same values transposed IN PLACE in the buffer this call owns, then
     // moved into the context, so the solve holds one n_basis^2 matrix where
     // it used to hold three (the caller's Z, this copy and the context's).
-    for (size_t i = 0; i < nb; i++)
-        for (size_t j = i + 1; j < nb; j++) std::swap(Z[i * nb + j], Z[j * nb + i]);
+    transpose_in_place(Z.data(), nb);
     // momwire#1898: `_kcl_plan`, the null-space reduction when the feature
     // is requested and the rows are of its shape, else the Schur route below
     if (n_c > 0 && ni_eval::requested_features().kcl_nullspace) {
@@ -3138,13 +3227,18 @@ constexpr int64_t REMAINDER_GRADED_MIN_Q = 16;  // `_REMAINDER_GRADED_MIN_Q` (mo
 
 }  // namespace
 
-bool remainder_pairs_cleared(const Geometry &g, double ground_z, int64_t n_qp_sommerfeld) {
+namespace {
+
+// `remainder_qp`'s two deck-wide numbers: the longest segment and the lowest
+// point above the plane over the endpoints and the base-order nodes.
+void remainder_lmax_hmin(const Geometry &g, double ground_z, int64_t n_qp_sommerfeld, double &lmax,
+                         double &h_min) {
     const size_t N = static_cast<size_t>(g.n_segs_total);
-    if (N == 0) return true;
     std::vector<double> tq, wg;
     remainder_rule(n_qp_sommerfeld, tq, wg);
     const std::vector<double> nodes = remainder_nodes(g, tq);
-    double lmax = -1.0, h_l = INFINITY, h_r = INFINITY, h_o = INFINITY;
+    double h_l = INFINITY, h_r = INFINITY, h_o = INFINITY;
+    lmax = -1.0;
     for (size_t s = 0; s < N; s++) {
         double d[3];
         for (int c = 0; c < 3; c++) d[c] = g.seg_r[3 * s + c] - g.seg_l[3 * s + c];
@@ -3153,10 +3247,36 @@ bool remainder_pairs_cleared(const Geometry &g, double ground_z, int64_t n_qp_so
         h_r = std::min(h_r, g.seg_r[3 * s + 2] - ground_z);
     }
     for (size_t t = 0; t < nodes.size() / 3; t++) h_o = std::min(h_o, nodes[3 * t + 2] - ground_z);
-    const double h_min = std::min(std::min(h_l, h_r), h_o);
+    h_min = std::min(std::min(h_l, h_r), h_o);
+}
+
+// `_REMAINDER_LOWER_Q`, `_REMAINDER_LOWER_RATIO` (momwire#2187)
+constexpr int64_t REMAINDER_LOWER_Q = 2;
+constexpr double REMAINDER_LOWER_RATIO = 800.0;
+
+}  // namespace
+
+bool remainder_pairs_cleared(const Geometry &g, double ground_z, int64_t n_qp_sommerfeld) {
+    if (g.n_segs_total == 0) return true;
+    double lmax, h_min;
+    remainder_lmax_hmin(g, ground_z, n_qp_sommerfeld, lmax, h_min);
     if (!(h_min > 0.0)) return false;
     const double bound = lmax / (2.0 * h_min);
     return static_cast<int64_t>(std::ceil(REMAINDER_GRADED_C * bound)) <= n_qp_sommerfeld;
+}
+
+int64_t remainder_fill_order(const Geometry &g, double ground_z, double k, int64_t n_qp_sommerfeld) {
+    // `_quadrature.remainder_fill_order` (the derivation and the measured
+    // drift are there): the lower order only from the base it was measured
+    // at, and only when every segment is short against both the wavelength
+    // and twice the lowest height.
+    const double ka = std::abs(k);
+    if (n_qp_sommerfeld != REMAINDER_LOWER_Q + 1 || !(ka > 0.0) || g.n_segs_total == 0) return n_qp_sommerfeld;
+    double lmax, h_min;
+    remainder_lmax_hmin(g, ground_z, n_qp_sommerfeld, lmax, h_min);
+    if (!(h_min > 0.0)) return n_qp_sommerfeld;
+    return REMAINDER_LOWER_RATIO * lmax <= std::min(2.0 * M_PI / ka, 2.0 * h_min) ? REMAINDER_LOWER_Q
+                                                                                   : n_qp_sommerfeld;
 }
 
 // ---------------------------------------------------------------------------
@@ -4198,8 +4318,14 @@ void subtract_sommerfeld_remainder(std::vector<cdouble> &Z, const Geometry &g, c
                                    const std::vector<double> *radius_per_wire) {
     const int nd = b.degree + 1;
     const int64_t N = g.n_segs_total, n_basis = b.n_basis;
+    // `_remainder_qp_pairs`: the pairs raised above the base order
+    std::vector<int64_t> pI, pJ, pQ;
+    remainder_raised_pairs(g, ground_z, n_qp_sommerfeld, np, pI, pJ, pQ);
+    // `_remainder_prep`'s fill order (momwire#2187): lowered only with
+    // nothing raised, since the correction takes back base-order moments.
+    const int64_t q_fill = pI.empty() ? remainder_fill_order(g, ground_z, k, n_qp_sommerfeld) : n_qp_sommerfeld;
     std::vector<double> tq, wg;
-    remainder_rule(n_qp_sommerfeld, tq, wg);
+    remainder_rule(q_fill, tq, wg);
     const int64_t q = static_cast<int64_t>(tq.size());
     const std::vector<double> nodes = remainder_nodes(g, tq);
     // W[p, s, j] = (0.5 * h[s] * wg[j]) * np.float_power(h[s] * tq[j], p)
@@ -4238,9 +4364,6 @@ void subtract_sommerfeld_remainder(std::vector<cdouble> &Z, const Geometry &g, c
                                                           r0, dr, th0, dth, n_reg, vals, shape0, nr, nth);
     const std::vector<cdouble> far = somm_core::far_pack(G0);
     somm_proj::set_far(view, far.data(), static_cast<std::ptrdiff_t>(far.size()));
-    // `_remainder_qp_pairs`: the pairs raised above the base order
-    std::vector<int64_t> pI, pJ, pQ;
-    remainder_raised_pairs(g, ground_z, n_qp_sommerfeld, np, pI, pJ, pQ);
     {
         // Collect, then fill: the block reads every node against every node
         // (`remainder_bspline_Q`), the raised pairs their own rules.
@@ -5802,16 +5925,24 @@ std::vector<cdouble> fill_buried(const Geometry &g, const Basis &b, const std::v
             rmax = std::max(rmax, r);
         }
         if (rmax - rmin > 0.0) {
-            int64_t above_member = -1;
+            int64_t above_member = -1, below_member = -1, n_below = 0;
             if (b.crossing.size() == 1)
-                for (size_t w = 0; w < b.below_wire.size() && above_member < 0; w++)
-                    if (!b.below_wire[w] &&
-                        (b.start_status[w] == b.crossing[0] || b.end_status[w] == b.crossing[0]))
-                        above_member = static_cast<int64_t>(w);
+                for (size_t w = 0; w < b.below_wire.size(); w++) {
+                    if (b.start_status[w] != b.crossing[0] && b.end_status[w] != b.crossing[0]) continue;
+                    if (!b.below_wire[w]) {
+                        if (above_member < 0) above_member = static_cast<int64_t>(w);
+                    } else if (n_below++ == 0) {
+                        below_member = static_cast<int64_t>(w);
+                    }
+                }
+            // `crossing_below_member`: the node's below member only when it
+            // is the node's ONE below member (momwire#2192)
+            if (n_below != 1) below_member = -1;
             double side_r[2] = {0.0, 0.0};
             for (int side = 0; side < 2; side++) {
-                if (side == 0 && above_member >= 0) {
-                    side_r[0] = radius_per_wire[static_cast<size_t>(above_member)];
+                const int64_t member = side == 0 ? above_member : below_member;
+                if (member >= 0) {
+                    side_r[side] = radius_per_wire[static_cast<size_t>(member)];
                     continue;
                 }
                 bool have = false;
@@ -5834,7 +5965,7 @@ std::vector<cdouble> fill_buried(const Geometry &g, const Basis &b, const std::v
             // several crossing nodes at two radii: refused (plan U9)
             if (b.crossing.size() > 1) throw FrontNotPorted("buried-two-radius-nodes");
             crossing_serve(Z, g, b, std::min(side_r[0], side_r[1]), bm, gz, omega, mu, eps, a_idx, b_idx, np,
-                           stages, side_r[0], side_r[1]);
+                           stages, side_r[0], side_r[1], &radius_per_wire);
         } else {
             crossing_serve(Z, g, b, radius_per_wire[0], bm, gz, omega, mu, eps, a_idx, b_idx, np, stages);
         }

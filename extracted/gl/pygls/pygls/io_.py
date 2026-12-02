@@ -25,11 +25,10 @@ import typing
 from pygls.exceptions import JsonRpcException
 
 if typing.TYPE_CHECKING:
-    import logging
     import threading
-    from collections.abc import Awaitable
+    from collections.abc import Awaitable, Callable
     from concurrent.futures import ThreadPoolExecutor
-    from typing import Any, BinaryIO, Callable, Protocol
+    from typing import Any, BinaryIO, Protocol
 
     from websockets.asyncio.client import ClientConnection
     from websockets.asyncio.server import ServerConnection

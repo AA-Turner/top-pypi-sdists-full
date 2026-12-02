@@ -1,0 +1,4 @@
+interface:
+  display_name: "Read Agent Plugins"
+  short_description: "Load packaged instructions from Python distributions"
+  default_prompt: "Use $agent-plugins to read the version-matched instructions packaged with this Python distribution."

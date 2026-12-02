@@ -17,7 +17,8 @@ waits) rides beside it under `diagnostics`.
 
 A producer states its next call and its outcome in its own details, in command terms, so that this
 module keeps no knowledge of any producer: `retry_with` (arguments to change on the call that was
-refused), `retry_call` (the whole of a different call) and `fate` (what happened to the data).
+refused), `retry_call` (the whole of a different call) and `fate` (what happened to the data). A typed
+tool refuses a call before any command exists and states no next call: it names what to fix in `message`.
 """
 
 from __future__ import annotations
@@ -51,6 +52,8 @@ _PENDING_CODE = "MUTATION_ACKNOWLEDGEMENT_PENDING"
 #: `retry.after_s` the seam defaults to when the producer gave no wait.
 _COMPOSED_REFUSALS = {
     "COLLECTION_STORE_BUSY": ("Records are busy with other work right now.", 5),
+    # No wait: the change that moved the save's basis has already landed, so a resend can run now.
+    "COLLECTION_STORE_BASIS_MOVED": ("Records changed while this save was being prepared.", None),
     "MUTATION_BUSY": ("Memory is busy with another change right now.", 5),
     "MUTATION_WARMING": ("Memory is still starting up.", 10),
     _PENDING_CODE: ("The change was sent, but memory has not confirmed it yet.", None),
@@ -91,6 +94,11 @@ def ranked_with_link(options: Collection[Mapping[str, Any]], link: str) -> list[
     """
     keys = [str(option["key"]) for option in options if option["key"] != link]
     return [*keys[: MAX_CANDIDATES - 1], link]
+
+
+def ranked_without_link(options: Collection[Mapping[str, Any]], link: str) -> list[str]:
+    """The ranked option keys for an edge the plain link does not answer, never naming the link."""
+    return [str(option["key"]) for option in options if option["key"] != link][:MAX_CANDIDATES]
 
 
 def _candidates(refusal: Mapping[str, Any]) -> list[Any]:
@@ -355,6 +363,15 @@ def reply(
         if patch is not None or call is not None
         else None
     )
+    if retry is None and call is not None and refusal.get("retry_same") is True:
+        # `retry_same` marks a producer retry that is the refused call itself: the retry machinery
+        # collapses an unchanged call to no retry because "nothing to change" cannot succeed, but
+        # this producer refreshed its own guard inside the refusal, so the same call does.
+        try:
+            tool, spelled = capabilities.active_spell_call(command, dict(call))
+            retry = {"tool": tool, "arguments": _without_nulls(spelled)}
+        except ValueError:
+            retry = None
     after = _after_seconds(refusal) or wait_seconds
     if retry is None and (
         refusal.get("status") == "retryable" or refusal.get("retryable") is True or after is not None

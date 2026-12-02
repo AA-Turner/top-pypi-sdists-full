@@ -50,7 +50,7 @@ class WaitingRoomMixin:
         refusal = self._append_headroom(check_free=False, extra=self.count_waiting(self.dir))
         if refusal is not None:
             raise OutboxFull(refusal)
-        op = self._base_op("upload", run_ref)
+        op = self._base_op("upload", run_ref, anchor_run=get_anchor_run(upload))
         if not blocking:
             op["blocking"] = False  # see `append_upload`; it rides into the op
         op["upload"] = {**upload, "blob": None, "staged": True, "size_bytes": None,
@@ -164,7 +164,8 @@ class WaitingRoomMixin:
                         stopped.add(ref)  # left waiting; the next pass retries
                     except Exception as exc:  # noqa: BLE001 -- one item must not wedge the rest
                         self._dead_letter_waiting(
-                            op_id, None, f"promotion failed ({type(exc).__name__})"
+                            op_id, None, f"promotion failed ({type(exc).__name__})",
+                            reason=RefusalReason.PROMOTION_FAILED,
                         )
             self._sweep_waiting_orphans()
             if not (wait and busy):
@@ -206,12 +207,16 @@ class WaitingRoomMixin:
         except FileNotFoundError:
             return 0  # promoted meanwhile
         except (ValueError, KeyError, TypeError, AttributeError):
-            self._dead_letter_waiting(op_id, None, "the queued upload's record is unreadable")
+            self._dead_letter_waiting(
+                op_id, None, "the queued upload's record is unreadable", reason=RefusalReason.RECORD_UNREADABLE
+            )
             return 0
         try:
             raw = data.read_bytes()
         except FileNotFoundError:
-            self._dead_letter_waiting(op_id, op, "the queued copy of the upload is missing")
+            self._dead_letter_waiting(
+                op_id, op, "the queued copy of the upload is missing", reason=RefusalReason.STAGED_COPY_MISSING
+            )
             return 0
         if starting_over:
             prepared.unlink(missing_ok=True)  # a half-made promotion; start over
@@ -221,7 +226,7 @@ class WaitingRoomMixin:
                 if (op.get("upload") or {}).get("verbatim"):
                     refuse_rewrite(result)
             except CredentialBlocked as exc:
-                self._dead_letter_waiting(op_id, op, str(exc))
+                self._dead_letter_waiting(op_id, op, str(exc), reason=get_refusal_reason(exc), exc=exc)
                 return 0
             if result.rewritten:
                 # The artifact row records this too (the server reads the markers); this line is
@@ -246,7 +251,7 @@ class WaitingRoomMixin:
                 if (op.get("upload") or {}).get("verbatim"):
                     refuse_rewrite(result)
             except CredentialBlocked as exc:
-                self._dead_letter_waiting(op_id, op, str(exc))
+                self._dead_letter_waiting(op_id, op, str(exc), reason=get_refusal_reason(exc), exc=exc)
                 return 0
             publish = self._staged_publisher(op, clean)
 
@@ -287,31 +292,37 @@ class WaitingRoomMixin:
 
         return publish
 
-    def _dead_letter_waiting(self, op_id: str, op: dict | None, reason: str) -> None:
+    def _dead_letter_waiting(
+        self, op_id: str, op: dict | None, message: str, *, reason: str, exc: BaseException | None = None
+    ) -> None:
         """Refuse a waiting upload as the sync path refuses one: with the reason, nothing sent.
         Its copy goes: a retry has nothing scanned to deliver (fails again, never sends unscanned
-        bytes)."""
-        record, prepared, data, lock = self._waiting_paths(op_id)
+        bytes). Recorded as every dead letter is (`make_dead_letter`), and counted by the next
+        drain's report (D1)."""
+        record_path, prepared, data, lock = self._waiting_paths(op_id)
         if op is None:
             # Keep whatever attribution survives: a run-scoped close checks its run's dead
             # letters and one filed under no run is missed.
             try:
-                body = json.loads((record if record.exists() else prepared).read_text())
+                body = json.loads((record_path if record_path.exists() else prepared).read_text())
                 found = body.get("op") or body
                 op = dict(found) if isinstance(found, dict) and found.get("run_ref") else None
             except (OSError, ValueError, AttributeError, TypeError):
                 op = None
         if op is None:
             op = {**self._base_op("upload", None), "op_id": op_id, "upload": {"staged": True}}
-        op["last_error"] = f"{reason}; nothing was sent -- log the artifact again"
+        op["last_error"] = f"{message}; nothing was sent -- log the artifact again"
         op["attempts"] = int(op.get("attempts") or 0) + 1
         name = op.get("queue_filename") or self._op_filename(op_id)
         with file_lock(self.append_lock):
             write_text_atomic(self.failed_dir / name, json.dumps(op, indent=2) + "\n", mode=0o600)
-            record.unlink(missing_ok=True)
+            record_path.unlink(missing_ok=True)
             prepared.unlink(missing_ok=True)
             data.unlink(missing_ok=True)
-            self._write_status_locked()
+            letter = make_dead_letter(op, error=op["last_error"], reason=str(reason), exc=exc)
+            # Flagged on disk, not kept in memory: the worker's next pass reports it, whichever process
+            # or Journal runs it (D1).
+            self._write_status_locked(new_dead_letters=[{**letter, UNREPORTED: True}])
         _retire_lock(lock)
 
     def _sweep_waiting_orphans(self) -> None:
@@ -336,3 +347,5 @@ from probe.sdk.delivery.journal.item_locks import _item_lock  # noqa: E402 -- pi
 from probe.sdk.delivery.journal.item_locks import _retire_lock  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.item_locks import _try_lock  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.item_locks import _write_new_private, _write_private  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.append import get_anchor_run  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.failures.dead_letters import UNREPORTED, RefusalReason, get_refusal_reason, make_dead_letter  # noqa: E402 -- pieces need each other; the front door loads this one first

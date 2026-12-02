@@ -1,0 +1,13 @@
+id: named-agg-lambda
+language: python
+severity: warning
+message: This lambda runs in Python once per group. Compute its expression as a column before the groupby, and name a built-in reduction in the pair, as in agg(share=("near", "mean")).
+rule:
+  kind: lambda
+  inside:
+    kind: tuple
+    inside:
+      kind: keyword_argument
+      inside:
+        kind: argument_list
+        inside: { kind: call, has: { field: function, kind: attribute, has: { field: attribute, regex: ^(agg|aggregate)$ } } }

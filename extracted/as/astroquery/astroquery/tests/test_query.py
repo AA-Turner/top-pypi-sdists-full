@@ -2,16 +2,11 @@
 import pytest
 import requests
 import logging
-from pathlib import Path
 from requests.models import Response
 from requests.structures import CaseInsensitiveDict
 from astroquery.query import BaseQuery, BaseVOQuery
 from astroquery.utils.mocks import MockResponse
 from itertools import product
-
-# Test data directory
-DATA_DIR = Path(__file__).parent / 'data'
-DATA_DIR.mkdir(exist_ok=True)
 
 # Test data files
 TEST_FILE_CONTENT = b'This is a test file with some content.'
@@ -337,11 +332,19 @@ class TestDownloadFileRemote:
 
 def test_session_VO_header():
     """Test that the session header includes both astroquery and pyVO."""
-    test_instance = with_VO()
+    test_instance = with_VO(extra_user_agents="test")
     user_agent = test_instance._session.headers['User-Agent']
     assert 'astroquery' in user_agent
     assert 'pyVO' in user_agent
+    assert user_agent.endswith("test")
     assert user_agent.count('astroquery') == 1
+
+
+def test_session_only_VO_header():
+    """Test that we can add extra user agents."""
+    test_instance = only_VO(extra_user_agents=["agent1", "agent2"])
+    user_agent = test_instance._session.headers['User-Agent']
+    assert all([string in user_agent for string in ["astroquery", "pyVO", "agent1", "agent2"]])
 
 
 def test_session_nonVO_header():

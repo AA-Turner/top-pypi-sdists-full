@@ -140,9 +140,11 @@ class RunViewsMixin:
         parent_span_id: str | None = None,
         step_from: int | None = None,
         step_to: int | None = None,
+        rollout: str | None = None,
         limit: int | None = None,
     ) -> list[dict]:
-        """Read a run's trajectory spans back (the write path is ``Run.span``)."""
+        """Read a run's trajectory spans back (the write path is ``Run.span``). `rollout` (a rollout
+        span id) answers that rollout's whole tree and takes no other filter."""
         params = {
             k: v
             for k, v in {
@@ -150,6 +152,7 @@ class RunViewsMixin:
                 "parent_span_id": parent_span_id,
                 "step_from": step_from,
                 "step_to": step_to,
+                "rollout": rollout,
                 "limit": limit,
             }.items()
             if v is not None

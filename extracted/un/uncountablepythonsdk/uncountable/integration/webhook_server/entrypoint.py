@@ -1,0 +1,205 @@
+import base64
+import os
+from typing import assert_never
+
+import boto3
+import flask
+from botocore.exceptions import BotoCoreError, ClientError
+from flask.typing import ResponseReturnValue
+from opentelemetry.trace import get_current_span
+from uncountable.core.environment import (
+    get_http_server_port,
+    get_local_admin_server_port,
+    get_server_env,
+)
+from uncountable.integration.db.connect import IntegrationDBService, create_db_engine
+from uncountable.integration.executors.script_executor import resolve_script_executor
+from uncountable.integration.http_server import GenericHttpRequest, HttpException
+from uncountable.integration.job import HttpJob
+from uncountable.integration.job_queue import JobQueue
+from uncountable.integration.queue_runner.command_server import (
+    is_command_server_responsive,
+)
+from uncountable.integration.queue_runner.datastore import create_datastore
+from uncountable.integration.scan_profiles import load_profiles
+from uncountable.integration.telemetry import Logger
+from uncountable.types import job_definition_t
+
+_AWS_CREDENTIALS_REQUIRED_ENV_NAME = "UNC_AWS_CREDENTIALS_REQUIRED"
+
+app = flask.Flask(__name__)
+
+HttpJobDefinition = (
+    job_definition_t.CustomHttpJobDefinition
+    | job_definition_t.WebhookJobDefinition
+    | job_definition_t.UncountableWebhookJobDefinition
+)
+
+
+def _resolve_route_http_method(job: HttpJobDefinition) -> job_definition_t.HttpMethod:
+    match job:
+        case job_definition_t.CustomHttpJobDefinition():
+            return job.http_method
+        case (
+            job_definition_t.WebhookJobDefinition()
+            | job_definition_t.UncountableWebhookJobDefinition()
+        ):
+            return job_definition_t.HttpMethod.POST
+        case _:
+            assert_never(job)
+
+
+def register_route(
+    *,
+    server_logger: Logger,
+    profile_meta: job_definition_t.ProfileMetadata,
+    job: HttpJobDefinition,
+    job_queue: JobQueue,
+) -> None:
+    route = f"/{profile_meta.name}/{job.id}"
+    log_attributes = {
+        "profile.name": profile_meta.name,
+        "profile.base_url": profile_meta.base_url,
+        "job.name": job.name,
+        "job.id": job.id,
+        "http.route": route,
+    }
+
+    def handle_request() -> ResponseReturnValue:
+        method = flask.request.method
+        url = flask.request.url
+        request_attributes = {
+            **log_attributes,
+            "http.method": method,
+            "http.url": url,
+        }
+        with server_logger.push_scope(route):
+            try:
+                if not isinstance(job.executor, job_definition_t.JobExecutorScript):
+                    raise HttpException.configuration_error(
+                        message="[internal] http job must use a script executor"
+                    )
+                job_instance = resolve_script_executor(
+                    executor=job.executor, profile_metadata=profile_meta
+                )
+                if not isinstance(job_instance, HttpJob):
+                    raise HttpException.configuration_error(
+                        message="[internal] http job must descend from HttpJob"
+                    )
+                http_request = GenericHttpRequest(
+                    body_base64=base64.b64encode(flask.request.get_data()).decode(),
+                    headers=dict(flask.request.headers),
+                    query_params=flask.request.args.to_dict(flat=False),
+                )
+                job_instance.validate_request(
+                    request=http_request, job_definition=job, profile_meta=profile_meta
+                )
+                http_response = job_instance.respond_to_request(
+                    request=http_request,
+                    job_definition=job,
+                    profile_meta=profile_meta,
+                    job_queue=job_queue,
+                )
+
+                return flask.make_response(
+                    http_response.response,
+                    http_response.status_code,
+                    http_response.headers,
+                )
+            except HttpException as e:
+                server_logger.log_exception(
+                    e,
+                    message=f"HTTP error on {method} {url}",
+                    attributes=request_attributes,
+                    severity=e.severity,
+                )
+                return e.make_error_response()
+            except Exception as e:
+                server_logger.log_exception(
+                    e,
+                    message=f"Unexpected error on {method} {url}",
+                    attributes=request_attributes,
+                )
+                return HttpException.unknown_error().make_error_response()
+
+    app.add_url_rule(
+        route,
+        endpoint=f"handle_request_{job.id}",
+        view_func=handle_request,
+        methods=[_resolve_route_http_method(job).value.upper()],
+    )
+
+    server_logger.log_debug(
+        f"job {job.id} webhook registered at: {route}", attributes=log_attributes
+    )
+
+
+def _has_aws_credentials(*, server_logger: Logger) -> bool:
+    try:
+        boto3.client("sts").get_caller_identity()
+    except (BotoCoreError, ClientError) as exception:
+        server_logger.log_exception(exception, message="AWS credential check failed")
+        return False
+    return True
+
+
+def _queue_runner_health() -> ResponseReturnValue:
+    return (
+        ("OK", 200)
+        if is_command_server_responsive(port=get_local_admin_server_port())
+        else ("", 503)
+    )
+
+
+def main() -> None:
+    server_logger = Logger(get_current_span())
+    aws_credentials_ready = os.environ.get(_AWS_CREDENTIALS_REQUIRED_ENV_NAME) != "true"
+    if not aws_credentials_ready:
+        aws_credentials_ready = _has_aws_credentials(server_logger=server_logger)
+
+    def health() -> ResponseReturnValue:
+        nonlocal aws_credentials_ready
+        if not aws_credentials_ready:
+            aws_credentials_ready = _has_aws_credentials(server_logger=server_logger)
+        return ("OK", 200) if aws_credentials_ready else ("", 503)
+
+    app.add_url_rule("/health", "health", health)
+    app.add_url_rule(
+        "/health/queue_runner", "queue_runner_health", _queue_runner_health
+    )
+
+    job_queue = JobQueue(
+        create_datastore(create_db_engine(IntegrationDBService.RUNNER))
+    )
+
+    profiles = load_profiles()
+    for profile_metadata in profiles:
+        for job in profile_metadata.jobs:
+            match job:
+                case job_definition_t.CronJobDefinition():
+                    continue
+                case (
+                    job_definition_t.CustomHttpJobDefinition()
+                    | job_definition_t.WebhookJobDefinition()
+                    | job_definition_t.UncountableWebhookJobDefinition()
+                ):
+                    register_route(
+                        server_logger=server_logger,
+                        profile_meta=profile_metadata,
+                        job=job,
+                        job_queue=job_queue,
+                    )
+                case _:
+                    assert_never(job)
+
+
+main()
+
+
+if __name__ == "__main__":
+    app.run(
+        host="0.0.0.0",
+        port=get_http_server_port(),
+        debug=get_server_env() == "playground",
+        exclude_patterns=[],
+    )

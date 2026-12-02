@@ -239,7 +239,10 @@ class WeblateConfig(_ConfigParser):
         if candidate is None:
             return None
 
-        cls._resolve_project_path(candidate, directories[-1], frozenset())
+        boundary = directories[-1]
+        if not cls._is_repository_root(boundary):
+            boundary = candidate.parent
+        cls._resolve_project_path(candidate, boundary, frozenset())
         return candidate
 
     def _restrict_project_config(self, parser: RawConfigParser) -> None:
@@ -263,6 +266,9 @@ class WeblateConfig(_ConfigParser):
         parser = _ConfigParser(delimiters=("=",))
         try:
             loaded = parser.read(path)
+        except UnicodeError:
+            msg = f"Invalid configuration file: {path} (UnicodeError)"
+            raise WLCConfigurationError(msg) from None
         except ConfigParserError as error:
             # Parser diagnostics can include credentials from the input file.
             detail = type(error).__name__
@@ -327,11 +333,9 @@ class WeblateConfig(_ConfigParser):
                 if project_path is not None
                 else self.find_project_config()
             )
-            if config is not None:
-                loaded = self._read_config(config, "project")
-                if not loaded and project_path is not None:
-                    msg = f"Could not read configuration file: {config.absolute()}"
-                    raise WLCConfigurationError(msg)
+            if config is not None and not self._read_config(config, "project"):
+                msg = f"Could not read configuration file: {config.absolute()}"
+                raise WLCConfigurationError(msg)
 
         if self.has_option(self.section, "key"):
             msg = "Using 'key' in settings is insecure, use [keys] section instead."

@@ -32,8 +32,7 @@ A feature that each solver family runs in its own way carries one
 and drift, as data on the one row. They are not separately switchable: the
 feature's keyword and variable turn every family's on and off. Today that
 is ``pair_reuse`` (momwire#2063 step 4), whose bspline and razor2p rows
-carry the deprecated spellings those families took before it was one
-switch (``offset_reuse``, ``razor_pair_reuse``: :attr:`FamilyReach.alias`).
+are one switch with one keyword and one variable.
 On a family, a NATIVE row outside its reach is withheld (off, and
 :func:`withheld` says so) rather than refused: the switch asks for "what
 this solver supports here".
@@ -166,6 +165,18 @@ ENV_PREFIX = "MOMWIRE_X_"
 # empty, "0", ...) is off. The executables' scan uses the same set.
 _ON = frozenset({"1", "true", "yes", "on"})
 
+# The per-family spellings of `pair_reuse`, removed in 0.100.0 (momwire#2063
+# step 4): variable -> the one that replaces it. They are never read as a
+# feature: set non-blank they decide nothing, and are named once per process
+# (`_warn_removed_env`). standalone/momwire_razor2p.cpp copies this table
+# (REMOVED_ENV) and its sentence; tests/test_features_registry.py holds both.
+REMOVED_ENV = {
+    "MOMWIRE_X_OFFSET_REUSE": "MOMWIRE_X_PAIR_REUSE",
+    "MOMWIRE_X_RAZOR_PAIR_REUSE": "MOMWIRE_X_PAIR_REUSE",
+}
+REMOVED_ENV_NOTE = "{var} was removed in 0.100.0 and is ignored; use {new}"
+_removed_env_warned = False
+
 # The executables' refusal, word for word (`feature_refusal` in
 # standalone/momwire_razor2p.cpp; the test holds the two equal).
 EXE_REFUSAL = (
@@ -187,13 +198,6 @@ SOLVERS = ("bspline", "razor", "sinusoidal", "sinusoidal_galerkin")
 DEFAULT_DRIFT_MAX = 1e-6
 
 
-# The deprecated per-family spellings of a feature (`FamilyReach.alias`) are
-# read and warned in the release that made them aliases and removed in the
-# next minor (Steve, 2026-11-27: one minor, not the engine aliases' two).
-ALIAS_DEPRECATED_IN = "0.99.0"
-ALIAS_REMOVED_IN = "0.100.0"
-
-
 @dataclass(frozen=True)
 class FamilyReach:
     """What one solver family runs of a feature: its reach (``<=`` the
@@ -201,21 +205,12 @@ class FamilyReach:
     on that family (``<=`` the feature's ``drift``). Data only, never a
     switch of its own.
 
-    `alias` is the keyword this family took for the feature before it was
-    one switch, and ``MOMWIRE_X_<ALIAS>`` its variable: each still turns
-    the feature on or off on this family alone, with a
-    ``DeprecationWarning``, and the feature's own keyword or variable,
-    when given, wins over it (:func:`enabled`)."""
+    """
 
     solver: str
     reach: int
     kind: str
     drift: float
-    alias: str | None = None
-
-    @property
-    def alias_env(self) -> str | None:
-        return None if self.alias is None else ENV_PREFIX + self.alias.upper()
 
 
 @dataclass(frozen=True)
@@ -253,7 +248,7 @@ class Feature:
     # still turns it off. Outside its reach the default is off.
     default: bool = False
     # One row per solver family that runs it in its own way (`FamilyReach`):
-    # per-family reach, kind, drift and deprecated spelling, as data. A
+    # per-family reach, kind and drift, as data. A
     # family with no row runs the feature at the feature's own reach, kind
     # and drift.
     families: tuple[FamilyReach, ...] = ()
@@ -289,7 +284,10 @@ FEATURES: dict[str, Feature] = {
         # classes of (observer segment, source segment) pairs on the common
         # core (`_bspline_pair_reuse_core.h`) and evaluates each class's
         # moments once with the shipped off-edge kernel; its same-edge pairs
-        # are keyed apart, each class the same-edge routine's (step 3); its
+        # are keyed apart, each class the same-edge routine's (step 3); a
+        # level edge's own image pairs key on the edge's h, the offset and
+        # the height (momwire#2180), the general key's quanta being finer
+        # than a long wire's lengths' rounding; its
         # Sommerfeld remainder has a plan of its own (step 2b), its segment
         # pairs keyed by the plane's invariants, each class evaluated once by
         # the fused remainder kernel; a front end's edge-pair hint (PRs #1810,
@@ -354,6 +352,7 @@ FEATURES: dict[str, Feature] = {
                 "tests/test_pair_reuse_chunked_2020.py",
                 "tests/test_bs2_fused_assembly_2166.py",
                 "tests/test_bs2_image_reuse_shared_2063.py",
+                "tests/test_bs2_image_edge_key_2180.py",
                 "tests/test_bs2_remainder_plane_reuse_2063.py",
                 "tests/test_sin_pair_reuse_fold_census.py",
                 "tests/test_sin_pair_reuse_cxx_1911.py",
@@ -395,6 +394,12 @@ FEATURES: dict[str, Feature] = {
                 # its fan dipole flat and drooped, free and Sommerfeld;
                 # 4.5e-12, 3.3e-12 and 2.3e-13 on the 10-element Yagi,
                 # 3.5-wavelength long wire and 32-radial vertical decks.
+                # With the level-edge image key (momwire#2180), over
+                # Sommerfeld: 1.6e-11 on antennaknobs' long wire (N 180,
+                # 2,507 segments; 1.4e-12 under the general key), 9.2e-12
+                # and 9.5e-14 on its uniform-cores Yagi at 180 and 120,
+                # 2.7e-12 on the Yagi at 120 with its own cores, 5.7e-12 on
+                # its 16-radial vertical, 1.7e-12 on the fan dipole flat.
                 # Outside 5e-10, the bound every other deck holds: the #1971
                 # hairpin (cond(Z) ~7e9, its bridge's pairs all near singles
                 # at their own bits) moves 1.5e-9 over refl-coef, 1.0e-9 over
@@ -408,13 +413,7 @@ FEATURES: dict[str, Feature] = {
                 # 0.3 m square loop at 137 kHz (440 segments, the tensor
                 # route) moves 5.2e-7, of which the sum order alone is
                 # 5.7e-7, where its off fill moves 5.8e-7 translated 3.7 m.
-                FamilyReach(
-                    "bspline",
-                    reach=9,
-                    kind="python",
-                    drift=2e-9,
-                    alias="offset_reuse",
-                ),
+                FamilyReach("bspline", reach=9, kind="python", drift=2e-9),
                 # razor: reach 8, every Python route and the nec5 executables
                 # (levels 6 to 8; nec5-razor2p's route). Not 9 or 10: the
                 # nec42 executables have no razor2p route. Native: outside its
@@ -445,13 +444,7 @@ FEATURES: dict[str, Feature] = {
                 # translated 3.3 m (up to 9.4e-10 at 2.1 mm), the pairs differ
                 # from their representatives only by coordinate rounding
                 # (KEY_BITS), and `verify` passes. 2e-9 is about 5x the worst.
-                FamilyReach(
-                    "razor",
-                    reach=8,
-                    kind="native",
-                    drift=2e-9,
-                    alias="razor_pair_reuse",
-                ),
+                FamilyReach("razor", reach=8, kind="native", drift=2e-9),
                 # sinusoidal: every level. The class map moves Z itself by
                 # ~1e-12 relative to its largest entry, and the solve
                 # amplifies that at the feed. Measured over every frequency of
@@ -722,10 +715,36 @@ FEATURES: dict[str, Feature] = {
         # (momwire#1898): Z reduced to the constraint null space in place,
         # where the Schur route back-substitutes n_c extra right-hand sides.
         # The shipped fill and LAPACK, on a smaller system; the same
-        # Galerkin solution up to rounding.
+        # Galerkin solution up to rounding. A constraint matrix not of the
+        # exact shape (+-1 entries, no column in two rows, no empty row)
+        # takes the Schur route and says why ("schur: <reason>"), so no deck
+        # is refused for it. The sector route reduces each harmonic's rows
+        # (momwire#1983).
+        #
+        # Reach 9 (2026-11-28): every level bs2 runs on, the Python routes
+        # and drop-ins (levels 1 to 5) and the nec5-bs2 and nec42-bs2
+        # executables (6 to 9), whose `bspline::solve_ports` runs the same
+        # reduction bit for bit (tests/test_kcl_nullspace_cxx_1898.py). Not
+        # 10 or 11: those executables have no bs2 route.
+        #
+        # On by default since 2026-11-28 (Steve, on momwire#2187: "Lets make
+        # this the default then"). The evidence, #2187's step 0 census
+        # (Rocketlake, 4 threads, the NEC-5 drop-in, medians of 3): the
+        # factor 2.6x faster on the junction-heavy decks (the W8IO whip
+        # 82.9 -> 32.2 s, sym4 72.0 -> 27.9 s, hex6 75.1 -> 37.9 s; the
+        # whip's 11,947 unknowns -> 9,918), and on the small and medium decks
+        # (251 to 1,940 segments: a 10-element Yagi, a long wire, a 32-radial
+        # vertical, the uniform-cores fan dipole, a buried hub) no measurable
+        # cost and the same printed numbers. The drift bound below is 1e-11:
+        # the whip measured 6.7e-13, but the Skylake nightly's sweep found
+        # 5.28e-12 on a 48-radial screen (2026-11-30, below), so the first
+        # bound, 1e-12, was too tight. Still five decades under
+        # DEFAULT_DRIFT_MAX.
+        # MOMWIRE_X_KCL_NULLSPACE=0, or the keyword False, is the Schur
+        # route, bit for bit as before the promotion.
         Feature(
             name="kcl_nullspace",
-            reach=1,
+            reach=9,
             env="MOMWIRE_X_KCL_NULLSPACE",
             solvers=("bspline",),
             kind="python",
@@ -747,9 +766,15 @@ FEATURES: dict[str, Feature] = {
                 "cages, grids)."
             ),
             # Measured on the ELT whip (2,029 rows), nec5-bs2 degrees 1
-            # and 2, free space and Sommerfeld: at most 6.7e-13.
-            drift=1e-12,
+            # and 2, free space and Sommerfeld: at most 6.7e-13. The Skylake
+            # nightly's sweep (momwire#1837, night 2026-11-29): 152 cases
+            # moved, every one back to its 11-28 Z bit for bit with
+            # MOMWIRE_X_KCL_NULLSPACE=0; largest screen1131 radials=48 over
+            # the fast ground 5.28e-12, the fan dipole over Sommerfeld
+            # 1.84e-12, screen1131 radials=48 in free space 1.13e-12.
+            drift=1e-11,
             offer=True,
+            default=True,
         ),
         # The exact-kernel point moments as a k-series (Python and its C++
         # port): a new numerical path that flips last printed digits. The
@@ -1200,8 +1225,9 @@ class FeatureNotCertified(RuntimeError):
 # blanks or tabs, starts with "momwire:" (any case), and the name is the run
 # of ASCII letters, digits and underscores after it (blanks or tabs between),
 # lowered; the rest of the line is ignored. Lines end at CR or LF. EZNEC
-# copies a model's description into the deck's CM lines, one line of it a
-# card, so a user types the pragma there. The deck readers never see this:
+# writes only the model's title as a CM card (under 30 characters, and the
+# model's name), so its users set the variable instead (portal-usage.md;
+# Steve, 2026-11-30). The deck readers never see this:
 # a pragma card is an ordinary comment, echoed as before.
 #
 # A pragma acts as the feature's VARIABLE would for that deck, never as its
@@ -1327,36 +1353,31 @@ def _set(var: str) -> str | None:
     return value.strip() if value is not None and value.strip() else None
 
 
-def _warn_alias(old: str, new: str, stacklevel: int) -> None:
-    warnings.warn(
-        f"{old} is deprecated; use {new} (momwire#2063)",
-        DeprecationWarning,
-        stacklevel=stacklevel + 1,
-    )
+def _warn_removed_env() -> None:
+    """Once per process, say of each removed variable that is set that it is
+    ignored (:data:`REMOVED_ENV`)."""
+    global _removed_env_warned
+    if _removed_env_warned:
+        return
+    _removed_env_warned = True
+    for var, new in REMOVED_ENV.items():
+        if _set(var) is not None:
+            warnings.warn(
+                REMOVED_ENV_NOTE.format(var=var, new=new), FutureWarning, stacklevel=4
+            )
 
 
-def _env_value(
-    feature: Feature, solver: str | None = None, *, warn: bool = False
-) -> bool | None:
+def _env_value(feature: Feature) -> bool | None:
     """What the environment says of `feature`: True (on), False (set to
     anything else, "0" say) or None (unset or empty: the default).
 
     The feature's own variable first, then its older spellings
-    (``aliases``), then a family's deprecated variable
-    (:attr:`FamilyReach.alias_env`: `solver`'s alone, or any family's when
-    `solver` is None), each warned when `warn`. Unset, a pragma of the deck
+    (``aliases``). Unset, a pragma of the deck
     being answered (:func:`pragma_scope`) reads as on."""
+    _warn_removed_env()
     for var in (feature.env, *feature.aliases):
         value = _set(var)
         if value is not None:
-            return value.lower() in _ON
-    for fam in feature.families:
-        if fam.alias_env is None or solver not in (None, fam.solver):
-            continue
-        value = _set(fam.alias_env)
-        if value is not None:
-            if warn:
-                _warn_alias(f"variable {fam.alias_env}", feature.env, stacklevel=5)
             return value.lower() in _ON
     if feature.name in pragmas_on():
         return True
@@ -1373,8 +1394,8 @@ def requested(name: str, kwarg_value: object = None) -> bool | None:
     return _env_value(FEATURES[name])
 
 
-def _env_on(feature: Feature, solver: str | None = None) -> bool:
-    return _env_value(feature, solver) is True
+def _env_on(feature: Feature) -> bool:
+    return _env_value(feature) is True
 
 
 def default_on(name: str, context: str | None = None) -> bool:
@@ -1399,23 +1420,17 @@ def family(name: str, solver: str | None) -> FamilyReach | None:
 def _decide(
     name: str,
     kwarg_value: object,
-    alias_value: object,
     solver: str | None,
     context: str | None,
-    warn: bool,
 ) -> tuple[bool, bool]:
     """(asked on, withheld): what :func:`enabled` decides before refusing.
 
-    The order: the keyword, then the family's deprecated keyword
-    (`alias_value`), then the variable, then the family's deprecated
-    variable, then a pragma, then the default. On, a native family row
-    outside its reach is withheld."""
+    The order: the keyword, then the variable, then a pragma, then the
+    default. On, a native family row outside its reach is withheld."""
     if kwarg_value is not None:
         on = bool(kwarg_value)
-    elif alias_value is not None:
-        on = bool(alias_value)
     else:
-        env = _env_value(FEATURES[name], solver, warn=warn)
+        env = _env_value(FEATURES[name])
         on = default_on(name, context) if env is None else env
     return on, on and _withheld_here(name, solver, context)
 
@@ -1426,7 +1441,6 @@ def enabled(
     *,
     context: str | None = None,
     solver: str | None = None,
-    alias_value: object = None,
 ) -> bool:
     """Whether `name` is on: the keyword's value when one was passed (not
     None), else its environment variable when set, else its default
@@ -1434,12 +1448,9 @@ def enabled(
     here). A native feature that is on outside its reach raises
     :class:`FeatureNotCertified`.
 
-    On solver family `solver`, its row (:func:`family`) adds the family's
-    deprecated keyword (`alias_value`, the value the caller was given for
-    it) after the keyword, and its deprecated variable after the variable:
-    the feature's own spelling, when given, wins. A native row outside its
-    reach is off rather than refused (:func:`withheld`)."""
-    on, held = _decide(name, kwarg_value, alias_value, solver, context, warn=False)
+    On solver family `solver`, a native row outside its reach is off rather
+    than refused (:func:`withheld`)."""
+    on, held = _decide(name, kwarg_value, solver, context)
     if held:
         return False
     if on:
@@ -1461,12 +1472,11 @@ def withheld(
     *,
     context: str | None = None,
     solver: str | None = None,
-    alias_value: object = None,
 ) -> bool:
     """Whether `name` was asked for on family `solver` and stayed off because
     that family's row is native and outside its reach here (:func:`enabled`'s
     soft refusal), so a solver can say why it did not reuse."""
-    return _decide(name, kwarg_value, alias_value, solver, context, warn=False)[1]
+    return _decide(name, kwarg_value, solver, context)[1]
 
 
 def honours(name: str, solver: str) -> bool:
@@ -1492,11 +1502,7 @@ def bind(
     set: SinusoidalGalerkinSolver runs SinusoidalSolver's constructor) is
     off, and its variable is not read.
 
-    A keyword may also be a deprecated spelling of a feature on `kind`
-    (:attr:`FamilyReach.alias`): it is not a feature, has no answer of its
-    own, and reaches the feature in the order :func:`enabled` documents,
-    with a ``DeprecationWarning`` when it is not None; so does the family's
-    deprecated variable. A feature withheld on `kind` (a native row outside
+    A feature withheld on `kind` (a native row outside
     its reach) is off, and its name is kept on ``solver.features_withheld``
     (:func:`withheld`).
 
@@ -1513,21 +1519,6 @@ def bind(
     and is kept on ``solver.features_deferred``."""
     if kind not in SOLVERS:
         raise ValueError(f"no solver family {kind!r} in the feature registry")
-    spellings = {
-        fam.alias: name
-        for name, f in FEATURES.items()
-        for fam in f.families
-        if fam.alias is not None and fam.solver == kind
-    }
-    alias_values: dict[str, object] = {}
-    for alias, name in spellings.items():
-        if alias in kwargs:
-            value = kwargs.pop(alias)
-            if value is not None:
-                _warn_alias(
-                    f"keyword {alias!r}", f"{FEATURES[name].kwarg!r}", stacklevel=3
-                )
-                alias_values[name] = value
     unknown = sorted((set(kwargs) | set(deferred)) - set(FEATURES))
     if unknown:
         raise TypeError(f"bind: no feature named {', '.join(unknown)}")
@@ -1558,25 +1549,21 @@ def bind(
         if not honours(name, kind):
             bound[name] = False
             continue
-        alias = alias_values.get(name)
-        # once with the deprecation warning, then as `enabled` decides
-        if _decide(name, value, alias, kind, None, warn=True)[1]:
+        if _decide(name, value, kind, None)[1]:
             held.append(name)
             bound[name] = False
         else:
-            bound[name] = enabled(name, value, solver=kind, alias_value=alias)
+            bound[name] = enabled(name, value, solver=kind)
     solver.features_bound = bound
     solver.features_withheld = tuple(held)
     solver.features_deferred = tuple(deferred)
     return bound
 
 
-def active(solver: str | None = None) -> list[str]:
+def active() -> list[str]:
     """The features the environment turns on, in registry order (a
-    default-on one only when its variable says on, not by its default), for
-    solver family `solver` (a family's deprecated variable counts only for
-    its own family; None, any family's)."""
-    return [name for name, f in FEATURES.items() if _env_on(f, solver)]
+    default-on one only when its variable says on, not by its default)."""
+    return [name for name, f in FEATURES.items() if _env_on(f)]
 
 
 # The executable a basis name selects, by its level family. Keys are the
@@ -1763,8 +1750,7 @@ def stamp(context: str | None = None, solver: str | None = None) -> str:
     reach here as it runs (:func:`_certified_as_run`: its family row's reach
     on a family that has one), `context` defaulting to the running one. A
     default-on feature is never named: on, it is the stable path; turned
-    off, the printout is the one before it was promoted. A feature turned
-    on by a family's deprecated variable is named by its own name.
+    off, the printout is the one before it was promoted.
 
     `solver` is the running solver's family (:data:`SOLVERS`, or ``""`` for
     one that honours none; :func:`basis_solver`): only the features that run
@@ -1774,7 +1760,7 @@ def stamp(context: str | None = None, solver: str | None = None) -> str:
     context = _CONTEXT.get() if context is None else context
     names = [
         n
-        for n in active(solver or None)
+        for n in active()
         if not default_on(n, context)
         and (solver is None or _runs_on(n, solver, context))
     ]
@@ -1798,7 +1784,7 @@ def _certified_as_run(name: str, solver: str | None, context: str) -> bool:
     for fam in feature.families:
         if solver is not None and fam.solver != solver:
             continue
-        if solver is None and not _env_on(feature, fam.solver):
+        if solver is None and not _env_on(feature):
             continue
         if _withheld_here(name, fam.solver, context):
             continue

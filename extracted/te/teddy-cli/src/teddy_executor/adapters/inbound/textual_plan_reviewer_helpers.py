@@ -10,7 +10,44 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-MAX_LABEL_LENGTH = 60
+# The separator between an action's type and its summary. The row cut finds it
+# to know how many cells the identity prefix spends before the summary begins,
+# so one value governs the produced label and the truncation alike.
+ACTION_LABEL_SEPARATOR = " – "
+
+# The suffix a modified row carries. The label formatter appends it and the
+# tree re-appends it after cutting the row to its budget, so one value governs
+# both sides: a diverging suffix would let the cut drop the marker.
+MODIFIED_MARKER = " *modified"
+
+# The detail pane's key for an action's own description, which the resolver
+# appends as the last row instead of rendering it among the parameters.
+DESCRIPTION_DETAIL_KEY = "description"
+
+# A parameter value above this budget, or carrying any newline, has no honest
+# single-line representation and opens in the external editor instead.
+MAX_INLINE_PARAM_LENGTH = 100
+
+# The persona leaf beneath the System row: its payload type and the one
+# formatter both mount time and a persona switch render through, so a switch
+# cannot leave the label shaped differently from how the tree was built.
+SYSTEM_PROMPT_LEAF_TYPE = "SYSTEM_PROMPT"
+
+
+def format_system_prompt_label(agent_name: str, tokens: int) -> str:
+    """Render the persona leaf's label: the agent name and its token budget."""
+    return f"[bold]{agent_name}[/] [#888888]{tokens / 1000.0:.1f}k[/]"
+
+
+def needs_external_editor(value: str) -> bool:
+    """Whether a rendered parameter value must open in the external editor.
+
+    A value carrying a newline loses its line breaks in a single-line `Input`,
+    and one above the inline budget degrades into horizontal scrolling. The
+    budget triggers only strictly above itself, so a value at exactly
+    ``MAX_INLINE_PARAM_LENGTH`` stays inline.
+    """
+    return "\n" in value or len(value) > MAX_INLINE_PARAM_LENGTH
 
 
 def extract_status_emoji(raw_status: str) -> str:
@@ -29,9 +66,17 @@ def extract_status_emoji(raw_status: str) -> str:
 
 def populate_context_detail(app: "ReviewerApp", pane: Any, data: Any) -> None:
     """Extract context-specific detail population logic."""
+    from teddy_executor.adapters.inbound.textual_plan_reviewer_logic import (
+        CONTEXT_ROOT,
+        HISTORY_LABEL,
+        SESSION_LABEL,
+        SYSTEM_LABEL,
+        TURN_LABEL,
+    )
     from teddy_executor.adapters.inbound.textual_plan_reviewer_widgets import DetailItem
     from teddy_executor.core.domain.models.project_context import ContextItem
     from teddy_executor.core.utils.markdown import is_session_history_path
+    from teddy_executor.core.utils.money import format_cached_share, format_cost_usd
 
     if isinstance(data, ContextItem):
         pane.append(DetailItem("Path", data.path))
@@ -48,7 +93,7 @@ def populate_context_detail(app: "ReviewerApp", pane: Any, data: Any) -> None:
         pane.append(DetailItem("Scope", data.scope))
         if data.auto_prune_reason:
             pane.append(DetailItem("Auto-Prune", data.auto_prune_reason))
-    elif isinstance(data, dict) and data.get("type") == "SYSTEM_PROMPT":
+    elif isinstance(data, dict) and data.get("type") == SYSTEM_PROMPT_LEAF_TYPE:
         pane.append(DetailItem("Agent", data.get("agent", "Unknown")))
         pane.append(DetailItem("Tokens", f"{data.get('tokens', 0) / 1000.0:.1f}k"))
     elif app.project_context:
@@ -67,16 +112,11 @@ def populate_context_detail(app: "ReviewerApp", pane: Any, data: Any) -> None:
         )
         pane.append(
             DetailItem(
-                "Total Context",
+                "Context",
                 f"{total_tokens / 1000.0:.1f}k / {window_val} tokens",
             )
         )
-        pane.append(
-            DetailItem(
-                "• System",
-                f"{(app.project_context.system_prompt_tokens + system_info_tokens) / 1000.0:.1f}k",
-            )
-        )
+        system_tokens = app.project_context.system_prompt_tokens + system_info_tokens
         session_root = app.project_context.session_root
         session_tokens = sum(
             i.token_count
@@ -95,9 +135,71 @@ def populate_context_detail(app: "ReviewerApp", pane: Any, data: Any) -> None:
             if is_session_history_path(i.path, session_root)
         )
 
+        if data == CONTEXT_ROOT:
+            prompt_tokens, cached_tokens = _session_usage(app)
+            model_label = _model_label(app.project_context.model_name)
+            pane.append(DetailItem("Model", model_label))
+            pane.append(
+                DetailItem(
+                    "Session Cost",
+                    format_cost_usd(app.project_context.session_cost)
+                    + format_cached_share(
+                        app.project_context.session_cost,
+                        prompt_tokens,
+                        cached_tokens,
+                    ),
+                )
+            )
+            return
+
+        if data not in (SYSTEM_LABEL, SESSION_LABEL, TURN_LABEL, HISTORY_LABEL):
+            return
+
+        pane.append(DetailItem("• System", f"{system_tokens / 1000.0:.1f}k"))
         pane.append(DetailItem("• Session", f"{session_tokens / 1000.0:.1f}k"))
         pane.append(DetailItem("• Turn", f"{turn_tokens / 1000.0:.1f}k"))
         pane.append(DetailItem("• History", f"{history_tokens / 1000.0:.1f}k"))
+
+
+def _model_label(model_name: Optional[str]) -> str:
+    """Render the model row as one identity: ``provider/name`` when one is known.
+
+    A LiteLLM provider prefix is optional, so a provider-less model states its
+    bare name and an unresolved one states ``Unknown`` rather than inventing a
+    provider that answered nothing.
+    """
+    from teddy_executor.core.utils.model_identity import split_model_identity
+
+    name, provider = split_model_identity(model_name)
+    if provider == "unknown":
+        return name
+    return f"{provider}/{name}"
+
+
+def _session_usage(app: "ReviewerApp") -> tuple[int, int]:
+    """Read the session's cumulative prompt/cached pair from turn metadata.
+
+    The reviewed turn's ``meta.yaml`` carries the same cumulative pair the
+    terminal telemetry renders, and the reviewer already holds the session
+    manager that reads it. Both handles are read through ``getattr`` because the
+    reviewer is built at call sites holding neither, and a metadata answer that
+    is not a mapping is treated as absent rather than coerced: a spec-bound
+    double would otherwise be read as a real token count.
+    """
+    import pathlib
+    from collections.abc import Mapping
+
+    manager = getattr(app, "_session_manager", None)
+    plan_path = getattr(getattr(app, "plan", None), "plan_path", None)
+    if manager is None or not plan_path:
+        return 0, 0
+    meta = manager.load_turn_meta(str(pathlib.Path(plan_path).parent))
+    if not isinstance(meta, Mapping):
+        return 0, 0
+    return (
+        int(meta.get("cumulative_prompt_tokens") or 0),
+        int(meta.get("cumulative_cached_tokens") or 0),
+    )
 
 
 # Editor helpers moved to textual_plan_reviewer_editor.py
@@ -129,8 +231,8 @@ def format_context_item_label(
     display_path = disp_name if disp_name else item.path
 
     if not item.selected:
-        return f"  [s dim]{display_path}{status_part} {token_str}[/]"
-    return f"  [bold]{display_path}[/]{status_part} [#888888]{token_str}[/]"
+        return f"[s dim]{display_path}{status_part} {token_str}[/]"
+    return f"[bold]{display_path}[/]{status_part} [#888888]{token_str}[/]"
 
 
 def build_context_section(app: "ReviewerApp", tree: Any) -> Any:
@@ -153,11 +255,13 @@ def build_context_section(app: "ReviewerApp", tree: Any) -> Any:
     session_root = app.project_context.session_root
     con_root = tree.root.add("[bold]Context[/]", data=CONTEXT_ROOT, expand=False)
     con_root.add_leaf("[#888888 italic]System:[/]", data=SYSTEM_LABEL)
-    token_str = f" [#888888]{app.project_context.system_prompt_tokens / 1000.0:.1f}k[/]"
     con_root.add_leaf(
-        f"  [bold]{app.project_context.agent_name}[/]{token_str}",
+        format_system_prompt_label(
+            app.project_context.agent_name,
+            app.project_context.system_prompt_tokens,
+        ),
         data={
-            "type": "SYSTEM_PROMPT",
+            "type": SYSTEM_PROMPT_LEAF_TYPE,
             "agent": app.project_context.agent_name,
             "tokens": app.project_context.system_prompt_tokens,
         },
@@ -174,7 +278,7 @@ def build_context_section(app: "ReviewerApp", tree: Any) -> Any:
                 )
                 count += 1
         if count == 0:
-            con_root.add_leaf("  [#888888](None)[/]", data=label)
+            con_root.add_leaf("[#888888](None)[/]", data=label)
 
     # Chronological history turns
     history_items = [
@@ -189,6 +293,64 @@ def build_context_section(app: "ReviewerApp", tree: Any) -> Any:
             con_root.add_leaf(format_context_item_label(item, session_root), data=item)
 
     return con_root
+
+
+def _preorder(root: Any) -> Any:
+    """Yield ``root`` and every descendant in render order."""
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        yield node
+        stack.extend(reversed(node.children))
+
+
+def section_sequence(tree: Any) -> list[Any]:
+    """Return the built tree's section nodes in render order.
+
+    The sequence is read from the tree rather than from a constant list, so a
+    panel that carries no context root and a session with no history both walk
+    exactly the sections that exist. An empty scope group renders a ``(None)``
+    leaf repeating its header's own sentinel, so each section is recorded once:
+    keeping the first occurrence leaves the cursor on the header instead of a
+    placeholder row.
+    """
+    from teddy_executor.adapters.inbound.textual_plan_reviewer_logic import (
+        is_section_payload,
+    )
+
+    sequence: list[Any] = []
+    seen: set[str] = set()
+    for node in _preorder(tree.root):
+        data = node.data
+        if is_section_payload(data) and data not in seen:
+            seen.add(data)
+            sequence.append(node)
+    return sequence
+
+
+def containing_section(node: Any) -> Any:
+    """Return the section node governing ``node``, or ``None``.
+
+    Membership is positional, not parental: the context pane renders each scope
+    header and its rows as siblings under the Context root, so a row is governed
+    by the last section node at or before it in render order. A section node
+    governs itself, and the invisible tree root governs nothing.
+    """
+    from teddy_executor.adapters.inbound.textual_plan_reviewer_logic import (
+        is_section_payload,
+    )
+
+    root = node
+    while root.parent is not None:
+        root = root.parent
+
+    governing = None
+    for current in _preorder(root):
+        if is_section_payload(current.data):
+            governing = current
+        if current is node:
+            return governing
+    return None
 
 
 def handle_mount_logic(app: Any, update_detail_fn: Any) -> None:
@@ -217,15 +379,15 @@ def handle_mount_logic(app: Any, update_detail_fn: Any) -> None:
         RATIONALE_ROOT,
         ACTION_PLAN_ROOT,
         RATIONALE_FALLBACK_TITLE,
-        rationale_entries,
+        rationale_sections,
     )
 
     rat_root = tree.root.add("[bold]Rationale[/]", data=RATIONALE_ROOT, expand=True)
-    for title, content in rationale_entries(app.plan.rationale):
+    for title, content in rationale_sections(app.plan.rationale):
         label = title
         if title == RATIONALE_FALLBACK_TITLE:
-            # The whole-block fallback is secondary: keep it visually quieter so
-            # it does not read as one of the protocol sections.
+            # Untitled content is secondary: keep it visually quieter so it
+            # does not read as one of the authored sections.
             label = f"[#888888 italic]{title}[/]"
         rat_root.add_leaf(
             label,
@@ -237,6 +399,8 @@ def handle_mount_logic(app: Any, update_detail_fn: Any) -> None:
     for action in app.plan.actions:
         if not hasattr(action, "_original_params"):
             action._original_params = action.params.copy()
+        if not hasattr(action, "_original_description"):
+            action._original_description = action.description
         act_root.add_leaf(format_node_label(action), data=action)
 
     # Initialize cursor: Context root if available, else Rationale root
@@ -257,38 +421,70 @@ def format_node_label(action: "ActionData") -> str:
     type_str = action.type.value if hasattr(action.type, "value") else str(action.type)
 
     if action.state == ExecutionStatus.RUNNING:
-        return f"[blue][RUNNING] {type_str}: {summary}[/]"
+        return f"[blue][RUNNING] {type_str}{ACTION_LABEL_SEPARATOR}{summary}[/]"
 
     if action.executed:
         color = "green" if action.state.value == "SUCCESS" else "red"
-        return f"[{color}][{action.state.value}] {type_str}: {summary}[/]"
+        return (
+            f"[{color}][{action.state.value}] "
+            f"{type_str}{ACTION_LABEL_SEPARATOR}{summary}[/]"
+        )
 
     prefix = "[✓]" if action.selected else "[ ]"
-    label = f"{prefix} {type_str}: {summary}"
+    label = f"{prefix} {type_str}{ACTION_LABEL_SEPARATOR}{summary}"
     if action.modified:
-        label += " *modified"
+        label += MODIFIED_MARKER
     return label
 
 
 def get_action_summary(action: "ActionData") -> str:
-    """Extract a concise summary for the action."""
+    """Extract the action's summary for its tree row.
+
+    The text is returned whole: the tree cuts the row at the pane's measured
+    width, so a second character budget here would truncate to a fixed count
+    with no relationship to the terminal, cutting too late on a normal one and
+    too early in a pane wider than itself.
+    """
     summary = action.description or ""
     if not summary:
         params = action.params
-        summary = str(
-            params.get("path") or params.get("resource") or params.get("command", "")
-        )
-
-    if len(summary) > MAX_LABEL_LENGTH:
-        summary = summary[: MAX_LABEL_LENGTH - 3] + "..."
+        if action.type == "MOVE":
+            source = params.get("source", "")
+            destination = params.get("destination", "")
+            summary = f"{source} -> {destination}"
+        else:
+            summary = str(
+                params.get("path")
+                or params.get("resource")
+                or params.get("command", "")
+            )
     return summary
 
 
+# Parameters a reviewer edits as text while the run consumes them as booleans.
+# The parser owns the one truthiness rule, so an edited "false" cannot survive
+# as the truthy string it looks like.
+BOOLEAN_PARAM_KEYS = frozenset(
+    {"overwrite", "match_all", "allow_failure", "background", "recursive"}
+)
+
+
 def _apply_param_edit(action: Any, key: str, new_val: str) -> None:
-    """Helper to apply parameter edits back to the action."""
+    """Helper to apply parameter edits back to the action.
+
+    The description is the one key whose write target is not the parameter map:
+    the row states ``action.description``, so a write into the map would accept
+    the edit and change nothing a reviewer can see.
+    """
     list_keys = {"queries", "reference_files"}
-    if key in list_keys:
+    if key == DESCRIPTION_DETAIL_KEY:
+        action.description = str(new_val)
+    elif key in list_keys:
         action.params[key] = [v.strip() for v in str(new_val).split(",") if v.strip()]
+    elif key in BOOLEAN_PARAM_KEYS:
+        from teddy_executor.core.services.parser_infrastructure import coerce_param
+
+        action.params[key] = coerce_param(new_val, bool)
     else:
         action.params[key] = str(new_val)
 
@@ -301,6 +497,8 @@ def handle_revert(app: ReviewerApp, node: Any, update_fn: Any) -> None:
         action.modified_fields.clear()
         if hasattr(action, "_original_params"):
             action.params = action._original_params.copy()
+        if hasattr(action, "_original_description"):
+            action.description = action._original_description
 
         ptf = getattr(action, "pending_temp_file", None)
         if isinstance(ptf, str):

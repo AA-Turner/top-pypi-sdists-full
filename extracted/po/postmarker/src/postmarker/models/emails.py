@@ -108,7 +108,10 @@ def prepare_attachments(attachment: AttachmentData) -> dict[str, Any]:
 
 def get_body(part: Message) -> str:
     payload = cast(bytes, part.get_payload(decode=True))
-    body = payload.decode("utf8")
+    try:
+        body = payload.decode(part.get_content_charset() or "utf8")
+    except LookupError:
+        body = payload.decode("utf8")
     # `set_content` (the modern email API, used by Django 6+) always appends a newline
     if isinstance(part, MIMEPart):
         body = body.removesuffix("\n")
@@ -131,11 +134,10 @@ def deconstruct_multipart_recursive(
         elif content_type == "text/html" and not html:
             html.append(get_body(message))
         else:
-            # Ignore underlying messages inside `message/rfc822` payload, because the message itself will be passed
+            # Ignore every part inside `message/rfc822` payload, because the message itself will be passed
             # as an attachment
             if content_type == "message/rfc822":
-                for part in cast(list[Message], message.get_payload()):
-                    seen.add(part)
+                seen.update(message.walk())
             attachments.append(message)
 
 

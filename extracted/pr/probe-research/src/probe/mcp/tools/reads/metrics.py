@@ -81,10 +81,14 @@ class MetricsMixin:
         )
 
     def run_coordinates(self, run_id: str) -> dict:
-        """The coordinate catalog is bounded by the series cap's cardinality
-        arithmetic (no pagination on the route), so this is one complete read."""
+        """The coordinate catalog's first page: the route's largest. Past it
+        the read says so rather than load a catalog no response can carry."""
+        page = self.source.run_coordinates_page(run_id)
+        more = bool(page.next_cursor)
         return self._envelope(
-            {"run_id": run_id, "coordinates": self.source.run_coordinates(run_id)}
+            {"run_id": run_id, "coordinates": page.items},
+            state=EnvelopeState.PARTIAL if more else EnvelopeState.COMPLETE,
+            missing=[MissingMarker.ROWS_BEYOND_PAGE_BOUND] if more else [],
         )
 
     def metrics_export(

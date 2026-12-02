@@ -1,0 +1,405 @@
+use std::collections::{BTreeMap, HashMap};
+
+use camino::Utf8PathBuf;
+use karva_python_semantic::ModulePath;
+use ruff_python_ast::{Stmt, StmtFunctionDef};
+use ruff_text_size::{TextRange, TextSize};
+
+use crate::parametrize::has_module_tags;
+
+/// The Python object whose docstring defines a doctest case.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DoctestTarget {
+    /// The containing Python module.
+    Module,
+
+    /// A module member, named relative to the containing module.
+    Object(String),
+}
+
+/// One docstring containing examples scheduled as a single doctest case.
+#[derive(Debug, Clone)]
+pub struct CollectedDoctest {
+    /// Python object that owns the docstring.
+    pub target: DoctestTarget,
+
+    /// Stable test selector.
+    pub name: String,
+
+    /// First executable prompt, or the docstring when no prompt range is available.
+    pub range: TextRange,
+}
+
+/// A collected module containing raw AST definitions and doctest metadata.
+/// This is populated during the parallel collection phase.
+#[derive(Debug, Clone)]
+pub struct CollectedModule {
+    /// Python import path and corresponding source path.
+    pub path: ModulePath,
+
+    /// Whether source defines tests or package configuration.
+    pub module_type: ModuleType,
+
+    /// The source text of the file (cached to avoid re-reading)
+    pub source_text: String,
+
+    /// Complete module statements retained for source-aware semantic checks.
+    pub module_body: Box<[Stmt]>,
+
+    /// Runtime module marks may add parameter cases beyond function decorators.
+    has_module_tags: bool,
+
+    /// Evidence retained before scheduling collection discards function bodies.
+    uses_benchmark: bool,
+
+    /// Test definitions; scheduling-only collection discards their bodies.
+    pub test_function_defs: Vec<StmtFunctionDef>,
+
+    /// Statically known case counts keyed by each definition's start offset.
+    parametrize_case_counts: BTreeMap<TextSize, usize>,
+
+    /// Docstrings containing doctest examples.
+    pub doctests: Vec<CollectedDoctest>,
+
+    /// Fixture function definitions (functions with fixture decorators)
+    pub fixture_function_defs: Vec<StmtFunctionDef>,
+}
+
+impl CollectedModule {
+    /// Whether module syntax refers to benchmark fixtures or metadata.
+    pub fn uses_benchmark(&self) -> bool {
+        self.uses_benchmark
+    }
+
+    pub(super) fn new(
+        path: ModulePath,
+        module_type: ModuleType,
+        module_body: &[Stmt],
+        source_text: String,
+    ) -> Self {
+        Self {
+            path,
+            module_type,
+            source_text,
+            has_module_tags: has_module_tags(module_body),
+            uses_benchmark: crate::uses_benchmark(module_body),
+            module_body: Box::default(),
+            test_function_defs: Vec::new(),
+            parametrize_case_counts: BTreeMap::new(),
+            doctests: Vec::new(),
+            fixture_function_defs: Vec::new(),
+        }
+    }
+
+    /// Returns the case count determined at collection time.
+    ///
+    /// Unknown counts keep the whole function in one worker assignment.
+    pub fn count_parametrize_cases(&self, function: &StmtFunctionDef) -> Option<usize> {
+        if self.has_module_tags {
+            None
+        } else {
+            self.parametrize_case_counts
+                .get(&function.range.start())
+                .copied()
+        }
+    }
+
+    pub(super) fn add_test_function_def(
+        &mut self,
+        function_def: StmtFunctionDef,
+        case_count: Option<usize>,
+    ) {
+        if !self.has_module_tags
+            && let Some(case_count) = case_count
+        {
+            self.parametrize_case_counts
+                .insert(function_def.range.start(), case_count);
+        }
+        self.test_function_defs.push(function_def);
+    }
+
+    pub(super) fn add_doctest(&mut self, doctest: CollectedDoctest) {
+        self.doctests.push(doctest);
+    }
+
+    pub(super) fn add_fixture_function_def(&mut self, function_def: StmtFunctionDef) {
+        self.fixture_function_defs.push(function_def);
+    }
+
+    fn file_path(&self) -> &Utf8PathBuf {
+        self.path.path()
+    }
+
+    /// Returns whether module provides tests or package configuration.
+    pub fn module_type(&self) -> ModuleType {
+        self.module_type
+    }
+
+    fn is_empty(&self) -> bool {
+        self.test_function_defs.is_empty()
+            && self.doctests.is_empty()
+            && self.fixture_function_defs.is_empty()
+    }
+}
+
+/// A collected package containing collected modules and subpackages.
+/// This is populated during the parallel collection phase.
+#[derive(Debug, Clone)]
+pub struct CollectedPackage {
+    /// The root directory path of this package.
+    pub path: Utf8PathBuf,
+
+    /// Test modules directly contained in this package, keyed by file path.
+    pub modules: HashMap<Utf8PathBuf, CollectedModule>,
+
+    /// Subpackages contained in this package, keyed by directory path.
+    pub packages: HashMap<Utf8PathBuf, Self>,
+
+    /// The `conftest.py` configuration module for this package, if any.
+    pub configuration_module: Option<CollectedModule>,
+}
+
+impl CollectedPackage {
+    /// Creates an empty package rooted at `path`.
+    pub fn new(path: Utf8PathBuf) -> Self {
+        Self {
+            path,
+            modules: HashMap::new(),
+            packages: HashMap::new(),
+            configuration_module: None,
+        }
+    }
+
+    fn path(&self) -> &Utf8PathBuf {
+        &self.path
+    }
+
+    /// Add a module to this package.
+    ///
+    /// If the module path does not start with our path, do nothing.
+    ///
+    /// If the module path equals our path, use update method.
+    ///
+    /// Otherwise, strip the current path from the start and add the module to the appropriate sub-package.
+    pub fn add_module(&mut self, module: CollectedModule) {
+        if !module.file_path().starts_with(self.path()) {
+            return;
+        }
+
+        if module.is_empty() {
+            return;
+        }
+
+        let Some(parent_path) = module.file_path().parent() else {
+            return;
+        };
+
+        if parent_path == self.path() {
+            if let Some(existing_module) = self.modules.get_mut(module.file_path()) {
+                existing_module.update(module);
+            } else if module.module_type() == ModuleType::Configuration {
+                self.update_configuration_module(module);
+            } else {
+                self.modules.insert(module.file_path().clone(), module);
+            }
+            return;
+        }
+
+        let Ok(relative_path) = module.file_path().strip_prefix(self.path()) else {
+            return;
+        };
+
+        let Some(first_component) = relative_path.components().next() else {
+            return;
+        };
+
+        let intermediate_path = self.path().join(first_component);
+
+        if let Some(existing_package) = self.packages.get_mut(&intermediate_path) {
+            existing_package.add_module(module);
+        } else {
+            let mut new_package = Self::new(intermediate_path);
+            new_package.add_module(module);
+            self.packages
+                .insert(new_package.path().clone(), new_package);
+        }
+    }
+
+    /// Set the configuration module (e.g., `conftest.py`) for this package.
+    pub fn add_configuration_module(&mut self, module: CollectedModule) {
+        self.configuration_module = Some(module);
+    }
+
+    /// Add a package to this package.
+    ///
+    /// If the package path equals our path, use update method.
+    ///
+    /// Otherwise, strip the current path from the start and add the package to the appropriate sub-package.
+    pub fn add_package(&mut self, package: Self) {
+        if !package.path().starts_with(self.path()) {
+            return;
+        }
+
+        if package.path() == self.path() {
+            self.update(package);
+            return;
+        }
+
+        let Ok(relative_path) = package.path().strip_prefix(self.path()) else {
+            return;
+        };
+
+        let Some(first_component) = relative_path.components().next() else {
+            return;
+        };
+
+        let intermediate_path = self.path().join(first_component);
+
+        if let Some(existing_package) = self.packages.get_mut(&intermediate_path) {
+            existing_package.add_package(package);
+        } else {
+            let mut new_package = Self::new(intermediate_path);
+            new_package.add_package(package);
+            self.packages
+                .insert(new_package.path().clone(), new_package);
+        }
+    }
+
+    fn update(&mut self, package: Self) {
+        for (_, module) in package.modules {
+            self.add_module(module);
+        }
+        for (_, package) in package.packages {
+            self.add_package(package);
+        }
+
+        if let Some(module) = package.configuration_module {
+            self.update_configuration_module(module);
+        }
+    }
+
+    fn update_configuration_module(&mut self, module: CollectedModule) {
+        if let Some(current_config_module) = self.configuration_module.as_mut() {
+            current_config_module.update(module);
+        } else {
+            self.configuration_module = Some(module);
+        }
+    }
+
+    /// Returns the total number of tests in this package and all subpackages.
+    pub fn test_count(&self) -> usize {
+        let module_tests: usize = self
+            .modules
+            .values()
+            .map(|m| m.test_function_defs.len() + m.doctests.len())
+            .sum();
+        let package_tests: usize = self.packages.values().map(Self::test_count).sum();
+        module_tests + package_tests
+    }
+
+    fn is_empty(&self) -> bool {
+        self.modules.is_empty() && self.packages.is_empty()
+    }
+
+    /// Remove empty modules and packages recursively.
+    pub fn shrink(&mut self) {
+        for package in self.packages.values_mut() {
+            package.shrink();
+        }
+
+        self.modules.retain(|_, module| !module.is_empty());
+        self.packages.retain(|_, package| !package.is_empty());
+    }
+}
+
+impl CollectedModule {
+    /// Update this module with another module.
+    /// Merges function definitions from the other module into this one.
+    fn update(&mut self, module: Self) {
+        if self.path == module.path {
+            self.has_module_tags |= module.has_module_tags;
+            self.uses_benchmark |= module.uses_benchmark;
+            for function in module.test_function_defs {
+                if !self
+                    .test_function_defs
+                    .iter()
+                    .any(|existing| existing.range == function.range)
+                {
+                    let count = module
+                        .parametrize_case_counts
+                        .get(&function.range.start())
+                        .copied();
+                    self.add_test_function_def(function, count);
+                }
+            }
+            for doctest in module.doctests {
+                if !self
+                    .doctests
+                    .iter()
+                    .any(|existing| existing.target == doctest.target)
+                {
+                    self.doctests.push(doctest);
+                }
+            }
+            add_new_definitions(
+                &mut self.fixture_function_defs,
+                module.fixture_function_defs,
+            );
+        }
+    }
+}
+
+fn add_new_definitions(existing: &mut Vec<StmtFunctionDef>, new_defs: Vec<StmtFunctionDef>) {
+    for def in new_defs {
+        if !existing.iter().any(|existing| existing.range == def.range) {
+            existing.push(def);
+        }
+    }
+}
+
+/// The type of module.
+/// Differentiates between test modules and configuration modules (e.g., `conftest.py`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModuleType {
+    /// A test module containing test function definitions.
+    Test,
+
+    /// A configuration module (e.g., `conftest.py`) containing fixtures and hooks.
+    Configuration,
+}
+
+impl From<&Utf8PathBuf> for ModuleType {
+    fn from(path: &Utf8PathBuf) -> Self {
+        if path
+            .file_name()
+            .is_some_and(|file_name| file_name == "conftest.py")
+        {
+            Self::Configuration
+        } else {
+            Self::Test
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use camino::Utf8PathBuf;
+
+    use super::CollectedPackage;
+
+    #[test]
+    fn shrink_removes_packages_that_become_empty_after_child_shrink() {
+        let mut root = CollectedPackage::new(Utf8PathBuf::from("/project"));
+        let mut child = CollectedPackage::new(Utf8PathBuf::from("/project/pkg"));
+        let empty_path = Utf8PathBuf::from("/project/pkg/empty");
+        child
+            .packages
+            .insert(empty_path.clone(), CollectedPackage::new(empty_path));
+        root.packages
+            .insert(Utf8PathBuf::from("/project/pkg"), child);
+
+        root.shrink();
+
+        assert!(root.packages.is_empty());
+    }
+}

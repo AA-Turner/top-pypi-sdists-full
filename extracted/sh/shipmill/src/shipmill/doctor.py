@@ -1,0 +1,1933 @@
+"""Check that a repository is ready for the bot: its policy, CHANGELOG, version files, and the
+workflows the bot calls"""
+
+import datetime as dt
+import importlib.util
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tomllib
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from shipmill import cli_command, deploy_runner, deprecations, fragments, ticks
+from shipmill import merge_checks as gating
+from shipmill.agent_as_person import NAME as AGENT_AS_PERSON
+from shipmill.agent_as_person import Flagged
+from shipmill.agents import (
+    AgentsConfig,
+    Author,
+    Credit,
+    MergeMethod,
+    ProductConfig,
+    RolesError,
+    WriteAs,
+    identity_choices,
+)
+from shipmill.app import (
+    OPTIONAL_PERMISSIONS,
+    PRODUCT_PERMISSIONS,
+    Api,
+    Clock,
+    Installation,
+    Lacks,
+    NotInstalled,
+    Signer,
+    check_key,
+    contents,
+    default_key,
+    installation,
+    jwt,
+    product_token,
+    with_home,
+)
+from shipmill.app_install import Checked
+from shipmill.app_install import check as app_reads
+from shipmill.app_login import client_secret_file, secret_refused, stored_logins
+from shipmill.autonomy import AGENT_STAGES, HOLD_LABEL, Autonomy, Hold, Stage
+from shipmill.changelog import Changelog
+from shipmill.claude_auth import ClaudeAuth
+from shipmill.claude_pause import LOGIN as LOGIN_CREDENTIAL
+from shipmill.claude_pause import NAMED, credential_id, load_pause, pauses_dir
+from shipmill.claude_token import FLAG as TOKEN_FLAG
+from shipmill.claude_token import LIFETIME, MAX_AGE, SETUP, Credential, Kind, Token
+from shipmill.config import config_path, policy_branch
+from shipmill.config import read as read_config
+from shipmill.decide import PART_ZONES, VETO_HOURS_KEY, DecisionPolicy, Zone, zones
+from shipmill.downstream import (
+    INPUTS,
+    RUN_NAME_RULE,
+    SECRET,
+    Downstream,
+    DownstreamConfig,
+    Installed,
+    Reader,
+    Unreadable,
+    declares_sha,
+    not_installed,
+)
+from shipmill.errors import ReleaseError
+from shipmill.gate import RECORD, VERIFY, Launch, load_launch, skills_dir, state_dir
+from shipmill.github import UPGRADE_LABEL, GitHub
+from shipmill.gitrepo import REMOTE, Git
+from shipmill.hooks import HookTest
+from shipmill.land import BLOCKING_BRANCH, WORK_PREFIX, blocked
+from shipmill.landing import ROW as LANDING
+from shipmill.landing import Branch, Landing, RulesReader, land_environment, landing_checks
+from shipmill.leaks import PRIVATE_FILE, Private, Visibility, checkout_dotenvs, secrets
+from shipmill.plugin import PLUGIN, USER_UPDATE, Fetch, GateCli, PyPI, publish_fix
+from shipmill.plugin import pypi as ask_pypi
+from shipmill.policy import BumpFrom, Lane, Mode, Policy, VersionFiles
+from shipmill.product import DIRECTION
+from shipmill.product import check as check_product
+from shipmill.requires import FILE as CONFIG_FILE
+from shipmill.requires import Requires
+from shipmill.requires import check as check_requires
+from shipmill.stamp import project_version
+from shipmill.upgrades import offers, pending
+from shipmill.verify import Result, Verified
+from shipmill.verify import fix as verify_fix
+from shipmill.version import Part, Version
+
+CALLER = Path(".github") / "workflows" / "release.yml"
+DIRECTION_GUIDE = "https://github.com/shipmill/shipmill/blob/main/docs/direction.md"  # the direction, for people
+OPERATE_CALLER = Path(".github") / "workflows" / "operate.yml"  # calls shipmill's operate.yml on a schedule
+DOWNSTREAM_CALLER = Path(".github") / "workflows" / "downstream.yml"  # calls shipmill's downstream.yml (spec 032)
+_BOT_WORKFLOWS = ("prepare.yml", "land.yml")
+REFUSED = "refused"  # doctor's row for a key shipmill refuses (spec 052)
+RELEASES_OFF = 'releases off (mode = "off")'  # a check's note on what an agents-only repo needs no more (#852, #856)
+DECISIONS_SECTION = "decisions"  # the config's [decisions] section, and doctor's block for it (spec 030)
+DECIDED_LABEL = "decided"  # a notify decision's label, as triage_state.py reads it (spec 030)
+_BREAKING = "the stable lane can hold a breaking change ([bump] major), which waits for the maintainer"
+_LOCAL_USES = re.compile(r"uses:\s*\./\.github/workflows/(?P<file>[\w.-]+\.ya?ml)")
+
+
+@dataclass(frozen=True, slots=True)
+class Check:
+    status: str  # PASS, WARN, or FAIL
+    name: str
+    detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class PluginRow:
+    """One of github-ship-watch's SHIPMILL_VERSION or SHIPMILL_OUTDATED rows"""
+
+    state: str
+    subject: str
+    detail: str
+
+
+# SHIPMILL_VERSION's latest release and the install a session in the gate's folder loads
+LATEST = re.compile(r"^latest (v\d+\.\d+\.\d+);")
+SESSION_LOADS = re.compile(r"; a session loads (\w+) (\d+\.\d+\.\d+\S*) \(")
+PluginRows = Callable[[], list[PluginRow]]  # the rows, or ReleaseError when they can't be read
+PeopleReader = Callable[[int], Flagged]  # spec 012's flagged items for [agents] app_id, or ReleaseError when unread
+HookTester = Callable[[], HookTest]  # the delivery hooks' self-test (spec 026)
+AppProbe = Callable[[int], Installed | None]  # [downstream] app_id's installation check; None: no key on the host
+# [agents] app_id's installation on the repo, read with the App's key; None: no key on the host
+SessionApp = Callable[[int, str], Installation | None]
+# S-082-10: whether [agents] app_id's token, minted for the repo, reads it; None: no key on the host
+IdentityProbe = Callable[[int, str], Checked | None]
+
+
+@dataclass(frozen=True, slots=True)
+class LeakProbe:
+    """What the leaks block reads besides the checkout (spec 081): the account's home, where
+    the private file is (D-94); gitleaks' version, None when it isn't on PATH; and the repo's
+    visibility, None when it can't be read, which the check reads as public"""
+
+    home: Path
+    gitleaks: Callable[[], str | None]
+    visibility: Callable[[], Visibility | None]
+
+
+def read_plugin_rows(repo: str, root: Path) -> list[PluginRow]:
+    """watch_state.py's shipmill_rows for the checkout (D-23): the same installs, latest
+    release (the marketplace entry's ref, spec 031), and fix text as `shipmill status`, read in this process"""
+    script = skills_dir() / "github-ship-watch" / "scripts" / "watch_state.py"
+    spec = importlib.util.spec_from_file_location("shipmill_watch_state", script)
+    if spec is None or spec.loader is None:
+        raise ReleaseError(f"can't load {script}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # its dataclasses look their module up by name
+    spec.loader.exec_module(module)
+    try:
+        rows = module.shipmill_rows(repo, root, host_wide=False)  # the repo's keyed installs (#764)
+    except SystemExit as exc:  # watch_state's way to refuse input or report a failed command
+        raise ReleaseError(f"watch_state.py stopped: {exc if str(exc) != '2' else 'see the error above'}") from None
+    except OSError as exc:  # gh or git missing
+        raise ReleaseError(str(exc)) from None
+    return [PluginRow(r.state, r.subject, r.detail) for r in rows]
+
+
+def plugin_checks(
+    read: PluginRows, gate_cli: GateCli | None = None, bound: Requires | None = None, pypi: Fetch | None = None
+) -> list[Check]:
+    """The shipmill@shipmill installs on this host that apply to the repo, as `status` reads
+    them (spec 031): the user install behind the latest release, and the project- and
+    local-scope installs on the host as one PLUGIN_SHADOWING row, are each a WARN with its fix
+    (spec 039); the versions row, which names the install a session loads, passes. The gate's own CLI behind the latest
+    release is a WARN with its fix (S-031-17), and so is a config whose requires the version
+    sessions load doesn't meet (S-031-19). None of them holds the gate. The one that does
+    (S-031-24, D-44): pypi asks PyPI for the version sessions load, and a 404 is a WARN with
+    the publish fix (#569); None asks nothing. A failed read is a WARN, never a crash"""
+    try:
+        rows = read()
+    except ReleaseError as exc:
+        return [Check("WARN", "plugin", f"can't read the shipmill plugin's installs: {exc}")]
+    checks = []
+    latest, loads = None, None
+    for row in rows:
+        if row.state == "SHIPMILL_VERSION":
+            checks.append(Check("PASS", "plugin", row.detail))
+            found = LATEST.match(row.detail)
+            latest = None if found is None else Version.of_tag(found.group(1))
+            loads = SESSION_LOADS.search(row.detail)
+        elif row.state in ("SHIPMILL_OUTDATED", "PLUGIN_SHADOWING"):  # S-039-6: a person's fix, a WARN
+            checks.append(Check("WARN", "plugin", f"{row.subject} {row.detail}"))
+        else:
+            raise ReleaseError(f"watch_state.py's shipmill_rows returned a {row.state} row")
+    if gate_cli is not None and latest is not None and gate_cli.owes(latest):
+        checks.append(Check("WARN", "gate cli", gate_cli.line(latest)))
+    if bound is not None and loads is not None and not bound.met(Version.parse(loads.group(2))):
+        scope, version = loads.group(1), loads.group(2)
+        lower = f"or lower requires in {CONFIG_FILE}"
+        if latest is not None and bound.met(latest):
+            fix = f"{USER_UPDATE}; {lower}"  # S-039-2: the user install, whatever scope sessions load
+        else:
+            fix = f"release shipmill {bound.floor[0]}.{bound.floor[1]}.{bound.floor[2]} or later, {lower}"
+        detail = (
+            f"{CONFIG_FILE} requires shipmill {bound}, but sessions in the gate's folder load {PLUGIN} {version}"
+            f" ({scope} scope), whose shipmill commands refuse the config; fix: {fix}"
+        )
+        checks.append(Check("WARN", "requires", detail))
+    if pypi is not None and loads is not None:
+        checks.append(pypi_check(ask_pypi(Version.parse(loads.group(2)), pypi)))
+    return checks
+
+
+def pypi_check(answer: PyPI) -> Check:
+    """#569, spec 031's "Report, don't pause": a 404 holds the gate's sessions, a WARN with
+    the publish fix; no answer, or another, is a WARN, as the tick starts the session then"""
+    if answer.waits:
+        detail = (
+            f"plugin {answer.version} waits for PyPI: {answer.url} answers 404, so the gate starts no session"
+            f" until it serves it; fix: {publish_fix(answer.version)}"
+        )
+        return Check("WARN", "pypi", detail)
+    if answer.status == 200:
+        return Check("PASS", "pypi", f"PyPI serves shipmill {answer.version}, the version sessions load")
+    return Check("WARN", "pypi", answer.lines()[0])
+
+
+def agent_as_person_check(read: PeopleReader, app_id: int) -> Check:
+    """S-012-7: a WARN naming the agent-marked items a person wrote, with the fix; a failed
+    read is a WARN that says so, never a crash or a silent PASS"""
+    try:
+        found = read(app_id)
+    except ReleaseError as exc:
+        return Check("WARN", AGENT_AS_PERSON, f"can't read the last 7 days' issues, pull requests, and comments: {exc}")
+    if found.urls:
+        return Check("WARN", AGENT_AS_PERSON, found.detail())
+    return Check("PASS", AGENT_AS_PERSON, "no agent-marked item of the last 7 days was written by a person")
+
+
+def doctor(
+    root: Path,
+    github: GitHub | None = None,
+    plugins: PluginRows | None = None,
+    people: PeopleReader | None = None,
+    repo: str | None = None,
+    today: dt.date | None = None,
+    hooks: HookTester | None = None,
+    auth: Callable[[Token | None], ClaudeAuth] | None = None,
+    downstream: Reader | None = None,
+    app: AppProbe | None = None,
+    gate_cli: Callable[[], GateCli | None] | None = None,
+    pypi: Fetch | None = None,
+    product: ProductProbe | None = None,
+    home_reader: HomeReader | None = None,
+    credential: Callable[[], Credential] | None = None,
+    launchd_job: bool = False,
+    now: dt.datetime | None = None,
+    home: Path | None = None,
+    session_app: SessionApp | None = None,
+    rules: Callable[[], RulesReader | None] | None = None,
+    leaks: LeakProbe | None = None,
+    identity: IdentityProbe | None = None,
+    pauses: Path | None = None,
+) -> list[Check]:
+    """github reads the open hold and the shipmill-upgrade issues; None (no gh) reports that
+    it can't. plugins reads the shipmill plugin's installs on this host; None checks none.
+    people reads spec 012's AGENT_AS_PERSON items, only when [agents] app_id is set; None
+    checks none. repo, owner/name, links an upgrade's issue; None names it by number. today
+    starts the year of window starts the schedule check reads; None takes the UTC date.
+    hooks runs the delivery hooks' self-test, only with [agents] (spec 026); None runs none.
+    auth asks whether Claude Code can authenticate, only with [agents] (#500); None asks nothing.
+    downstream reads the library's secrets and the downstream workflows, only with [downstream]
+    (spec 032); None (no gh) reports that it can't. app checks the App's installation on each
+    downstream; None, or a probe without the key, warns once that it is unchecked. gate_cli
+    reads the version the repo's gate last ran as, with its fix, checked with the plugin
+    (S-031-17); None checks none. pypi asks PyPI for the version sessions load, with the
+    plugin (#569); None asks nothing. product checks the App on each repo [product] repos
+    lists and reads their configs with the product token (spec 038); None, or a probe without
+    the key, warns once that they are unchecked. home_reader reads a component's home config
+    with the maintainer's gh, only with [product] home (D-53); None (no gh) reports that it
+    can't. credential reads the Claude token file the gate would use, only with [agents]
+    (spec 035); None reads none and the preflight asks about the login. launchd_job says the
+    repo has a launchd job on this host, and now times the token's age. home is the user's
+    home, where the hooks block looks for the App's key (spec 033); None takes Path.home().
+    session_app reads [agents] app_id's installation on repo for its optional permissions
+    (D-77); None, or a probe without the key, checks none. rules builds the reader of the branch
+    rules the landing row reads (spec 054), only with a release workflow and releases on, and
+    the merge-checks row (spec 080), only with [agents]; None checks neither, and a builder that
+    returns None (no gh) reports that it can't read them. leaks
+    reads the leak check's private file, secrets, and scanner, only with [agents] (spec 081);
+    None checks none. identity reads whether [agents] app_id's token reads repo for the
+    identity row, which every repo gets (S-082-10); None, or a probe without the key, leaves
+    the App unchecked. pauses is the folder of the host's Claude pause records (spec 089) the
+    token row reads, never writes (#1725); None takes $XDG_STATE_HOME's, as the gate does"""
+    checks: list[Check] = []
+
+    def add(ok: bool, name: str, detail: str, warn: bool = False) -> None:
+        checks.append(Check("PASS" if ok else ("WARN" if warn else "FAIL"), name, detail))
+
+    # #1632: after the policy row and its refusals (S-052-8), before every other row read from the working tree
+    stale = checkout_check(Git(root))
+    try:
+        found = config_path(root)
+        policy, refused = _load(found)
+    except RolesError:  # S-036-2: a malformed [agents.roles] exits 2, as every reader of the config does
+        raise
+    except ReleaseError as exc:
+        add(False, "policy", str(exc))
+        checks.extend([] if stale is None else [stale])
+        return checks
+    read = found.relative_to(root)
+    add(True, "policy", f"{read}, mode {policy.mode}, lanes {', '.join(policy.lanes) or 'none'}")
+    for refusal in policy.refused:  # S-052-8: a FAIL each, after which every other check still runs
+        add(False, REFUSED, refusal.message)
+    checks.extend([] if stale is None else [stale])
+    checks.extend(deprecation_checks(policy, "roadmap"))
+    checks.extend(deprecation_checks(policy, "notices"))  # D-69
+    raw = read_config(found)
+    if policy.agents is not None:
+        checks.append(direction_check(root))
+        checks.extend(hooks_checks(policy, Git(root), hooks, Path.home() if home is None else home))
+        checks.extend(merge_checks(policy.agents, github))
+        if rules is not None:  # spec 080, D-9: what gates a merge, only where agents merge
+            checks.extend(merge_checks_rows(root, policy, repo, rules()))
+        if leaks is not None:
+            checks.extend(leaks_checks(root, leaks))
+        checks.extend(deprecation_checks(policy, "credit") or [credit_check(policy.agents)])
+        checks.append(author_check(policy.agents, Path.home() if home is None else home))
+        checks.append(identity_check(policy.agents, repo, identity))
+        if session_app is not None and policy.agents.app_id is not None and repo is not None:
+            checks.extend(optional_permission_checks(session_app, policy.agents.app_id, repo))
+        uses = None if credential is None else credential()
+        if uses is not None:
+            folder, record = None, None
+            try:
+                if uses.token is not None:  # #1725: the pause records only a token file's row names
+                    folder = pauses or pauses_dir(os.environ, Path.home() if home is None else home)
+                    git = Git(root)
+                    record = state_dir(git) / RECORD if git.ok("rev-parse", "--git-dir") else None
+            except ReleaseError as exc:  # a relative XDG_STATE_HOME, which the gate refuses too: a row, not an exit
+                checks.append(Check("FAIL", "claude auth", f"{exc}; fix: {exc.fix}"))
+            else:
+                checks.append(token_check(uses, launchd_job, now or dt.datetime.now(dt.UTC), folder, record))
+        if auth is not None and (uses is None or uses.refused is None):  # a refused file can't be asked about
+            checks.append(auth_check(auth(None if uses is None else uses.token)))
+        if policy.agents.verify:  # D-9: no list, no row and no read of the gate's state
+            checks.extend(verify_checks(policy.agents.verify, state_dir(Git(root)) / VERIFY))
+    else:  # S-082-10, D-9: a release-only repo gets the row, as a PASS
+        checks.append(identity_check(None, repo, identity))
+    checks.extend(decisions_checks(policy, raw, github))
+    if (veto := veto_lanes_check(policy)) is not None:
+        checks.append(veto)
+    autonomy, hold = _autonomy(policy, github, root / CALLER)
+    checks.extend(autonomy)
+    upgrades, proposed = _upgrades(policy, raw, github, repo)
+    checks.extend(upgrades)
+    if (land_grant := _land_grant(policy, proposed, root / CALLER)) is not None:
+        checks.append(land_grant)
+    if (operated := _operate(policy, hold, root, _operate_caller(root))) is not None:
+        checks.append(operated)
+
+    git = Git(root)
+    add(git.ok("remote", "get-url", "origin"), "remote", "an 'origin' remote to push releases to")
+    checks.append(_work_branch(git))
+    if (default_branch := _default_branch(git, policy_branch(root), repo)) is not None:
+        checks.append(default_branch)
+    tags = git.tags()
+    stable = [t.version for t in tags if t.version.is_stable]
+    add(
+        bool(stable),
+        "tags",
+        f"latest stable {max(stable).tag}" if stable else "no stable vX.Y.Z tag yet",
+        warn=True,
+    )
+    if policy.bump_config is not None and policy.bump_from is BumpFrom.PATHS and not stable:
+        add(False, "bump", "bump from = 'paths' diffs against the last stable tag; tag one first")
+
+    # D-9: releases off may leave out the tables only a release reads (#856)
+    if policy.changelog_config is None:
+        add(True, "changelog", f"{RELEASES_OFF}: no [changelog]")
+    elif policy.fragments is not None and not (root / policy.fragments).is_dir():
+        # S-013-2: a policy naming a folder that isn't there is broken, not a check to report
+        raise ReleaseError(f"[changelog] fragments names {policy.fragments}, which is not a folder in {root}")
+    elif not (path := root / policy.changelog).is_file():
+        add(False, "changelog", f"no {policy.changelog}")
+    else:
+        try:
+            changelog = Changelog(path.read_text(encoding="utf-8"), policy.style)
+            pieces = fragments.in_checkout(root, policy)
+            pending = changelog.pending(fragments.entries(pieces))
+            unknown = (
+                sorted({str(e.heading) for e in pending if e.heading not in policy.bump_headings})
+                if policy.bump_config is not None and policy.bump_from is BumpFrom.HEADINGS
+                else []
+            )
+            held = (
+                ""
+                if policy.fragments is None
+                else f" (Unreleased and {len(pieces)} fragment{'' if len(pieces) == 1 else 's'} in {policy.fragments})"
+            )
+            add(
+                not unknown,
+                "changelog",
+                f"{len(pending)} pending entries{held}"
+                + (f"; headings missing from [bump]: {unknown}" if unknown else ""),
+            )
+            released = changelog.released()
+            for fragment in pieces:
+                if all(e in released for e in fragment.entries):
+                    add(
+                        False,
+                        "fragments",
+                        f"{fragment.path}: a released section holds every entry; delete it: git rm {fragment.path}",
+                        warn=True,
+                    )
+        except ReleaseError as exc:
+            add(False, "changelog", str(exc))
+
+    if policy.version_files_config is None:
+        add(True, "version", f"{RELEASES_OFF}: no version_files")
+    elif policy.version_files is VersionFiles.PYPROJECT:
+        try:
+            _, version = project_version(root)
+            tagged = {max(t.version for t in tags), max(stable)} if stable else set()
+            add(
+                not tagged or version in tagged,
+                "version",
+                f"pyproject.toml declares {version}; tags: {', '.join(sorted(v.tag for v in tagged)) or 'none'}",
+                warn=True,
+            )
+        except (ReleaseError, OSError) as exc:
+            add(False, "version", str(exc))
+
+    pyproject = root / "pyproject.toml"
+    if pyproject.is_file():
+        try:
+            local = _local_sources(pyproject)
+            add(
+                not local,
+                "sources",
+                f"[tool.uv.sources] points at a local checkout, which CI and users don't have: {', '.join(local)}"
+                if local
+                else "no path or editable [tool.uv.sources]",
+            )
+        except tomllib.TOMLDecodeError as exc:
+            add(False, "sources", f"pyproject.toml: {exc}")
+
+    for line in policy.version_lines:
+        target = root / line.file
+        hits = len(line.pattern.findall(target.read_text(encoding="utf-8"))) if target.is_file() else 0
+        add(hits == 1, "version_lines", f"{line.file}: {line.pattern.pattern!r} matches {hits} time(s)")
+
+    caller = root / CALLER
+    if not caller.is_file() and policy.mode is Mode.OFF:  # D-9: an agents-only repo cuts no release (#852)
+        add(True, "workflow", f"{RELEASES_OFF}: no {CALLER} needed")
+    elif not caller.is_file():
+        add(False, "workflow", f"no {CALLER}; `{cli_command()} init` writes one")
+    else:
+        text = caller.read_text(encoding="utf-8")
+        uses_bot = all(re.search(rf"uses:\s*\S*/\.github/workflows/{name}\b", text) for name in _BOT_WORKFLOWS)
+        add(uses_bot, "workflow", f"{CALLER} calls prepare.yml and land.yml")
+        checks.append(_schedule(policy, text, today or dt.datetime.now(dt.UTC).date()))
+        for m in _LOCAL_USES.finditer(text):
+            if m["file"] in _BOT_WORKFLOWS:  # the bot's own, when a repository hosts it
+                continue
+            ci = root / ".github" / "workflows" / m["file"]
+            ok = ci.is_file() and _takes_input(ci.read_text(encoding="utf-8"), "workflow_call", "ref")
+            add(ok, "ci", f"{m['file']} runs on workflow_call with a 'ref' input to check out")
+        if rules is not None and policy.mode is not Mode.OFF:  # spec 054, D-9: only where land pushes
+            checks.extend(_landing(policy, text, stable, repo, rules()))
+    for rule in policy.lanes.values():
+        for key, workflows in (("dispatch", rule.dispatch), ("after_publish", rule.after_publish)):
+            for workflow in workflows:
+                target = root / ".github" / "workflows" / workflow
+                ok = target.is_file() and _takes_input(target.read_text(encoding="utf-8"), "workflow_dispatch", "tag")
+                add(ok, key, f"{workflow} ({rule.lane}) runs on workflow_dispatch with a 'tag' input")
+    operate_caller = _operate_caller(root)
+    for env in policy.environments.values():
+        watched = env.source is not None or bool(env.health) or bool(env.probes)  # D-9: only these need operate
+        checks.append(_deploy(root / ".github" / "workflows" / env.workflow, env.name, operate_caller, watched))
+    named = {env.workflow for env in policy.environments.values()}
+    checks.extend(Check(status, deploy_runner.ROW, detail) for status, detail in deploy_runner.check(root, named))
+    if policy.trends is not None:  # D-9: no trends line without [trends] (spec 078)
+        add(True, "trends", str(policy.trends))
+    if policy.downstream is not None:  # D-9: no downstream line without [downstream]
+        checks.extend(downstream_checks(root, policy.downstream, downstream, app))
+    if refused is not None:  # S-038-27: a FAIL row, after which every other check still runs
+        detail = f"{refused}; fix [product] in {read}, which shipmill gate, gh, and app-token refuse until then"
+        checks.append(Check("FAIL", PRODUCT, detail))
+    elif policy.product is not None:  # D-9: no product line without [product]
+        app_id = None if policy.agents is None else policy.agents.app_id
+        checks.extend(product_checks(policy.product, app_id, repo, product, home_reader))
+    if plugins is not None:
+        checks.extend(plugin_checks(plugins, None if gate_cli is None else gate_cli(), check_requires(raw), pypi))
+    if people is not None and policy.agents is not None and policy.agents.app_id is not None:
+        checks.append(agent_as_person_check(people, policy.agents.app_id))
+    return checks
+
+
+def direction_check(root: Path) -> Check:
+    """S-024-5: a repo whose agents implement ([agents]) works toward docs/product.md (D-34), so
+    a missing direction, or one `product check` refuses, is a FAIL naming the fix. Only the
+    maintainer writes it, so the fix asks them for its content; doctor never writes it"""
+    check_command = f"`{cli_command()} product check`"
+    if not (root / DIRECTION).is_file():
+        detail = (
+            f"[agents] is set, so the agents work toward the product's direction, but there is no {DIRECTION}:"
+            " ask the maintainer for the mission, users, goals, non-goals, and quality bar and write"
+            f" {DIRECTION} as {DIRECTION_GUIDE} describes (the shipmill-setup skill does), then run {check_command}"
+        )
+        return Check("FAIL", "direction", detail)
+    try:
+        problems = check_product(root)
+    except (ReleaseError, OSError) as exc:  # a file that isn't UTF-8 text, or one it can't read
+        return Check("FAIL", "direction", f"{exc}: fix it, then run {check_command}")
+    if problems:
+        more = "" if len(problems) == 1 else f" (and {len(problems) - 1} more)"
+        detail = (
+            f"{DIRECTION} is not well formed: {problems[0]}{more}; its structure is in {DIRECTION_GUIDE};"
+            f" run {check_command} for each line, fix them"
+        )
+        return Check("FAIL", "direction", detail)
+    return Check("PASS", "direction", f"{DIRECTION} is well formed")
+
+
+def decisions_checks(policy: Policy, raw: Mapping[str, Any], github: GitHub | None) -> list[Check]:
+    """S-030-19: the decision policy's block, for a config with [agents]: the veto window and
+    one PASS per zone with its level and source; a WARN for each zone [decisions] sets below
+    its default, for an unset [agents] app_id (the hooks block's app-writes off: shipmill gh
+    refuses a never zone's merge only as the App), and for a repo without the decided label,
+    read in one call. Without [agents], one WARN when [decisions] is set, as nothing reads it
+    then (D-9: no line otherwise)"""
+    section = raw.get(DECISIONS_SECTION)
+    agents = policy.agents
+    if agents is None:
+        if section is None:
+            return []
+        detail = (
+            f"[{DECISIONS_SECTION}] is set, but nothing reads it without [agents]: the levels apply to agent"
+            f" sessions only; add [agents] or delete [{DECISIONS_SECTION}]"
+        )
+        return [Check("WARN", DECISIONS_SECTION, detail)]
+    decisions = policy.decisions
+    set_hours = isinstance(section, Mapping) and VETO_HOURS_KEY in section
+    hours = int(decisions.veto_hours)
+    checks = [
+        Check(
+            "PASS",
+            DECISIONS_SECTION,
+            f"{VETO_HOURS_KEY} {hours} ({'config' if set_hours else 'default'}):"
+            f" the maintainer may veto a notify decision for {hours} hours",
+        )
+    ]
+    lowered = []
+    for zone, rule in zones().items():
+        level = decisions.level(zone)
+        fixed = zone is Zone.DECISION_POLICY  # [decisions] can't set it (D-48)
+        source = "fixed" if fixed else "config" if decisions.is_configured(zone) else "default"
+        checks.append(Check("PASS", DECISIONS_SECTION, f"{zone} {level} ({source})"))
+        if level.below(rule.default):
+            lowered.append((zone, level, rule.default))
+    for zone, level, default in lowered:
+        detail = (
+            f'[{DECISIONS_SECTION}] {zone} = "{level}" is below its default {default}, so agents involve you'
+            " less there than shipmill ships; delete the key to restore the default"
+        )
+        checks.append(Check("WARN", DECISIONS_SECTION, detail))
+    checks.extend(_part_checks(decisions))
+    if agents.app_id is None:
+        detail = (
+            "no [agents] app_id (hooks: app-writes off), so a never zone holds by the skills and pr_gate.py only:"
+            f" `{cli_command()} gh` refuses its merge only as the App (D-40); connect one with shipmill-setup's"
+            " step 3 (app-create)"
+        )
+        checks.append(Check("WARN", DECISIONS_SECTION, detail))
+    checks.append(_decided_label(github, agents.app_id is not None))
+    return checks
+
+
+def _part_checks(decisions: DecisionPolicy) -> list[Check]:
+    """S-057-11: one PASS per part of a zone, naming its zone, glob, and level, then a WARN for
+    each part set below its zone's default, naming both levels; nothing without parts (D-9)"""
+    parts = [part for zone in PART_ZONES for part in decisions.parts_of(zone)]
+    checks = [
+        Check("PASS", DECISIONS_SECTION, f'part [{DECISIONS_SECTION}.paths.{part.zone}] "{part.glob}" {part.level}')
+        for part in parts
+    ]
+    for part in parts:
+        default = zones()[part.zone].default
+        if part.level.below(default):
+            detail = (
+                f'[{DECISIONS_SECTION}.paths.{part.zone}] "{part.glob}" = "{part.level}" is below {part.zone}\'s'
+                f" default {default}, so agents involve you less on those paths than shipmill ships; delete the"
+                " glob to give them the zone's level"
+            )
+            checks.append(Check("WARN", DECISIONS_SECTION, detail))
+    return checks
+
+
+def veto_lanes_check(policy: Policy) -> Check | None:
+    """S-059-11: one gates line for a config that sets [gates] veto_lanes, PASS naming the
+    lanes, or WARN without [agents] app_id, since only a member's own decided marker can then
+    hold a lane; none for a config that doesn't set it (D-9)"""
+    if not policy.veto_lanes:
+        return None
+    lanes = ", ".join(lane for lane in Lane if lane in policy.veto_lanes)
+    if policy.agents is None or policy.agents.app_id is None:
+        detail = (
+            f"veto_lanes {lanes}, but no [agents] app_id: only an OWNER, MEMBER, or COLLABORATOR's own decided"
+            " marker can hold a release, not an agent's; connect an App with shipmill-setup's step 3 (app-create)"
+        )
+        return Check("WARN", "gates", detail)
+    return Check(
+        "PASS", "gates", f"veto_lanes {lanes}: a release waits for the veto window of each notify decision it ships"
+    )
+
+
+VERIFY_ROW = "verify command"  # doctor's row for each [agents] verify command (spec 064)
+
+
+def verify_checks(commands: tuple[str, ...], path: Path) -> list[Check]:
+    """S-064-9: one row per [agents] verify command from the gate's verify.json: PASS for ok, FAIL
+    with the result, its detail, and its fix, and WARN for each command when the file holds no
+    result for the current list (none, or one checked for another list); no row without a list
+    (D-9). A malformed verify.json is one FAIL naming the file and its fix, as the gate refuses it"""
+    if not commands:
+        return []
+    try:
+        found = Verified.load(path)
+    except ReleaseError as exc:
+        return [Check("FAIL", VERIFY_ROW, str(exc))]
+    if found is None or tuple(e.command for e in found.entries) != commands:
+        later = "not checked yet: the gate checks it before its next headless session"
+        return [Check("WARN", VERIFY_ROW, f"{command}: {later}") for command in commands]
+    at = found.at.astimezone(dt.UTC).strftime("%Y-%m-%d %H:%M UTC")
+    return [
+        Check("PASS", VERIFY_ROW, f"{e.command}: ok at {at}")
+        if e.result is Result.OK
+        else Check("FAIL", VERIFY_ROW, f"{e.command}: {e.result}: {e.detail}; {verify_fix(e)}")
+        for e in found.entries
+    ]
+
+
+def _decided_label(github: GitHub | None, app: bool) -> Check:
+    """The decided label a notify decision adds (spec 030); one read of the repo's labels"""
+    if github is None:
+        return Check("WARN", DECISIONS_SECTION, f"can't read the labels for {DECIDED_LABEL}: gh isn't installed")
+    try:
+        have = github.label_names()
+    except ReleaseError as exc:
+        return Check("WARN", DECISIONS_SECTION, f"can't read the labels for {DECIDED_LABEL}: {exc}")
+    if DECIDED_LABEL in have:
+        return Check("PASS", DECISIONS_SECTION, f"the {DECIDED_LABEL} label exists")
+    create = f"{cli_command()} gh label create {DECIDED_LABEL}" if app else f"gh label create {DECIDED_LABEL}"
+    detail = (
+        f"no {DECIDED_LABEL} label, which a notify decision adds with its decided comment: create it with"
+        f" `{create}`, or run shipmill-setup's setup_state.py --fix"
+    )
+    return Check("WARN", DECISIONS_SECTION, detail)
+
+
+def auth_check(found: ClaudeAuth) -> Check:
+    """#500: the gate starts no session while Claude Code can't authenticate here, so that is a
+    FAIL with its fix; a WARN when claude isn't on PATH, as nothing here runs a session then"""
+    status = "PASS" if found.ok else ("WARN" if found.missing else "FAIL")
+    return Check(status, "claude auth", found.line())
+
+
+def token_check(
+    found: Credential, launchd_job: bool, now: dt.datetime, pauses: Path | None = None, record: Path | None = None
+) -> Check:
+    """Spec 035: the kind the gate's sessions authenticate with, never the token. A file the
+    gate refuses is a FAIL with its reason and fix; the login is a WARN on a host with a launchd
+    job, where an unattended gate leans on it; a token whose file is older than MAX_AGE is a
+    WARN, and one older than LIFETIME a FAIL, as a setup-token token lasts a year. A token
+    file's row names its fingerprint, the name of its pause record (spec 089), the date the
+    file was written and its expiry; with pauses, the folder of the pause records, whether one
+    holds for that fingerprint, and with record, the gate's gate.json, a record that still
+    holds for the fingerprint its last launch ran with, which the file no longer holds, as
+    stale (#1725). It reads the records and writes none; one it can't read is a FAIL"""
+    path = found.source.path
+    if found.refused is not None:
+        return Check("FAIL", "claude auth", f"token file: {found.refused.reason}; fix: {found.refused.fix}")
+    if found.token is None:
+        if launchd_job:
+            detail = (
+                f"login: the launchd gate's sessions lean on the interactive login, which can expire overnight;"
+                f" fix: run {SETUP} and save the token to {path} with mode 600"
+            )
+            return Check("WARN", "claude auth", detail)
+        return Check("PASS", "claude auth", f"{Kind.LOGIN}: no token file at {path}")
+    named = f" ({TOKEN_FLAG})" if found.source.named else ""
+    current = credential_id(found.token)
+    written = found.token.written
+    expires = written + LIFETIME
+    facts = f"fingerprint {current}, written {written:%Y-%m-%d}, expires {expires:%Y-%m-%d}"
+    fix = f"fix: run {SETUP} and save the token to {path}"
+    try:
+        if pauses is not None:
+            facts += pause_note(pauses, current, None if record is None else load_launch(record))
+    except ReleaseError as exc:
+        return Check("FAIL", "claude auth", f"token file {path}{named}: {facts}; {exc}; fix: {exc.fix}")
+    age = now - written
+    if age > LIFETIME:
+        detail = f"token file {path}{named} expired on {expires:%Y-%m-%d}, a year after it was written: {facts}; {fix}"
+        return Check("FAIL", "claude auth", detail)
+    if age > MAX_AGE:
+        detail = (
+            f"token file {path}{named} was written {age.days} days ago, and a {SETUP} token lasts a year:"
+            f" {facts}; {fix}"
+        )
+        return Check("WARN", "claude auth", detail)
+    return Check("PASS", "claude auth", f"token file {path}{named}: {facts}")
+
+
+def pause_note(folder: Path, current: str, last: Launch | None) -> str:
+    """#1725: whether a pause record holds for the token file's fingerprint (spec 089), and a
+    record that still holds for the one the gate's last launch ran with, which the file no
+    longer holds, as stale: no tick reads it, as each reads its current fingerprint's. Reads
+    the records, never writes one"""
+    mine = load_pause(folder, current)
+    if mine is None:
+        note = "; no pause record"
+    elif mine.lifted is None:
+        note = f"; paused: its pause record holds, {mine.cause.value} since {mine.at.isoformat(timespec='minutes')}"
+    else:
+        note = f"; its pause record lifted at {mine.lifted.isoformat(timespec='minutes')}"
+    before = None if last is None else last.credential
+    if before is None or before in {current, LOGIN_CREDENTIAL} or NAMED.fullmatch(before) is None:
+        return note
+    old = load_pause(folder, before)
+    if old is not None and old.holds:
+        note += (
+            f"; the pause record of {before}, the fingerprint the gate's last launch ran with, is stale:"
+            f" the file no longer holds that token, so the next tick reads {current}'s instead"
+        )
+    return note
+
+
+_DOWNSTREAM_USES = "shipmill/shipmill/.github/workflows/downstream.yml"  # the reusable workflow the caller calls
+_RUN_NAME = re.compile(r"^run-name:.*\binputs\.shipmill-id\b", re.MULTILINE)
+
+
+def downstream_checks(root: Path, config: DownstreamConfig, reader: Reader | None, app: AppProbe | None) -> list[Check]:
+    """S-032-15: the downstream block, for a policy with [downstream]: the library's caller
+    workflow and its permissions, the SHIPMILL_DOWNSTREAM_KEY repository secret, each
+    downstream's workflow as the maintainer's gh reads it, and the App's installation on each
+    downstream when its key is on this host. A read that fails is a WARN, never a crash; no
+    line holds a secret's value or a token"""
+    checks = [_downstream_caller(root)]
+    if reader is None:
+        detail = "can't read the repository secrets or the downstream workflows: gh isn't installed"
+        checks.append(Check("WARN", "downstream", detail))
+    else:
+        checks.append(_downstream_secret(reader, config.app_id))
+        checks.extend(_downstream_workflow(reader, d) for d in config.downstreams)
+    try:
+        installed = None if app is None else app(config.app_id)
+    except ReleaseError as exc:  # --app-key names no usable key: the check asked for can't run
+        checks.append(Check("FAIL", "downstream", f"--app-key: {exc}"))
+        return checks
+    if installed is None:
+        detail = (
+            f"the App {config.app_id}'s installation on each downstream is unchecked: its private key isn't on"
+            f" this host; pass --app-key, or save it at ~/.config/shipmill/app-{config.app_id}.pem"
+        )
+        checks.append(Check("WARN", "downstream", detail))
+    else:
+        checks.extend(_downstream_app(config.app_id, d, installed) for d in config.downstreams)
+    return checks
+
+
+def _downstream_caller(root: Path) -> Check:
+    fix = f"`{cli_command()} init --downstream --force`"
+    path = root / DOWNSTREAM_CALLER
+    if not path.is_file():
+        return Check("FAIL", "downstream", f"[downstream] is set, but there is no {DOWNSTREAM_CALLER}: {fix} writes it")
+    text = _uncommented(path.read_text(encoding="utf-8"))
+    missing = [
+        f"the {t} trigger" for t in ("pull_request_target", "workflow_dispatch") if not re.search(rf"\b{t}\b", text)
+    ]
+    if not re.search(rf"^\s+uses:\s*{re.escape(_DOWNSTREAM_USES)}@", text, re.MULTILINE):
+        missing.append(f"the call to {_DOWNSTREAM_USES}")
+    for permission in ("actions", "checks"):
+        if not re.search(rf"^\s*(?:{permission}:\s*write|permissions:\s*write-all)\b", text, re.MULTILINE):
+            missing.append(f"{permission}: write")
+    # a person's start is pinned to the head they read: a caller with neither half of the sha
+    # input is one written before it, which still starts unpinned (S-032-20); one half is broken
+    declared = declares_sha(text)
+    passed = re.search(r"^\s+sha:\s*\$\{\{\s*inputs\.sha\s*\}\}\s*$", text, re.MULTILINE) is not None
+    if declared != passed or missing:
+        if not declared and "the workflow_dispatch trigger" not in missing:
+            missing.append("the workflow_dispatch input sha")
+        if not passed:
+            missing.append("sha: ${{ inputs.sha }} passed to the reusable workflow")
+    if missing:
+        return Check("FAIL", "downstream", f"{DOWNSTREAM_CALLER} lacks {', '.join(missing)}: rewrite it with {fix}")
+    if not declared:
+        detail = (
+            f"{DOWNSTREAM_CALLER} was written before the sha input: its downstream runs start and collect"
+            " without it, but a person's start, which a fork's pull request or a rerun needs, is refused"
+            f" until the caller has it; rewrite it with {fix}"
+        )
+        return Check("WARN", "downstream", detail)
+    detail = (
+        f"{DOWNSTREAM_CALLER} calls shipmill's downstream.yml on pull_request_target and workflow_dispatch"
+        " with actions: write and checks: write, and passes the sha a person's start is pinned to"
+    )
+    return Check("PASS", "downstream", detail)
+
+
+def _downstream_secret(reader: Reader, app_id: int) -> Check:
+    try:
+        names = reader.secrets()
+    except ReleaseError as exc:
+        return Check("WARN", "downstream", f"can't read the repository secrets for {SECRET}: {exc}")
+    if SECRET in names:
+        return Check("PASS", "downstream", f"the repository secret {SECRET} is set")
+    detail = (
+        f"no repository secret {SECRET}, so the workflow can't start a downstream run:"
+        f" add App {app_id}'s private key with `gh secret set {SECRET} < <the key file>`"
+    )
+    return Check("FAIL", "downstream", detail)
+
+
+def _downstream_workflow(reader: Reader, d: Downstream) -> Check:
+    try:
+        found = reader.workflow(d)
+    except Unreadable as exc:
+        detail = (
+            f"{d.name}: {exc}, so {d.workflow} there is unchecked; the first pull request's"
+            f" check `downstream: {d.name}` will show whether it starts"
+        )
+        return Check("WARN", "downstream", detail)
+    except ReleaseError as exc:
+        return Check("WARN", "downstream", f"{d.name}: can't read {d.workflow} in {d.repo}: {exc}")
+    where = f"{d.workflow} on {found.ref} in {d.repo}"
+    if found.text is None:
+        return Check("FAIL", "downstream", f"{d.name}: {d.workflow} doesn't exist on {found.ref} in {d.repo}")
+    missing = downstream_lacks(found.text)
+    if missing:
+        return Check("FAIL", "downstream", f"{d.name}: {where} lacks {'; '.join(missing)}")
+    detail = (
+        f"{d.name}: {where} runs on workflow_dispatch with {', '.join(INPUTS)}, and its run-name"
+        " carries inputs.shipmill-id"
+    )
+    return Check("PASS", "downstream", detail)
+
+
+def downstream_lacks(text: str) -> list[str]:
+    """What a downstream's workflow lacks of the interface `downstream start` and `collect`
+    need: the workflow_dispatch trigger, its three inputs, and a run-name carrying
+    inputs.shipmill-id. A text check, not a YAML parse"""
+    body = _uncommented(text)
+    missing = []
+    if not re.search(r"\bworkflow_dispatch\b", body):
+        missing.append("the workflow_dispatch trigger")
+    absent = [name for name in INPUTS if not _takes_input(body, "workflow_dispatch", re.escape(name))]
+    if absent:
+        missing.append(f"the workflow_dispatch input{'' if len(absent) == 1 else 's'} {', '.join(absent)}")
+    if not _RUN_NAME.search(body):
+        missing.append(f"a run-name containing inputs.shipmill-id ({RUN_NAME_RULE.removeprefix('its ')})")
+    return missing
+
+
+def _downstream_app(app_id: int, d: Downstream, installed: Installed) -> Check:
+    try:
+        installed(d.repo)
+    except (NotInstalled, Lacks) as exc:
+        return Check("FAIL", "downstream", f"{d.name}: {not_installed(app_id, d.repo)}: {exc}")
+    except ReleaseError as exc:
+        return Check("WARN", "downstream", f"{d.name}: can't check the App {app_id}'s installation on {d.repo}: {exc}")
+    return Check(
+        "PASS", "downstream", f"{d.name}: the App {app_id} is installed on {d.repo} with Actions: read and write"
+    )
+
+
+def _load(found: Path) -> tuple[Policy, ReleaseError | None]:
+    """The policy, and the refusal of its [product] table when that table alone is what the
+    policy can't parse: then the policy is read without it, so doctor reports the table as one
+    FAIL row and runs its other checks (S-038-27). Any other refusal raises, as before"""
+    try:
+        return Policy.load(found), None
+    except RolesError:
+        raise
+    except ReleaseError as exc:
+        if not found.is_file():
+            raise
+        raw = read_config(found)
+        if PRODUCT not in raw:
+            raise
+        try:
+            policy = Policy.parse({k: v for k, v in raw.items() if k != PRODUCT}, found.name)
+        except ReleaseError:
+            raise exc from None
+        return policy, exc
+
+
+PRODUCT = "product"  # the config's [product] table, and doctor's block for it (spec 038)
+_PRODUCT_GRANTS = ", ".join(f"{p.label}: {p.access}" for p in PRODUCT_PERMISSIONS)
+
+
+class ProductReads(Protocol):
+    """What doctor reads in the product's home repo with the App's key on this host"""
+
+    def installed(self, repo: str) -> None:
+        """NotInstalled or Lacks when the App's installation on repo doesn't grant the product
+        permissions; another ReleaseError when GitHub can't be asked"""
+        ...
+
+    def config(self, repos: tuple[str, ...], repo: str) -> str | None:
+        """repo's config text on its default branch, read with the product token over repos
+        (the listed repos of its owner); None when it has none"""
+        ...
+
+
+ProductProbe = Callable[[int], ProductReads | None]  # [agents] app_id's reads; None: no key on the host
+
+
+class HomeReader(Protocol):
+    """What a component's doctor reads of its home repo, through the maintainer's gh (D-53)"""
+
+    def file(self, repo: str, path: str) -> str | None:
+        """The file's text on repo's default branch; None when GitHub answers 404"""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class AppProductReads:
+    """ProductReads through GitHub's API: the installation check `app-token --product` makes,
+    and the product token it prints, minted or reused from its cache, never printed here"""
+
+    app_id: int
+    key: Path
+    cache: Callable[[str], Path]  # the product token's cache for an owner
+    signer: Signer
+    api: Api
+    clock: Clock
+
+    def installed(self, repo: str) -> None:
+        bearer = jwt(self.app_id, check_key(self.key), self.clock(), self.signer)
+        installation(self.app_id, repo, bearer, self.api, PRODUCT_PERMISSIONS)
+
+    def config(self, repos: tuple[str, ...], repo: str) -> str | None:
+        owner = repo.partition("/")[0]
+        token = product_token(self.cache(owner), repos, self.app_id, self.key, self.clock(), self.signer, self.api)
+        return contents(repo, CONFIG_FILE, token, self.api)
+
+
+def product_on_host(
+    key: Path | None, home: Path, cache: Callable[[str], Path], signer: Signer, api: Api, clock: Clock
+) -> ProductProbe:
+    """doctor's reads of the product's repos, given [agents] app_id: None when the key isn't
+    on the host (no key passed and none at the default path). A key that isn't a file only its
+    owner can read raises ReleaseError at once, never a row per repo; its bytes are never read"""
+
+    def probe(app_id: int) -> ProductReads | None:
+        path = key if key is not None else default_key(app_id, home)
+        if key is None and not path.exists():
+            return None
+        return AppProductReads(app_id, check_key(path), cache, signer, api, clock)
+
+    return probe
+
+
+APP = "app"  # doctor's row for the session App's optional permissions (D-77)
+
+
+def session_app_on_host(key: Path | None, home: Path, signer: Signer, api: Api, clock: Clock) -> SessionApp:
+    """doctor's read of [agents] app_id's installation on the repo: the JWT and the two reads the
+    gate's App check makes, nothing minted; None when the key isn't on the host (no key passed and
+    none at the default path). Its bytes are never read"""
+
+    def probe(app_id: int, repo: str) -> Installation | None:
+        path = key if key is not None else default_key(app_id, home)
+        if key is None and not path.exists():
+            return None
+        return installation(app_id, repo, jwt(app_id, check_key(path), clock(), signer), api)
+
+    return probe
+
+
+def optional_permission_checks(read: SessionApp, app_id: int, repo: str) -> list[Check]:
+    """D-77: a WARN per optional permission the App's installation on repo lacks, naming it and
+    that the owner accepts it on the installation's page, else one PASS; sessions start either
+    way, so none is a FAIL. A read that fails is a WARN (the gate's App check reports it as its
+    own), and without the key on the host there is no row"""
+    try:
+        found = read(app_id, repo)
+    except ReleaseError as exc:
+        return [Check("WARN", APP, f"can't check the App {app_id}'s optional permissions on {repo}: {exc}")]
+    if found is None:
+        return []
+    notices = found.notices(repo)
+    if notices:
+        return [Check("WARN", APP, notice) for notice in notices]
+    names = ", ".join(p.named() for p in OPTIONAL_PERMISSIONS)
+    return [Check("PASS", APP, f"app {found.slug} on {repo} is granted the optional {names}")]
+
+
+def product_checks(
+    config: ProductConfig, app_id: int | None, repo: str | None, probe: ProductProbe | None, home: HomeReader | None
+) -> list[Check]:
+    """Spec 038's product block: in the home repo, the App on each listed repo and each one's
+    [product] home (S-038-27, S-038-28); in a component, its home's [product] repos (S-038-30)"""
+    if config.home is not None:
+        return [component_check(config.home, repo, home)]
+    try:
+        config.refuse_self(repo)
+    except ReleaseError as exc:  # S-038-3: the gate refuses this config, so nothing else is checked
+        return [Check("FAIL", PRODUCT, f"{exc}; delete it from [product] repos")]
+    assert app_id is not None  # ProductConfig.parse refuses repos without [agents] app_id (S-038-2)
+    return home_checks(config, app_id, repo, probe)
+
+
+def home_checks(config: ProductConfig, app_id: int, home: str | None, probe: ProductProbe | None) -> list[Check]:
+    """S-038-27, S-038-28: per listed repo, a FAIL naming the repo and `app-install` when the
+    App isn't installed there or lacks a product permission, then, with the product token over
+    its owner's listed repos, a WARN naming the fix when its config's [product] home is
+    missing or names another repo. A read that fails is a WARN, never a crash"""
+    try:
+        reads = None if probe is None else probe(app_id)
+    except ReleaseError as exc:  # --app-key names no usable key: the check asked for can't run
+        return [Check("FAIL", PRODUCT, f"the App {app_id}'s key: {exc}")]
+    if reads is None:
+        detail = (
+            f"the App {app_id}'s installation on each repo [product] repos lists, and their [product] home, are"
+            f" unchecked: its private key isn't on this host; pass --app-key, or save it at"
+            f" ~/.config/shipmill/app-{app_id}.pem"
+        )
+        return [Check("WARN", PRODUCT, detail)]
+    checks = []
+    ready = set()
+    for listed in config.repos:
+        try:
+            reads.installed(listed)
+        except (NotInstalled, Lacks) as exc:
+            fix = f"`{cli_command()} app-install {listed}`"
+            checks.append(Check("FAIL", PRODUCT, f"{listed}: {exc}; the coordinator can't reach it: run {fix}"))
+        except ReleaseError as exc:
+            detail = f"{listed}: can't check the App {app_id}'s installation: {exc}"
+            checks.append(Check("WARN", PRODUCT, detail))
+        else:
+            detail = f"{listed}: the App {app_id} is installed with {_PRODUCT_GRANTS}"
+            checks.append(Check("PASS", PRODUCT, detail))
+            ready.add(listed.lower())
+    if not ready:
+        return checks
+    if home is None:
+        detail = (
+            "can't check each listed repo's [product] home: this checkout's origin isn't a GitHub repo,"
+            " so the home they should name can't be told"
+        )
+        checks.append(Check("WARN", PRODUCT, detail))
+        return checks
+    for listed in config.repos:
+        if listed.lower() not in ready:
+            continue
+        covered = config.coordinated(listed, "doctor")
+        waiting = [r for r in covered if r.lower() not in ready]
+        if waiting:
+            detail = (
+                f"{listed}: its [product] home is unchecked: the product token over"
+                f" {listed.partition('/')[0]}'s listed repos needs the App on {', '.join(waiting)} too"
+            )
+            checks.append(Check("WARN", PRODUCT, detail))
+            continue
+        # the token `gh --product` mints, the home of the same owner included, so both share its cache
+        checks.append(_back_link(reads, with_home(covered, home), listed, home))
+    return checks
+
+
+def _back_link(reads: ProductReads, covered: tuple[str, ...], listed: str, home: str) -> Check:
+    """S-038-28: the listed repo's [product] home, read with the product token"""
+    fix = f'set [product] home = "{home}" in {listed}\'s {CONFIG_FILE}'
+    try:
+        text = reads.config(covered, listed)
+        found = None if text is None else ProductConfig.of_text(text, f"{listed}:{CONFIG_FILE}")
+    except ReleaseError as exc:
+        return Check("WARN", PRODUCT, f"{listed}: can't read its {CONFIG_FILE} with the product token: {exc}")
+    if text is None:
+        detail = (
+            f"{listed} has no {CONFIG_FILE}, so it names no product home and its sessions see no coordinator: {fix}"
+        )
+        return Check("WARN", PRODUCT, detail)
+    if found is None or found.home is None:
+        detail = f"{listed}'s {CONFIG_FILE} has no [product] home, so its sessions see no coordinator: {fix}"
+        return Check("WARN", PRODUCT, detail)
+    if found.home.lower() != home.lower():
+        detail = f"{listed}'s [product] home names {found.home}, not this home {home}: {fix}"
+        return Check("WARN", PRODUCT, detail)
+    return Check("PASS", PRODUCT, f"{listed}'s [product] home names {home}")
+
+
+def component_check(home: str, repo: str | None, reader: HomeReader | None) -> Check:
+    """S-038-30, D-53: a component reads its home's config, and nothing else of the home repo,
+    through the maintainer's gh, never the App's token: a WARN naming the fix when the home's
+    [product] repos doesn't list this repo (case ignored), a WARN naming the home when that
+    config can't be read. It writes nothing in the home repo"""
+    if repo is None:
+        detail = (
+            f"can't check that {home}'s [product] repos lists this repo: this checkout's origin isn't a GitHub repo"
+        )
+        return Check("WARN", PRODUCT, detail)
+    unread = f"can't read {home}'s {CONFIG_FILE}, so whether its [product] repos lists {repo} is unchecked"
+    if reader is None:
+        return Check("WARN", PRODUCT, f"{unread}: gh isn't installed")
+    try:
+        text = reader.file(home, CONFIG_FILE)
+        found = None if text is None else ProductConfig.of_text(text, f"{home}:{CONFIG_FILE}")
+    except ReleaseError as exc:
+        return Check("WARN", PRODUCT, f"{unread}: {exc}")
+    if text is None:
+        return Check("WARN", PRODUCT, f"{unread}: GitHub has no such file, or your gh login can't read {home}")
+    if found is None or not any(listed.lower() == repo.lower() for listed in found.repos):
+        detail = (
+            f"{home}'s [product] repos doesn't list {repo}, so its coordinator never routes this repo's upstream"
+            f' reports: add "{repo}" to [product] repos in {home}\'s {CONFIG_FILE}'
+        )
+        return Check("WARN", PRODUCT, detail)
+    return Check("PASS", PRODUCT, f"{home}'s [product] repos lists {repo}")
+
+
+def _uncommented(text: str) -> str:
+    """The text with each line's comment cut: a # at the line's start or after a space"""
+    return "\n".join(re.sub(r"(?:^|\s)#.*$", "", line) for line in text.splitlines())
+
+
+def app_writes(app_id: int | None, home: Path) -> str:
+    """S-033-12: which case the host is in for the app-writes rule: on where the App's key is at
+    its default path, on in gate sessions only (which carry SHIPMILL_APP_KEY) where it isn't,
+    and off without app_id. The key is only looked for, never read"""
+    if app_id is None:
+        return "app-writes: off (no [agents] app_id), so gh writes go as your own login"
+    path = default_key(app_id, home)
+    if path.is_file():
+        return (
+            f"app-writes: on (the App's key is at {path}), so a gh write must go as the App through shipmill gh"
+            " (D-14, D-54)"
+        )
+    return (
+        f"app-writes: on in gate sessions only (no key at {path} on this host; in your own sessions shipmill's"
+        " skills draft and you post, or set SHIPMILL_APP_KEY)"
+    )
+
+
+def deprecation_checks(policy: Policy, row: str) -> list[Check]:
+    """S-047-11: a WARN for each entry of the deprecations catalogue the config relies on whose
+    row is row, with the catalogue's text; never a FAIL, as the config still loads (D-63)"""
+    return [Check("WARN", row, detail) for detail in deprecations.warnings(policy, row)]
+
+
+def credit_check(agents: AgentsConfig) -> Check:
+    """S-049-11: the credit row, for a repo with [agents] and no [agents] credit: whom a merge
+    through `shipmill gh` names in Co-authored-by, a setting rather than a fault, so a PASS.
+    Spec 051 folds credit into [agents] author (D-63): a config that sets credit gets the
+    deprecations catalogue's WARN in this row's place (S-051-3, S-051-4)"""
+    if agents.author is not None:
+        return Check("PASS", "credit", f'{deprecations.DECIDER} ([agents] author = "{agents.author}", spec 051)')
+    return Check("PASS", "credit", "off")
+
+
+def _client_secret_note(app_id: int, home: Path) -> tuple[bool, str]:
+    """Whether the App's client secret is ready to refresh a decider's token, and the author
+    row's note saying so; its file is stat'ed, never read"""
+    path = client_secret_file(app_id, home)
+    if not path.exists():
+        return False, (
+            f"no App client secret at {path}: an expired token is refreshed without it, which GitHub may refuse; "
+            "put the App's client secret there with mode 0600"
+        )
+    refused = secret_refused(path)
+    if refused is not None:
+        return False, f"{refused}; until then an expired token's write goes as the App"
+    return True, f"the App's client secret is at {path} (mode {stat.S_IMODE(path.stat().st_mode):04o})"
+
+
+def author_check(agents: AgentsConfig, home: Path) -> Check:
+    """S-051-15: the author row, for a repo with [agents]: the mode, a setting rather than a
+    fault, so a PASS. Assisted mode lists the logins with a stored user access token for the
+    App on this host, read from the files' names alone; none stored is still a PASS, as every
+    write then goes as the App, and a store it can't read is a WARN. It ends with whether the
+    App's client secret, which refreshes an expired token, is beside the App's key, by one
+    stat and never read: a WARN when it is missing, wider than 0600, or empty"""
+    if agents.author is Author.DECIDER and agents.app_id is not None:
+        secret_ok, secret = _client_secret_note(agents.app_id, home)
+        try:
+            logins = stored_logins(agents.app_id, home)
+        except ReleaseError as exc:
+            return Check("WARN", "author", f"decider (spec 051); can't read the stored logins: {exc}; {secret}")
+        state = "PASS" if secret_ok else "WARN"
+        if not logins:
+            return Check(
+                state,
+                "author",
+                f"decider, 0 people authorized (spec 051): every write goes as the App until a person runs "
+                f"`{cli_command()} app-login`; {secret}",
+            )
+        people = "1 person" if len(logins) == 1 else f"{len(logins)} people"
+        return Check(
+            state,
+            "author",
+            f"decider, {people} authorized (spec 051): {', '.join(f'`@{x}`' for x in logins)}; {secret}",
+        )
+    if agents.author is Author.APP:
+        return Check("PASS", "author", "app, the App writes and names the decider (spec 051)")
+    if agents.credit is not None:
+        reading = "a merge names the decider in Co-authored-by" if agents.credit is Credit.DECIDER else "no trailer"
+        detail = f'unset (spec 051); the deprecated [agents] credit = "{agents.credit}" reads as {reading} (spec 049)'
+        return Check("PASS", "author", detail)
+    return Check("PASS", "author", "unset (spec 051)")
+
+
+IDENTITY_ROW = "identity"  # doctor's row for whom agents write to GitHub as (spec 082)
+
+
+def identity_on_host(key: Path | None, home: Path, signer: Signer, api: Api, clock: Clock) -> IdentityProbe:
+    """S-082-10: the App's read of the repo, as `app-install --check` makes it: the token the
+    gate's preflight mints for the repo reads `GET /repos/<repo>` (app_read, spec 048), and goes
+    nowhere else; None when the key isn't on the host (no key passed and none at the default
+    path). Nothing is written"""
+
+    def probe(app_id: int, repo: str) -> Checked | None:
+        path = key if key is not None else default_key(app_id, home)
+        if key is None and not path.exists():
+            return None
+        return app_reads(app_id, path, repo, api, signer, clock)
+
+    return probe
+
+
+def identity_check(agents: AgentsConfig | None, repo: str | None, probe: IdentityProbe | None) -> Check:
+    """S-082-10: whom agents write to GitHub as here. With app_id, a PASS when the App's token
+    reads the repo, a FAIL naming the installation page and `app-install` when it can't, and a
+    WARN when it can't be checked (no key on the host, no repo, GitHub out of reach); without
+    it, the recorded host or none is a PASS, and no recorded choice a WARN naming the three
+    choices, or a PASS without an [agents] section (D-9)"""
+    slug = repo or "<owner/name>"
+    choices = "; ".join(identity_choices(slug))
+    if agents is None:
+        return Check("PASS", IDENTITY_ROW, f"not chosen (no [agents] section); {choices}")
+    app_id = agents.app_id
+    if app_id is None:
+        if agents.identity is WriteAs.HOST:
+            return Check("PASS", IDENTITY_ROW, "host: writes through shipmill gh go as the host's gh login")
+        if agents.identity is WriteAs.NONE:
+            return Check("PASS", IDENTITY_ROW, "none: agents don't write to GitHub here")
+        return Check("WARN", IDENTITY_ROW, f"not chosen: a write through shipmill gh is refused; {choices}")
+    if repo is None or probe is None:
+        why = "no GitHub repo to read for this checkout" if repo is None else "doctor reads no GitHub here"
+        return Check("WARN", IDENTITY_ROW, f"the App {app_id}, unchecked: {why}")
+    try:
+        checked = probe(app_id, repo)
+    except ReleaseError as exc:  # an open key, a refused JWT, GitHub out of reach: each names its fix
+        return Check("WARN", IDENTITY_ROW, f"the App {app_id}, unchecked on {repo}: {exc}")
+    if checked is None:
+        return Check("WARN", IDENTITY_ROW, f"the App {app_id}, unchecked: its key isn't on this host")
+    if checked.reads:
+        return Check("PASS", IDENTITY_ROW, f"the App {app_id} ({checked.slug}[bot]) can read {repo}")
+    detail = (
+        f"the App {app_id} can't read {repo}: {checked.problem}; install it on {repo} at {checked.page},"
+        f" then run `{cli_command()} app-install {repo}`"
+    )
+    return Check("FAIL", IDENTITY_ROW, detail)
+
+
+MERGE_ROW = "merge"  # doctor's row for [agents] merge (spec 072)
+_PULL_SETTINGS = "Settings > General > Pull Requests"
+
+
+def merge_checks(agents: AgentsConfig, github: GitHub | None) -> list[Check]:
+    """S-072-9: the merge method a pull request lands with and where it comes from, a PASS
+    when the repo's settings allow it; a WARN naming the repo setting when they don't, when
+    merge commits are off under "squash" (a stack's base can't take one), and when the settings
+    can't be read, never a guess. Only for a repo with [agents] (D-9)"""
+    method = agents.merge_method
+    named = f"{method} ([agents] merge)" if agents.merge is not None else f"{method} (default, D-96)"
+    if github is None:
+        return [Check("WARN", MERGE_ROW, f"{named}; can't read the repo's merge settings: gh isn't installed")]
+    try:
+        allowed = github.merge_methods()
+    except ReleaseError as exc:
+        return [Check("WARN", MERGE_ROW, f"{named}; can't read the repo's merge settings: {exc}")]
+    checks = []
+    if method is MergeMethod.MERGE and not allowed.merge:
+        detail = (
+            f"{named}, but the repo doesn't allow merge commits (allow_merge_commit, {_PULL_SETTINGS}),"
+            f' so every merge is refused: allow them, or set [agents] merge = "squash" in {CONFIG_FILE} (D-96)'
+        )
+        checks.append(Check("WARN", MERGE_ROW, detail))
+    if method is MergeMethod.SQUASH and not allowed.squash:
+        detail = (
+            f"{named}, but the repo doesn't allow squash merges (allow_squash_merge, {_PULL_SETTINGS}),"
+            f' so every merge is refused: allow them, or set [agents] merge = "merge" in {CONFIG_FILE} (D-96)'
+        )
+        checks.append(Check("WARN", MERGE_ROW, detail))
+    if method is MergeMethod.SQUASH and not allowed.merge:
+        detail = (
+            f"{named}, but the repo doesn't allow merge commits (allow_merge_commit, {_PULL_SETTINGS}),"
+            " so a stack's base lands with a squash and its child is rebased onto the default branch:"
+            " allow them to land a stack's base with a merge commit (D-96)"
+        )
+        checks.append(Check("WARN", MERGE_ROW, detail))
+    return checks or [Check("PASS", MERGE_ROW, named)]
+
+
+def merge_checks_rows(root: Path, policy: Policy, repo: str | None, reader: RulesReader | None) -> list[Check]:
+    """S-080-15: the lines `shipmill merge-checks` prints, judged at the configured [autonomy]
+    land, never the hold's, as its rows; reader None: gh isn't installed. The row is never a
+    FAIL: a checkout whose workflows or package.json can't be read is a WARN naming the file"""
+    try:
+        found = gating.report(root, repo, policy.branch, policy.autonomy.land, reader)
+    except ReleaseError as exc:
+        return [Check("WARN", gating.ROW, f"can't read the checks gating a merge: {exc}")]
+    return [Check(status, gating.ROW, detail) for status, detail in found.lines()]
+
+
+LEAKS_ROW = "leaks"  # doctor's block for the leak check (spec 081)
+GITLEAKS_FLOOR = (8, 19)  # the least gitleaks the check runs
+_GITLEAKS_VERSION = re.compile(r"v?(\d+)\.(\d+)(?:\.\d+)?")
+_SHOWN_PRIVATE = f"~/{PRIVATE_FILE}"  # the private file as the rows name it
+
+
+def leaks_checks(root: Path, probe: LeakProbe) -> list[Check]:
+    """S-081-15: the leak check's block, for a repo with [agents]. `terms` on with their count,
+    never a term (S-081-14), or off, a WARN when the repo is public or its visibility can't be
+    read, which the check reads as public; `secrets` with each file read and how many values it
+    gave, never a name or a value; `scanner` with gitleaks' version or its absence. A private
+    file that doesn't load, or a secret file that can't be read, is a FAIL naming the fix, as
+    the check then refuses every write"""
+    checks: list[Check] = []
+    try:
+        private = Private.load(probe.home)
+    except ReleaseError as exc:
+        detail = (
+            f"private file: {exc}; until it loads, every shipmill gh write and every push the hook"
+            " checks is refused: fix it as docs/leaks.md describes"
+        )
+        checks.append(Check("FAIL", LEAKS_ROW, detail))
+    else:
+        checks.append(_terms_check(private, probe))
+        if private.present:  # a missing file's terms row already names the touch step
+            checks.append(_repos_check(private))
+        checks.append(_secrets_check(root, private))
+    checks.append(_scanner_check(probe))
+    return checks
+
+
+def _terms_check(private: Private, probe: LeakProbe) -> Check:
+    """The terms line: their count, or off and whether the repo is public"""
+    count = len(private.terms)
+    if count:
+        return Check("PASS", LEAKS_ROW, f"terms on: {count} term{'' if count == 1 else 's'} from {_SHOWN_PRIVATE}")
+    off = f"terms off: {_SHOWN_PRIVATE} lists no terms" if private.present else f"terms off: no {_SHOWN_PRIVATE}"
+    visibility = probe.visibility()
+    private_repo = visibility in (Visibility.PRIVATE, Visibility.INTERNAL)
+    if not private.present:  # S-081-19, D-102: shipmill gh refuses a public write from here until it exists
+        seen = f"the repo is {visibility}" if visibility is not None else "the repo's visibility can't be read"
+        detail = (
+            f"{off} ({seen}), so shipmill gh refuses every write to a public repo from this checkout:"
+            f" `mkdir -p ~/.config/shipmill && touch {_SHOWN_PRIVATE}` (an empty one is enough), then list"
+            " your private names under terms, as docs/leaks.md describes"
+        )
+        return Check("PASS" if private_repo else "WARN", LEAKS_ROW, detail)
+    if private_repo:
+        return Check("PASS", LEAKS_ROW, f"{off} (the repo is {visibility})")
+    seen = "the repo is public" if visibility is Visibility.PUBLIC else "the repo's visibility can't be read"
+    detail = (
+        f"{off}, and {seen}, so a private name in an agent's write goes out unchecked: list your private"
+        f" names under terms in {_SHOWN_PRIVATE}, as docs/leaks.md describes"
+    )
+    return Check("WARN", LEAKS_ROW, detail)
+
+
+def _repos_check(private: Private) -> Check:
+    """S-081-20, D-107: the repos line: how many the private file lists, never one, or a WARN
+    when it lists none, since the App's token reads no other installation's private repo"""
+    count = len(private.repos)
+    if count:
+        return Check("PASS", LEAKS_ROW, f"repos on: {count} repo{'' if count == 1 else 's'} from {_SHOWN_PRIVATE}")
+    detail = (
+        f"repos off: {_SHOWN_PRIVATE} lists no repos, so an agent's write to a public repo is refused for"
+        " naming a private repo only when the token at hand can read it, which the App's token can't for"
+        " another installation's: list your private repos under repos, as docs/leaks.md describes"
+    )
+    return Check("WARN", LEAKS_ROW, detail)
+
+
+def _secrets_check(root: Path, private: Private) -> Check:
+    """The secrets line: each secret file the check reads and how many values it gave"""
+    tracked = _tracked_dotenvs(root)
+    try:
+        found = secrets(root, tracked, private)
+    except ReleaseError as exc:
+        return Check("FAIL", LEAKS_ROW, f"secrets: {exc}")
+    files = [*checkout_dotenvs(root, tracked), *(given for given, _ in private.secret_files)]
+    if not files:
+        return Check(
+            "PASS",
+            LEAKS_ROW,
+            f"secrets: no untracked .env file in the checkout's root and no secret_files in {_SHOWN_PRIVATE};"
+            " known token formats are still checked",
+        )
+    counts = ", ".join(f"{name} {sum(1 for s in found if s.source == name)}" for name in files)
+    return Check("PASS", LEAKS_ROW, f"secrets: values by file: {counts}")
+
+
+def _tracked_dotenvs(root: Path) -> list[str]:
+    """The `.env` and `.env.*` files in root that git tracks, whose values are no secrets"""
+    names = [entry.name for entry in root.iterdir() if entry.name == ".env" or entry.name.startswith(".env.")]
+    if not names:
+        return []
+    out = Git(root).run("ls-files", "-z", "--", *(f":(literal){name}" for name in names))
+    return [name for name in out.split("\0") if name]
+
+
+def _scanner_check(probe: LeakProbe) -> Check:
+    """The scanner line: gitleaks' version beside the built-in formats, or its absence"""
+    try:
+        version = probe.gitleaks()
+    except ReleaseError as exc:
+        return Check("WARN", LEAKS_ROW, f"scanner: built-in formats; can't tell gitleaks' version: {exc}")
+    if version is None:
+        return Check("PASS", LEAKS_ROW, "scanner: built-in formats; gitleaks is not on PATH")
+    found = _GITLEAKS_VERSION.search(version)
+    floor = ".".join(str(part) for part in GITLEAKS_FLOOR)
+    if found is None or (int(found.group(1)), int(found.group(2))) < GITLEAKS_FLOOR:
+        detail = (
+            f"scanner: built-in formats; gitleaks {version} is on PATH, but the check runs only {floor} or"
+            f" newer: upgrade gitleaks"
+        )
+        return Check("WARN", LEAKS_ROW, detail)
+    return Check("PASS", LEAKS_ROW, f"scanner: built-in formats and gitleaks {version}")
+
+
+def gitleaks_version() -> str | None:
+    """`gitleaks version`'s output, None when gitleaks isn't on PATH; a run that fails stops"""
+    found = shutil.which("gitleaks")
+    if found is None:
+        return None
+    try:
+        done = subprocess.run(
+            [found, "version"], capture_output=True, text=True, encoding="utf-8", timeout=10, check=False
+        )
+    except subprocess.TimeoutExpired:
+        raise ReleaseError(f"{found} version didn't finish in 10 seconds") from None
+    if done.returncode != 0:
+        raise ReleaseError(f"{found} version exited {done.returncode}: {done.stderr.strip()[:200]}")
+    return done.stdout.strip()
+
+
+def repo_visibility(root: Path, repo: str | None) -> Visibility | None:
+    """The repo's visibility as `gh api repos/<repo>` reads it; None without a repo or gh, or
+    when the read fails or says something else, which the leak check reads as public"""
+    if repo is None or shutil.which("gh") is None:
+        return None
+    try:
+        done = subprocess.run(
+            ["gh", "api", f"repos/{repo}", "--jq", ".visibility"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return None
+    if done.returncode != 0:
+        return None
+    try:
+        return Visibility(done.stdout.strip())
+    except ValueError:
+        return None
+
+
+def hooks_checks(policy: Policy, git: Git, test: HookTester | None, home: Path) -> list[Check]:
+    """S-026-15: the delivery hooks' block, for a repo with [agents]: one line per rule the hook
+    holds, on or off and why (app-writes by where the App's key is, S-033-12); the self-test
+    against the install a session would load, a FAIL naming the fix when it fails (a WARN when
+    nothing here runs a session, or when the test couldn't read what a session loads); and a
+    WARN when origin/HEAD is unset, as a hook can't tell the default branch then"""
+    agents = policy.agents
+    if agents is None:
+        return []
+    hooks = policy.hooks
+    default_branch = (
+        "on: [hooks] default_branch is not false, so work reaches the default branch through a pull request"
+        if hooks.default_branch
+        else "off: [hooks] default_branch = false, so a push to the default branch goes through"
+    )
+    private = (
+        f"on: [hooks] private holds {', '.join(hooks.private)},"
+        " so a cp, mv, or rsync of those out of the repo is refused"
+        if hooks.private
+        else "off: no [hooks] private globs"
+    )
+    widened = f", and [hooks] uv_run's {', '.join(hooks.uv_run)}" if hooks.uv_run else ""
+    uv_run = (
+        "on: in a headless gate session, uv run starts only python, pytest, ruff, mypy, the checkout's"
+        f" [project.scripts], a .py file{widened} (D-82)"
+    )
+    if agents.merge_method is MergeMethod.MERGE:
+        refuses = '[agents] merge = "merge", so a squash merge (--squash, merge_method=squash) is refused'
+    else:
+        refuses = f"[agents] merge is squash ({'[agents] merge' if agents.merge else 'default'}), so it refuses none:"
+        refuses += " --squash lands a pull request, --merge a stack's base"
+    checks = [
+        Check("PASS", "hooks", app_writes(agents.app_id, home)),
+        Check("PASS", "hooks", f"default-branch-push {default_branch}"),
+        Check(
+            "PASS",
+            "hooks",
+            f"rebase-merge on: always, a pull request lands with the [agents] merge method ({agents.merge_method}),"
+            " or a merge commit for a stack's base (D-96)",
+        ),
+        Check("PASS", "hooks", f"merge-method on: always, {refuses} (D-96)"),
+        Check("PASS", "hooks", "force-push on: always, a force push needs a lease pinned to a commit"),
+        Check("PASS", "hooks", f"private-paths {private}"),
+        Check("PASS", "hooks", f"uv-run {uv_run}"),
+    ]
+    if test is not None:
+        found = test()
+        status = "PASS" if found.ok else ("FAIL" if found.failed else "WARN")
+        checks.append(Check(status, "hooks", found.line()))
+    if not git.ok("symbolic-ref", "-q", "refs/remotes/origin/HEAD"):
+        detail = "origin/HEAD is unset, so a hook can't tell the default branch: git remote set-head origin --auto"
+        checks.append(Check("WARN", "hooks", detail))
+    return checks
+
+
+def _schedule(policy: Policy, caller: str, today: dt.date) -> Check:
+    """Spec 015: a WARN naming each cron the policy's triggers need that the caller lacks,
+    with the fix; an extra tick costs minutes, not releases, so it is never warned about (D-9)"""
+    needs = ticks.needed(policy, today)
+    lacks = ticks.missing(needs, ticks.crons(caller))
+    if lacks:
+        listed = ", ".join(f'"{line}"' for line in lacks)
+        # the rewrite keeps the land job's opt-in, which it would otherwise drop (spec 054)
+        opt_in = "" if land_environment(caller) is None else " --land-as-app"
+        detail = (
+            f"{CALLER} lacks the cron{'' if len(lacks) == 1 else 's'} {listed} the policy's triggers need,"
+            " so a due lane waits for the next push:"
+            f" rewrite it with `{cli_command()} init --caller --force{opt_in}`"
+        )
+        return Check("WARN", "schedule", detail)
+    if needs.hourly:
+        return Check("PASS", "schedule", f"{CALLER} has the hourly tick the policy's triggers need")
+    if needs.windows:
+        return Check("PASS", "schedule", f"{CALLER} has a cron for each window time: {', '.join(needs.lines())}")
+    return Check("PASS", "schedule", "the policy needs no scheduled tick: a push or a person starts each run")
+
+
+def _deploy(path: Path, environment: str, caller: Path, operated: bool) -> Check:
+    """An environment's workflow takes the tag and the environment, and a job names the
+    environment, without which GitHub records no deployment. A WARN when no step fails a run
+    off the tag it deploys (#80), and when an environment operate watches (D-9) has a workflow
+    that doesn't start the operate caller after the deploy, for a first check right away (#84)"""
+    name = f"{path.name} ({environment})"
+    if not path.is_file():
+        return Check("FAIL", "environment", f"{name}: no .github/workflows/{path.name}")
+    text = path.read_text(encoding="utf-8")
+    missing = [f"the '{i}' input" for i in ("tag", "environment") if not _takes_input(text, "workflow_dispatch", i)]
+    if not _sets_environment(path, set()):
+        missing.append("a job with environment: (GitHub records a deployment only then)")
+    if missing:
+        return Check("FAIL", "environment", f"{name} lacks {', '.join(missing)}")
+    passed = [f"{name} runs on workflow_dispatch with 'tag' and 'environment' inputs"]
+    warned = []
+    if _REF_GUARD.search(text):
+        passed.append("fails a run that isn't on the tag")
+    else:
+        warned.append(
+            "no step fails a run whose github.ref isn't refs/tags/<tag>: a run started without --ref <tag>"
+            " deploys the tag under the branch's ref, which names no release tag (the README's deploy workflow"
+            " shows the guard)"
+        )
+    starts = _starts(text, caller.name)
+    if starts is True:
+        passed.append(f"starts {caller.name} after the deploy")
+    elif operated and starts is False:
+        warned.append(f"it starts {caller.name} as a dry run: add -f dry-run=false")
+    elif operated:
+        warned.append(
+            f"it doesn't start {caller.name} after the deploy, so the first health check waits for the"
+            f" schedule: add a job that needs the deploy job and runs `gh workflow run {caller.name}"
+            " -f dry-run=false` with actions: write"
+        )
+    detail = "; ".join(passed)
+    if warned:
+        return Check("WARN", "environment", f"{detail}, but {'; and '.join(warned)}")
+    return Check("PASS", "environment", detail)
+
+
+# the guard a deploy workflow runs: a line that compares the run's ref (github.ref or
+# GITHUB_REF; ref_name doesn't tell a branch from a tag) with refs/tags/<tag>, in either order
+_REF_GUARD = re.compile(r"^(?=.*(?:\bgithub\.ref|\bGITHUB_REF)\b)(?=.*refs/tags/).*$", re.MULTILINE)
+
+
+def _starts(text: str, workflow: str) -> bool | None:
+    """Whether a deploy workflow starts the workflow with -f dry-run=false: False when it
+    starts it only as a dry run, None when it doesn't start it. A text check that reads a
+    command's backslash-continued lines as one"""
+    command = re.compile(rf"\bgh\s+workflow\s+run\s+(?:\S*/)?{re.escape(workflow)}(?![\w.-])")
+    lines = [line for line in text.replace("\\\n", " ").splitlines() if command.search(line)]
+    if not lines:
+        return None
+    return any(re.search(r"\bdry-run=false\b", line) for line in lines)
+
+
+def _sets_environment(path: Path, seen: set[Path]) -> bool:
+    """Whether a job sets environment: as one of its own keys (not a step's `with:` or an
+    `env:` entry), directly or in a local reusable workflow the job calls; a text check"""
+    if path in seen or not path.is_file():
+        return False
+    seen.add(path)
+    # the body runs to the first line that starts at column 0; a blank line doesn't end it
+    jobs = re.search(r"^jobs:[ \t]*(?:#.*)?$(?P<body>(?:\n(?:[ \t#].*)?)*)", path.read_text(encoding="utf-8"), re.M)
+    job_indent: int | None = None
+    key_indent: int | None = None
+    for line in jobs["body"].splitlines() if jobs else ():
+        key = line.strip()
+        if not key or key.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if job_indent is None or indent <= job_indent:
+            job_indent, key_indent = indent, None  # a job's id
+            continue
+        if key_indent is None:
+            key_indent = indent
+        if indent != key_indent:
+            continue
+        if key.startswith("environment:"):
+            return True
+        if (local := _LOCAL_USES.match(key)) and _sets_environment(path.parent / local["file"], seen):
+            return True
+    return False
+
+
+def _autonomy(policy: Policy, github: GitHub | None, caller: Path) -> tuple[list[Check], Hold]:
+    """The effective autonomy per stage, and the stop switch: an open hold is a WARN, and so
+    is a caller that can't open the issue a hold or propose leads to, when one can"""
+    checks = []
+    if github is None:
+        hold = Hold()
+        checks.append(Check("WARN", "hold", f"can't read issues for {HOLD_LABEL}: gh isn't installed"))
+    else:
+        try:
+            hold = Hold.read(github)
+        except ReleaseError as exc:
+            hold = Hold()
+            checks.append(Check("WARN", "hold", f"can't read issues for {HOLD_LABEL}: {exc}"))
+        else:
+            if hold.on:
+                detail = (
+                    f"{hold.reason}: no release, deploy, or rollback acts by itself, and only a hotfix can be"
+                    " started by hand; close it to resume"
+                )
+                checks.append(Check("WARN", "hold", detail))
+            else:
+                checks.append(Check("PASS", "hold", f"no open {HOLD_LABEL} issue"))
+    levels = [f"{stage} {policy.autonomy.effective(stage, hold)}" for stage in policy.autonomy.stages()]
+    default = Autonomy.PROPOSE if hold.on else Autonomy.ACT
+    other = "any other" if policy.autonomy.deploy else "every"
+    detail = ", ".join(levels) + f"; {other} deploy environment {default}"
+    if hold.on:
+        detail += f" ({hold.reason})"
+    detail += "; deploy and rollback act in shipmill operate"
+    agent_stages = [Stage(kind) for kind in AGENT_STAGES]
+    detail += "; " + ", ".join(f"{stage} {policy.autonomy.effective(stage, hold)}" for stage in agent_stages)
+    detail += " in agent sessions"
+    detail += f"; intake {policy.autonomy.intake} in the product-intake skill"
+    detail += f"; upgrade {policy.autonomy.upgrades(hold)} for config upgrades"
+    detail += f"; revert {policy.autonomy.reverts(hold)} for a red default branch"
+    checks.append(Check("PASS", "autonomy", detail))
+    unread = [str(stage) for stage in agent_stages if policy.autonomy.is_set(stage)]
+    if unread and policy.agents is None:  # S-040-17: as decisions_checks does for [decisions]
+        them = "it" if len(unread) == 1 else "them"
+        detail = (
+            f"[autonomy] sets {', '.join(unread)}, but nothing reads {them} without [agents]: the agent stages"
+            f" bound agent sessions only; add [agents] or delete {them}"
+        )
+        checks.append(Check("WARN", "autonomy", detail))
+    # S-040-9's [agents] prs and spec 040's legacy prompt reading: warned, never refused (D-63)
+    checks.extend(deprecation_checks(policy, "autonomy"))
+    proposes = any(policy.autonomy.configured(stage) is Autonomy.PROPOSE for stage in policy.autonomy.stages())
+    breaks = policy.can_break  # S-029-7: a breaking stable candidate is proposed, whatever the autonomy
+    if (
+        (proposes or hold.on or breaks)
+        and caller.is_file()
+        and _job_grants(caller.read_text("utf-8"), "prepare.yml", "issues") is False
+    ):
+        why = hold.reason if hold.on else "the config sets a stage to propose" if proposes else _BREAKING
+        detail = (
+            f"{why}, so a run opens a proposal issue, but the prepare job in {CALLER} grants no"
+            " `issues: write`: change its `issues: read` to `issues: write`"
+        )
+        checks.append(Check("WARN", "permissions", detail))
+    return checks, hold
+
+
+def _land_grant(policy: Policy, upgrades: int, caller: Path) -> Check | None:
+    """One WARN naming every reason the caller's land job needs `issues: write` and lacks it
+    (D-9): closing a proposal issue, under release = "propose" or for a breaking stable
+    candidate (spec 029), proposing the upgrades pending under propose or act (spec 014), and
+    closing the milestone of a lane that sets close_milestone (spec 068)"""
+    # None, no land job at all, is the workflow check's failure, not this one's
+    if not caller.is_file() or _job_grants(caller.read_text("utf-8"), "land.yml", "issues") is not False:
+        return None
+    reasons = []
+    if policy.autonomy.release is Autonomy.PROPOSE:
+        reasons.append("release autonomy is propose, so a release closes its lane's proposal issue")
+    elif policy.can_break:
+        reasons.append(f"{_BREAKING}, so a release closes its lane's proposal issue")
+    if closing := [str(rule.lane) for rule in policy.lanes.values() if rule.close_milestone]:
+        lanes = ", ".join(f"lanes.{lane}" for lane in closing)
+        verb = "sets" if len(closing) == 1 else "set"
+        reasons.append(f"{lanes} {verb} close_milestone, so a release closes its milestone and moves what's left")
+    if upgrades:
+        reasons.append(f"upgrade autonomy is {policy.autonomy.upgrade} and {upgrades} upgrade(s) pending")
+    if not reasons:
+        return None
+    job = f"the land job in {CALLER}" + (", whose grant proposes them," if upgrades else "")
+    return Check("WARN", "permissions", f"{'; '.join(reasons)}, but {job} grants no `issues: write`: add it")
+
+
+def _upgrades(
+    policy: Policy, raw: Mapping[str, Any], github: GitHub | None, repo: str | None
+) -> tuple[list[Check], int]:
+    """Spec 014: each pending upgrade with its fix, the open issue's link or the --apply
+    command, as a PASS: an upgrade is an offer, never a failure; a WARN when the issues can't
+    be read. With the count of pending upgrades land.yml's upgrade job proposes, under
+    `upgrade` propose or act, whose grant _land_grant checks"""
+    if not pending(raw):
+        return [], 0
+    if github is None:
+        return [Check("WARN", "upgrades", f"can't read the {UPGRADE_LABEL} issues: gh isn't installed")], 0
+    try:
+        found = offers(raw, github.labelled_issues(UPGRADE_LABEL))
+    except ReleaseError as exc:
+        return [Check("WARN", "upgrades", f"can't read the {UPGRADE_LABEL} issues: {exc}")], 0
+    checks = []
+    for offer in found:
+        upgrade = offer.upgrade
+        if offer.issue is None:
+            fix = f"{cli_command()} upgrade --apply {upgrade.id}"
+        else:
+            fix = f"https://github.com/{repo}/issues/{offer.issue}" if repo else f"#{offer.issue}"
+        detail = f"{upgrade.id} pending (shipmill {upgrade.version}): {upgrade.changes}; fix: {fix}"
+        checks.append(Check("PASS", "upgrade", detail))
+    return checks, 0 if policy.autonomy.upgrade is Autonomy.OBSERVE else len(found)
+
+
+def _operate_caller(root: Path) -> Path:
+    """The workflow that runs shipmill operate, relative to root: OPERATE_CALLER, except in the
+    repository hosting shipmill, whose .github/workflows/operate.yml is the reusable workflow
+    itself; there, the first workflow calling it locally (uses: ./.github/workflows/operate.yml),
+    as its Release workflow calls prepare.yml and land.yml"""
+    hosted = root / OPERATE_CALLER
+    if not (hosted.is_file() and _takes_input(hosted.read_text(encoding="utf-8"), "workflow_call", "tool")):
+        return OPERATE_CALLER
+    for path in sorted(hosted.parent.iterdir()):
+        if path != hosted and path.suffix in (".yml", ".yaml") and _LOCAL_OPERATE.search(path.read_text("utf-8")):
+            return path.relative_to(root)
+    return OPERATE_CALLER
+
+
+_LOCAL_OPERATE = re.compile(rf"^\s+uses:\s*\./\.github/workflows/{re.escape(OPERATE_CALLER.name)}\b", re.MULTILINE)
+
+
+def _operate(policy: Policy, hold: Hold, root: Path, caller: Path) -> Check | None:
+    """The operate caller (relative to root), only when an environment is promoted, has a
+    health URL, or declares probes (D-9): it runs on a schedule, writes deployment statuses,
+    and starts deploy workflows"""
+    used = [e.name for e in policy.environments.values() if e.source is not None or e.health or e.probes]
+    if not used:
+        return None
+    probed = any(e.probes for e in policy.environments.values())
+    keys = "from, health, or probes" if probed else "from or health"
+    why = f"{', '.join(used)} {'uses' if len(used) == 1 else 'use'} {keys}"
+    if not (root / caller).is_file():
+        detail = f"{why}, but no {caller} runs shipmill operate: `{cli_command()} init --operate` writes it"
+        return Check("WARN", "operate", detail)
+    text = (root / caller).read_text(encoding="utf-8")
+    if _job_grants(text, "operate.yml", "deployments") is None:
+        return Check("WARN", "operate", f"{why}, but no job in {caller} calls shipmill's operate.yml")
+    needed = ["deployments", "actions"]
+    proposes = any(policy.autonomy.configured(s) is Autonomy.PROPOSE for s in policy.autonomy.stages())
+    if proposes or hold.on or policy.incident_label:
+        # the proposal issue a deploy under propose or the hold opens, and the incident a
+        # failing environment with a health URL, or one whose probes answer differently, opens
+        needed.append("issues")
+    missing = [f"{name}: write" for name in needed if not _job_grants(text, "operate.yml", name)]
+    if missing:
+        return Check("WARN", "operate", f"the job in {caller} that calls operate.yml lacks {', '.join(missing)}")
+    detail = f"{caller} runs shipmill operate with {', '.join(needed)}: write"
+    if policy.incident_label:
+        held = ", ".join(lane for lane in Lane if lane in policy.blocker_lanes)
+        if any(e.health for e in policy.environments.values()):
+            detail += (
+                f"; rolls back after {policy.operate.rollback_after} failed checks in a row and opens an"
+                f" incident labelled {policy.incident_label!r}, which holds {held}"
+            )
+        else:  # probes and no health URL: only a compare opens one (spec 084)
+            detail += (
+                f"; rolls back and opens an incident labelled {policy.incident_label!r} when an environment"
+                f" answers differently than the previous release, which holds {held}"
+            )
+    return Check("PASS", "operate", detail)
+
+
+_JOB = re.compile(r"^  (?P<name>[\w-]+):[ \t]*(?:#.*)?$", re.MULTILINE)
+
+
+def _job_grants(text: str, workflow: str, permission: str) -> bool | None:
+    """Whether the caller's job that calls shipmill's workflow grants `<permission>: write`;
+    None when no job calls it. A text check, not a YAML parse: a job runs to the next
+    two-space key"""
+    starts = [m.start() for m in _JOB.finditer(text)] + [len(text)]
+    for start, end in zip(starts, starts[1:], strict=False):
+        job = text[start:end]
+        if re.search(rf"^\s+uses:\s*\S*\.github/workflows/{re.escape(workflow)}\b", job, re.MULTILINE):
+            grant = rf"^\s+(?:{permission}:\s*write|permissions:\s*write-all)\b"
+            return re.search(grant, job, re.MULTILINE) is not None
+    return None
+
+
+def _landing(
+    policy: Policy, caller: str, stable: list[Version], repo: str | None, reader: RulesReader | None
+) -> list[Check]:
+    """Spec 054's landing row: the default branch, and release/<series> of the newest stable
+    tag with a hotfix lane, read for rules that refuse land's push, and the tag rulesets that
+    match the next release tag; a failed read is a WARN, never a crash"""
+    branches = [Branch(policy.branch, release=False)]
+    if Lane.HOTFIX in policy.lanes and stable:
+        branches.append(Branch(f"release/{max(stable).series}", release=True))
+    next_tag = max(stable).bump(Part.PATCH).tag if stable else Version(0, 1, 0).tag
+    app_id = None if policy.agents is None else policy.agents.app_id
+    found = Landing(repo, policy.branch, tuple(branches), next_tag, land_environment(_uncommented(caller)), app_id)
+    return [Check(status, LANDING, detail) for status, detail in landing_checks(found, reader)]
+
+
+def _work_branch(git: Git) -> Check:
+    """Asks origin itself, as prepare does: a shallow, single-branch, or stale clone's
+    refs/remotes don't show every branch on origin"""
+    work = f"{WORK_PREFIX}<tag>"
+    if not git.ok("remote", "get-url", REMOTE):
+        return Check("WARN", "work branch", f"no '{REMOTE}' remote to ask for a branch '{BLOCKING_BRANCH}'")
+    try:
+        on_origin = git.remote_branch(BLOCKING_BRANCH) is not None
+    except ReleaseError as exc:
+        return Check("WARN", "work branch", f"can't ask {REMOTE} for a branch '{BLOCKING_BRANCH}': {exc}")
+    if on_origin:
+        return Check("FAIL", "work branch", blocked(work))
+    if git.ok("show-ref", "--verify", "-q", f"refs/heads/{BLOCKING_BRANCH}"):
+        detail = f"a local branch '{BLOCKING_BRANCH}' would block the work branch {work} once pushed to {REMOTE}"
+        return Check("WARN", "work branch", detail)
+    return Check("PASS", "work branch", f"no branch '{BLOCKING_BRANCH}' on {REMOTE} to block {work}")
+
+
+def _default_branch(git: Git, branch: str | None, repo: str | None) -> Check | None:
+    """#694: GitHub's default branch against the config's branch, asked of origin itself as
+    _work_branch asks, so it adds no gh read; None without a config's branch or an origin
+    remote, which _work_branch reports. A differing default is a WARN, since the landing checks
+    follow the config's branch: GitHub's pull requests and links still default to its own"""
+    if branch is None or not git.ok("remote", "get-url", REMOTE):
+        return None
+    try:
+        default = git.default_branch()
+    except ReleaseError as exc:
+        return Check("WARN", "default branch", f"can't ask {REMOTE} for its default branch: {exc}")
+    if default == branch:
+        return Check("PASS", "default branch", f"GitHub's default branch is the policy's branch {branch}")
+    fix = f"gh api -X PATCH repos/{repo or '<owner>/<repo>'} -f default_branch={branch}"
+    detail = (
+        f"GitHub's default branch {default} is not the policy's branch {branch}, so pull requests open"
+        f" against {default} by default; make {branch} the default: {fix}"
+    )
+    return Check("WARN", "default branch", detail)
+
+
+def checkout_check(git: Git) -> Check | None:
+    """#1632: whether HEAD contains the tip of origin's default branch, as the local origin/HEAD
+    names it, since the workflows, the config, and pyproject.toml are read from the working
+    tree; git alone, no fetch and no GitHub read. None without an origin remote, which
+    _work_branch reports; an unset origin/HEAD or a count git can't make is a WARN"""
+    if not git.ok("remote", "get-url", REMOTE):
+        return None
+    try:
+        tip = git.run("symbolic-ref", "-q", "--short", f"refs/remotes/{REMOTE}/HEAD").strip()
+    except ReleaseError:
+        detail = (
+            f"{REMOTE}/HEAD is unset, so doctor can't tell whether this checkout is behind {REMOTE}'s"
+            f" default branch: git remote set-head {REMOTE} --auto"
+        )
+        return Check("WARN", "checkout", detail)
+    try:
+        behind = int(git.run("rev-list", "--count", f"HEAD..{tip}").strip())
+    except ReleaseError as exc:
+        return Check("WARN", "checkout", f"can't count the commits HEAD is behind {tip}: {exc}")
+    if behind == 0:
+        return Check("PASS", "checkout", f"HEAD contains {tip}, the default branch as last fetched")
+    default = tip.removeprefix(f"{REMOTE}/")
+    branch = git.run("branch", "--show-current").strip()
+    where = f"branch {branch}" if branch else "a detached HEAD"
+    detail = (
+        f"{where} is {behind} commit{'' if behind == 1 else 's'} behind {tip}, so the rows read from the"
+        f" working tree (workflows, {CONFIG_FILE}, pyproject.toml) describe {git.sha()[:7]}, not {tip}:"
+        f" git switch {default} && git pull, or run doctor from a worktree of {tip}"
+    )
+    return Check("WARN", "checkout", detail)
+
+
+def _local_sources(pyproject: Path) -> list[str]:
+    """The [tool.uv.sources] packages taken from a local path, editable or not"""
+    sources = tomllib.loads(pyproject.read_text(encoding="utf-8")).get("tool", {}).get("uv", {}).get("sources", {})
+    local = []
+    for name, source in sources.items():
+        # a package may list several sources, one per marker
+        entries = source if isinstance(source, list) else [source]
+        if any(isinstance(e, dict) and ("path" in e or e.get("editable")) for e in entries):
+            local.append(name)
+    return sorted(local)
+
+
+def _takes_input(text: str, event: str, name: str) -> bool:
+    """Whether a workflow's event block declares the input; a text check, not a YAML parse"""
+    # the block runs to the first line indented no deeper than the event; a blank line doesn't end it
+    m = re.search(
+        rf"^(?P<indent>[ \t]*){event}:[ \t]*(?:#.*)?$(?P<body>(?:\n(?:(?P=indent)[ \t]+.*|[ \t]*$))*)", text, re.M
+    )
+    return m is not None and re.search(rf"^\s+{name}:", m["body"], re.MULTILINE) is not None

@@ -58,7 +58,7 @@ from nab_project.workspace import (
     WorkspaceConfig,
     discover_workspace_root,
     merge_workspace_local_sources,
-    read_workspace_members,
+    read_workspace_config,
     workspace_local_sources,
 )
 from nab_provider.errors import ConfigError
@@ -189,6 +189,7 @@ class NabProjectConfig(ValueType):
         "trust_unverified_sdist_deps",
         "assume_universal_deps",
         "assume_consistent_metadata",
+        "cache_built_metadata",
         "environment",
         "indexes",
         "vcs",
@@ -203,6 +204,10 @@ class NabProjectConfig(ValueType):
         "package_overrides",
         "index_overrides",
         "workspace_member_names",
+        "workspace_version_overrides",
+        "uv_packages",
+        "import_uv_packages",
+        "workspace_root_members",
     )
 
     mode: ResolveMode
@@ -230,6 +235,7 @@ class NabProjectConfig(ValueType):
     trust_unverified_sdist_deps: bool
     assume_universal_deps: bool
     assume_consistent_metadata: bool
+    cache_built_metadata: bool
     # The declared resolve environment from ``[tool.nab.environment]``, or
     # ``None`` for the host.  Mutually exclusive with ``matrix``.
     environment: EnvironmentConfig | None
@@ -259,6 +265,10 @@ class NabProjectConfig(ValueType):
     # ``local_sources``, which also carries explicit
     # ``[[tool.nab.local-sources]]`` entries.
     workspace_member_names: frozenset[str]
+    workspace_version_overrides: frozenset[str] | None
+    uv_packages: Mapping[str, bool]
+    import_uv_packages: bool
+    workspace_root_members: tuple[str, ...]
 
     def __init__(  # noqa: PLR0913 - one keyword per [tool.nab] key
         self,
@@ -280,6 +290,7 @@ class NabProjectConfig(ValueType):
         trust_unverified_sdist_deps: bool = False,
         assume_universal_deps: bool = False,
         assume_consistent_metadata: bool = False,
+        cache_built_metadata: bool = False,
         environment: EnvironmentConfig | None = None,
         indexes: tuple[IndexConfig, ...] = _DEFAULT_INDEXES,
         vcs: VcsConfig = _DEFAULT_VCS,
@@ -294,6 +305,10 @@ class NabProjectConfig(ValueType):
         package_overrides: tuple[PackageOverride, ...] = (),
         index_overrides: Mapping[str, IndexOverride] | FactoryDefault = FACTORY,
         workspace_member_names: frozenset[str] = frozenset(),
+        workspace_version_overrides: frozenset[str] | None = None,
+        uv_packages: Mapping[str, bool] | FactoryDefault = FACTORY,
+        import_uv_packages: bool = False,
+        workspace_root_members: tuple[str, ...] = (),
     ) -> None:
         """Record the settings, each defaulting to what a bare project gets."""
         self.mode = mode
@@ -313,6 +328,7 @@ class NabProjectConfig(ValueType):
         self.trust_unverified_sdist_deps = trust_unverified_sdist_deps
         self.assume_universal_deps = assume_universal_deps
         self.assume_consistent_metadata = assume_consistent_metadata
+        self.cache_built_metadata = cache_built_metadata
         self.environment = environment
         self.indexes = indexes
         self.vcs = vcs
@@ -327,6 +343,10 @@ class NabProjectConfig(ValueType):
         self.package_overrides = package_overrides
         self.index_overrides = factory_value(index_overrides, dict)
         self.workspace_member_names = workspace_member_names
+        self.workspace_version_overrides = workspace_version_overrides
+        self.uv_packages = factory_value(uv_packages, dict)
+        self.import_uv_packages = import_uv_packages
+        self.workspace_root_members = workspace_root_members
 
     def replace(self, **changes: object) -> NabProjectConfig:
         """Return a copy with ``changes`` applied, as ``dataclasses.replace`` would."""
@@ -430,14 +450,22 @@ def read_pyproject_config(
     _validate_configured_groups(
         effective["base-group"], effective["build-group"], document
     )
+    _validate_uv_package_mode(effective["import-uv-packages"], effective["uv-packages"])
     if input_format is InputFormat.SCRIPT:
         config = _script_python_bounds(
             config, path, project_requires_python, effective["requires-python"].value
         )
     elif discover_workspace:
         config = _apply_workspace_discovery(
-            path, config, declared_in=effective["workspace"].origin.label
+            path,
+            config,
+            declared_in=effective["workspace"].origin.label,
+            projectless="project" not in document,
         )
+    if project_input is not None and config.workspace_version_overrides is not None:
+        # Plan preparation already substituted the workspace declarations before
+        # mixing them with independent requirements from named inputs.
+        config = config.replace(workspace_version_overrides=None)
     return config
 
 
@@ -577,6 +605,7 @@ def _config_from_effective(
         trust_unverified_sdist_deps=trust_unverified,
         assume_universal_deps=effective["assume-universal-deps"].value,
         assume_consistent_metadata=effective["assume-consistent-metadata"].value,
+        cache_built_metadata=effective["cache-built-metadata"].value,
         environment=environment,
         indexes=indexes,
         vcs=vcs_config,
@@ -587,6 +616,8 @@ def _config_from_effective(
         resolution=effective["resolution"].value,
         decision_order=effective["decision-order"].value,
         workspace=effective["workspace"].value,
+        uv_packages=effective["uv-packages"].value,
+        import_uv_packages=effective["import-uv-packages"].value,
         conflicts=conflicts,
         package_overrides=package_overrides,
         index_overrides=index_overrides,
@@ -765,7 +796,7 @@ _logger = logging.getLogger(__name__)
 
 
 def _apply_workspace_discovery(
-    path: Path, config: NabProjectConfig, *, declared_in: str
+    path: Path, config: NabProjectConfig, *, declared_in: str, projectless: bool
 ) -> NabProjectConfig:
     """Materialise the workspace members as local sources.
 
@@ -775,30 +806,54 @@ def _apply_workspace_discovery(
     walks up for an ancestor project file that does, so ``nab lock
     <member>`` still resolves against the workspace root.
     """
-    if config.workspace is not None:
-        discovered = workspace_local_sources(
-            config.workspace.members,
-            root_dir=realpath(path.parent),
-            declared_in=declared_in,
-        )
-    else:
+    workspace = config.workspace
+    if workspace is None:
         root_file = discover_workspace_root(path)
         if root_file is None:
             return config
-        discovered = read_workspace_members(root_file)
 
+        workspace = read_workspace_config(root_file)
+        declared_in = str(root_file)
+    else:
+        root_file = path
+    root = realpath(root_file.parent)
+    explicit_names = frozenset(
+        canonicalize_name(src.name) for src in config.local_sources
+    )
+    discovered = workspace_local_sources(
+        workspace.members,
+        root_dir=root,
+        declared_in=declared_in,
+        strict_names=explicit_names,
+    )
     if not discovered:
         return config
 
+    member_names = (
+        frozenset(canonicalize_name(src.name) for src in discovered) - explicit_names
+    )
+    # All discovered sources share the set derived from the member entries.
+    root_overrides: frozenset[str] | None = (
+        discovered[0].workspace_version_overrides or frozenset()
+    )
+    directory = realpath(path.parent)
+    if directory != root and not any(
+        src.path == str(directory) and canonicalize_name(src.name) in member_names
+        for src in discovered
+    ):
+        # A nested nonmember can discover sources but must keep its own bounds.
+        root_overrides = None
+
     merged = merge_workspace_local_sources(config.local_sources, discovered)
     _reject_duplicate_source_names(merged, config.vcs_sources, config.archive_sources)
-    explicit_names = {canonicalize_name(src.name) for src in config.local_sources}
     return config.replace(
         local_sources=merged,
-        workspace_member_names=frozenset(
-            canonicalize_name(src.name)
-            for src in discovered
-            if canonicalize_name(src.name) not in explicit_names
+        workspace_member_names=member_names,
+        workspace_version_overrides=root_overrides,
+        workspace_root_members=(
+            tuple(sorted(canonicalize_name(src.name) for src in discovered))
+            if projectless and directory == root
+            else ()
         ),
     )
 
@@ -1082,6 +1137,15 @@ def _reject_declared_group_collision(
         " the same name; one marker cannot mean both"
     )
     raise ConfigError(msg)
+
+
+def _validate_uv_package_mode(
+    import_setting: EffectiveValue, manual: EffectiveValue
+) -> None:
+    """Require one package policy when importing settings from uv."""
+    if import_setting.value and manual.origin.kind is not SourceKind.DEFAULT:
+        msg = "choose import-uv-packages or uv-packages"
+        raise ConfigError(msg)
 
 
 def _validate_configured_groups(
@@ -1463,15 +1527,8 @@ def _reject_vcs_sources_under_block(
     if not sources or config.policy is not VcsPolicy.BLOCK:
         return
 
-    # The default policy sits in no file, so its repair goes in the one that
-    # declared the sources.
-    policy_kind = (
-        vcs_sources.origin.kind
-        if vcs.origin.kind is SourceKind.DEFAULT
-        else vcs.origin.kind
-    )
     sources_table = project_key_path("vcs-sources", vcs_sources.origin.kind)
-    vcs_table = project_key_path("vcs", policy_kind)
+    vcs_table = project_key_path("vcs", vcs.origin.kind)
     policy_tables = [
         project_key_path("vcs", origin.kind)
         for origin, _value in vcs.stack
@@ -1483,7 +1540,7 @@ def _reject_vcs_sources_under_block(
         )
     ] or [vcs_table]
     policy_repair = " and ".join(
-        f'[{table}].policy = "allow"' for table in policy_tables
+        f'[{table}].policy = "declared"' for table in policy_tables
     )
 
     report = DiagnosticMessage(
@@ -1491,13 +1548,7 @@ def _reject_vcs_sources_under_block(
             f"[[{sources_table}]] is declared but [{vcs_table}].policy is "
             f"{config.policy.value!r}, which refuses every clone"
         ),
-        suggestions=(
-            Suggestion(
-                f"remove the sources, or set {policy_repair} and "
-                "configure the remaining VCS filters (vcs.allowed-schemes and "
-                "vcs.allowed-repos are empty by default and each denies every URL)"
-            ),
-        ),
+        suggestions=(Suggestion(f"remove the sources or set {policy_repair}"),),
     )
     raise ConfigError(report)
 

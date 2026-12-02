@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pysplashsurf
-Version: 0.14.1.0
+Version: 0.14.2.0
 Classifier: Programming Language :: Rust
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
@@ -8,6 +8,9 @@ Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Scientific/Engineering
 Classifier: Topic :: Scientific/Engineering :: Physics
 Classifier: Topic :: Scientific/Engineering :: Visualization
@@ -49,6 +52,13 @@ pip install pysplashsurf[meshio]
 This will add support for the `.bgeo` file extension to meshio, so that particle data in the `BGEOV` format can be read using meshio.
 Meshio is also required for the `write_to_file` method from the bindings to work.
 The rest of the package, including the CLI, will still work even if meshio is not installed.
+
+The pre-built wheels are compiled for a portable baseline of each platform and select SIMD code paths (AVX2+FMA or NEON) at runtime.
+To additionally optimize the whole package for the CPU of your machine, you can build it from source with:
+```
+RUSTFLAGS="-C target-cpu=native" pip install --no-binary pysplashsurf pysplashsurf
+```
+Packages built this way may crash with an "Illegal instruction" error on other CPUs and should not be distributed.
 
 ## Usage
 pySplashsurf can either be used as a library in Python scripts or as a command line tool that provides the same interface as the original Rust [`splashsurf`](https://github.com/InteractiveComputerGraphics/splashsurf) CLI itself.

@@ -1,0 +1,23 @@
+Metadata-Version: 2.4
+Name: sqlload-cli
+Version: 0.90.0
+Classifier: Intended Audience :: Developers
+Classifier: License :: OSI Approved :: Apache Software License
+Classifier: Programming Language :: Rust
+Classifier: Topic :: Database
+License-File: licenses/unixODBC-COPYING.txt
+License-File: licenses/unixODBC-NOTICE.md
+Summary: Native executable for sqlload.
+License-Expression: Apache-2.0
+Requires-Python: >=3.10
+Description-Content-Type: text/markdown; charset=UTF-8; variant=GFM
+Project-URL: Homepage, https://github.com/sqlstack-io/sqlload
+Project-URL: Issues, https://github.com/sqlstack-io/sqlload/issues
+Project-URL: Repository, https://github.com/sqlstack-io/sqlload
+
+# sqlload-cli
+
+The standalone `sqlload` executable, for environments without Python. It does not run Python
+sources: the [`sqlload`](https://pypi.org/project/sqlload/) package has its own `sqlload` command,
+which does, and does not depend on this package.
+

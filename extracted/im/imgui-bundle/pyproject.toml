@@ -10,12 +10,12 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "imgui-bundle"
-version = "1.93.0"  # Based on ImGui 1.93.0 (docking branch) - Remember to mirror changes on line 3 of main CMakeLists! Version = ImGui patch × 100 + bundle release. (hardcoded pyodide wheel filenames must be updated too: find them with the rg command in docs/book/devel_docs/cloudflare_deploy.md.)
+version = "1.93.101"  # Based on ImGui 1.93.1 (docking branch) - Remember to mirror changes on line 3 of main CMakeLists! Version = ImGui patch × 100 + bundle release. (hardcoded pyodide wheel filenames must be updated too: find them with the rg command in docs/book/devel_docs/cloudflare_deploy.md.)
 
 description="Dear ImGui for Python and C++, batteries included: real-time GUIs, plots and live data, on the desktop and in the browser, with no server."
 readme = "bindings/imgui_bundle/Readme_pypi.md"
 authors = [ { name = "Pascal Thomet", email = "pthomet@gmail.com" } ]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 keywords = ["imgui", "dear-imgui", "gui", "immediate-mode", "real-time", "live-data", "visualization", "plotting", "scientific", "dashboard", "creative-coding", "generative-art", "pyodide", "webassembly", "jupyter", "node-editor", "markdown"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
@@ -52,22 +52,25 @@ imgproc = ["pillow", "opencv-python"]
 pydantic = ["pydantic>=2.0.0"]
 # For the terminal emulator widget (imgui_bundle.imgui_terminal)
 terminal = ["pyte"]
-# For pure python backends
-opengl = ["PyOpenGL"]
-glfw = ["glfw"]
-sdl2 = ["PySDL2"]
-sdl3 = ["PySDL3"]
+# For pure python backends (the OpenGL ones upload the textures with numpy)
+opengl = ["PyOpenGL", "numpy"]
+glfw = ["glfw", "PyOpenGL", "numpy"]
+sdl2 = ["PySDL2", "PyOpenGL", "numpy"]
+sdl3 = ["PySDL3", "PyOpenGL", "numpy"]
 wgpu = ["wgpu", "rendercanvas"]
-pyglet = ["pyglet>=2.0.10"]  # 2.0.10: clipboard API
+pyglet = ["pyglet>=2.0.10", "PyOpenGL", "numpy"]  # 2.0.10: clipboard API
 all_backends = [
     "PyOpenGL",
+    "numpy",
     "glfw",
     "PySDL2",
     "PySDL3",
     "wgpu",
     "rendercanvas",
     "pyglet>=2.0.10",
-    "pygame",
+    # pygame has no wheel from Python 3.14: pygame-ce there (the same "import pygame")
+    "pygame; python_version < '3.14'",
+    "pygame-ce; python_version >= '3.14'",
 ]
 # full installation
 full = [
@@ -97,7 +100,9 @@ full = [
     "wgpu",
     "rendercanvas",
     "pyglet>=2.0.10",
-    "pygame",
+    # pygame has no wheel from Python 3.14: pygame-ce there (the same "import pygame")
+    "pygame; python_version < '3.14'",
+    "pygame-ce; python_version >= '3.14'",
 ]
 # For development and testing
 # pyte/websockets: let CI run the imgui_terminal tests and type-check the widget
@@ -122,7 +127,13 @@ imgui_bundle_demo="imgui_bundle.demos_python.demo_imgui_bundle:main"
 [tool.scikit-build]
 wheel.expand-macos-universal-tags = true
 wheel.packages = ["bindings/imgui_bundle"]
-wheel.exclude = ["lib/**", "include/**"]
+wheel.exclude = [
+    "lib/**",
+    "include/**",
+    # The medical imaging demo's data: downloaded from the site at its first run (a copy here is a developer's)
+    "imgui_bundle/demos_python/playground/examples/explorables/medical_imaging/ct_chest.npz.bz2",
+    "imgui_bundle/demos_python/playground/examples/explorables/medical_imaging/fundus_left_eye.jpg",
+]
 sdist.exclude = [
     ".git",
     ".github",
@@ -233,10 +244,11 @@ ignore_missing_imports = true
 module = ["paramiko", "miniaudio", "edge_tts", "seaborn", "cartopy.*", "playwright.*"]
 ignore_missing_imports = true
 
-# tiny_nn, julia_points, grok_train, narrator: sibling modules of the neural_spiral, julia_map and grokking explorables
-# (imported from their folder, not on mypy's path)
+# tiny_nn, julia_points, grok_train, narrator, mandel_web_workers, speed_web_workers: sibling modules of the
+# neural_spiral, julia_map, grokking, mandelbrot_engines and python_speed explorables (imported from their folder,
+# not on mypy's path)
 [[tool.mypy.overrides]]
-module = ["tiny_nn", "julia_points", "grok_train", "narrator"]
+module = ["tiny_nn", "julia_points", "grok_train", "narrator", "mandel_web_workers", "speed_web_workers"]
 ignore_missing_imports = true
 
 #####################################
@@ -260,13 +272,6 @@ test-command = "pytest {project}/tests --ignore={project}/tests/tests_python_gui
 [tool.cibuildwheel.macos]
 # identify whether this is a M1 or intel
 before-build = "uname -a"
-# Skip trying to test arm64 builds on Intel Macs
-# test-skip = ["*-macosx_arm64 *-macosx_universal2:arm64"]
-#
-# Skip trying to test x86_64 builds on Mac M1
-# test-skip = ["*-macosx_x86_64 *-macosx_universal2:x86_64"]
-# test-skip = ["*-macosx_arm64 *-macosx_universal2:arm64"]
-test-skip = ["*"]
 # Environment variables
 environment = { MACOSX_DEPLOYMENT_TARGET="14.0" }
 

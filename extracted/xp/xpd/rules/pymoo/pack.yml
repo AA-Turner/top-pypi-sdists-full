@@ -1,0 +1,19 @@
+defaultCategory: optimization
+workflows: [math-opt]
+categoryPrefixes:
+  pymoo.gradient: numerics
+  pymoo.indicators: evaluation
+  pymoo.operators.survival.rank_and_crowding.metrics: evaluation
+  pymoo.util.ref_dirs.performance: evaluation
+  pymoo.visualization: visualization
+
+aliases:
+  np: numpy
+
+members:
+  PBI: pymoo.decomposition.pbi
+  Tchebicheff: pymoo.decomposition.tchebicheff
+  WeightedSum: pymoo.decomposition.weighted_sum
+  ASF: pymoo.decomposition.asf
+  PerpendicularDistance: pymoo.decomposition.perp_dist
+  StarmapParallelization: pymoo.parallelization

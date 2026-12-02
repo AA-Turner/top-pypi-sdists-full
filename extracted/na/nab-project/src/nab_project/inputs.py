@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from packaging.utils import canonicalize_name
+
 from nab_provider.policy import (
     BuildPolicy,
     DecisionOrder,
@@ -46,6 +48,7 @@ class ResolveInputs(ValueType):
         "archive_sources",
         "assume_universal_deps",
         "assume_consistent_metadata",
+        "cache_built_metadata",
         "allow_zip_sdists",
         "base_group",
         "build_group",
@@ -67,11 +70,15 @@ class ResolveInputs(ValueType):
         "uploaded_prior_to",
         "vcs",
         "vcs_sources",
+        "workspace_version_overrides",
+        "uv_packages",
+        "workspace_root_members",
     )
 
     archive_sources: tuple[ArchiveSource, ...]
     assume_universal_deps: bool
     assume_consistent_metadata: bool
+    cache_built_metadata: bool
     allow_zip_sdists: bool
     base_group: str | None
     build_group: str | None
@@ -93,6 +100,15 @@ class ResolveInputs(ValueType):
     uploaded_prior_to: datetime | None
     vcs: VcsConfig
     vcs_sources: tuple[VcsSource, ...]
+    workspace_version_overrides: frozenset[str] | None
+    """Members whose versions root requirements may ignore.
+
+    An empty set permits workspace exceptions on this root's declarations
+    but has no opted-in members. None keeps the root requirements strict.
+    """
+    uv_packages: Mapping[str, bool]
+    workspace_root_members: tuple[str, ...]
+    """Members to lock when the workspace root has no project of its own."""
 
     def __init__(  # noqa: PLR0913 - one keyword per setting a resolve reads
         self,
@@ -100,6 +116,7 @@ class ResolveInputs(ValueType):
         archive_sources: tuple[ArchiveSource, ...] = (),
         assume_universal_deps: bool = False,
         assume_consistent_metadata: bool = False,
+        cache_built_metadata: bool = False,
         allow_zip_sdists: bool = False,
         base_group: str | None = None,
         build_group: str | None = None,
@@ -121,11 +138,15 @@ class ResolveInputs(ValueType):
         uploaded_prior_to: datetime | None = None,
         vcs: VcsConfig = _DEFAULT_VCS,
         vcs_sources: tuple[VcsSource, ...] = (),
+        workspace_version_overrides: frozenset[str] | None = None,
+        uv_packages: Mapping[str, bool] | FactoryDefault = FACTORY,
+        workspace_root_members: tuple[str, ...] = (),
     ) -> None:
         """Record the settings, each defaulting to what a bare project gets."""
         self.archive_sources = archive_sources
         self.assume_universal_deps = assume_universal_deps
         self.assume_consistent_metadata = assume_consistent_metadata
+        self.cache_built_metadata = cache_built_metadata
         self.allow_zip_sdists = allow_zip_sdists
         self.base_group = base_group
         self.build_group = build_group
@@ -147,6 +168,22 @@ class ResolveInputs(ValueType):
         self.uploaded_prior_to = uploaded_prior_to
         self.vcs = vcs
         self.vcs_sources = vcs_sources
+        self.workspace_version_overrides = workspace_version_overrides
+        self.uv_packages = factory_value(uv_packages, dict)
+        self.workspace_root_members = workspace_root_members
+
+    @property
+    def local_workspace_versions(self) -> frozenset[str] | None:
+        """Only an available local source can replace a published requirement."""
+        if not self.workspace_version_overrides:
+            return None
+
+        return (
+            self.workspace_version_overrides.intersection(
+                canonicalize_name(source.name) for source in self.local_sources
+            )
+            or None
+        )
 
     def replace(self, **changes: object) -> ResolveInputs:
         """Return a copy with ``changes`` applied, as ``dataclasses.replace`` would."""

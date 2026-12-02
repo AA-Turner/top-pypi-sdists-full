@@ -1,0 +1,210 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - "chore/**"
+      - "feature/**"
+      - "bug/**"
+      - "refactor/**"
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Quality (py${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Floor (3.12) + the newest Python the compiled stack ships wheels for
+        # (3.14). requires-python is unbounded above; this matrix is what we test.
+        python-version: ["3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7.6.0
+        with:
+          version: "0.9.18"
+
+      - name: Sync dependencies
+        run: uv sync --frozen --extra dev --group dev
+
+      - name: Ruff
+        run: uv run ruff check src/ tests/
+
+      - name: Mypy
+        run: uv run mypy src/ tests/
+
+      - name: Pytest
+        run: uv run pytest tests/ -v
+
+  # Stable required-status-check name. Branch protection requires "Quality";
+  # the matrix above reports per-leg names ("Quality (py3.12)", …), so this
+  # gate aggregates them under the single name protection expects. Bump the
+  # matrix without touching branch-protection settings.
+  quality-gate:
+    name: Quality
+    runs-on: ubuntu-latest
+    needs: [quality]
+    if: always()
+    steps:
+      - name: Require all Quality matrix legs to pass
+        env:
+          RESULT: ${{ needs.quality.result }}
+        run: |
+          echo "Quality matrix aggregate result: $RESULT"
+          test "$RESULT" = "success"
+
+  windows-smoke:
+    name: Windows smoke (package and path handling, py${{ matrix.python-version }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.14 proves the compiled dependency stack installs on Windows. The
+        # persisted index is intentionally POSIX-only: its fail-closed
+        # descriptor-relative backend/snapshot operations are not available on
+        # Windows (see the platform contract in docs/README.md).
+        python-version: ["3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7.6.0
+        with:
+          version: "0.9.18"
+
+      - name: Sync dependencies
+        # Proves the dependency stack resolves and installs from Windows wheels;
+        # this is package compatibility evidence, not persisted-index support.
+        run: uv sync --frozen --extra dev --group dev
+
+      - name: Windows-compatible smoke
+        # Scope: package installation and path/ingest/config handling only.
+        # Index-store and Chroma snapshot tests are excluded because the
+        # implementation deliberately refuses unsafe pathname-only fallback.
+        #
+        # test_taxonomy / test_github_ingest / test_cli / test_hub_status are now
+        # included: the ingest layer normalizes logical repo-relative paths to
+        # forward slashes via Path.as_posix() (github_ingest.py, taxonomy.py), so
+        # stored `path` / `source_url` / taxonomy keys are "/"-separated on every
+        # platform and these tests pass under Windows "\\". test_config.py is also
+        # included: its `Path("/tmp/...")` literals are only ever compared against
+        # values built the same way (never touch the real filesystem), so they hold
+        # cross-platform, and its config.toml.example/README parity test reads
+        # files by absolute repo-relative path (no POSIX permission bits, no
+        # symlinks). test_repo_catalog.py is pure parsing/rendering of the
+        # packaged catalog (its `python -I` import-boundary tests skip off POSIX).
+        # test_config_writer.py runs its round-trip, re-parse and refusal rows
+        # everywhere; its uid/mode/symlink rows are marked POSIX-only, as Windows
+        # has no such permission bits. test_cli_repos.py builds its golden
+        # consulted-cwd line from `Path` at runtime, and its uid/mode rows skip
+        # when `os.name != "posix"`. tests/integration/ is still excluded (its serve tests use
+        # POSIX-only select() on pipes); Linux CI runs everything.
+        run: >-
+          uv run pytest -v
+          tests/unit/test_metadata_types.py
+          tests/unit/test_taxonomy.py
+          tests/unit/test_github_ingest.py
+          tests/unit/test_cli.py
+          tests/unit/test_hub_status.py
+          tests/unit/test_env_loading.py
+          tests/unit/test_config.py
+          tests/unit/test_repo_catalog.py
+          tests/unit/test_config_writer.py
+          tests/unit/test_cli_repos.py
+          tests/unit/test_corpus_hint.py
+          tests/unit/test_check_repo_catalog.py
+          tests/unit/test_curate_repo_catalog.py
+
+  security:
+    name: Security
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7.6.0
+        with:
+          version: "0.9.18"
+
+      - name: Sync dependencies
+        run: uv sync --frozen --extra dev --group dev
+
+      - name: Dependency Audit
+        # KEEP IN SYNC with the `audit-deps` recipe in justfile — the local
+        # recipe must mirror this --ignore-vuln set exactly so `just audit-deps`
+        # passes iff this gate passes. Enforced by tests/unit/test_audit_sync.py
+        # (drift fails the suite).
+        #
+        # CVE-2026-45829 (chromadb, GHSA-f4j7-r4q5-qw2c): pre-auth code injection
+        # in chromadb's HTTP SERVER mode — arbitrary code execution via the
+        # /api/v2/.../collections endpoint with a malicious model repo and
+        # trust_remote_code=true. Affects 1.0.0-1.5.9 with no fixed release yet
+        # (1.5.9 is the latest 1.x). Unreachable here: the hub runs the embedded
+        # PersistentClient only (no server, no HTTP endpoint, no listener) and
+        # never uses chromadb's embedding functions / trust_remote_code.
+        #
+        # The two torch advisories previously ignored here (PYSEC-2026-139 /
+        # CVE-2026-4538 and CVE-2025-3000 / GHSA-rrmf-rvhw-rf47) are gone: torch
+        # left the dependency tree when embedding and reranking moved to ONNX
+        # Runtime, so there is nothing left to ignore.
+        #
+        # CVE-2026-45830 (GHSA-2wm9-hf6c-p5cr): SimpleRBACAuthorizationProvider-adjacent
+        # cross-tenant read/write/update/delete in chromadb's HTTP SERVER mode —
+        # any authenticated user can act on another tenant's collection. Affects
+        # 0.4.17-1.5.9 with no fixed release yet. Unreachable here: same reason
+        # as CVE-2026-45829 — embedded PersistentClient only, no HTTP server, no
+        # multi-tenant auth surface exists to bypass.
+        #
+        # CVE-2026-45831: SimpleRBACAuthorizationProvider checks *whether* a user
+        # holds a permission but never *which* tenant/database/collection it
+        # applies to, allowing cross-tenant actions. Affects 0.5.0-1.5.9, no
+        # fixed release yet. Unreachable here for the same reason: no HTTP
+        # server, no RBAC provider in play in embedded mode.
+        #
+        # CVE-2026-45833: code injection via a malicious model repository with
+        # trust_remote_code=true on chromadb's HTTP server collection endpoint —
+        # the same vulnerability class as CVE-2026-45829 (likely the same
+        # upstream fix). Affects 0.4.17-1.5.9, no fixed release yet. Unreachable
+        # here: no server, and this codebase never sets trust_remote_code.
+        #
+        # The unfiltered biweekly security-audit.yml job re-surfaces all of
+        # these so the ignores cannot silently outlive their upstream patches.
+        run: >-
+          uv run pip-audit --local --progress-spinner off
+          --ignore-vuln CVE-2026-45829
+          --ignore-vuln CVE-2026-45830
+          --ignore-vuln CVE-2026-45831
+          --ignore-vuln CVE-2026-45833
+
+      - name: Bandit
+        run: uv run bandit -r src
+
+      - name: Generate SBOM
+        run: |
+          mkdir -p artifacts/security
+          uv run cyclonedx-py environment --output-reproducible --of JSON -o artifacts/security/sbom.json
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: artifacts/security/sbom.json

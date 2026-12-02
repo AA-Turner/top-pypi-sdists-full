@@ -55,7 +55,7 @@ class TrackParamsTypedDict(TypedDict):
     event_name: NotRequired[str]
     r"""Event name to track usage for. Use instead of feature_id when multiple features should be tracked from a single event."""
     value: NotRequired[float]
-    r"""The amount of usage to record. Defaults to 1. Use negative values to credit balance (e.g., when removing a seat)."""
+    r"""The amount of usage to record. Defaults to 1. Use negative values to credit balance (e.g., when removing a seat). Must be between -1e19 and 1e19, exclusive."""
     properties: NotRequired[Dict[str, Any]]
     r"""Additional properties to attach to this usage event."""
     idempotency_key: NotRequired[str]
@@ -82,7 +82,7 @@ class TrackParams(BaseModel):
     r"""Event name to track usage for. Use instead of feature_id when multiple features should be tracked from a single event."""
 
     value: Optional[float] = None
-    r"""The amount of usage to record. Defaults to 1. Use negative values to credit balance (e.g., when removing a seat)."""
+    r"""The amount of usage to record. Defaults to 1. Use negative values to credit balance (e.g., when removing a seat). Must be between -1e19 and 1e19, exclusive."""
 
     properties: Optional[Dict[str, Any]] = None
     r"""Additional properties to attach to this usage event."""

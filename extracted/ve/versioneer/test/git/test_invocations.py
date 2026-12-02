@@ -1,6 +1,13 @@
 import os, sys, shutil, unittest, tempfile, tarfile, warnings
-from wheel.bdist_wheel import get_abi_tag, get_platform
 from packaging.tags import interpreter_name, interpreter_version
+
+try:
+    # As of `setuptools`` 70.1.0
+    from setuptools.command.bdist_wheel import get_abi_tag, get_platform
+except ImportError:
+    # Deprecated starting from `wheel` 0.44.0
+    from wheel.bdist_wheel import get_abi_tag, get_platform
+
 
 sys.path.insert(0, "src")
 import common
@@ -17,6 +24,18 @@ try:
     plat = get_platform(None)
 except TypeError:  # wheel < 0.34
     plat = get_platform()
+
+
+# setuptools 80 reduced "setup.py develop" to a thin "pip install -e" shim
+# that no longer accepts --find-links, so probe for that capability.
+DEVELOP_FIND_LINKS_PROBE = """\
+try:
+    from setuptools.command.develop import develop
+except ImportError:
+    print(False)
+else:
+    print(any(opt[0] == "find-links=" for opt in develop.user_options))
+"""
 
 
 class _Invocations(common.Common):
@@ -57,7 +76,7 @@ class _Invocations(common.Common):
             self.python('-m', 'virtualenv', venv_dir, workdir=self.testdir)
             self.run_in_venv(venv_dir, venv_dir,
                              'pip', 'install', '-U',
-                             'pip', 'wheel', 'packaging')
+                             'pip', 'wheel', 'packaging', 'setuptools')
         return venv_dir
 
     def get_venv_bin(self, venv, command):
@@ -72,11 +91,31 @@ class _Invocations(common.Common):
 
         if command == "pip":
             bin_args = [pybin, "-m", "pip"]
-            args = ["--isolated", "--no-cache-dir"] + list(args)
+            pip_args = ["--isolated", "--no-cache-dir"]
+            cmd_args = list(args)
+            if "--no-index" in cmd_args and cmd_args and cmd_args[0] in {
+                    "install", "wheel"}:
+                cmd_args = [cmd_args[0], "--no-build-isolation"] + cmd_args[1:]
+            args = pip_args + cmd_args
         elif command == "rundemo" and use_python:
             bin_args = [pybin] + bin_args
 
         return self.command(*bin_args, *args, workdir=workdir)
+
+    def skip_unless_develop_takes_find_links(self, venv):
+        # Coverage gap: where this skips, the "setup.py develop" entry point
+        # is no longer exercised. Editable installs of the project (with
+        # demolib from a local link dir) stay covered by
+        # test_pip_install_editable and test_pip_install_editable_subproject.
+        out = self.run_in_venv(venv, venv, "python", "-c",
+                               DEVELOP_FIND_LINKS_PROBE)
+        if out.strip() != "True":
+            self.skipTest(
+                "setuptools in this venv has no 'setup.py develop "
+                "--find-links' (setuptools>=80 made develop a 'pip install -e' "
+                "shim), so 'setup.py develop' is not tested; editable installs "
+                "remain covered by test_pip_install_editable and "
+                "test_pip_install_editable_subproject")
 
     def check_in_venv(self, venv, use_python=False):
         out = self.run_in_venv(venv, venv, "rundemo", use_python=use_python)
@@ -103,7 +142,7 @@ class _Invocations(common.Common):
     def make_demolib_sdist(self):
         # create an sdist of demolib-1.0 . for the *lib*, we only use the
         # tarball, never the repo.
-        demolib_sdist = self.subpath("cache", "demolib-1.0.tar")
+        demolib_sdist = self.subpath("cache", "demolib-1.0.tar.gz")
         if os.path.exists(demolib_sdist):
             return demolib_sdist
         libdir = self.subpath("build-demolib")
@@ -114,8 +153,8 @@ class _Invocations(common.Common):
         self.git("add", "--all", workdir=libdir)
         self.git("commit", "-m", "comment", workdir=libdir)
         self.git("tag", "demolib-1.0", workdir=libdir)
-        self.python("setup.py", "sdist", "--format=tar", workdir=libdir)
-        created = os.path.join(libdir, "dist", "demolib-1.0.tar")
+        self.python("setup.py", "sdist", "--format=gztar", workdir=libdir)
+        created = os.path.join(libdir, "dist", "demolib-1.0.tar.gz")
         self.assertTrue(os.path.exists(created))
         shutil.copyfile(created, demolib_sdist)
         return demolib_sdist
@@ -157,7 +196,7 @@ class _Invocations(common.Common):
         if os.path.exists(unpack_into):
             shutil.rmtree(unpack_into)
         os.mkdir(unpack_into)
-        with tarfile.TarFile(sdist) as t:
+        with tarfile.open(sdist, "r:gz") as t:
             t.extractall(path=unpack_into)
         unpacked = os.path.join(unpack_into, "demoappext-2.0")
         self.assertTrue(os.path.exists(unpacked))
@@ -166,12 +205,12 @@ class _Invocations(common.Common):
     def make_setuptools_extension_sdist(self):
         # create an sdist tarball of demoappext-setuptools at 2.0
         demoappext_setuptools_sdist = self.subpath("cache", "setuptools",
-                                                   "demoappext-2.0.tar")
+                                                   "demoappext-2.0.tar.gz")
         if os.path.exists(demoappext_setuptools_sdist):
             return demoappext_setuptools_sdist
         repodir = self.make_setuptools_extension_repo()
-        self.python("setup.py", "sdist", "--format=tar", workdir=repodir)
-        created = os.path.join(repodir, "dist", "demoappext-2.0.tar")
+        self.python("setup.py", "sdist", "--format=gztar", workdir=repodir)
+        created = os.path.join(repodir, "dist", "demoappext-2.0.tar.gz")
         self.assertTrue(os.path.exists(created), created)
         shutil.copyfile(created, demoappext_setuptools_sdist)
         return demoappext_setuptools_sdist
@@ -209,24 +248,24 @@ class _Invocations(common.Common):
     def make_setuptools_sdist(self):
         # create an sdist tarball of demoapp2-setuptools at 2.0
         demoapp2_setuptools_sdist = self.subpath("cache", "setuptools",
-                                                 "demoapp2-2.0.tar")
+                                                 "demoapp2-2.0.tar.gz")
         if os.path.exists(demoapp2_setuptools_sdist):
             return demoapp2_setuptools_sdist
         repodir = self.make_setuptools_repo()
-        self.python("setup.py", "sdist", "--format=tar", workdir=repodir)
-        created = os.path.join(repodir, "dist", "demoapp2-2.0.tar")
+        self.python("setup.py", "sdist", "--format=gztar", workdir=repodir)
+        created = os.path.join(repodir, "dist", "demoapp2-2.0.tar.gz")
         self.assertTrue(os.path.exists(created), created)
         shutil.copyfile(created, demoapp2_setuptools_sdist)
         return demoapp2_setuptools_sdist
 
     def make_setuptools_sdist_subproject(self):
         demoapp2_setuptools_sdist = self.subpath("cache", "setuptools",
-                                                 "demoapp2-subproject-2.0.tar")
+                                                 "demoapp2-subproject-2.0.tar.gz")
         if os.path.exists(demoapp2_setuptools_sdist):
             return demoapp2_setuptools_sdist
         projectdir = self.make_setuptools_repo_subproject()
-        self.python("setup.py", "sdist", "--format=tar", workdir=projectdir)
-        created = os.path.join(projectdir, "dist", "demoapp2-2.0.tar")
+        self.python("setup.py", "sdist", "--format=gztar", workdir=projectdir)
+        created = os.path.join(projectdir, "dist", "demoapp2-2.0.tar.gz")
         self.assertTrue(os.path.exists(created), created)
         shutil.copyfile(created, demoapp2_setuptools_sdist)
         return demoapp2_setuptools_sdist
@@ -237,7 +276,7 @@ class _Invocations(common.Common):
         if os.path.exists(unpack_into):
             shutil.rmtree(unpack_into)
         os.mkdir(unpack_into)
-        with tarfile.TarFile(sdist) as t:
+        with tarfile.open(sdist, "r:gz") as t:
             t.extractall(path=unpack_into)
         unpacked = os.path.join(unpack_into, "demoapp2-2.0")
         self.assertTrue(os.path.exists(unpacked))
@@ -249,7 +288,7 @@ class _Invocations(common.Common):
         if os.path.exists(unpack_into):
             shutil.rmtree(unpack_into)
         os.mkdir(unpack_into)
-        with tarfile.TarFile(sdist) as t:
+        with tarfile.open(sdist, "r:gz") as t:
             t.extractall(path=unpack_into)
         unpacked = os.path.join(unpack_into, "demoapp2-2.0")
         self.assertTrue(os.path.exists(unpacked))
@@ -338,6 +377,7 @@ class SetuptoolsRepo(_Invocations, unittest.TestCase):
         indexdir = self.make_empty_indexdir()
         repodir = self.make_setuptools_repo()
         venv = self.make_venv("setuptools-repo-develop")
+        self.skip_unless_develop_takes_find_links(venv)
         # "setup.py develop" takes --find-links and --index-url but not
         # --no-index
         self.run_in_venv(venv, repodir,
@@ -351,6 +391,7 @@ class SetuptoolsRepo(_Invocations, unittest.TestCase):
         indexdir = self.make_empty_indexdir()
         projectdir = self.make_setuptools_repo_subproject()
         venv = self.make_venv("setuptools-repo-develop-subproject")
+        self.skip_unless_develop_takes_find_links(venv)
         # "setup.py develop" takes --find-links and --index-url but not
         # --no-index
         self.run_in_venv(venv, projectdir,
@@ -373,13 +414,13 @@ class SetuptoolsRepo(_Invocations, unittest.TestCase):
     def test_sdist(self):
         sdist = self.make_setuptools_sdist() # asserts version as a side-effect
         # make sure we used setuptools/sdist, not distutils/sdist
-        with tarfile.TarFile(sdist) as t:
+        with tarfile.open(sdist, "r:gz") as t:
             self.assertIn("demoapp2-2.0/src/demoapp2.egg-info/PKG-INFO", t.getnames())
 
     def test_sdist_subproject(self):
         sdist = self.make_setuptools_sdist_subproject()
         # make sure we used setuptools/sdist, not distutils/sdist
-        with tarfile.TarFile(sdist) as t:
+        with tarfile.open(sdist, "r:gz") as t:
             self.assertIn("demoapp2-2.0/src/demoapp2.egg-info/PKG-INFO", t.getnames())
 
     def test_pip_install(self):

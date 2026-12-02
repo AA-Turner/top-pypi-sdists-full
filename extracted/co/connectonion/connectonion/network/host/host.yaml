@@ -1,0 +1,690 @@
+# Host configuration — edit these values, then run: co host --serve
+# Who answers. One line; the frontend does not change when it does:
+#   codex                  native Codex, the account you are logged into
+#   claude-code            native Claude Code, the account you are logged into
+#   claude-code/<model>    the same, on that Claude model (codex/<model> too)
+#   co/gemini-4-hydrogen   the built-in agent on that model (the default)
+# model: co/gemini-4-hydrogen
+trust: careful
+port: 8000
+workers: 1
+result_ttl: 86400
+# Omit relay_url to follow CONNECTONION_BACKEND_URL. Set a custom WebSocket
+# origin to override it, or set relay_url: "" to disable relay discovery.
+reload: false
+
+# One host serves everything (docs/network/host.md#what-one-host-serves):
+rem: true                           # your ~/.co/rem pages, to the owner only
+# listen:                           # chat channels to answer, e.g.
+#   feishu: {mention_only: true}
+
+# File upload limits - uncomment to customize
+# max_file_size: 10                 # MB per file (both WebSocket and HTTP)
+# max_files_per_request: 10         # Max number of files in one request
+
+# Auto-approve tool permissions
+# Default permissions for safe read-only commands
+permissions:
+  # SECURITY: this whitelist auto-approves tools for BOTH remote exec (remote.call /
+  # co call) and the local LLM approval flow. Do NOT add commands that can execute
+  # arbitrary code (pytest/perl/npm test/python -c/node -e) or dump arbitrary file or
+  # env contents (cat/head/tail/nl/grep/env/printenv) — those must fall through to a
+  # human approval, never be auto-permitted. Keep to metadata / system-info commands.
+  #
+  # Safe read-only tools (built-in)
+  "read":
+    allowed: true
+    source: safe
+    reason: read-only operation
+    expires:
+      type: never
+
+  "read_file":
+    allowed: true
+    source: safe
+    reason: read-only operation
+    expires:
+      type: never
+
+  "glob":
+    allowed: true
+    source: safe
+    reason: read-only operation
+    expires:
+      type: never
+
+  "grep":
+    allowed: true
+    source: safe
+    reason: read-only operation
+    expires:
+      type: never
+
+  "search":
+    allowed: true
+    source: safe
+    reason: read-only operation
+    expires:
+      type: never
+
+  "list_files":
+    allowed: true
+    source: safe
+    reason: read-only operation
+    expires:
+      type: never
+
+  "get_file_info":
+    allowed: true
+    source: safe
+    reason: read-only operation
+    expires:
+      type: never
+
+  "task":
+    allowed: true
+    source: safe
+    reason: sub-agents handle own approval
+    expires:
+      type: never
+
+  "load_guide":
+    allowed: true
+    source: safe
+    reason: read-only operation
+    expires:
+      type: never
+
+  "task_output":
+    allowed: true
+    source: safe
+    reason: read-only operation
+    expires:
+      type: never
+
+  "ask_user":
+    allowed: true
+    source: safe
+    reason: user interaction
+    expires:
+      type: never
+
+  # co CLI — the framework's own commands (status, auth, browser, ...). Safe to
+  # run directly; they operate on this project's own .co config and identity.
+  #
+  # This is ALSO the browser remote-control entry point. `co browser <verb>`
+  # drives the persistent browser DAEMON (a separate process that arbitrates
+  # tabs, ownership, and lifecycle itself), so a remote client steers the
+  # browser with RemoteAgent.call("bash", command="co browser take_screenshot").
+  # Do NOT whitelist the in-process browser tool names (go_to, take_screenshot,
+  # ...) for direct exec: those bypass the daemon's tab arbitration and the
+  # per-session tab binding, and hit the purpose/who guard meant for the AI.
+  # The two stacks are different Chrome instances sharing one profile — see
+  # docs/network/remote-call.md ("Driving a browser").
+  "Bash(co *)":
+    allowed: true
+    source: config
+    reason: safe - connectonion CLI
+    expires:
+      type: never
+
+  # System information commands (Linux/Unix)
+  "Bash(pwd)":
+    allowed: true
+    source: config
+    reason: safe - show current directory
+    expires:
+      type: never
+
+  "Bash(ls *)":
+    allowed: true
+    source: config
+    reason: safe - list directory contents
+    expires:
+      type: never
+
+  "Bash(uname *)":
+    allowed: true
+    source: config
+    reason: safe - system information
+    expires:
+      type: never
+
+  "Bash(lscpu *)":
+    allowed: true
+    source: config
+    reason: safe - CPU info
+    expires:
+      type: never
+
+  "Bash(free *)":
+    allowed: true
+    source: config
+    reason: safe - memory info
+    expires:
+      type: never
+
+  "Bash(df *)":
+    allowed: true
+    source: config
+    reason: safe - disk usage info
+    expires:
+      type: never
+
+  # macOS system information
+  "Bash(sw_vers)":
+    allowed: true
+    source: config
+    reason: safe - macOS version
+    expires:
+      type: never
+
+  "Bash(system_profiler *)":
+    allowed: true
+    source: config
+    reason: safe - system hardware profile
+    expires:
+      type: never
+
+  "Bash(sysctl *)":
+    allowed: true
+    source: config
+    reason: safe - system control info
+    expires:
+      type: never
+
+  "Bash(vm_stat *)":
+    allowed: true
+    source: config
+    reason: safe - virtual memory stats
+    expires:
+      type: never
+
+  "Bash(top *)":
+    allowed: true
+    source: config
+    reason: safe - process and system stats
+    expires:
+      type: never
+
+  "Bash(ps *)":
+    allowed: true
+    source: config
+    reason: safe - process list
+    expires:
+      type: never
+
+  "Bash(uptime *)":
+    allowed: true
+    source: config
+    reason: safe - system uptime
+    expires:
+      type: never
+
+  "Bash(whoami)":
+    allowed: true
+    source: config
+    reason: safe - current user
+    expires:
+      type: never
+
+  "Bash(hostname *)":
+    allowed: true
+    source: config
+    reason: safe - system hostname
+    expires:
+      type: never
+
+  "Bash(date *)":
+    allowed: true
+    source: config
+    reason: safe - current date/time
+    expires:
+      type: never
+
+  "Bash(which *)":
+    allowed: true
+    source: config
+    reason: safe - find command path
+    expires:
+      type: never
+
+  # File viewing & inspection (read-only, no side effects)
+  "Bash(wc *)":
+    allowed: true
+    source: config
+    reason: safe - count lines/words/bytes
+    expires:
+      type: never
+
+  "Bash(file *)":
+    allowed: true
+    source: config
+    reason: safe - identify file type
+    expires:
+      type: never
+
+  "Bash(stat *)":
+    allowed: true
+    source: config
+    reason: safe - file metadata
+    expires:
+      type: never
+
+  "Bash(diff *)":
+    allowed: true
+    source: config
+    reason: safe - compare files
+    expires:
+      type: never
+
+  "Bash(tree *)":
+    allowed: true
+    source: config
+    reason: safe - directory tree
+    expires:
+      type: never
+
+  "Bash(du *)":
+    allowed: true
+    source: config
+    reason: safe - disk usage of paths
+    expires:
+      type: never
+
+  "Bash(basename *)":
+    allowed: true
+    source: config
+    reason: safe - strip path
+    expires:
+      type: never
+
+  "Bash(dirname *)":
+    allowed: true
+    source: config
+    reason: safe - directory of path
+    expires:
+      type: never
+
+  "Bash(realpath *)":
+    allowed: true
+    source: config
+    reason: safe - resolve absolute path
+    expires:
+      type: never
+
+  "Bash(readlink *)":
+    allowed: true
+    source: config
+    reason: safe - resolve symlink
+    expires:
+      type: never
+
+  # Text processing (read-only — no in-place writes)
+  "Bash(echo *)":
+    allowed: true
+    source: config
+    reason: safe - print text
+    expires:
+      type: never
+
+  "Bash(sort *)":
+    allowed: true
+    source: config
+    reason: safe - sort lines
+    expires:
+      type: never
+
+  "Bash(uniq *)":
+    allowed: true
+    source: config
+    reason: safe - deduplicate lines
+    expires:
+      type: never
+
+  "Bash(cut *)":
+    allowed: true
+    source: config
+    reason: safe - extract columns
+    expires:
+      type: never
+
+  "Bash(tr *)":
+    allowed: true
+    source: config
+    reason: safe - translate characters
+    expires:
+      type: never
+
+  "Bash(column *)":
+    allowed: true
+    source: config
+    reason: safe - format into columns
+    expires:
+      type: never
+
+  "Bash(jq *)":
+    allowed: true
+    source: config
+    reason: safe - query JSON
+    expires:
+      type: never
+
+  # Checksums (read-only)
+  "Bash(md5sum *)":
+    allowed: true
+    source: config
+    reason: safe - md5 hash
+    expires:
+      type: never
+
+  "Bash(sha256sum *)":
+    allowed: true
+    source: config
+    reason: safe - sha256 hash
+    expires:
+      type: never
+
+  "Bash(shasum *)":
+    allowed: true
+    source: config
+    reason: safe - sha hash
+    expires:
+      type: never
+
+  "Bash(cksum *)":
+    allowed: true
+    source: config
+    reason: safe - checksum
+    expires:
+      type: never
+
+  # User & session identity (read-only)
+  "Bash(id *)":
+    allowed: true
+    source: config
+    reason: safe - user/group ids
+    expires:
+      type: never
+
+  "Bash(id)":
+    allowed: true
+    source: config
+    reason: safe - user/group ids
+    expires:
+      type: never
+
+  "Bash(groups *)":
+    allowed: true
+    source: config
+    reason: safe - group membership
+    expires:
+      type: never
+
+  "Bash(locale)":
+    allowed: true
+    source: config
+    reason: safe - locale settings
+    expires:
+      type: never
+
+  "Bash(arch)":
+    allowed: true
+    source: config
+    reason: safe - machine architecture
+    expires:
+      type: never
+
+  "Bash(nproc *)":
+    allowed: true
+    source: config
+    reason: safe - cpu count
+    expires:
+      type: never
+
+  "Bash(lsb_release *)":
+    allowed: true
+    source: config
+    reason: safe - distro info
+    expires:
+      type: never
+
+  # Tool versions (exact — a wildcard here would run the interpreter itself)
+  "Bash(python --version)":
+    allowed: true
+    source: config
+    reason: safe - python version
+    expires:
+      type: never
+
+  "Bash(python3 --version)":
+    allowed: true
+    source: config
+    reason: safe - python version
+    expires:
+      type: never
+
+  "Bash(pip --version)":
+    allowed: true
+    source: config
+    reason: safe - pip version
+    expires:
+      type: never
+
+  "Bash(node --version)":
+    allowed: true
+    source: config
+    reason: safe - node version
+    expires:
+      type: never
+
+  "Bash(node -v)":
+    allowed: true
+    source: config
+    reason: safe - node version
+    expires:
+      type: never
+
+  "Bash(npm --version)":
+    allowed: true
+    source: config
+    reason: safe - npm version
+    expires:
+      type: never
+
+  "Bash(git --version)":
+    allowed: true
+    source: config
+    reason: safe - git version
+    expires:
+      type: never
+
+  "Bash(go version)":
+    allowed: true
+    source: config
+    reason: safe - go version
+    expires:
+      type: never
+
+  # Package inspection (read-only)
+  "Bash(pip list *)":
+    allowed: true
+    source: config
+    reason: safe - list installed packages
+    expires:
+      type: never
+
+  "Bash(pip freeze)":
+    allowed: true
+    source: config
+    reason: safe - list installed packages
+    expires:
+      type: never
+
+  "Bash(pip show *)":
+    allowed: true
+    source: config
+    reason: safe - package details
+    expires:
+      type: never
+
+  "Bash(npm list *)":
+    allowed: true
+    source: config
+    reason: safe - list npm packages
+    expires:
+      type: never
+
+  "Bash(npm ls *)":
+    allowed: true
+    source: config
+    reason: safe - list npm packages
+    expires:
+      type: never
+
+  # Common command chains (exact matches)
+  "Bash(pwd && ls -F)":
+    allowed: true
+    source: config
+    reason: safe - show location and list
+    expires:
+      type: never
+
+  "Bash(uname -a; lscpu | grep \"Model name\"; free -h; df -h /)":
+    allowed: true
+    source: config
+    reason: safe - system info summary
+    expires:
+      type: never
+
+  "Bash(sw_vers; sysctl -n machdep.cpu.brand_string; vm_stat | perl -ne '/page size of (\\d+) bytes/ && ($s=$1); /Pages free:\\s+(\\d+)/ && ($f=$1); /Pages active:\\s+(\\d+)/ && ($a=$1); /Pages inactive:\\s+(\\d+)/ && ($i=$1); /Pages speculative:\\s+(\\d+)/ && ($p=$1); /Pages wired down:\\s+(\\d+)/ && ($w=$1); END { printf \"Memory: Total: %.2fGB, Free: %.2fGB\\n\", ($f+$a+$i+$p+$w)*$s/1024/1024/1024, $f*$s/1024/1024/1024 }'; df -h /)":
+    allowed: true
+    source: config
+    reason: safe - macOS system info summary
+    expires:
+      type: never
+
+  # Git read commands
+  "Bash(git status)":
+    allowed: true
+    source: config
+    reason: safe git read
+    expires:
+      type: never
+
+  "Bash(git diff *)":
+    allowed: true
+    source: config
+    reason: safe git diff
+    expires:
+      type: never
+
+  "Bash(git log *)":
+    allowed: true
+    source: config
+    reason: safe git log
+    expires:
+      type: never
+
+  "Bash(git branch *)":
+    allowed: true
+    source: config
+    reason: safe git branch info
+    expires:
+      type: never
+
+  "Bash(git show *)":
+    allowed: true
+    source: config
+    reason: safe git show
+    expires:
+      type: never
+
+  "Bash(git remote *)":
+    allowed: true
+    source: config
+    reason: safe git remote info
+    expires:
+      type: never
+
+  "Bash(git rev-parse *)":
+    allowed: true
+    source: config
+    reason: safe git rev-parse
+    expires:
+      type: never
+
+  "Bash(git describe *)":
+    allowed: true
+    source: config
+    reason: safe git describe
+    expires:
+      type: never
+
+  "Bash(git blame *)":
+    allowed: true
+    source: config
+    reason: safe git blame
+    expires:
+      type: never
+
+  "Bash(git shortlog *)":
+    allowed: true
+    source: config
+    reason: safe git shortlog
+    expires:
+      type: never
+
+  "Bash(git ls-files *)":
+    allowed: true
+    source: config
+    reason: safe git ls-files
+    expires:
+      type: never
+
+  "Bash(git stash list)":
+    allowed: true
+    source: config
+    reason: safe git stash list
+    expires:
+      type: never
+
+  "Bash(git config --get *)":
+    allowed: true
+    source: config
+    reason: safe git config read
+    expires:
+      type: never
+
+  "Bash(git config --list)":
+    allowed: true
+    source: config
+    reason: safe git config read
+    expires:
+      type: never
+
+# Additional permissions - uncomment to customize
+#   # Simple tool name - matches any call
+#   "read_file":
+#     allowed: true
+#     source: config
+#     reason: safe read operation
+#     expires:
+#       type: never
+#
+#   # Parameter matching - write to markdown files only
+#   "write":
+#     allowed: true
+#     source: config
+#     reason: safe documentation edits
+#     match:
+#       file_path: "*.md"
+#     expires:
+#       type: never
+
+# summary: "What your agent does"
+# examples:
+#   - "Example prompt 1"
+#   - "Example prompt 2"
+# whitelist: whitelist.txt
+# blacklist: blacklist.txt

@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: splunk-sdk
-Version: 3.0.1
+Version: 3.0.2
 Summary: Splunk Software Development Kit for Python
-Author-email: "Splunk, Inc." <devinfo@splunk.com>
-License: Apache-2.0
+Author-email: "Splunk Inc." <devinfo@splunk.com>
+License-Expression: Apache-2.0
 Project-URL: homepage, https://pypi.org/project/splunk-sdk
 Project-URL: source, https://github.com/splunk/splunk-sdk-python.git
 Project-URL: download, https://github.com/splunk/splunk-sdk-python/releases/latest
@@ -26,20 +26,20 @@ License-File: LICENSE
 Provides-Extra: compat
 Requires-Dist: six>=1.17.0; extra == "compat"
 Provides-Extra: ai
-Requires-Dist: httpx==0.28.1; extra == "ai"
-Requires-Dist: langchain>=1.3.15; extra == "ai"
-Requires-Dist: mcp<2.0.0,>=1.28.1; extra == "ai"
-Requires-Dist: pydantic>=2.13.4; extra == "ai"
+Requires-Dist: httpx>=0.28.1; extra == "ai"
+Requires-Dist: langchain>=1.5.2; extra == "ai"
+Requires-Dist: mcp<2.0.0,>=1.30.0; extra == "ai"
+Requires-Dist: pydantic<2.14.0,>=2.13.5; extra == "ai"
 Provides-Extra: anthropic
-Requires-Dist: splunk-sdk[ai]>=3.0.0; extra == "anthropic"
-Requires-Dist: langchain-anthropic>=1.5.6; extra == "anthropic"
+Requires-Dist: splunk-sdk[ai]>=3.0.1; extra == "anthropic"
+Requires-Dist: langchain-anthropic>=1.7.12; extra == "anthropic"
 Provides-Extra: openai
-Requires-Dist: splunk-sdk[ai]>=3.0.0; extra == "openai"
-Requires-Dist: langchain-openai>=1.5.1; extra == "openai"
+Requires-Dist: splunk-sdk[ai]>=3.0.1; extra == "openai"
+Requires-Dist: langchain-openai>=1.8.5; extra == "openai"
 Provides-Extra: google
-Requires-Dist: splunk-sdk[ai]>=3.0.0; extra == "google"
-Requires-Dist: langchain-google-genai==4.3.4; extra == "google"
-Requires-Dist: google-auth>=2.56.3; extra == "google"
+Requires-Dist: splunk-sdk[ai]>=3.0.1; extra == "google"
+Requires-Dist: langchain-google-genai>=4.5.2; extra == "google"
+Requires-Dist: google-auth>=2.62.2; extra == "google"
 Dynamic: license-file
 
 # Splunk Enterprise SDK for Python
@@ -246,7 +246,7 @@ If you would like to contribute to the SDK, see [Contributing to Splunk](https:/
 
 ### Setting up a development environment
 
-Make sure you have `uv` and `docker`/`podman` installed and available in your `$PATH`. Run `make uv-sync` to get a virtualenv set up or updated. After activating it with `source .venv/bin/activate` you should be ready to go!
+Make sure you have `uv` and `docker`/`podman` installed and available in your `$PATH`. Run `make install` to get a virtualenv set up or updated. After activating it with `source .venv/bin/activate` you should be ready to go!
 
 #### Creating an `.env` file
 

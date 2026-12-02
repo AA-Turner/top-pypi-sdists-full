@@ -6,23 +6,45 @@ from json.decoder import JSONDecodeError
 from ..core.api_error import ApiError
 from ..core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
 from ..core.http_response import AsyncHttpResponse, HttpResponse
-from ..core.jsonable_encoder import jsonable_encoder
+from ..core.jsonable_encoder import encode_path_param
 from ..core.parse_error import ParsingError
 from ..core.pydantic_utilities import parse_obj_as
 from ..core.request_options import RequestOptions
 from ..core.serialization import convert_and_respect_annotation_metadata
+from ..errors.bad_gateway_error import BadGatewayError
+from ..errors.conflict_error import ConflictError
 from ..errors.not_found_error import NotFoundError
 from ..errors.unauthorized_error import UnauthorizedError
 from ..errors.unprocessable_entity_error import UnprocessableEntityError
+from ..types.canvas_sandbox_ref import CanvasSandboxRef
+from ..types.chat_attachment_reference import ChatAttachmentReference
+from ..types.collaborator_membership import CollaboratorMembership
 from ..types.error_response import ErrorResponse
+from ..types.facets_response import FacetsResponse
+from ..types.line_choice_question import LineChoiceQuestion
 from ..types.line_manifest_input import LineManifestInput
 from ..types.line_response import LineResponse
+from ..types.line_run_conversation import LineRunConversation
 from ..types.line_run_debug_response import LineRunDebugResponse
 from ..types.line_run_detail import LineRunDetail
-from ..types.line_run_summary import LineRunSummary
+from ..types.line_run_message_accepted import LineRunMessageAccepted
+from ..types.line_run_message_create_answers_value import LineRunMessageCreateAnswersValue
+from ..types.line_run_steer_request_fanout import LineRunSteerRequestFanout
 from ..types.line_schedule_response import LineScheduleResponse
+from ..types.line_steer_stage import LineSteerStage
+from ..types.line_update_status import LineUpdateStatus
 from ..types.line_version_response import LineVersionResponse
-from .types.line_update_status import LineUpdateStatus
+from ..types.list_page_latest_line_run_summary import ListPageLatestLineRunSummary
+from ..types.list_page_line_event_response import ListPageLineEventResponse
+from ..types.list_page_line_response import ListPageLineResponse
+from ..types.list_page_line_run_summary import ListPageLineRunSummary
+from ..types.list_page_line_version_response import ListPageLineVersionResponse
+from ..types.mcp_entry import McpEntry
+from ..types.question_item import QuestionItem
+from ..types.surface_event_response import SurfaceEventResponse
+from ..types.surface_open_request_target import SurfaceOpenRequestTarget
+from ..types.tenant_chat_runtime import TenantChatRuntime
+from ..types.timestamp_range import TimestampRange
 from pydantic import ValidationError
 
 # this is used as the default value for optional parameters
@@ -33,32 +55,337 @@ class RawFactoryClient:
     def __init__(self, *, client_wrapper: SyncClientWrapper):
         self._client_wrapper = client_wrapper
 
-    def validate_factory_line_manifest(
-        self, name: str, *, manifest: LineManifestInput, request_options: typing.Optional[RequestOptions] = None
-    ) -> HttpResponse[None]:
+    def list_factory_line_runs(
+        self,
+        *,
+        limit: typing.Optional[int] = None,
+        offset: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        sort: typing.Optional[str] = None,
+        include: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        status: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        line_name: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        created_at: typing.Optional[TimestampRange] = None,
+        q: typing.Optional[typing.Sequence[str]] = None,
+        mine: typing.Optional[bool] = None,
+        waiting_for_answer: typing.Optional[bool] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[ListPageLineRunSummary]:
         """
         Parameters
         ----------
-        name : str
+        limit : typing.Optional[int]
 
-        manifest : LineManifestInput
-            Line manifest (authored as TOML or JSON, stored as JSON)
+        offset : typing.Optional[int]
+
+        cursor : typing.Optional[str]
+
+        sort : typing.Optional[str]
+            Sort by created_at (default), completed_at, stopped_at, started_at, or asked_at. Prefix with - for descending; missing times fall back to creation time (stopped_at first falls back to completed_at).
+
+        include : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        status : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        line_name : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        created_at : typing.Optional[TimestampRange]
+            created_at range. Operators: gte, gt, lte, lt. Serialized as created_at[gte]=…&created_at[lt]=…
+
+        q : typing.Optional[typing.Sequence[str]]
+
+        mine : typing.Optional[bool]
+
+        waiting_for_answer : typing.Optional[bool]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        HttpResponse[None]
+        HttpResponse[ListPageLineRunSummary]
+            Successful Response
         """
         _response = self._client_wrapper.httpx_client.request(
-            f"factory/lines/{jsonable_encoder(name)}/validate",
+            "factory/line-runs",
             base_url=self._client_wrapper.get_environment().control,
-            method="POST",
-            json={
-                "manifest": convert_and_respect_annotation_metadata(
-                    object_=manifest, annotation=LineManifestInput, direction="write"
+            method="GET",
+            params={
+                "limit": limit,
+                "offset": offset,
+                "cursor": cursor,
+                "sort": sort,
+                "include": include,
+                "status": status,
+                "line_name": line_name,
+                "created_at": convert_and_respect_annotation_metadata(
+                    object_=created_at, annotation=TimestampRange, direction="write"
                 ),
+                "q": q,
+                "mine": mine,
+                "waiting_for_answer": waiting_for_answer,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ListPageLineRunSummary,
+                    parse_obj_as(
+                        type_=ListPageLineRunSummary,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def list_factory_line_run_facets(
+        self,
+        *,
+        fields: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        status: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        line_name: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        created_at: typing.Optional[TimestampRange] = None,
+        q: typing.Optional[typing.Sequence[str]] = None,
+        mine: typing.Optional[bool] = None,
+        waiting_for_answer: typing.Optional[bool] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[FacetsResponse]:
+        """
+        Parameters
+        ----------
+        fields : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+            Facet fields to return (e.g. line_name, status)
+
+        status : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        line_name : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        created_at : typing.Optional[TimestampRange]
+            created_at range. Operators: gte, gt, lte, lt. Serialized as created_at[gte]=…&created_at[lt]=…
+
+        q : typing.Optional[typing.Sequence[str]]
+
+        mine : typing.Optional[bool]
+
+        waiting_for_answer : typing.Optional[bool]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[FacetsResponse]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "factory/line-runs/facets",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            params={
+                "fields": fields,
+                "status": status,
+                "line_name": line_name,
+                "created_at": convert_and_respect_annotation_metadata(
+                    object_=created_at, annotation=TimestampRange, direction="write"
+                ),
+                "q": q,
+                "mine": mine,
+                "waiting_for_answer": waiting_for_answer,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    FacetsResponse,
+                    parse_obj_as(
+                        type_=FacetsResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def list_factory_latest_line_runs(
+        self,
+        *,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        sort: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[ListPageLatestLineRunSummary]:
+        """
+        Parameters
+        ----------
+        limit : typing.Optional[int]
+
+        cursor : typing.Optional[str]
+
+        sort : typing.Optional[str]
+            Sort order. Allowed: -line_created_at, line_created_at
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[ListPageLatestLineRunSummary]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "factory/line-runs/latest-by-line",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            params={
+                "limit": limit,
+                "cursor": cursor,
+                "sort": sort,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ListPageLatestLineRunSummary,
+                    parse_obj_as(
+                        type_=ListPageLatestLineRunSummary,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def get_factory_line_run(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[LineRunDetail]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[LineRunDetail]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    LineRunDetail,
+                    parse_obj_as(
+                        type_=LineRunDetail,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def rename_factory_line_run(
+        self, run_id: str, *, name: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[LineRunDetail]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        name : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[LineRunDetail]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}",
+            base_url=self._client_wrapper.get_environment().control,
+            method="PATCH",
+            json={
+                "name": name,
             },
             headers={
                 "content-type": "application/json",
@@ -68,9 +395,109 @@ class RawFactoryClient:
         )
         try:
             if 200 <= _response.status_code < 300:
-                return HttpResponse(response=_response, data=None)
+                _data = typing.cast(
+                    LineRunDetail,
+                    parse_obj_as(
+                        type_=LineRunDetail,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def ask_factory_line_run(
+        self,
+        run_id: str,
+        *,
+        message: str,
+        origin: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[LineRunDetail]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        message : str
+            Instruction or context for the line run's manager
+
+        origin : typing.Optional[str]
+            Optional Slack thread, GitHub issue or pull request, or Linear issue URL for reply routing and activity status. GitHub review-thread anchors are preserved.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[LineRunDetail]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/ask",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            json={
+                "message": message,
+                "origin": origin,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    LineRunDetail,
+                    parse_obj_as(
+                        type_=LineRunDetail,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
             if _response.status_code == 401:
                 raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         ErrorResponse,
@@ -100,46 +527,177 @@ class RawFactoryClient:
             )
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
-    def deploy_factory_line(
-        self, name: str, *, manifest: LineManifestInput, request_options: typing.Optional[RequestOptions] = None
-    ) -> HttpResponse[LineVersionResponse]:
+    def get_factory_line_run_conversation(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[LineRunConversation]:
         """
         Parameters
         ----------
-        name : str
-
-        manifest : LineManifestInput
-            Line manifest (authored as TOML or JSON, stored as JSON)
+        run_id : str
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        HttpResponse[LineVersionResponse]
+        HttpResponse[LineRunConversation]
             Successful Response
         """
         _response = self._client_wrapper.httpx_client.request(
-            f"factory/lines/{jsonable_encoder(name)}/deploy",
+            f"factory/line-runs/{encode_path_param(run_id)}/conversation",
             base_url=self._client_wrapper.get_environment().control,
-            method="POST",
-            json={
-                "manifest": convert_and_respect_annotation_metadata(
-                    object_=manifest, annotation=LineManifestInput, direction="write"
-                ),
-            },
-            headers={
-                "content-type": "application/json",
-            },
+            method="GET",
             request_options=request_options,
-            omit=OMIT,
         )
         try:
             if 200 <= _response.status_code < 300:
                 _data = typing.cast(
-                    LineVersionResponse,
+                    LineRunConversation,
                     parse_obj_as(
-                        type_=LineVersionResponse,  # type: ignore
+                        type_=LineRunConversation,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def get_factory_line_run_debug(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[LineRunDebugResponse]:
+        """
+        Per-stage and per-step diagnostics for one line run, including the last failed stage attempt's first failing step, each step's exit code and output tails, and the sandbox environment each stage ran in.
+
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[LineRunDebugResponse]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/debug",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    LineRunDebugResponse,
+                    parse_obj_as(
+                        type_=LineRunDebugResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def list_factory_line_run_events(
+        self,
+        run_id: str,
+        *,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        after_sequence: typing.Optional[int] = None,
+        include: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        event_types: typing.Optional[typing.Sequence[str]] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[ListPageLineEventResponse]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        limit : typing.Optional[int]
+
+        cursor : typing.Optional[str]
+
+        after_sequence : typing.Optional[int]
+
+        include : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        event_types : typing.Optional[typing.Sequence[str]]
+            Restrict the timeline to these event types
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[ListPageLineEventResponse]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/events",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            params={
+                "limit": limit,
+                "cursor": cursor,
+                "after_sequence": after_sequence,
+                "include": include,
+                "event_types": event_types,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ListPageLineEventResponse,
+                    parse_obj_as(
+                        type_=ListPageLineEventResponse,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
@@ -155,6 +713,849 @@ class RawFactoryClient:
                         ),
                     ),
                 )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def get_my_tenant_line_run_membership(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[CollaboratorMembership]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[CollaboratorMembership]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/membership",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    CollaboratorMembership,
+                    parse_obj_as(
+                        type_=CollaboratorMembership,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def join_tenant_line_run(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[CollaboratorMembership]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[CollaboratorMembership]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/membership",
+            base_url=self._client_wrapper.get_environment().control,
+            method="PUT",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    CollaboratorMembership,
+                    parse_obj_as(
+                        type_=CollaboratorMembership,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def leave_tenant_line_run(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[CollaboratorMembership]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[CollaboratorMembership]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/membership",
+            base_url=self._client_wrapper.get_environment().control,
+            method="DELETE",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    CollaboratorMembership,
+                    parse_obj_as(
+                        type_=CollaboratorMembership,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def post_factory_line_run_message(
+        self,
+        run_id: str,
+        *,
+        answers: typing.Optional[typing.Dict[str, typing.Optional[LineRunMessageCreateAnswersValue]]] = OMIT,
+        attachments: typing.Optional[typing.Sequence[ChatAttachmentReference]] = OMIT,
+        idempotency_key: typing.Optional[str] = OMIT,
+        mcp: typing.Optional[typing.Sequence[McpEntry]] = OMIT,
+        other: typing.Optional[typing.Dict[str, typing.Optional[str]]] = OMIT,
+        question_id: typing.Optional[str] = OMIT,
+        reply_to_item_id: typing.Optional[str] = OMIT,
+        runtime: typing.Optional[TenantChatRuntime] = OMIT,
+        skills: typing.Optional[typing.Sequence[str]] = OMIT,
+        text: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[LineRunMessageAccepted]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        answers : typing.Optional[typing.Dict[str, typing.Optional[LineRunMessageCreateAnswersValue]]]
+
+        attachments : typing.Optional[typing.Sequence[ChatAttachmentReference]]
+
+        idempotency_key : typing.Optional[str]
+
+        mcp : typing.Optional[typing.Sequence[McpEntry]]
+
+        other : typing.Optional[typing.Dict[str, typing.Optional[str]]]
+
+        question_id : typing.Optional[str]
+
+        reply_to_item_id : typing.Optional[str]
+
+        runtime : typing.Optional[TenantChatRuntime]
+
+        skills : typing.Optional[typing.Sequence[str]]
+
+        text : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[LineRunMessageAccepted]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/messages",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            json={
+                "answers": convert_and_respect_annotation_metadata(
+                    object_=answers,
+                    annotation=typing.Optional[typing.Dict[str, typing.Optional[LineRunMessageCreateAnswersValue]]],
+                    direction="write",
+                ),
+                "attachments": convert_and_respect_annotation_metadata(
+                    object_=attachments, annotation=typing.Sequence[ChatAttachmentReference], direction="write"
+                ),
+                "idempotency_key": idempotency_key,
+                "mcp": convert_and_respect_annotation_metadata(
+                    object_=mcp, annotation=typing.Sequence[McpEntry], direction="write"
+                ),
+                "other": other,
+                "question_id": question_id,
+                "reply_to_item_id": reply_to_item_id,
+                "runtime": convert_and_respect_annotation_metadata(
+                    object_=runtime, annotation=typing.Optional[TenantChatRuntime], direction="write"
+                ),
+                "skills": skills,
+                "text": text,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    LineRunMessageAccepted,
+                    parse_obj_as(
+                        type_=LineRunMessageAccepted,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def ask_factory_line_run_question(
+        self,
+        run_id: str,
+        *,
+        questions: typing.Sequence[LineChoiceQuestion],
+        attempted: typing.Optional[typing.Sequence[str]] = OMIT,
+        briefing: typing.Optional[str] = OMIT,
+        findings: typing.Optional[typing.Sequence[str]] = OMIT,
+        stage_name: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[QuestionItem]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        questions : typing.Sequence[LineChoiceQuestion]
+
+        attempted : typing.Optional[typing.Sequence[str]]
+
+        briefing : typing.Optional[str]
+
+        findings : typing.Optional[typing.Sequence[str]]
+
+        stage_name : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[QuestionItem]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/questions",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            json={
+                "attempted": attempted,
+                "briefing": briefing,
+                "findings": findings,
+                "questions": convert_and_respect_annotation_metadata(
+                    object_=questions, annotation=typing.Sequence[LineChoiceQuestion], direction="write"
+                ),
+                "stage_name": stage_name,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    QuestionItem,
+                    parse_obj_as(
+                        type_=QuestionItem,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def dismiss_factory_line_run_question(
+        self, run_id: str, question_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[QuestionItem]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        question_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[QuestionItem]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/questions/{encode_path_param(question_id)}/dismiss",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    QuestionItem,
+                    parse_obj_as(
+                        type_=QuestionItem,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def retry_factory_line_run(
+        self,
+        run_id: str,
+        *,
+        reset_iterations: typing.Optional[bool] = OMIT,
+        reset_usage: typing.Optional[bool] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[LineRunDetail]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        reset_iterations : typing.Optional[bool]
+
+        reset_usage : typing.Optional[bool]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[LineRunDetail]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/retry",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            json={
+                "reset_iterations": reset_iterations,
+                "reset_usage": reset_usage,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    LineRunDetail,
+                    parse_obj_as(
+                        type_=LineRunDetail,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def steer_factory_line_run(
+        self,
+        run_id: str,
+        *,
+        fanout: typing.Optional[LineRunSteerRequestFanout] = OMIT,
+        fresh_session: typing.Optional[bool] = OMIT,
+        params: typing.Optional[typing.Dict[str, typing.Any]] = OMIT,
+        reason: typing.Optional[str] = OMIT,
+        reset_iterations: typing.Optional[bool] = OMIT,
+        reset_usage: typing.Optional[bool] = OMIT,
+        stage_name: typing.Optional[str] = OMIT,
+        stages: typing.Optional[typing.Sequence[LineSteerStage]] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[LineRunDetail]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        fanout : typing.Optional[LineRunSteerRequestFanout]
+            Agent copy count or per-copy input items for this visit
+
+        fresh_session : typing.Optional[bool]
+
+        params : typing.Optional[typing.Dict[str, typing.Any]]
+
+        reason : typing.Optional[str]
+
+        reset_iterations : typing.Optional[bool]
+
+        reset_usage : typing.Optional[bool]
+
+        stage_name : typing.Optional[str]
+
+        stages : typing.Optional[typing.Sequence[LineSteerStage]]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[LineRunDetail]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/steer",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            json={
+                "fanout": convert_and_respect_annotation_metadata(
+                    object_=fanout, annotation=typing.Optional[LineRunSteerRequestFanout], direction="write"
+                ),
+                "fresh_session": fresh_session,
+                "params": params,
+                "reason": reason,
+                "reset_iterations": reset_iterations,
+                "reset_usage": reset_usage,
+                "stage_name": stage_name,
+                "stages": convert_and_respect_annotation_metadata(
+                    object_=stages, annotation=typing.Optional[typing.Sequence[LineSteerStage]], direction="write"
+                ),
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    LineRunDetail,
+                    parse_obj_as(
+                        type_=LineRunDetail,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def stop_factory_line_run(
+        self,
+        run_id: str,
+        *,
+        reason: typing.Optional[str] = OMIT,
+        skip_current_stage: typing.Optional[bool] = OMIT,
+        stage_name: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[LineRunDetail]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        reason : typing.Optional[str]
+
+        skip_current_stage : typing.Optional[bool]
+
+        stage_name : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[LineRunDetail]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/stop",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            json={
+                "reason": reason,
+                "skip_current_stage": skip_current_stage,
+                "stage_name": stage_name,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    LineRunDetail,
+                    parse_obj_as(
+                        type_=LineRunDetail,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def post_factory_line_run_surface(
+        self,
+        run_id: str,
+        *,
+        label: str,
+        sandbox: CanvasSandboxRef,
+        target: SurfaceOpenRequestTarget,
+        idempotency_key: typing.Optional[str] = OMIT,
+        stage_name: typing.Optional[str] = OMIT,
+        stage_visit_id: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[SurfaceEventResponse]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        label : str
+
+        sandbox : CanvasSandboxRef
+
+        target : SurfaceOpenRequestTarget
+
+        idempotency_key : typing.Optional[str]
+
+        stage_name : typing.Optional[str]
+
+        stage_visit_id : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[SurfaceEventResponse]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/surfaces",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            json={
+                "idempotency_key": idempotency_key,
+                "label": label,
+                "sandbox": convert_and_respect_annotation_metadata(
+                    object_=sandbox, annotation=CanvasSandboxRef, direction="write"
+                ),
+                "stage_name": stage_name,
+                "stage_visit_id": stage_visit_id,
+                "target": convert_and_respect_annotation_metadata(
+                    object_=target, annotation=SurfaceOpenRequestTarget, direction="write"
+                ),
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    SurfaceEventResponse,
+                    parse_obj_as(
+                        type_=SurfaceEventResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
             if _response.status_code == 422:
                 raise UnprocessableEntityError(
                     headers=dict(_response.headers),
@@ -179,22 +1580,22 @@ class RawFactoryClient:
         self,
         *,
         limit: typing.Optional[int] = None,
-        offset: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> HttpResponse[typing.List[LineResponse]]:
+    ) -> HttpResponse[ListPageLineResponse]:
         """
         Parameters
         ----------
         limit : typing.Optional[int]
 
-        offset : typing.Optional[int]
+        cursor : typing.Optional[str]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        HttpResponse[typing.List[LineResponse]]
+        HttpResponse[ListPageLineResponse]
             Successful Response
         """
         _response = self._client_wrapper.httpx_client.request(
@@ -203,16 +1604,16 @@ class RawFactoryClient:
             method="GET",
             params={
                 "limit": limit,
-                "offset": offset,
+                "cursor": cursor,
             },
             request_options=request_options,
         )
         try:
             if 200 <= _response.status_code < 300:
                 _data = typing.cast(
-                    typing.List[LineResponse],
+                    ListPageLineResponse,
                     parse_obj_as(
-                        type_=typing.List[LineResponse],  # type: ignore
+                        type_=ListPageLineResponse,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
@@ -254,7 +1655,7 @@ class RawFactoryClient:
             Successful Response
         """
         _response = self._client_wrapper.httpx_client.request(
-            f"factory/lines/{jsonable_encoder(name)}",
+            f"factory/lines/{encode_path_param(name)}",
             base_url=self._client_wrapper.get_environment().control,
             method="GET",
             request_options=request_options,
@@ -276,6 +1677,83 @@ class RawFactoryClient:
                         typing.Any,
                         parse_obj_as(
                             type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def delete_factory_line(
+        self, name: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[None]:
+        """
+        Parameters
+        ----------
+        name : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[None]
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"factory/lines/{encode_path_param(name)}",
+            base_url=self._client_wrapper.get_environment().control,
+            method="DELETE",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                return HttpResponse(response=_response, data=None)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 502:
+                raise BadGatewayError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
                             object_=_response.json(),
                         ),
                     ),
@@ -312,7 +1790,7 @@ class RawFactoryClient:
             Successful Response
         """
         _response = self._client_wrapper.httpx_client.request(
-            f"factory/lines/{jsonable_encoder(name)}",
+            f"factory/lines/{encode_path_param(name)}",
             base_url=self._client_wrapper.get_environment().control,
             method="PATCH",
             json={
@@ -376,51 +1854,61 @@ class RawFactoryClient:
             )
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
-    def list_factory_line_versions(
-        self,
-        name: str,
-        *,
-        limit: typing.Optional[int] = None,
-        offset: typing.Optional[int] = None,
-        request_options: typing.Optional[RequestOptions] = None,
-    ) -> HttpResponse[typing.List[LineVersionResponse]]:
+    def deploy_factory_line(
+        self, name: str, *, manifest: LineManifestInput, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[LineVersionResponse]:
         """
         Parameters
         ----------
         name : str
 
-        limit : typing.Optional[int]
-
-        offset : typing.Optional[int]
+        manifest : LineManifestInput
+            Line manifest (authored as TOML or JSON, stored as JSON)
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        HttpResponse[typing.List[LineVersionResponse]]
+        HttpResponse[LineVersionResponse]
             Successful Response
         """
         _response = self._client_wrapper.httpx_client.request(
-            f"factory/lines/{jsonable_encoder(name)}/versions",
+            f"factory/lines/{encode_path_param(name)}/deploy",
             base_url=self._client_wrapper.get_environment().control,
-            method="GET",
-            params={
-                "limit": limit,
-                "offset": offset,
+            method="POST",
+            json={
+                "manifest": convert_and_respect_annotation_metadata(
+                    object_=manifest, annotation=LineManifestInput, direction="write"
+                ),
+            },
+            headers={
+                "content-type": "application/json",
             },
             request_options=request_options,
+            omit=OMIT,
         )
         try:
             if 200 <= _response.status_code < 300:
                 _data = typing.cast(
-                    typing.List[LineVersionResponse],
+                    LineVersionResponse,
                     parse_obj_as(
-                        type_=typing.List[LineVersionResponse],  # type: ignore
+                        type_=LineVersionResponse,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
                 return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             if _response.status_code == 422:
                 raise UnprocessableEntityError(
                     headers=dict(_response.headers),
@@ -446,9 +1934,9 @@ class RawFactoryClient:
         name: str,
         *,
         limit: typing.Optional[int] = None,
-        offset: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> HttpResponse[typing.List[LineRunSummary]]:
+    ) -> HttpResponse[ListPageLineRunSummary]:
         """
         Parameters
         ----------
@@ -456,32 +1944,32 @@ class RawFactoryClient:
 
         limit : typing.Optional[int]
 
-        offset : typing.Optional[int]
+        cursor : typing.Optional[str]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        HttpResponse[typing.List[LineRunSummary]]
+        HttpResponse[ListPageLineRunSummary]
             Successful Response
         """
         _response = self._client_wrapper.httpx_client.request(
-            f"factory/lines/{jsonable_encoder(name)}/runs",
+            f"factory/lines/{encode_path_param(name)}/runs",
             base_url=self._client_wrapper.get_environment().control,
             method="GET",
             params={
                 "limit": limit,
-                "offset": offset,
+                "cursor": cursor,
             },
             request_options=request_options,
         )
         try:
             if 200 <= _response.status_code < 300:
                 _data = typing.cast(
-                    typing.List[LineRunSummary],
+                    ListPageLineRunSummary,
                     parse_obj_as(
-                        type_=typing.List[LineRunSummary],  # type: ignore
+                        type_=ListPageLineRunSummary,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
@@ -508,28 +1996,31 @@ class RawFactoryClient:
 
     def trigger_factory_line_run(
         self,
-        name: str,
+        name_: str,
         *,
-        version_id: typing.Optional[str] = OMIT,
-        region: typing.Optional[str] = OMIT,
+        name: typing.Optional[str] = OMIT,
         params: typing.Optional[typing.Dict[str, typing.Any]] = OMIT,
+        region: typing.Optional[str] = OMIT,
         trigger_payload: typing.Optional[typing.Dict[str, typing.Any]] = OMIT,
+        version_id: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[LineRunDetail]:
         """
         Parameters
         ----------
-        name : str
+        name_ : str
 
-        version_id : typing.Optional[str]
-            Deployed line version to run; defaults to latest
+        name : typing.Optional[str]
+
+        params : typing.Optional[typing.Dict[str, typing.Any]]
 
         region : typing.Optional[str]
             Compute region override
 
-        params : typing.Optional[typing.Dict[str, typing.Any]]
-
         trigger_payload : typing.Optional[typing.Dict[str, typing.Any]]
+
+        version_id : typing.Optional[str]
+            Deployed line version to run; defaults to latest
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -540,14 +2031,15 @@ class RawFactoryClient:
             Successful Response
         """
         _response = self._client_wrapper.httpx_client.request(
-            f"factory/lines/{jsonable_encoder(name)}/runs",
+            f"factory/lines/{encode_path_param(name_)}/runs",
             base_url=self._client_wrapper.get_environment().control,
             method="POST",
             json={
-                "version_id": version_id,
-                "region": region,
+                "name": name,
                 "params": params,
+                "region": region,
                 "trigger_payload": trigger_payload,
+                "version_id": version_id,
             },
             headers={
                 "content-type": "application/json",
@@ -585,195 +2077,6 @@ class RawFactoryClient:
             )
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
-    def list_factory_line_runs(
-        self,
-        *,
-        limit: typing.Optional[int] = None,
-        offset: typing.Optional[int] = None,
-        status: typing.Optional[str] = None,
-        line_name: typing.Optional[str] = None,
-        request_options: typing.Optional[RequestOptions] = None,
-    ) -> HttpResponse[typing.List[LineRunSummary]]:
-        """
-        Parameters
-        ----------
-        limit : typing.Optional[int]
-
-        offset : typing.Optional[int]
-
-        status : typing.Optional[str]
-            Filter by run status
-
-        line_name : typing.Optional[str]
-            Filter by line name
-
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        HttpResponse[typing.List[LineRunSummary]]
-            Successful Response
-        """
-        _response = self._client_wrapper.httpx_client.request(
-            "factory/line-runs",
-            base_url=self._client_wrapper.get_environment().control,
-            method="GET",
-            params={
-                "limit": limit,
-                "offset": offset,
-                "status": status,
-                "line_name": line_name,
-            },
-            request_options=request_options,
-        )
-        try:
-            if 200 <= _response.status_code < 300:
-                _data = typing.cast(
-                    typing.List[LineRunSummary],
-                    parse_obj_as(
-                        type_=typing.List[LineRunSummary],  # type: ignore
-                        object_=_response.json(),
-                    ),
-                )
-                return HttpResponse(response=_response, data=_data)
-            if _response.status_code == 422:
-                raise UnprocessableEntityError(
-                    headers=dict(_response.headers),
-                    body=typing.cast(
-                        typing.Any,
-                        parse_obj_as(
-                            type_=typing.Any,  # type: ignore
-                            object_=_response.json(),
-                        ),
-                    ),
-                )
-            _response_json = _response.json()
-        except JSONDecodeError:
-            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
-        except ValidationError as e:
-            raise ParsingError(
-                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
-            )
-        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
-
-    def get_factory_line_run(
-        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> HttpResponse[LineRunDetail]:
-        """
-        Parameters
-        ----------
-        run_id : str
-
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        HttpResponse[LineRunDetail]
-            Successful Response
-        """
-        _response = self._client_wrapper.httpx_client.request(
-            f"factory/line-runs/{jsonable_encoder(run_id)}",
-            base_url=self._client_wrapper.get_environment().control,
-            method="GET",
-            request_options=request_options,
-        )
-        try:
-            if 200 <= _response.status_code < 300:
-                _data = typing.cast(
-                    LineRunDetail,
-                    parse_obj_as(
-                        type_=LineRunDetail,  # type: ignore
-                        object_=_response.json(),
-                    ),
-                )
-                return HttpResponse(response=_response, data=_data)
-            if _response.status_code == 422:
-                raise UnprocessableEntityError(
-                    headers=dict(_response.headers),
-                    body=typing.cast(
-                        typing.Any,
-                        parse_obj_as(
-                            type_=typing.Any,  # type: ignore
-                            object_=_response.json(),
-                        ),
-                    ),
-                )
-            _response_json = _response.json()
-        except JSONDecodeError:
-            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
-        except ValidationError as e:
-            raise ParsingError(
-                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
-            )
-        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
-
-    def get_factory_line_run_debug(
-        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> HttpResponse[LineRunDebugResponse]:
-        """
-        Per-stage and per-step diagnostics for one line run, including the last failed stage attempt's first failing step, each step's exit code and output tails, and the sandbox environment each stage ran in.
-
-        Parameters
-        ----------
-        run_id : str
-
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        HttpResponse[LineRunDebugResponse]
-            Successful Response
-        """
-        _response = self._client_wrapper.httpx_client.request(
-            f"factory/line-runs/{jsonable_encoder(run_id)}/debug",
-            base_url=self._client_wrapper.get_environment().control,
-            method="GET",
-            request_options=request_options,
-        )
-        try:
-            if 200 <= _response.status_code < 300:
-                _data = typing.cast(
-                    LineRunDebugResponse,
-                    parse_obj_as(
-                        type_=LineRunDebugResponse,  # type: ignore
-                        object_=_response.json(),
-                    ),
-                )
-                return HttpResponse(response=_response, data=_data)
-            if _response.status_code == 404:
-                raise NotFoundError(
-                    headers=dict(_response.headers),
-                    body=typing.cast(
-                        typing.Any,
-                        parse_obj_as(
-                            type_=typing.Any,  # type: ignore
-                            object_=_response.json(),
-                        ),
-                    ),
-                )
-            if _response.status_code == 422:
-                raise UnprocessableEntityError(
-                    headers=dict(_response.headers),
-                    body=typing.cast(
-                        typing.Any,
-                        parse_obj_as(
-                            type_=typing.Any,  # type: ignore
-                            object_=_response.json(),
-                        ),
-                    ),
-                )
-            _response_json = _response.json()
-        except JSONDecodeError:
-            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
-        except ValidationError as e:
-            raise ParsingError(
-                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
-            )
-        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
-
     def get_factory_line_schedule(
         self, name: str, *, request_options: typing.Optional[RequestOptions] = None
     ) -> HttpResponse[LineScheduleResponse]:
@@ -791,7 +2094,7 @@ class RawFactoryClient:
             Successful Response
         """
         _response = self._client_wrapper.httpx_client.request(
-            f"factory/lines/{jsonable_encoder(name)}/schedule",
+            f"factory/lines/{encode_path_param(name)}/schedule",
             base_url=self._client_wrapper.get_environment().control,
             method="GET",
             request_options=request_options,
@@ -831,8 +2134,9 @@ class RawFactoryClient:
         name: str,
         *,
         cron: str,
-        timezone: typing.Optional[str] = OMIT,
         enabled: typing.Optional[bool] = OMIT,
+        inputs: typing.Optional[typing.Dict[str, typing.Any]] = OMIT,
+        timezone: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[LineScheduleResponse]:
         """
@@ -842,9 +2146,11 @@ class RawFactoryClient:
 
         cron : str
 
-        timezone : typing.Optional[str]
-
         enabled : typing.Optional[bool]
+
+        inputs : typing.Optional[typing.Dict[str, typing.Any]]
+
+        timezone : typing.Optional[str]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -855,13 +2161,14 @@ class RawFactoryClient:
             Successful Response
         """
         _response = self._client_wrapper.httpx_client.request(
-            f"factory/lines/{jsonable_encoder(name)}/schedule",
+            f"factory/lines/{encode_path_param(name)}/schedule",
             base_url=self._client_wrapper.get_environment().control,
             method="PUT",
             json={
                 "cron": cron,
-                "timezone": timezone,
                 "enabled": enabled,
+                "inputs": inputs,
+                "timezone": timezone,
             },
             headers={
                 "content-type": "application/json",
@@ -915,7 +2222,7 @@ class RawFactoryClient:
         HttpResponse[None]
         """
         _response = self._client_wrapper.httpx_client.request(
-            f"factory/lines/{jsonable_encoder(name)}/schedule",
+            f"factory/lines/{encode_path_param(name)}/schedule",
             base_url=self._client_wrapper.get_environment().control,
             method="DELETE",
             request_options=request_options,
@@ -943,14 +2250,9 @@ class RawFactoryClient:
             )
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
-
-class AsyncRawFactoryClient:
-    def __init__(self, *, client_wrapper: AsyncClientWrapper):
-        self._client_wrapper = client_wrapper
-
-    async def validate_factory_line_manifest(
+    def validate_factory_line_manifest(
         self, name: str, *, manifest: LineManifestInput, request_options: typing.Optional[RequestOptions] = None
-    ) -> AsyncHttpResponse[None]:
+    ) -> HttpResponse[None]:
         """
         Parameters
         ----------
@@ -964,10 +2266,10 @@ class AsyncRawFactoryClient:
 
         Returns
         -------
-        AsyncHttpResponse[None]
+        HttpResponse[None]
         """
-        _response = await self._client_wrapper.httpx_client.request(
-            f"factory/lines/{jsonable_encoder(name)}/validate",
+        _response = self._client_wrapper.httpx_client.request(
+            f"factory/lines/{encode_path_param(name)}/validate",
             base_url=self._client_wrapper.get_environment().control,
             method="POST",
             json={
@@ -983,7 +2285,7 @@ class AsyncRawFactoryClient:
         )
         try:
             if 200 <= _response.status_code < 300:
-                return AsyncHttpResponse(response=_response, data=None)
+                return HttpResponse(response=_response, data=None)
             if _response.status_code == 401:
                 raise UnauthorizedError(
                     headers=dict(_response.headers),
@@ -1015,33 +2317,407 @@ class AsyncRawFactoryClient:
             )
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
-    async def deploy_factory_line(
-        self, name: str, *, manifest: LineManifestInput, request_options: typing.Optional[RequestOptions] = None
-    ) -> AsyncHttpResponse[LineVersionResponse]:
+    def list_factory_line_versions(
+        self,
+        name: str,
+        *,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[ListPageLineVersionResponse]:
         """
         Parameters
         ----------
         name : str
 
-        manifest : LineManifestInput
-            Line manifest (authored as TOML or JSON, stored as JSON)
+        limit : typing.Optional[int]
+
+        cursor : typing.Optional[str]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        AsyncHttpResponse[LineVersionResponse]
+        HttpResponse[ListPageLineVersionResponse]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"factory/lines/{encode_path_param(name)}/versions",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            params={
+                "limit": limit,
+                "cursor": cursor,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ListPageLineVersionResponse,
+                    parse_obj_as(
+                        type_=ListPageLineVersionResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+
+class AsyncRawFactoryClient:
+    def __init__(self, *, client_wrapper: AsyncClientWrapper):
+        self._client_wrapper = client_wrapper
+
+    async def list_factory_line_runs(
+        self,
+        *,
+        limit: typing.Optional[int] = None,
+        offset: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        sort: typing.Optional[str] = None,
+        include: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        status: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        line_name: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        created_at: typing.Optional[TimestampRange] = None,
+        q: typing.Optional[typing.Sequence[str]] = None,
+        mine: typing.Optional[bool] = None,
+        waiting_for_answer: typing.Optional[bool] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[ListPageLineRunSummary]:
+        """
+        Parameters
+        ----------
+        limit : typing.Optional[int]
+
+        offset : typing.Optional[int]
+
+        cursor : typing.Optional[str]
+
+        sort : typing.Optional[str]
+            Sort by created_at (default), completed_at, stopped_at, started_at, or asked_at. Prefix with - for descending; missing times fall back to creation time (stopped_at first falls back to completed_at).
+
+        include : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        status : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        line_name : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        created_at : typing.Optional[TimestampRange]
+            created_at range. Operators: gte, gt, lte, lt. Serialized as created_at[gte]=…&created_at[lt]=…
+
+        q : typing.Optional[typing.Sequence[str]]
+
+        mine : typing.Optional[bool]
+
+        waiting_for_answer : typing.Optional[bool]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[ListPageLineRunSummary]
             Successful Response
         """
         _response = await self._client_wrapper.httpx_client.request(
-            f"factory/lines/{jsonable_encoder(name)}/deploy",
+            "factory/line-runs",
             base_url=self._client_wrapper.get_environment().control,
-            method="POST",
-            json={
-                "manifest": convert_and_respect_annotation_metadata(
-                    object_=manifest, annotation=LineManifestInput, direction="write"
+            method="GET",
+            params={
+                "limit": limit,
+                "offset": offset,
+                "cursor": cursor,
+                "sort": sort,
+                "include": include,
+                "status": status,
+                "line_name": line_name,
+                "created_at": convert_and_respect_annotation_metadata(
+                    object_=created_at, annotation=TimestampRange, direction="write"
                 ),
+                "q": q,
+                "mine": mine,
+                "waiting_for_answer": waiting_for_answer,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ListPageLineRunSummary,
+                    parse_obj_as(
+                        type_=ListPageLineRunSummary,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def list_factory_line_run_facets(
+        self,
+        *,
+        fields: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        status: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        line_name: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        created_at: typing.Optional[TimestampRange] = None,
+        q: typing.Optional[typing.Sequence[str]] = None,
+        mine: typing.Optional[bool] = None,
+        waiting_for_answer: typing.Optional[bool] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[FacetsResponse]:
+        """
+        Parameters
+        ----------
+        fields : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+            Facet fields to return (e.g. line_name, status)
+
+        status : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        line_name : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        created_at : typing.Optional[TimestampRange]
+            created_at range. Operators: gte, gt, lte, lt. Serialized as created_at[gte]=…&created_at[lt]=…
+
+        q : typing.Optional[typing.Sequence[str]]
+
+        mine : typing.Optional[bool]
+
+        waiting_for_answer : typing.Optional[bool]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[FacetsResponse]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "factory/line-runs/facets",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            params={
+                "fields": fields,
+                "status": status,
+                "line_name": line_name,
+                "created_at": convert_and_respect_annotation_metadata(
+                    object_=created_at, annotation=TimestampRange, direction="write"
+                ),
+                "q": q,
+                "mine": mine,
+                "waiting_for_answer": waiting_for_answer,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    FacetsResponse,
+                    parse_obj_as(
+                        type_=FacetsResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def list_factory_latest_line_runs(
+        self,
+        *,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        sort: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[ListPageLatestLineRunSummary]:
+        """
+        Parameters
+        ----------
+        limit : typing.Optional[int]
+
+        cursor : typing.Optional[str]
+
+        sort : typing.Optional[str]
+            Sort order. Allowed: -line_created_at, line_created_at
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[ListPageLatestLineRunSummary]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "factory/line-runs/latest-by-line",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            params={
+                "limit": limit,
+                "cursor": cursor,
+                "sort": sort,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ListPageLatestLineRunSummary,
+                    parse_obj_as(
+                        type_=ListPageLatestLineRunSummary,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def get_factory_line_run(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[LineRunDetail]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[LineRunDetail]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    LineRunDetail,
+                    parse_obj_as(
+                        type_=LineRunDetail,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def rename_factory_line_run(
+        self, run_id: str, *, name: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[LineRunDetail]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        name : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[LineRunDetail]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}",
+            base_url=self._client_wrapper.get_environment().control,
+            method="PATCH",
+            json={
+                "name": name,
             },
             headers={
                 "content-type": "application/json",
@@ -1052,9 +2728,80 @@ class AsyncRawFactoryClient:
         try:
             if 200 <= _response.status_code < 300:
                 _data = typing.cast(
-                    LineVersionResponse,
+                    LineRunDetail,
                     parse_obj_as(
-                        type_=LineVersionResponse,  # type: ignore
+                        type_=LineRunDetail,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def ask_factory_line_run(
+        self,
+        run_id: str,
+        *,
+        message: str,
+        origin: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[LineRunDetail]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        message : str
+            Instruction or context for the line run's manager
+
+        origin : typing.Optional[str]
+            Optional Slack thread, GitHub issue or pull request, or Linear issue URL for reply routing and activity status. GitHub review-thread anchors are preserved.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[LineRunDetail]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/ask",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            json={
+                "message": message,
+                "origin": origin,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    LineRunDetail,
+                    parse_obj_as(
+                        type_=LineRunDetail,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
@@ -1070,6 +2817,1077 @@ class AsyncRawFactoryClient:
                         ),
                     ),
                 )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def get_factory_line_run_conversation(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[LineRunConversation]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[LineRunConversation]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/conversation",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    LineRunConversation,
+                    parse_obj_as(
+                        type_=LineRunConversation,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def get_factory_line_run_debug(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[LineRunDebugResponse]:
+        """
+        Per-stage and per-step diagnostics for one line run, including the last failed stage attempt's first failing step, each step's exit code and output tails, and the sandbox environment each stage ran in.
+
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[LineRunDebugResponse]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/debug",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    LineRunDebugResponse,
+                    parse_obj_as(
+                        type_=LineRunDebugResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def list_factory_line_run_events(
+        self,
+        run_id: str,
+        *,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        after_sequence: typing.Optional[int] = None,
+        include: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        event_types: typing.Optional[typing.Sequence[str]] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[ListPageLineEventResponse]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        limit : typing.Optional[int]
+
+        cursor : typing.Optional[str]
+
+        after_sequence : typing.Optional[int]
+
+        include : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        event_types : typing.Optional[typing.Sequence[str]]
+            Restrict the timeline to these event types
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[ListPageLineEventResponse]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/events",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            params={
+                "limit": limit,
+                "cursor": cursor,
+                "after_sequence": after_sequence,
+                "include": include,
+                "event_types": event_types,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ListPageLineEventResponse,
+                    parse_obj_as(
+                        type_=ListPageLineEventResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def get_my_tenant_line_run_membership(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[CollaboratorMembership]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[CollaboratorMembership]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/membership",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    CollaboratorMembership,
+                    parse_obj_as(
+                        type_=CollaboratorMembership,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def join_tenant_line_run(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[CollaboratorMembership]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[CollaboratorMembership]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/membership",
+            base_url=self._client_wrapper.get_environment().control,
+            method="PUT",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    CollaboratorMembership,
+                    parse_obj_as(
+                        type_=CollaboratorMembership,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def leave_tenant_line_run(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[CollaboratorMembership]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[CollaboratorMembership]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/membership",
+            base_url=self._client_wrapper.get_environment().control,
+            method="DELETE",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    CollaboratorMembership,
+                    parse_obj_as(
+                        type_=CollaboratorMembership,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def post_factory_line_run_message(
+        self,
+        run_id: str,
+        *,
+        answers: typing.Optional[typing.Dict[str, typing.Optional[LineRunMessageCreateAnswersValue]]] = OMIT,
+        attachments: typing.Optional[typing.Sequence[ChatAttachmentReference]] = OMIT,
+        idempotency_key: typing.Optional[str] = OMIT,
+        mcp: typing.Optional[typing.Sequence[McpEntry]] = OMIT,
+        other: typing.Optional[typing.Dict[str, typing.Optional[str]]] = OMIT,
+        question_id: typing.Optional[str] = OMIT,
+        reply_to_item_id: typing.Optional[str] = OMIT,
+        runtime: typing.Optional[TenantChatRuntime] = OMIT,
+        skills: typing.Optional[typing.Sequence[str]] = OMIT,
+        text: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[LineRunMessageAccepted]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        answers : typing.Optional[typing.Dict[str, typing.Optional[LineRunMessageCreateAnswersValue]]]
+
+        attachments : typing.Optional[typing.Sequence[ChatAttachmentReference]]
+
+        idempotency_key : typing.Optional[str]
+
+        mcp : typing.Optional[typing.Sequence[McpEntry]]
+
+        other : typing.Optional[typing.Dict[str, typing.Optional[str]]]
+
+        question_id : typing.Optional[str]
+
+        reply_to_item_id : typing.Optional[str]
+
+        runtime : typing.Optional[TenantChatRuntime]
+
+        skills : typing.Optional[typing.Sequence[str]]
+
+        text : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[LineRunMessageAccepted]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/messages",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            json={
+                "answers": convert_and_respect_annotation_metadata(
+                    object_=answers,
+                    annotation=typing.Optional[typing.Dict[str, typing.Optional[LineRunMessageCreateAnswersValue]]],
+                    direction="write",
+                ),
+                "attachments": convert_and_respect_annotation_metadata(
+                    object_=attachments, annotation=typing.Sequence[ChatAttachmentReference], direction="write"
+                ),
+                "idempotency_key": idempotency_key,
+                "mcp": convert_and_respect_annotation_metadata(
+                    object_=mcp, annotation=typing.Sequence[McpEntry], direction="write"
+                ),
+                "other": other,
+                "question_id": question_id,
+                "reply_to_item_id": reply_to_item_id,
+                "runtime": convert_and_respect_annotation_metadata(
+                    object_=runtime, annotation=typing.Optional[TenantChatRuntime], direction="write"
+                ),
+                "skills": skills,
+                "text": text,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    LineRunMessageAccepted,
+                    parse_obj_as(
+                        type_=LineRunMessageAccepted,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def ask_factory_line_run_question(
+        self,
+        run_id: str,
+        *,
+        questions: typing.Sequence[LineChoiceQuestion],
+        attempted: typing.Optional[typing.Sequence[str]] = OMIT,
+        briefing: typing.Optional[str] = OMIT,
+        findings: typing.Optional[typing.Sequence[str]] = OMIT,
+        stage_name: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[QuestionItem]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        questions : typing.Sequence[LineChoiceQuestion]
+
+        attempted : typing.Optional[typing.Sequence[str]]
+
+        briefing : typing.Optional[str]
+
+        findings : typing.Optional[typing.Sequence[str]]
+
+        stage_name : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[QuestionItem]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/questions",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            json={
+                "attempted": attempted,
+                "briefing": briefing,
+                "findings": findings,
+                "questions": convert_and_respect_annotation_metadata(
+                    object_=questions, annotation=typing.Sequence[LineChoiceQuestion], direction="write"
+                ),
+                "stage_name": stage_name,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    QuestionItem,
+                    parse_obj_as(
+                        type_=QuestionItem,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def dismiss_factory_line_run_question(
+        self, run_id: str, question_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[QuestionItem]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        question_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[QuestionItem]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/questions/{encode_path_param(question_id)}/dismiss",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    QuestionItem,
+                    parse_obj_as(
+                        type_=QuestionItem,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def retry_factory_line_run(
+        self,
+        run_id: str,
+        *,
+        reset_iterations: typing.Optional[bool] = OMIT,
+        reset_usage: typing.Optional[bool] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[LineRunDetail]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        reset_iterations : typing.Optional[bool]
+
+        reset_usage : typing.Optional[bool]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[LineRunDetail]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/retry",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            json={
+                "reset_iterations": reset_iterations,
+                "reset_usage": reset_usage,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    LineRunDetail,
+                    parse_obj_as(
+                        type_=LineRunDetail,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def steer_factory_line_run(
+        self,
+        run_id: str,
+        *,
+        fanout: typing.Optional[LineRunSteerRequestFanout] = OMIT,
+        fresh_session: typing.Optional[bool] = OMIT,
+        params: typing.Optional[typing.Dict[str, typing.Any]] = OMIT,
+        reason: typing.Optional[str] = OMIT,
+        reset_iterations: typing.Optional[bool] = OMIT,
+        reset_usage: typing.Optional[bool] = OMIT,
+        stage_name: typing.Optional[str] = OMIT,
+        stages: typing.Optional[typing.Sequence[LineSteerStage]] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[LineRunDetail]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        fanout : typing.Optional[LineRunSteerRequestFanout]
+            Agent copy count or per-copy input items for this visit
+
+        fresh_session : typing.Optional[bool]
+
+        params : typing.Optional[typing.Dict[str, typing.Any]]
+
+        reason : typing.Optional[str]
+
+        reset_iterations : typing.Optional[bool]
+
+        reset_usage : typing.Optional[bool]
+
+        stage_name : typing.Optional[str]
+
+        stages : typing.Optional[typing.Sequence[LineSteerStage]]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[LineRunDetail]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/steer",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            json={
+                "fanout": convert_and_respect_annotation_metadata(
+                    object_=fanout, annotation=typing.Optional[LineRunSteerRequestFanout], direction="write"
+                ),
+                "fresh_session": fresh_session,
+                "params": params,
+                "reason": reason,
+                "reset_iterations": reset_iterations,
+                "reset_usage": reset_usage,
+                "stage_name": stage_name,
+                "stages": convert_and_respect_annotation_metadata(
+                    object_=stages, annotation=typing.Optional[typing.Sequence[LineSteerStage]], direction="write"
+                ),
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    LineRunDetail,
+                    parse_obj_as(
+                        type_=LineRunDetail,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def stop_factory_line_run(
+        self,
+        run_id: str,
+        *,
+        reason: typing.Optional[str] = OMIT,
+        skip_current_stage: typing.Optional[bool] = OMIT,
+        stage_name: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[LineRunDetail]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        reason : typing.Optional[str]
+
+        skip_current_stage : typing.Optional[bool]
+
+        stage_name : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[LineRunDetail]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/stop",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            json={
+                "reason": reason,
+                "skip_current_stage": skip_current_stage,
+                "stage_name": stage_name,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    LineRunDetail,
+                    parse_obj_as(
+                        type_=LineRunDetail,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def post_factory_line_run_surface(
+        self,
+        run_id: str,
+        *,
+        label: str,
+        sandbox: CanvasSandboxRef,
+        target: SurfaceOpenRequestTarget,
+        idempotency_key: typing.Optional[str] = OMIT,
+        stage_name: typing.Optional[str] = OMIT,
+        stage_visit_id: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[SurfaceEventResponse]:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        label : str
+
+        sandbox : CanvasSandboxRef
+
+        target : SurfaceOpenRequestTarget
+
+        idempotency_key : typing.Optional[str]
+
+        stage_name : typing.Optional[str]
+
+        stage_visit_id : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[SurfaceEventResponse]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"factory/line-runs/{encode_path_param(run_id)}/surfaces",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            json={
+                "idempotency_key": idempotency_key,
+                "label": label,
+                "sandbox": convert_and_respect_annotation_metadata(
+                    object_=sandbox, annotation=CanvasSandboxRef, direction="write"
+                ),
+                "stage_name": stage_name,
+                "stage_visit_id": stage_visit_id,
+                "target": convert_and_respect_annotation_metadata(
+                    object_=target, annotation=SurfaceOpenRequestTarget, direction="write"
+                ),
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    SurfaceEventResponse,
+                    parse_obj_as(
+                        type_=SurfaceEventResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
             if _response.status_code == 422:
                 raise UnprocessableEntityError(
                     headers=dict(_response.headers),
@@ -1094,22 +3912,22 @@ class AsyncRawFactoryClient:
         self,
         *,
         limit: typing.Optional[int] = None,
-        offset: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> AsyncHttpResponse[typing.List[LineResponse]]:
+    ) -> AsyncHttpResponse[ListPageLineResponse]:
         """
         Parameters
         ----------
         limit : typing.Optional[int]
 
-        offset : typing.Optional[int]
+        cursor : typing.Optional[str]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        AsyncHttpResponse[typing.List[LineResponse]]
+        AsyncHttpResponse[ListPageLineResponse]
             Successful Response
         """
         _response = await self._client_wrapper.httpx_client.request(
@@ -1118,16 +3936,16 @@ class AsyncRawFactoryClient:
             method="GET",
             params={
                 "limit": limit,
-                "offset": offset,
+                "cursor": cursor,
             },
             request_options=request_options,
         )
         try:
             if 200 <= _response.status_code < 300:
                 _data = typing.cast(
-                    typing.List[LineResponse],
+                    ListPageLineResponse,
                     parse_obj_as(
-                        type_=typing.List[LineResponse],  # type: ignore
+                        type_=ListPageLineResponse,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
@@ -1169,7 +3987,7 @@ class AsyncRawFactoryClient:
             Successful Response
         """
         _response = await self._client_wrapper.httpx_client.request(
-            f"factory/lines/{jsonable_encoder(name)}",
+            f"factory/lines/{encode_path_param(name)}",
             base_url=self._client_wrapper.get_environment().control,
             method="GET",
             request_options=request_options,
@@ -1191,6 +4009,83 @@ class AsyncRawFactoryClient:
                         typing.Any,
                         parse_obj_as(
                             type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def delete_factory_line(
+        self, name: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[None]:
+        """
+        Parameters
+        ----------
+        name : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[None]
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"factory/lines/{encode_path_param(name)}",
+            base_url=self._client_wrapper.get_environment().control,
+            method="DELETE",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                return AsyncHttpResponse(response=_response, data=None)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 502:
+                raise BadGatewayError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
                             object_=_response.json(),
                         ),
                     ),
@@ -1227,7 +4122,7 @@ class AsyncRawFactoryClient:
             Successful Response
         """
         _response = await self._client_wrapper.httpx_client.request(
-            f"factory/lines/{jsonable_encoder(name)}",
+            f"factory/lines/{encode_path_param(name)}",
             base_url=self._client_wrapper.get_environment().control,
             method="PATCH",
             json={
@@ -1291,51 +4186,61 @@ class AsyncRawFactoryClient:
             )
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
-    async def list_factory_line_versions(
-        self,
-        name: str,
-        *,
-        limit: typing.Optional[int] = None,
-        offset: typing.Optional[int] = None,
-        request_options: typing.Optional[RequestOptions] = None,
-    ) -> AsyncHttpResponse[typing.List[LineVersionResponse]]:
+    async def deploy_factory_line(
+        self, name: str, *, manifest: LineManifestInput, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[LineVersionResponse]:
         """
         Parameters
         ----------
         name : str
 
-        limit : typing.Optional[int]
-
-        offset : typing.Optional[int]
+        manifest : LineManifestInput
+            Line manifest (authored as TOML or JSON, stored as JSON)
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        AsyncHttpResponse[typing.List[LineVersionResponse]]
+        AsyncHttpResponse[LineVersionResponse]
             Successful Response
         """
         _response = await self._client_wrapper.httpx_client.request(
-            f"factory/lines/{jsonable_encoder(name)}/versions",
+            f"factory/lines/{encode_path_param(name)}/deploy",
             base_url=self._client_wrapper.get_environment().control,
-            method="GET",
-            params={
-                "limit": limit,
-                "offset": offset,
+            method="POST",
+            json={
+                "manifest": convert_and_respect_annotation_metadata(
+                    object_=manifest, annotation=LineManifestInput, direction="write"
+                ),
+            },
+            headers={
+                "content-type": "application/json",
             },
             request_options=request_options,
+            omit=OMIT,
         )
         try:
             if 200 <= _response.status_code < 300:
                 _data = typing.cast(
-                    typing.List[LineVersionResponse],
+                    LineVersionResponse,
                     parse_obj_as(
-                        type_=typing.List[LineVersionResponse],  # type: ignore
+                        type_=LineVersionResponse,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
                 return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             if _response.status_code == 422:
                 raise UnprocessableEntityError(
                     headers=dict(_response.headers),
@@ -1361,9 +4266,9 @@ class AsyncRawFactoryClient:
         name: str,
         *,
         limit: typing.Optional[int] = None,
-        offset: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> AsyncHttpResponse[typing.List[LineRunSummary]]:
+    ) -> AsyncHttpResponse[ListPageLineRunSummary]:
         """
         Parameters
         ----------
@@ -1371,32 +4276,32 @@ class AsyncRawFactoryClient:
 
         limit : typing.Optional[int]
 
-        offset : typing.Optional[int]
+        cursor : typing.Optional[str]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        AsyncHttpResponse[typing.List[LineRunSummary]]
+        AsyncHttpResponse[ListPageLineRunSummary]
             Successful Response
         """
         _response = await self._client_wrapper.httpx_client.request(
-            f"factory/lines/{jsonable_encoder(name)}/runs",
+            f"factory/lines/{encode_path_param(name)}/runs",
             base_url=self._client_wrapper.get_environment().control,
             method="GET",
             params={
                 "limit": limit,
-                "offset": offset,
+                "cursor": cursor,
             },
             request_options=request_options,
         )
         try:
             if 200 <= _response.status_code < 300:
                 _data = typing.cast(
-                    typing.List[LineRunSummary],
+                    ListPageLineRunSummary,
                     parse_obj_as(
-                        type_=typing.List[LineRunSummary],  # type: ignore
+                        type_=ListPageLineRunSummary,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
@@ -1423,28 +4328,31 @@ class AsyncRawFactoryClient:
 
     async def trigger_factory_line_run(
         self,
-        name: str,
+        name_: str,
         *,
-        version_id: typing.Optional[str] = OMIT,
-        region: typing.Optional[str] = OMIT,
+        name: typing.Optional[str] = OMIT,
         params: typing.Optional[typing.Dict[str, typing.Any]] = OMIT,
+        region: typing.Optional[str] = OMIT,
         trigger_payload: typing.Optional[typing.Dict[str, typing.Any]] = OMIT,
+        version_id: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[LineRunDetail]:
         """
         Parameters
         ----------
-        name : str
+        name_ : str
 
-        version_id : typing.Optional[str]
-            Deployed line version to run; defaults to latest
+        name : typing.Optional[str]
+
+        params : typing.Optional[typing.Dict[str, typing.Any]]
 
         region : typing.Optional[str]
             Compute region override
 
-        params : typing.Optional[typing.Dict[str, typing.Any]]
-
         trigger_payload : typing.Optional[typing.Dict[str, typing.Any]]
+
+        version_id : typing.Optional[str]
+            Deployed line version to run; defaults to latest
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -1455,14 +4363,15 @@ class AsyncRawFactoryClient:
             Successful Response
         """
         _response = await self._client_wrapper.httpx_client.request(
-            f"factory/lines/{jsonable_encoder(name)}/runs",
+            f"factory/lines/{encode_path_param(name_)}/runs",
             base_url=self._client_wrapper.get_environment().control,
             method="POST",
             json={
-                "version_id": version_id,
-                "region": region,
+                "name": name,
                 "params": params,
+                "region": region,
                 "trigger_payload": trigger_payload,
+                "version_id": version_id,
             },
             headers={
                 "content-type": "application/json",
@@ -1500,195 +4409,6 @@ class AsyncRawFactoryClient:
             )
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
-    async def list_factory_line_runs(
-        self,
-        *,
-        limit: typing.Optional[int] = None,
-        offset: typing.Optional[int] = None,
-        status: typing.Optional[str] = None,
-        line_name: typing.Optional[str] = None,
-        request_options: typing.Optional[RequestOptions] = None,
-    ) -> AsyncHttpResponse[typing.List[LineRunSummary]]:
-        """
-        Parameters
-        ----------
-        limit : typing.Optional[int]
-
-        offset : typing.Optional[int]
-
-        status : typing.Optional[str]
-            Filter by run status
-
-        line_name : typing.Optional[str]
-            Filter by line name
-
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        AsyncHttpResponse[typing.List[LineRunSummary]]
-            Successful Response
-        """
-        _response = await self._client_wrapper.httpx_client.request(
-            "factory/line-runs",
-            base_url=self._client_wrapper.get_environment().control,
-            method="GET",
-            params={
-                "limit": limit,
-                "offset": offset,
-                "status": status,
-                "line_name": line_name,
-            },
-            request_options=request_options,
-        )
-        try:
-            if 200 <= _response.status_code < 300:
-                _data = typing.cast(
-                    typing.List[LineRunSummary],
-                    parse_obj_as(
-                        type_=typing.List[LineRunSummary],  # type: ignore
-                        object_=_response.json(),
-                    ),
-                )
-                return AsyncHttpResponse(response=_response, data=_data)
-            if _response.status_code == 422:
-                raise UnprocessableEntityError(
-                    headers=dict(_response.headers),
-                    body=typing.cast(
-                        typing.Any,
-                        parse_obj_as(
-                            type_=typing.Any,  # type: ignore
-                            object_=_response.json(),
-                        ),
-                    ),
-                )
-            _response_json = _response.json()
-        except JSONDecodeError:
-            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
-        except ValidationError as e:
-            raise ParsingError(
-                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
-            )
-        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
-
-    async def get_factory_line_run(
-        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> AsyncHttpResponse[LineRunDetail]:
-        """
-        Parameters
-        ----------
-        run_id : str
-
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        AsyncHttpResponse[LineRunDetail]
-            Successful Response
-        """
-        _response = await self._client_wrapper.httpx_client.request(
-            f"factory/line-runs/{jsonable_encoder(run_id)}",
-            base_url=self._client_wrapper.get_environment().control,
-            method="GET",
-            request_options=request_options,
-        )
-        try:
-            if 200 <= _response.status_code < 300:
-                _data = typing.cast(
-                    LineRunDetail,
-                    parse_obj_as(
-                        type_=LineRunDetail,  # type: ignore
-                        object_=_response.json(),
-                    ),
-                )
-                return AsyncHttpResponse(response=_response, data=_data)
-            if _response.status_code == 422:
-                raise UnprocessableEntityError(
-                    headers=dict(_response.headers),
-                    body=typing.cast(
-                        typing.Any,
-                        parse_obj_as(
-                            type_=typing.Any,  # type: ignore
-                            object_=_response.json(),
-                        ),
-                    ),
-                )
-            _response_json = _response.json()
-        except JSONDecodeError:
-            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
-        except ValidationError as e:
-            raise ParsingError(
-                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
-            )
-        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
-
-    async def get_factory_line_run_debug(
-        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> AsyncHttpResponse[LineRunDebugResponse]:
-        """
-        Per-stage and per-step diagnostics for one line run, including the last failed stage attempt's first failing step, each step's exit code and output tails, and the sandbox environment each stage ran in.
-
-        Parameters
-        ----------
-        run_id : str
-
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        AsyncHttpResponse[LineRunDebugResponse]
-            Successful Response
-        """
-        _response = await self._client_wrapper.httpx_client.request(
-            f"factory/line-runs/{jsonable_encoder(run_id)}/debug",
-            base_url=self._client_wrapper.get_environment().control,
-            method="GET",
-            request_options=request_options,
-        )
-        try:
-            if 200 <= _response.status_code < 300:
-                _data = typing.cast(
-                    LineRunDebugResponse,
-                    parse_obj_as(
-                        type_=LineRunDebugResponse,  # type: ignore
-                        object_=_response.json(),
-                    ),
-                )
-                return AsyncHttpResponse(response=_response, data=_data)
-            if _response.status_code == 404:
-                raise NotFoundError(
-                    headers=dict(_response.headers),
-                    body=typing.cast(
-                        typing.Any,
-                        parse_obj_as(
-                            type_=typing.Any,  # type: ignore
-                            object_=_response.json(),
-                        ),
-                    ),
-                )
-            if _response.status_code == 422:
-                raise UnprocessableEntityError(
-                    headers=dict(_response.headers),
-                    body=typing.cast(
-                        typing.Any,
-                        parse_obj_as(
-                            type_=typing.Any,  # type: ignore
-                            object_=_response.json(),
-                        ),
-                    ),
-                )
-            _response_json = _response.json()
-        except JSONDecodeError:
-            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
-        except ValidationError as e:
-            raise ParsingError(
-                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
-            )
-        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
-
     async def get_factory_line_schedule(
         self, name: str, *, request_options: typing.Optional[RequestOptions] = None
     ) -> AsyncHttpResponse[LineScheduleResponse]:
@@ -1706,7 +4426,7 @@ class AsyncRawFactoryClient:
             Successful Response
         """
         _response = await self._client_wrapper.httpx_client.request(
-            f"factory/lines/{jsonable_encoder(name)}/schedule",
+            f"factory/lines/{encode_path_param(name)}/schedule",
             base_url=self._client_wrapper.get_environment().control,
             method="GET",
             request_options=request_options,
@@ -1746,8 +4466,9 @@ class AsyncRawFactoryClient:
         name: str,
         *,
         cron: str,
-        timezone: typing.Optional[str] = OMIT,
         enabled: typing.Optional[bool] = OMIT,
+        inputs: typing.Optional[typing.Dict[str, typing.Any]] = OMIT,
+        timezone: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[LineScheduleResponse]:
         """
@@ -1757,9 +4478,11 @@ class AsyncRawFactoryClient:
 
         cron : str
 
-        timezone : typing.Optional[str]
-
         enabled : typing.Optional[bool]
+
+        inputs : typing.Optional[typing.Dict[str, typing.Any]]
+
+        timezone : typing.Optional[str]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -1770,13 +4493,14 @@ class AsyncRawFactoryClient:
             Successful Response
         """
         _response = await self._client_wrapper.httpx_client.request(
-            f"factory/lines/{jsonable_encoder(name)}/schedule",
+            f"factory/lines/{encode_path_param(name)}/schedule",
             base_url=self._client_wrapper.get_environment().control,
             method="PUT",
             json={
                 "cron": cron,
-                "timezone": timezone,
                 "enabled": enabled,
+                "inputs": inputs,
+                "timezone": timezone,
             },
             headers={
                 "content-type": "application/json",
@@ -1830,7 +4554,7 @@ class AsyncRawFactoryClient:
         AsyncHttpResponse[None]
         """
         _response = await self._client_wrapper.httpx_client.request(
-            f"factory/lines/{jsonable_encoder(name)}/schedule",
+            f"factory/lines/{encode_path_param(name)}/schedule",
             base_url=self._client_wrapper.get_environment().control,
             method="DELETE",
             request_options=request_options,
@@ -1838,6 +4562,138 @@ class AsyncRawFactoryClient:
         try:
             if 200 <= _response.status_code < 300:
                 return AsyncHttpResponse(response=_response, data=None)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def validate_factory_line_manifest(
+        self, name: str, *, manifest: LineManifestInput, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[None]:
+        """
+        Parameters
+        ----------
+        name : str
+
+        manifest : LineManifestInput
+            Line manifest (authored as TOML or JSON, stored as JSON)
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[None]
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"factory/lines/{encode_path_param(name)}/validate",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            json={
+                "manifest": convert_and_respect_annotation_metadata(
+                    object_=manifest, annotation=LineManifestInput, direction="write"
+                ),
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                return AsyncHttpResponse(response=_response, data=None)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def list_factory_line_versions(
+        self,
+        name: str,
+        *,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[ListPageLineVersionResponse]:
+        """
+        Parameters
+        ----------
+        name : str
+
+        limit : typing.Optional[int]
+
+        cursor : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[ListPageLineVersionResponse]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"factory/lines/{encode_path_param(name)}/versions",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            params={
+                "limit": limit,
+                "cursor": cursor,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ListPageLineVersionResponse,
+                    parse_obj_as(
+                        type_=ListPageLineVersionResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
             if _response.status_code == 422:
                 raise UnprocessableEntityError(
                     headers=dict(_response.headers),

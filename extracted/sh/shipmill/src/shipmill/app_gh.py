@@ -1,0 +1,2212 @@
+"""`shipmill gh` (spec 012): run the `gh` on PATH as the repo's GitHub App when its config
+sets [agents] app_id, so a session a person starts writes as the App too (D-14).
+
+The arguments reach gh as given, but for the bodies a create writes, which end with the agent
+marker (spec 050, `marked_args`), and those an edit writes, which carry it exactly when the
+record's current body does (`body_edit`). Only the repo gh's `-R`/`--repo` names is read from them
+besides, to limit the token to it, and a merge they ask for (`merge_of`), which spec 030
+holds when the pull request has a `never` zone. shipmill's own `--decided-in <n>` of `issue
+create` is taken out (spec 051, `decided_in`), and so is its `--status` of `issue|pr comment`,
+which turns the comment into a create or an edit of the item's one status comment (spec 090,
+`status_write`). A write's text gh would read from stdin is read
+first by the leak check and fed to gh's stdin, its args unchanged (spec 081, `sent_texts`,
+`feed_gh`). The token goes to gh in GH_TOKEN, never to output.
+"""
+
+import datetime as dt
+import io
+import json
+import re
+import subprocess
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol, TextIO
+from urllib.parse import unquote
+
+from shipmill import cli_command
+from shipmill.agent_marker import BODY_LIMIT, carries, closed_with, decided_by, marked, stripped
+from shipmill.agents import MergeMethod
+from shipmill.classify import Pulls
+from shipmill.config import CONFIG_PATH, read_unchecked
+from shipmill.credit import DECISION_BY, first_line
+from shipmill.errors import ReleaseError
+from shipmill.github import MergeMethods
+from shipmill.leaks import Text
+
+GhRunner = Callable[[Sequence[str], Mapping[str, str]], int]  # argv and env in, gh's exit code out
+
+_REPO_FLAGS = ("-R", "--repo")
+_REPO = re.compile(r"(?:github\.com/)?([A-Za-z0-9-]+/[A-Za-z0-9._-]+)", re.IGNORECASE)
+
+
+def run_gh(argv: Sequence[str], env: Mapping[str, str]) -> int:
+    """Run gh with the terminal's stdin, stdout, and stderr; a signal's death is 128 + its number,
+    as a shell reports it"""
+    code = subprocess.run(list(argv), env=dict(env), check=False).returncode
+    return code if code >= 0 else 128 - code
+
+
+def named_repo(args: Sequence[str]) -> str | None:
+    """The owner/name gh's `-R`/`--repo` names in args (`-R x`, `--repo x`, `--repo=x`, `-Rx`,
+    `-R=x`), the last when given twice, as gh takes it; None when no flag names one. Nothing
+    after `--` is a flag"""
+    found = repo_value(args)
+    if found is None:
+        return None
+    matched = _REPO.fullmatch(found)
+    if matched is None or any(part in {".", ".."} for part in matched.group(1).split("/")):
+        raise ReleaseError(f"gh's -R/--repo is {found!r}; the App's token needs owner/name on github.com")
+    return matched.group(1)
+
+
+def repo_value(args: Sequence[str]) -> str | None:
+    """The value of gh's last `-R`/`--repo` in args as written, unchecked; None without one"""
+    found: str | None = None
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            break
+        if arg in _REPO_FLAGS:
+            if index + 1 == len(args):
+                raise ReleaseError(f"gh's {arg} needs a repo, such as owner/name")
+            found = args[index + 1]
+            index += 2
+            continue
+        if arg.startswith("--repo="):
+            found = arg.removeprefix("--repo=")
+        elif arg.startswith("-R") and len(arg) > 2:
+            found = arg[2:].removeprefix("=")
+        index += 1
+    return found
+
+
+def bundled_repo_flag(args: Sequence[str]) -> str | None:
+    """The first short-flag cluster in args that holds -R after another flag (`-sR x`, `-dRx`),
+    which gh's flag parser reads as -R naming a repo, though `named_repo` can't tell its value
+    from another flag's; None when there is none. Nothing after `--` is a flag"""
+    for arg in args:
+        if arg == "--":
+            return None
+        if arg.startswith("-") and not arg.startswith("--") and len(arg) > 2 and arg[1] != "R" and "R" in arg:
+            return arg
+    return None
+
+
+# S-038-9, D-47: under --product, the groups whose commands write code or pull requests. A
+# group in _READS runs only the subcommands named; one in _WRITES runs all but those named
+_READS = {
+    "pr": frozenset({"list", "view", "diff", "checks", "status"}),
+    "release": frozenset({"list", "view"}),
+    "repo": frozenset({"view", "list"}),
+}
+_WRITES = {"workflow": frozenset({"run"}), "run": frozenset({"rerun", "cancel"})}
+
+
+def product_refusal(args: Sequence[str]) -> str | None:
+    """The gh command `--product` refuses (`gh pr merge`), or None for one it runs. The command
+    comes first and its subcommand right after it, so no flag can make gh read another
+    subcommand than the one checked: gh's parser takes `pr -R list merge` as `pr merge`. An
+    alias isn't read: an allowlisted group runs only the subcommands it names"""
+    if not args:
+        return None
+    group = args[0]
+    if group.startswith("-"):
+        return f"gh {group}"
+    if group not in _READS and group not in _WRITES:
+        return None
+    sub = args[1] if len(args) > 1 else None
+    if sub is None or sub.startswith("-"):
+        return f"gh {group}" if sub is None else f"gh {group} {sub}"
+    if group in _READS and sub not in _READS[group]:
+        return f"gh {group} {sub}"
+    if group in _WRITES and sub in _WRITES[group]:
+        return f"gh {group} {sub}"
+    return None
+
+
+# S-065-7, D-84: under --product in a component, the commands its read token runs: a group runs
+# only the subcommands named, or any (None); every other command is refused, so a gh command
+# added later is refused until it is listed. `api` runs with no method or GET alone
+_COMPONENT_READS: Mapping[str, frozenset[str] | None] = {
+    "issue": frozenset({"list", "view", "status"}),
+    "pr": frozenset({"list", "view", "diff", "checks", "status"}),
+    "label": frozenset({"list"}),
+    "release": frozenset({"list", "view"}),
+    "repo": frozenset({"view", "list"}),
+    "workflow": frozenset({"list", "view"}),
+    "run": frozenset({"list", "view", "watch"}),
+    "search": None,
+}
+
+
+def read_refusal(args: Sequence[str]) -> str | None:
+    """The gh command a component's `--product` refuses (`gh issue comment`, `gh api -X POST`),
+    or None for one it runs. The command comes first and its subcommand right after it, as
+    `product_refusal` reads them, so no flag can make gh run another subcommand than the one
+    checked. `api` is refused with any -X/--method other than GET, in every form gh reads
+    (`-X POST`, `-XPOST`, `-X=POST`, `--method POST`, `--method=POST`); a write it makes without
+    one (a GraphQL mutation, a field that makes it POST) is the token's to refuse"""
+    if not args:
+        return "gh"
+    group = args[0]
+    if group == "api":
+        _, flags = _scan(args[1:], _API_LONG, _API_SHORT)
+        methods = [value for name, value in flags if name in _METHOD_FLAGS]
+        refused = next((m for m in methods if m.upper() != "GET"), None)
+        return None if refused is None else f"gh api -X {refused}"
+    if group.startswith("-") or group not in _COMPONENT_READS:
+        return f"gh {group}"
+    subs = _COMPONENT_READS[group]
+    if subs is None:
+        return None
+    sub = args[1] if len(args) > 1 else None
+    if sub is None or sub not in subs:
+        return f"gh {group}" if sub is None else f"gh {group} {sub}"
+    return None
+
+
+def as_host(environ: Mapping[str, str]) -> dict[str, str]:
+    """gh's env with no App: the caller's, less a GH_TOKEN set but empty, so gh uses the
+    host's login as the repo chose rather than by a silent fallback"""
+    env = dict(environ)
+    if env.get("GH_TOKEN") == "":
+        del env["GH_TOKEN"]
+    return env
+
+
+def as_app(environ: Mapping[str, str], token: str) -> dict[str, str]:
+    """gh's env as the App: the caller's, with GH_TOKEN replaced by the App's token"""
+    return {**environ, "GH_TOKEN": token}
+
+
+# -- S-030-13: the merges `shipmill gh` holds ---------------------------------------------------
+
+# The flags that take a value, as gh's own parser reads them; any other flag is a switch, so
+# a value never reads as the pull request, and a flag between `pr` and `merge` is skipped
+_PR_MERGE_LONG = frozenset({"--author-email", "--body", "--body-file", "--match-head-commit", "--subject", "--repo"})
+_PR_MERGE_SHORT = frozenset("AbFtR")
+_API_LONG = frozenset(
+    {
+        "--cache",
+        "--field",
+        "--header",
+        "--hostname",
+        "--input",
+        "--jq",
+        "--method",
+        "--preview",
+        "--raw-field",
+        "--template",
+    }
+)
+_API_SHORT = frozenset("FHqXpft")
+_METHOD_FLAGS = ("-X", "--method")
+_PULL_URL = re.compile(r"https?://github\.com/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/pull/([1-9][0-9]*)(?:[/?#].*)?")
+_NUMBER = re.compile(r"#?([1-9][0-9]*)")
+_API_HOST = re.compile(r"^https?://api\.github\.com/", re.IGNORECASE)
+_QUERY = re.compile(r"[?#]")  # where an endpoint's path ends: its query or its fragment
+# GitHub reads the number with leading zeros (pulls/007 is #7), so they don't hide a merge
+_MERGE_PATH = re.compile(r"repos/([^/]+)/([^/]+)/pulls/0*([1-9][0-9]*)/merge/?")
+PLACEHOLDER = ("{owner}", "{repo}")  # gh api fills them with the current repo
+
+
+@dataclass(frozen=True, slots=True)
+class Merge:
+    """A merge gh's arguments ask for: the pull request by number, or by the selector gh
+    resolves (a branch; None for the current branch's), in repo (owner/name; None for the
+    repo gh picks: GH_REPO, else the checkout's)"""
+
+    command: str  # as the refusal names it, such as `gh pr merge`
+    number: int | None
+    selector: str | None
+    repo: str | None  # gh api's {owner} and {repo} placeholders kept, for target to fill
+
+    def target(self, default: str) -> str:
+        """The repo the merge is in: repo, its placeholders filled from default, else default"""
+        if self.repo is None:
+            return default
+        owner, name = self.repo.split("/")
+        default_owner, default_name = default.split("/")
+        owner = default_owner if owner == PLACEHOLDER[0] else owner
+        return f"{owner}/{default_name if name == PLACEHOLDER[1] else name}"
+
+
+class MergeReads(Pulls, Protocol):
+    """What the hold reads of the pull request; GhCli is one, tests pass a fake"""
+
+    def pull_of(self, selector: str | None) -> str:
+        """The pull request's URL, as `gh pr view <selector> --json url` prints it"""
+        ...
+
+    def merge_methods(self) -> MergeMethods:
+        """The merge methods the repo's settings allow (spec 072)"""
+        ...
+
+
+MergeReader = Callable[[Path, Path, Mapping[str, str]], MergeReads]  # checkout, gh, and env in
+
+
+def _scan(
+    args: Sequence[str], long_values: frozenset[str], short_values: frozenset[str]
+) -> tuple[list[str], list[tuple[str, str]]]:
+    """gh's positional arguments and its flags with their values, in order. A value flag takes
+    the next argument, or its rest after `=` (or, for a short one, after its letter); nothing
+    after `--` is a flag"""
+    positional: list[str] = []
+    flags: list[tuple[str, str]] = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        index += 1
+        if arg == "--":
+            positional.extend(args[index:])
+            break
+        if arg.startswith("--"):
+            name, equals, value = arg.partition("=")
+            if name in long_values and not equals and index < len(args):
+                value, index = args[index], index + 1
+            flags.append((name, value))
+        elif arg.startswith("-") and len(arg) > 1:
+            for at, letter in enumerate(arg[1:], start=2):
+                if letter not in short_values:
+                    flags.append((f"-{letter}", ""))
+                    continue
+                value = arg[at:].removeprefix("=")
+                if not value and index < len(args):
+                    value, index = args[index], index + 1
+                flags.append((f"-{letter}", value))
+                break
+        else:
+            positional.append(arg)
+    return positional, flags
+
+
+def merge_of(args: Sequence[str]) -> Merge | None:
+    """The merge gh's args ask for: `pr merge [<number> | <url> | <branch>]`, flags anywhere,
+    or `api` with `-X`/`--method PUT` on `repos/<owner>/<repo>/pulls/<n>/merge`; None for any
+    other gh call, read from the arguments alone"""
+    if not args or args[0] not in ("pr", "api"):
+        return None
+    if args[0] == "pr":
+        positional, _ = _scan(args[1:], _PR_MERGE_LONG, _PR_MERGE_SHORT)
+        if not positional or positional[0] != "merge":
+            return None
+        selector = positional[1] if len(positional) > 1 else None
+        named = named_repo(args)
+        url = None if selector is None else _PULL_URL.fullmatch(selector)
+        if url is not None:
+            return Merge("gh pr merge", int(url.group(2)), None, url.group(1))
+        numbered = None if selector is None else _NUMBER.fullmatch(selector)
+        if numbered is not None:
+            return Merge("gh pr merge", int(numbered.group(1)), None, named)
+        return Merge("gh pr merge", None, selector, named)
+    positional, flags = _scan(args[1:], _API_LONG, _API_SHORT)
+    methods = [value for name, value in flags if name in _METHOD_FLAGS]
+    if not positional or not methods or methods[-1].upper() != "PUT":
+        return None
+    # percent-decoded as GitHub decodes it: pulls/%37/merge merges #7
+    path = unquote(_API_HOST.sub("", positional[0]).lstrip("/").partition("?")[0])
+    found = _MERGE_PATH.fullmatch(path)
+    if found is None:
+        return None
+    owner, name, number = found.groups()
+    return Merge("gh api -X PUT .../merge", int(number), None, f"{owner}/{name}")
+
+
+# -- S-030-24: a head commit named by less than its full SHA -------------------------------------
+
+_FULL_SHA = re.compile(r"[0-9a-fA-F]{40}")
+_FIELD_FLAGS = frozenset({"-f", "-F", "--field", "--raw-field"})
+
+
+def hold_short_head(args: Sequence[str]) -> None:
+    """S-030-24: a merge whose `--match-head-commit` of `gh pr merge`, or `sha` field of the
+    merge API's PUT, isn't 40 hex characters exits 2, naming the value and the command that
+    prints the full SHA, since GitHub refuses a short one with nothing to act on; nothing is
+    expanded. Read from the arguments alone; any other call passes"""
+    merge = merge_of(args)
+    if merge is None:
+        return
+    flag, given = _pins(args)
+    short = next((value for value in given if _FULL_SHA.fullmatch(value) is None), None)
+    if short is None:
+        return
+    pull = merge.number if merge.number is not None else merge.selector
+    view = "gh pr view" if pull is None else f"gh pr view {pull}"
+    raise ReleaseError(
+        f"{merge.command} is refused: GitHub matches the head commit only by its full 40-character SHA, got "
+        f"{short!r} for {flag}; `{view} --json headRefOid -q .headRefOid` prints it (spec 030)"
+    )
+
+
+def _pins(args: Sequence[str]) -> tuple[str, list[str]]:
+    """The pin a merge's args name, as the refusal names it, and each value given for it:
+    `gh pr merge`'s --match-head-commit, or the merge API's sha field"""
+    if args[0] == "pr":
+        flag = "--match-head-commit"
+        _, flags = _scan(args[1:], _PR_MERGE_LONG, _PR_MERGE_SHORT)
+        return flag, [value for name, value in flags if name == flag]
+    _, flags = _scan(args[1:], _API_LONG, _API_SHORT)
+    fields = [value.partition("=") for name, value in flags if name in _FIELD_FLAGS]
+    return "the sha field", [value for key, equals, value in fields if key == "sha" and equals]
+
+
+def merge_pins(args: Sequence[str]) -> list[str]:
+    """S-055-2: the head SHAs a merge's args pin it to, in order; none when they pin none. The
+    merge API's PUT with --input is refused: its body may hold a sha the args don't show, so
+    the head the gate judged can't be pinned"""
+    if args[0] == "api":
+        _, flags = _scan(args[1:], _API_LONG, _API_SHORT)
+        if any(name == "--input" for name, _ in flags):
+            raise ReleaseError(
+                "gh api -X PUT .../merge is refused: with --input its sha can't be read, so the head pr_gate.py "
+                f"judged can't be pinned (spec 055); pass the fields with -f, or run `{cli_command()} gh pr merge <n>`"
+            )
+    return _pins(args)[1]
+
+
+def pinned(args: Sequence[str], head: str) -> list[str]:
+    """S-055-2: a merge's args pinned to head: `--match-head-commit <head>` for `gh pr merge`,
+    `-f sha=<head>` for the merge API's PUT, added before any `--`"""
+    pr = args[0] == "pr"
+    longs, shorts = (_PR_MERGE_LONG, _PR_MERGE_SHORT) if pr else (_API_LONG, _API_SHORT)
+    end = _flags_end(args, longs, shorts)
+    added = ["--match-head-commit", head] if pr else ["-f", f"sha={head}"]
+    return [*args[:end], *added, *args[end:]]
+
+
+def _flags_end(args: Sequence[str], long_values: frozenset[str], short_values: frozenset[str]) -> int:
+    """The index of the `--` after which gh reads no flag, as `_scan` reads args (a flag's value
+    is never it); len(args) when there is none"""
+    index = 1
+    while index < len(args):
+        arg = args[index]
+        index += 1
+        if arg == "--":
+            return index - 1
+        if arg.startswith("--"):
+            name, equals, _ = arg.partition("=")
+            index += 1 if name in long_values and not equals else 0
+        elif arg.startswith("-") and len(arg) > 1:
+            letter = next((at for at, c in enumerate(arg[1:], start=2) if c in short_values), None)
+            index += 1 if letter is not None and not arg[letter:] else 0
+    return len(args)
+
+
+# -- S-049-8: the flags of `gh pr merge` the credit reads and rewrites ---------------------------
+
+_BODY_LONG = frozenset({"--body", "--body-file"})
+_BODY_SHORT = frozenset("bF")
+_METHODS = {
+    "-s": "squash",
+    "--squash": "squash",
+    "-m": "merge",
+    "--merge": "merge",
+    "-r": "rebase",
+    "--rebase": "rebase",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class MergeFlags:
+    """What the credit reads of `gh pr merge`'s flags: the method, the body given by --body or
+    by --body-file (its path, `-` for stdin), and whether it only turns auto-merge off"""
+
+    method: str | None  # squash, merge, or rebase; None when no flag names one
+    body: str | None
+    body_file: str | None
+    disable_auto: bool
+
+
+def merge_flags(args: Sequence[str]) -> MergeFlags:
+    """The flags of `gh pr merge` in args, read as `merge_of` reads them; the last of a flag
+    given twice counts, as gh takes it. Two methods, or --body with --body-file, exit 2, as
+    gh refuses them too"""
+    _, flags = _scan(args[1:], _PR_MERGE_LONG, _PR_MERGE_SHORT)
+    switched = [(name, value) for name, value in flags if value.lower() != "false"]  # --squash=false is off
+    methods = {_METHODS[name] for name, _ in switched if name in _METHODS}
+    if len(methods) > 1:
+        raise ReleaseError(f"gh pr merge takes one of --merge, --rebase, or --squash; got {sorted(methods)}")
+    bodies = [value for name, value in flags if name in ("--body", "-b")]
+    files = [value for name, value in flags if name in ("--body-file", "-F")]
+    if bodies and files:
+        raise ReleaseError("gh pr merge takes --body or --body-file, not both")
+    return MergeFlags(
+        next(iter(methods), None),
+        bodies[-1] if bodies else None,
+        files[-1] if files else None,
+        any(name == "--disable-auto" for name, _ in switched),
+    )
+
+
+# -- S-072-6: a method the repo's settings don't allow -------------------------------------------
+
+_ALLOWS = {
+    MergeMethod.SQUASH: ("allow_squash_merge", "squash merges"),
+    MergeMethod.MERGE: ("allow_merge_commit", "merge commits"),
+}
+
+
+def named_method(args: Sequence[str]) -> MergeMethod | None:
+    """The method a merge's args name: `gh pr merge`'s --squash/-s or --merge/-m, read as
+    `merge_flags` reads them, or the merge API's merge_method field, the last given; None for a
+    rebase and when they name none"""
+    if args[0] == "pr":
+        method = merge_flags(args).method
+    else:
+        _, flags = _scan(args[1:], _API_LONG, _API_SHORT)
+        fields = [value.partition("=") for name, value in flags if name in _FIELD_FLAGS]
+        given = [value for key, equals, value in fields if key == "merge_method" and equals]
+        method = given[-1] if given else None
+    return MergeMethod(method) if method in {m.value for m in MergeMethod} else None
+
+
+def method_flag(args: Sequence[str], method: MergeMethod) -> str:
+    """How a merge of args names method: `--squash` for `gh pr merge`, `merge_method=squash`
+    for the merge API"""
+    return f"--{method}" if args[0] == "pr" else f"merge_method={method}"
+
+
+def hold_method(merge: Merge, args: Sequence[str], allowed: MergeMethods, setting: MergeMethod | None) -> None:
+    """S-072-6: a merge naming a method the repo's settings don't allow exits 2 before gh runs,
+    naming the repo setting, and [agents] merge when that names the method; never retried with
+    the other method (D-96). setting is the key's value, None without it. A merge naming no
+    method, or a rebase, passes"""
+    method = named_method(args)
+    if method is None or (allowed.squash if method is MergeMethod.SQUASH else allowed.merge):
+        return
+    key, what = _ALLOWS[method]
+    where = f"{key}, Settings > General > Pull Requests"
+    other = MergeMethod.MERGE if method is MergeMethod.SQUASH else MergeMethod.SQUASH
+    if setting is method:
+        raise ReleaseError(
+            f'{merge.command} is refused: [agents] merge = "{method}" in {CONFIG_PATH}, but the repo doesn\'t allow '
+            f'{what} ({where}); allow them, or set [agents] merge = "{other}" (D-96)'
+        )
+    if (setting or MergeMethod.SQUASH) is method:  # no key: the default, squash
+        fix = f'allow them, or set [agents] merge = "{other}" in {CONFIG_PATH}'
+    elif method is MergeMethod.MERGE:  # a stack's base under "squash"
+        fix = f"allow them, or land the stack's base with {method_flag(args, other)} and rebase its child"
+    else:
+        fix = f'allow them, or land with {method_flag(args, other)}, which [agents] merge = "{other}" names'
+    raise ReleaseError(
+        f"{merge.command} is refused: {method_flag(args, method)} needs {what}, which the repo doesn't allow "
+        f"({where}); {fix} (D-96)"
+    )
+
+
+def with_body(args: Sequence[str], body: str) -> list[str]:
+    """`gh pr merge`'s args with every --body/-b and --body-file/-F and its value dropped, as
+    `_scan` reads them, and one `--body <body>` in their place, before any `--`; every other
+    argument is kept as written, a short flag bundled with a dropped one too (`-sb x` keeps `-s`)"""
+    return _merge_replaced(args, _BODY_LONG, _BODY_SHORT, ("--body", body))
+
+
+def without_author_email(args: Sequence[str]) -> list[str]:
+    """S-051-11: `gh pr merge`'s args with every --author-email/-A and its value dropped, as
+    `with_body` drops a body: the token's user is the merge's author (D-73)"""
+    return _merge_replaced(args, frozenset({"--author-email"}), frozenset("A"), ())
+
+
+def _merge_replaced(
+    args: Sequence[str], longs: frozenset[str], shorts: frozenset[str], added: Sequence[str]
+) -> list[str]:
+    """`gh pr merge`'s args with each of the flags longs and shorts name dropped with its
+    value, and added before any `--`"""
+    kept: list[str] = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        index += 1
+        if arg == "--":
+            index -= 1
+            break
+        if arg.startswith("--"):
+            name, equals, _ = arg.partition("=")
+            takes = name in _PR_MERGE_LONG and not equals and index < len(args)
+            if name not in longs:
+                kept.append(arg)
+                kept.extend(args[index : index + 1] if takes else [])
+            index += 1 if takes else 0
+        elif arg.startswith("-") and len(arg) > 1:
+            for at, letter in enumerate(arg[1:], start=2):
+                if letter not in _PR_MERGE_SHORT:
+                    continue
+                takes = not arg[at:] and index < len(args)
+                if letter in shorts:
+                    kept.extend([arg[: at - 1]] if at > 2 else [])
+                else:
+                    kept.append(arg)
+                    kept.extend(args[index : index + 1] if takes else [])
+                index += 1 if takes else 0
+                break
+            else:
+                kept.append(arg)
+        else:
+            kept.append(arg)
+    return [*kept, *added, *args[index:]]
+
+
+def pull_url(url: str) -> tuple[str, int]:
+    """owner/name and the number of a pull request's URL on github.com"""
+    found = _PULL_URL.fullmatch(url.strip())
+    if found is None:
+        raise ReleaseError(f"gh pr view named the pull request {url.strip()!r}, not a github.com pull request URL")
+    return found.group(1), int(found.group(2))
+
+
+# -- S-037-4, S-037-5: the reads `shipmill gh` runs as the host without an App --------------------
+
+# A group reads with the subcommands named, or with any (None). Every command not named here
+# is a write, so a gh subcommand added later is refused until it is listed: `shipmill gh` fails
+# safe, where the delivery hook's is_gh_write fails open (D-54)
+_HOST_READS: Mapping[str, frozenset[str] | None] = {
+    "help": None,
+    "version": None,
+    "status": None,
+    "search": None,
+    "issue": frozenset({"list", "view", "status"}),
+    "pr": frozenset({"list", "view", "status", "diff", "checks"}),
+    "release": frozenset({"list", "view", "download"}),
+    "label": frozenset({"list"}),
+    "run": frozenset({"list", "view", "watch", "download"}),
+    "workflow": frozenset({"list", "view"}),
+    "repo": frozenset({"view", "list", "clone"}),
+    "secret": frozenset({"list"}),
+    "variable": frozenset({"list", "get"}),
+    "cache": frozenset({"list"}),
+    "ruleset": frozenset({"list", "view", "check"}),
+    "gist": frozenset({"list", "view"}),
+    "org": frozenset({"list"}),
+    "project": frozenset({"list", "view", "field-list", "item-list"}),
+    "auth": frozenset({"status", "token"}),
+    "config": frozenset({"get", "list"}),
+    "alias": frozenset({"list"}),
+    "extension": frozenset({"list"}),
+}
+_READ_METHODS = frozenset({"GET", "HEAD"})
+_API_FIELDS = frozenset({"-f", "-F", "--field", "--raw-field"})
+
+
+def is_read(args: Sequence[str]) -> bool:
+    """Whether gh's args only read, by the list spec 037 names; anything else is a write. The
+    command comes first and its subcommand right after it, as `product_refusal` reads them, so
+    no flag can make gh run another subcommand than the one checked; `--help` makes nothing a
+    read. Only the arguments before `--` name the command"""
+    if not args:
+        return True  # gh alone prints its help
+    head = list(args[: args.index("--")]) if "--" in args else list(args)
+    if head == ["--version"]:
+        return True
+    if not head or head[0].startswith("-"):
+        return False
+    group = head[0]
+    if group == "api":
+        return _api_read(args[1:])
+    if group not in _HOST_READS:
+        return False
+    subs = _HOST_READS[group]
+    return subs is None or (len(head) > 1 and head[1] in subs)
+
+
+def _api_read(args: Sequence[str]) -> bool:
+    """`gh api`: GET or HEAD, given with -X/--method or implied (no field and no --input, which
+    make gh POST); graphql only with every query given inline and none holding a mutation, since
+    a query from a file (`-F query=@file`) or --input isn't read here"""
+    positional, flags = _scan(args, _API_LONG, _API_SHORT)
+    fields = [value for name, value in flags if name in _API_FIELDS]
+    has_input = any(name == "--input" for name, _ in flags)
+    endpoint = _API_HOST.sub("", positional[0]).strip("/").lower() if positional else ""
+    if endpoint == "graphql":
+        queries = [
+            (name, value.partition("=")[2])
+            for name, value in flags
+            if name in _API_FIELDS and value.partition("=")[0] == "query"
+        ]
+        from_file = any(name in ("-F", "--field") and query.startswith("@") for name, query in queries)
+        return not has_input and not from_file and not any("mutation" in query for _, query in queries)
+    methods = [value for name, value in flags if name in _METHOD_FLAGS]
+    if methods:
+        return methods[-1].upper() in _READ_METHODS
+    return not fields and not has_input
+
+
+# -- Spec 050: the agent marker on every body `shipmill gh` creates ------------------------------
+
+BodyRead = Callable[[str, str], str]  # a body flag and its path (`-` for stdin) in, the text out
+
+
+def body_reader(stdin: TextIO) -> BodyRead:
+    """The text a body flag's path names: stdin for `-`, else the file's; a file that can't be
+    read exits 2, so a body is never written empty for a typo"""
+
+    def read(flag: str, path: str) -> str:
+        if path == "-":
+            return stdin.read()
+        try:
+            return Path(path).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            why = exc.strerror if isinstance(exc, OSError) else str(exc)
+            raise ReleaseError(f"gh's {flag} {path} can't be read: {why}") from None
+
+    return read
+
+
+@dataclass(frozen=True, slots=True)
+class _Flags:
+    """The flags of one gh command that take a value, long and short; any other is a switch"""
+
+    long: frozenset[str]
+    short: frozenset[str]
+
+
+_COMMENT_FLAGS = _Flags(frozenset({"--body", "--body-file", "--repo"}), frozenset("bFR"))
+_ISSUE_CREATE = _Flags(
+    frozenset(
+        {
+            "--assignee",
+            "--body",
+            "--body-file",
+            "--label",
+            "--milestone",
+            "--project",
+            "--recover",
+            "--repo",
+            "--template",
+            "--title",
+        }
+    ),
+    frozenset("abFlmpRTt"),
+)
+_PR_CREATE = _Flags(
+    _ISSUE_CREATE.long | {"--base", "--head", "--reviewer"},
+    _ISSUE_CREATE.short | frozenset("BHr"),
+)
+_CLOSE_FLAGS = _Flags(frozenset({"--comment", "--reason", "--duplicate-of", "--repo"}), frozenset("crR"))
+_CREATES: Mapping[tuple[str, str], _Flags] = {
+    ("issue", "create"): _ISSUE_CREATE,
+    ("issue", "new"): _ISSUE_CREATE,
+    ("issue", "comment"): _COMMENT_FLAGS,
+    ("pr", "create"): _PR_CREATE,
+    ("pr", "new"): _PR_CREATE,
+    ("pr", "comment"): _COMMENT_FLAGS,
+}
+_REVIEW = _COMMENT_FLAGS  # -a, -c, and -r are switches of `gh pr review`: approve, comment, request changes
+_CLOSES = frozenset({("issue", "close"), ("issue", "reopen"), ("pr", "close"), ("pr", "reopen")})
+_EDIT_FLAGS = _Flags(  # `gh issue edit` and `gh pr edit` (S-050-3)
+    frozenset(
+        {
+            "--add-assignee",
+            "--add-label",
+            "--add-project",
+            "--add-reviewer",
+            "--base",
+            "--body",
+            "--body-file",
+            "--milestone",
+            "--remove-assignee",
+            "--remove-label",
+            "--remove-project",
+            "--remove-reviewer",
+            "--repo",
+            "--title",
+        }
+    ),
+    frozenset("BbFmRt"),
+)
+# what finds the subcommand when a flag comes before it: every flag of the group's commands
+_GROUP_FLAGS = {
+    group: _Flags(
+        frozenset().union(
+            *(f.long for (g, _), f in _CREATES.items() if g == group), _CLOSE_FLAGS.long, _EDIT_FLAGS.long
+        ),
+        frozenset().union(
+            *(f.short for (g, _), f in _CREATES.items() if g == group), _CLOSE_FLAGS.short, _EDIT_FLAGS.short
+        ),
+    )
+    for group in ("issue", "pr")
+}
+_BODY_FLAGS = frozenset({"--body", "-b", "--body-file", "-F"})
+_COMMENT_FLAG = frozenset({"--comment", "-c"})
+_HELP = frozenset({"-h", "--help"})
+# The REST endpoints that create a record with a body, past `repos/<owner>/<repo>/`
+_API_CREATES = re.compile(
+    r"repos/[^/]+/[^/]+/(?:issues|issues/[0-9]+/comments|pulls|pulls/[0-9]+/comments"
+    r"|pulls/[0-9]+/comments/[0-9]+/replies|pulls/[0-9]+/reviews)/?",
+    re.IGNORECASE,
+)
+# The GraphQL mutations that write a body, a create or an edit: shipmill gh can neither mark
+# the one nor keep the other's origin, so each takes the REST form (spec 050)
+_MUTATIONS = re.compile(
+    r"\b(addComment|updateIssueComment|createIssue|updateIssue|createPullRequest|updatePullRequest"
+    r"|addPullRequestReview|submitPullRequestReview|updatePullRequestReview|addPullRequestReviewComment"
+    r"|addPullRequestReviewThread|addDiscussionComment|updateDiscussionComment|createDiscussion"
+    r"|updateDiscussion)\b"
+)
+_REST_FORM = (
+    "the REST form instead, such as `gh api repos/<owner>/<repo>/issues/<n>/comments -f body=...` for a comment or "
+    "`gh api -X PATCH repos/<owner>/<repo>/issues/<n> -F body=@<file>` for an edit"
+)
+
+
+def _split(
+    args: Sequence[str], flags: _Flags, take: Callable[[str, str], bool]
+) -> tuple[list[str], list[tuple[str, str]], list[str]]:
+    """args before any `--` less the flags take picks, with their values, read as `_scan` reads
+    them; the flags picked, in order; and args from `--` on. A short flag bundled with a picked
+    one is kept (`-wb x` keeps `-w`). A picked flag with no value left exits 2, as gh would"""
+    kept: list[str] = []
+    taken: list[tuple[str, str]] = []
+    index = 0
+    while index < len(args) and args[index] != "--":
+        arg = args[index]
+        index += 1
+        if arg.startswith("--"):
+            name, equals, value = arg.partition("=")
+            takes = name in flags.long and not equals
+            if takes and index == len(args):
+                raise ReleaseError(f"gh's {name} needs a value")
+            value = args[index] if takes else value
+            if take(name, value):
+                taken.append((name, value))
+            else:
+                kept.extend([arg, args[index]] if takes else [arg])
+            index += 1 if takes else 0
+            continue
+        if not arg.startswith("-") or len(arg) == 1:
+            kept.append(arg)
+            continue
+        for at, letter in enumerate(arg[1:], start=2):
+            if letter not in flags.short:
+                continue
+            rest = arg[at:]
+            if not rest and index == len(args):
+                raise ReleaseError(f"gh's -{letter} needs a value")
+            value = rest.removeprefix("=") if rest else args[index]
+            if take(f"-{letter}", value):
+                taken.append((f"-{letter}", value))
+                kept.extend([arg[: at - 1]] if at > 2 else [])
+            else:
+                kept.extend([arg] if rest else [arg, args[index]])
+            index += 0 if rest else 1
+            break
+        else:
+            kept.append(arg)
+    return kept, taken, list(args[index:])
+
+
+def _on(flags: Sequence[tuple[str, str]], *names: str) -> bool:
+    """Whether a switch in names is given and not turned off (`--web=false`)"""
+    return any(name in names and value.lower() != "false" for name, value in flags)
+
+
+def _helped(flags: Sequence[tuple[str, str]]) -> bool:
+    """Whether -h/--help is given as a flag, not as a flag's value: gh prints help, writing nothing"""
+    return _on(flags, *_HELP)
+
+
+def _sized(body: str, what: str) -> str:
+    """body marked, refused when GitHub would cut the marker off"""
+    text = marked(body)
+    if len(text) > BODY_LIMIT:
+        raise ReleaseError(
+            f"{what}'s body, marked as an agent's (spec 050), is {len(text):,} characters, over GitHub's limit of "
+            f"{BODY_LIMIT:,}, which would cut the marker off; shorten it"
+        )
+    return text
+
+
+def marked_args(args: Sequence[str], read: BodyRead) -> list[str]:
+    """Spec 050: gh's args with the agent marker ending every body they create: `issue create`,
+    `issue comment`, `pr create`, `pr comment`, `pr review`, `issue|pr close|reopen --comment`,
+    and the `gh api` creates; every other command's args as given (S-050-6). A create whose body
+    can't be marked exits 2 before gh runs. read gives a body file's text"""
+    if not args or args[0] == "--":
+        return list(args)
+    if args[0] == "api":
+        return ["api", *_marked_api(args[1:], read)]
+    if args[0] not in _GROUP_FLAGS:
+        return list(args)
+    positional, _ = _scan(args[1:], _GROUP_FLAGS[args[0]].long, _GROUP_FLAGS[args[0]].short)
+    if not positional:
+        return list(args)
+    command = (args[0], positional[0])
+    what = f"gh {' '.join(command)}"
+    if command in _CLOSES:
+        _, flags = _scan(args[1:], _CLOSE_FLAGS.long, _CLOSE_FLAGS.short)
+        comments = [value for name, value in flags if name in _COMMENT_FLAG]
+        if not comments or _helped(flags):
+            return list(args)  # no comment: no body written
+        kept, _, tail = _split(args, _CLOSE_FLAGS, lambda name, _: name in _COMMENT_FLAG)
+        return [*kept, "--comment", _sized(comments[-1], what), *tail]
+    review = command == ("pr", "review")
+    if not review and command not in _CREATES:
+        return list(args)
+    table = _REVIEW if review else _CREATES[command]
+    _, flags = _scan(args[1:], table.long, table.short)
+    if _helped(flags):
+        return list(args)
+    if not review:
+        _refuse_unmarkable(what, flags)
+    if command[1] == "comment" and _on(flags, "--delete-last"):
+        return list(args)  # deletes the last comment: no body written
+    kept, taken, tail = _split(args, table, lambda name, _: name in _BODY_FLAGS)
+    names = {name for name, _ in taken}
+    if names & {"--body", "-b"} and names & {"--body-file", "-F"}:
+        raise ReleaseError(f"{what} takes --body or --body-file, not both")
+    if not taken:
+        if review and _on(flags, "--approve", "-a"):
+            return [*kept, "--body", marked(""), *tail]
+        raise ReleaseError(
+            f"{what} with no --body or --body-file is refused: shipmill gh marks the body it writes as an agent's "
+            "(spec 050), and gh would ask for it in an editor or prompt; write it to a file and pass --body-file"
+        )
+    name, value = taken[-1]
+    body = value if name in ("--body", "-b") else read(name, value)
+    return [*kept, "--body", _sized(body, what), *tail]
+
+
+def _refuse_unmarkable(what: str, flags: Sequence[tuple[str, str]]) -> None:
+    """S-050-2: a create whose body gh would take from an editor, a browser, or an edit of the
+    last comment, which shipmill gh can't mark"""
+    if _on(flags, "--edit-last"):
+        raise ReleaseError(
+            f"{what} --edit-last is refused: it edits a comment shipmill gh can't mark (spec 050); edit it with "
+            "`gh api -X PATCH repos/<owner>/<repo>/issues/comments/<id> -f body=...` instead"
+        )
+    given = [name for name in ("--web", "-w", "--editor", "-e") if _on(flags, name)]
+    if given:
+        raise ReleaseError(
+            f"{what} {given[0]} is refused: shipmill gh marks the body it writes as an agent's (spec 050), and "
+            "can't mark one written in a browser or an editor; write it to a file and pass --body-file"
+        )
+
+
+def _field(name: str, value: str) -> str | None:
+    """The key of a gh api field flag's `key=value`; None for any other flag"""
+    if name not in _API_FIELDS or "=" not in value:
+        return None
+    return value.partition("=")[0]
+
+
+def _endpoint(given: str) -> str:
+    """gh api's endpoint as GitHub reads it: no host, leading slash, query, or fragment (gh's URL
+    parser drops it), percent-decoded"""
+    return unquote(_QUERY.split(_API_HOST.sub("", given).lstrip("/"), maxsplit=1)[0])
+
+
+def _api_method(flags: Sequence[tuple[str, str]]) -> str:
+    """The method gh api sends: its last -X/--method, else POST with a field or --input, else GET"""
+    methods = [value for name, value in flags if name in _METHOD_FLAGS]
+    if methods:
+        return methods[-1].upper()
+    return "POST" if any(name in _API_FIELDS or name == "--input" for name, _ in flags) else "GET"
+
+
+def _marked_api(args: Sequence[str], read: BodyRead) -> list[str]:
+    """`gh api`'s args past `api`: a create on a body endpoint gets its `body` field marked, or
+    one holding the marker alone; such a create with --input, and a graphql mutation that
+    writes a body, exit 2"""
+    positional, flags = _scan(args, _API_LONG, _API_SHORT)
+    if not positional:
+        return list(args)
+    endpoint = _endpoint(positional[0])
+    has_input = [value for name, value in flags if name == "--input"]
+    if endpoint.strip("/").lower() == "graphql":
+        queries = [
+            (name, value.partition("=")[2]) for name, value in flags if _field(name, value) in ("query", "mutation")
+        ]
+        if "-" in has_input or any(name in ("-F", "--field") and query == "@-" for name, query in queries):
+            raise ReleaseError(
+                "gh api graphql reading its query from stdin is refused: shipmill gh reads it first for a mutation "
+                "that writes a body it can't mark (spec 050), and gh couldn't read stdin again; pass the query "
+                "inline (-f query=...) or from a file (-F query=@<file>)"
+            )
+        texts = [
+            read(name, query[1:]) if name in ("-F", "--field") and query.startswith("@") else query
+            for name, query in queries
+        ]
+        texts.extend(read("--input", path) for path in has_input)
+        found = next((m.group(1) for m in map(_MUTATIONS.search, texts) if m is not None), None)
+        if found is not None:
+            raise ReleaseError(
+                f"gh api graphql with {found} is refused: it writes a body shipmill gh can't mark as an agent's "
+                f"or keep as its record's (spec 050); use {_REST_FORM}"
+            )
+        return list(args)
+    if _api_method(flags) != "POST" or _API_CREATES.fullmatch(endpoint) is None:
+        return list(args)
+    what = f"gh api {positional[0]}"
+    if has_input:
+        raise ReleaseError(
+            f"{what} with --input is refused: shipmill gh marks the body it creates as an agent's (spec 050) and "
+            "can't read one from --input; pass the body with -F body=@<file> instead"
+        )
+    kept, taken, tail = _split(args, _Flags(_API_LONG, _API_SHORT), lambda name, value: _field(name, value) == "body")
+    if not taken:
+        return [*kept, "-f", f"body={marked('')}", *tail]
+    name, value = taken[-1]
+    body = value.partition("=")[2]
+    if name in ("-F", "--field") and body.startswith("@"):
+        body = read(name, body[1:])
+    return [*kept, "-f", f"body={_sized(body, what)}", *tail]
+
+
+# -- #1491, #1484: the comment a write posts, for the relay and needs-decision holds (D-61) -------
+
+# The REST endpoint that posts a comment on an issue's or a pull request's thread, past the host
+_API_COMMENT = re.compile(r"repos/[^/]+/[^/]+/issues/[0-9]+/comments/?", re.IGNORECASE)
+
+
+@dataclass(frozen=True, slots=True)
+class PostedComment:
+    """A comment on an issue's or a pull request's thread that gh's args post: the command as a
+    refusal names it, and its body"""
+
+    what: str  # such as `gh pr comment`
+    body: str
+
+
+def posted_comment(args: Sequence[str]) -> PostedComment | None:
+    """The comment gh's args post once `marked_args` made them, its body one --body, --comment,
+    or `body` field: `issue comment`, `pr comment`, `issue|pr close|reopen --comment`, or `gh
+    api`'s POST on `repos/<owner>/<repo>/issues/<n>/comments`; None for every other call, and
+    for one that writes no comment (--delete-last, --help, a close without --comment)"""
+    if not args or args[0] == "--":
+        return None
+    if args[0] == "api":
+        positional, flags = _scan(args[1:], _API_LONG, _API_SHORT)
+        if not positional or _api_method(flags) != "POST" or _API_COMMENT.fullmatch(_endpoint(positional[0])) is None:
+            return None
+        bodies = [value.partition("=")[2] for name, value in flags if _field(name, value) == "body"]
+        return PostedComment(f"gh api {positional[0]}", bodies[-1]) if bodies else None
+    if args[0] not in _GROUP_FLAGS:
+        return None
+    positional, _ = _scan(args[1:], _GROUP_FLAGS[args[0]].long, _GROUP_FLAGS[args[0]].short)
+    if not positional:
+        return None
+    command = (args[0], positional[0])
+    what = f"gh {' '.join(command)}"
+    if command in _CLOSES:
+        _, flags = _scan(args[1:], _CLOSE_FLAGS.long, _CLOSE_FLAGS.short)
+        comments = [value for name, value in flags if name in _COMMENT_FLAG]
+        return None if not comments or _helped(flags) else PostedComment(what, comments[-1])
+    if command[1] != "comment" or command not in _CREATES:
+        return None
+    _, flags = _scan(args[1:], _COMMENT_FLAGS.long, _COMMENT_FLAGS.short)
+    if _helped(flags) or _on(flags, "--delete-last"):
+        return None
+    bodies = [value for name, value in flags if name in ("--body", "-b")]
+    return PostedComment(what, bodies[-1]) if bodies else None
+
+
+def hold_relay_mention(args: Sequence[str]) -> None:
+    """#1491: a comment gh's args post, once `marked_args` made them, whose first line, past any
+    leading blank lines, is a relay header naming its person bare (`Decision by @<login>`) exits 2
+    before any token or gh, showing the line with the login in a code span: a bare mention from
+    the App emails them, and a relay records an answer they already gave (D-61). A question
+    (`@<login> Decision needed`) and a decided comment (`@<login> Decided without waiting`)
+    mention on purpose and aren't relays; every other call passes"""
+    comment = posted_comment(args)
+    if comment is None:
+        return
+    line = first_line(comment.body)
+    found = DECISION_BY.match(line)
+    if found is None or found["bare"] is None:
+        return
+    spanned = f"{line[: found.start('bare') - 1]}`@{found['bare']}`{line[found.end('bare') :]}"
+    raise ReleaseError(
+        f"{comment.what} is refused: its first line relays a decision naming @{found['bare']} bare, which emails them "
+        f"for an answer they already gave (D-61); write the login in a code span: {spanned}"
+    )
+
+
+# -- S-051-7, S-051-12: the three writes assisted mode makes as the decider ----------------------
+
+DECIDED_IN = "--decided-in"  # shipmill's own flag of `gh issue create`, never passed to gh
+ISSUE_CREATE = "issue create"
+PR_CREATE = "pr create"
+PR_MERGE = "pr merge"
+_SUBCOMMANDS = {"create": "create", "new": "create"}  # gh's alias of create
+
+
+def write_command(args: Sequence[str]) -> str | None:
+    """The write gh's args run that assisted mode makes as the decider: ISSUE_CREATE (or `issue
+    new`), PR_CREATE (or `pr new`), or PR_MERGE, read as `marked_args` and `merge_of` read the
+    command; None for any other command, and for one asking for help, which writes nothing"""
+    if not args or args[0] not in _GROUP_FLAGS:
+        return None
+    if args[0] == "pr" and merge_of(args) is not None:
+        _, flags = _scan(args[1:], _PR_MERGE_LONG, _PR_MERGE_SHORT)
+        return None if _helped(flags) else PR_MERGE
+    group = _GROUP_FLAGS[args[0]]
+    positional, flags = _scan(args[1:], group.long, group.short)
+    if not positional or positional[0] not in _SUBCOMMANDS or _helped(flags):
+        return None
+    return f"{args[0]} {_SUBCOMMANDS[positional[0]]}"
+
+
+def decided_in(args: Sequence[str]) -> tuple[int | None, list[str]]:
+    """Spec 051: the issue or pull request shipmill's `--decided-in <n>` (or `--decided-in=<n>`,
+    `#n` too) names, and gh's args without it, the other flags' values read as gh reads them;
+    None and args as given without the flag. Given to any command but `gh issue create`, given
+    twice, or with no number, it exits 2 before gh runs. Nothing after `--` is a flag"""
+    head = list(args[: args.index("--")]) if "--" in args else list(args)
+    if not any(arg == DECIDED_IN or arg.startswith(f"{DECIDED_IN}=") for arg in head):
+        return None, list(args)
+    refused = ReleaseError(
+        f"{DECIDED_IN} is refused on gh {' '.join(a for a in head[:2] if not a.startswith(DECIDED_IN))}: it names the "
+        "record that decided an issue, and only `gh issue create` takes it (spec 051); a pull request's decider comes "
+        "from the issues its body closes, a merge's from its pull request"
+    )
+    if head[0] != "issue":
+        raise refused
+    flags = _Flags(_ISSUE_CREATE.long | {DECIDED_IN}, _ISSUE_CREATE.short)
+    kept, taken, tail = _split(args, flags, lambda name, _: name == DECIDED_IN)
+    if not taken:  # only another flag's value, such as a title
+        return None, list(args)
+    rest = [*kept, *tail]
+    if write_command(rest) != ISSUE_CREATE:
+        raise refused
+    if len(taken) > 1:
+        raise ReleaseError(f"{DECIDED_IN} is given {len(taken)} times; name the one record that decided this issue")
+    number = _NUMBER.fullmatch(taken[0][1])
+    if number is None:
+        raise ReleaseError(
+            f"{DECIDED_IN} is {taken[0][1]!r}; it takes the number of the issue or pull request that decided this "
+            "issue, such as 793"
+        )
+    return int(number.group(1)), rest
+
+
+def created_body(args: Sequence[str]) -> str:
+    """The body `gh pr create`'s args give once `marked_args` made them: its last --body"""
+    _, flags = _scan(args[1:], _PR_CREATE.long, _PR_CREATE.short)
+    bodies = [value for name, value in flags if name in ("--body", "-b")]
+    if not bodies:
+        raise ReleaseError("gh pr create has no --body to read the issues it closes from")
+    return bodies[-1]
+
+
+_API_PULL_CREATE = re.compile(r"repos/[^/]+/[^/]+/pulls/?", re.IGNORECASE)  # as _API_CREATES reads it
+
+
+def created_pull_body(args: Sequence[str]) -> tuple[str, str] | None:
+    """S-055-17: a pull request `gh api` creates, a POST on `repos/<owner>/<repo>/pulls` (named
+    or implied by a field), read from gh's args once `marked_args` made them: the command as a
+    refusal names it, and the body its last `body` field sends, which `marked_args` made the one
+    inline field; None for every other call"""
+    if not args or args[0] != "api":
+        return None
+    positional, flags = _scan(args[1:], _API_LONG, _API_SHORT)
+    if not positional or _api_method(flags) != "POST" or _API_PULL_CREATE.fullmatch(_endpoint(positional[0])) is None:
+        return None
+    what = f"gh api {positional[0]}"
+    bodies = [(name, value.partition("=")[2]) for name, value in flags if _field(name, value) == "body"]
+    if [name for name, _ in bodies] != ["-f"]:
+        raise ReleaseError(f"{what} has no one -f body= to read its plan from (spec 055)")
+    return what, bodies[0][1]
+
+
+# the switches and flags of `gh pr create` by which gh may send a body other than its --body
+_OTHER_BODY = ("--fill", "-f", "--fill-first", "--fill-verbose", "--template", "-T", "--recover")
+
+
+def other_body(args: Sequence[str]) -> str | None:
+    """S-055-17: the first flag of `gh pr create`'s args that would let gh send a body from
+    commits, a template, or a recovery file rather than its --body; None when there is none"""
+    _, flags = _scan(args[1:], _PR_CREATE.long, _PR_CREATE.short)
+    return next((name for name in _OTHER_BODY if _on(flags, name)), None)
+
+
+def person_args(args: Sequence[str], login: str) -> list[str]:
+    """S-051-10: `gh issue create`'s or `gh pr create`'s args once `marked_args` made them, with
+    their one --body kept marked and ended with `decided_by` login, before the marker; a body
+    that ends with it already keeps it once. Refused, as `marked_args` refuses it, when GitHub
+    would cut the marker off"""
+    command = write_command(args)
+    if command not in (ISSUE_CREATE, PR_CREATE):
+        raise ReleaseError(f"gh {' '.join(args[:2])} is no issue or pull request create to write as a person")
+    table = _ISSUE_CREATE if command == ISSUE_CREATE else _PR_CREATE
+    kept, taken, tail = _split(args, table, lambda name, _: name in _BODY_FLAGS)
+    if [name for name, _ in taken] != ["--body"]:
+        raise ReleaseError(f"gh {command} has no one --body to end with the line naming its decider")
+    body = closed_with(taken[0][1], decided_by(login))
+    if len(body) > BODY_LIMIT:
+        raise ReleaseError(
+            f"gh {command}'s body, marked as an agent's and naming `@{login}`'s decision (spec 051), is "
+            f"{len(body):,} characters, over GitHub's limit of {BODY_LIMIT:,}, which would cut the marker off; "
+            "shorten it"
+        )
+    return [*kept, "--body", body, *tail]
+
+
+# -- S-050-3: an edit keeps the marker its record was created with, or its lack ------------------
+
+GhCapture = Callable[[Sequence[str], Mapping[str, str]], tuple[int, str]]  # argv and env in, exit code and stdout out
+
+
+def capture_gh(argv: Sequence[str], env: Mapping[str, str]) -> tuple[int, str]:
+    """Run gh with no stdin and the terminal's stderr, its stdout captured as text; a signal's
+    death is 128 + its number, as `run_gh` reports it"""
+    done = subprocess.run(
+        list(argv), env=dict(env), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, encoding="utf-8", check=False
+    )
+    code = done.returncode
+    return (code if code >= 0 else 128 - code), done.stdout
+
+
+_EDITS = {"issue": "issues", "pr": "pulls"}  # `gh <group> edit`, and the REST path of its record
+_ITEM_URL = re.compile(
+    r"https?://github\.com/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/(?:issues|pull)/([1-9][0-9]*)(?:[/?#].*)?"
+)
+# The REST endpoints that edit a record with a body: its repo, and its path past the repo
+_API_EDITS = re.compile(
+    r"repos/([^/]+/[^/]+)/(issues/[0-9]+|pulls/[0-9]+|issues/comments/[0-9]+|pulls/comments/[0-9]+"
+    r"|pulls/[0-9]+/reviews/[0-9]+)/?",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class BodyEdit:
+    """S-050-3: an edit of a record's body that gh's args ask for: the record's repo as the args
+    name it (None for the repo gh picks; gh api's {owner} and {repo} kept, for `record` to
+    fill) and its REST path past the repo; the new body as given; and gh's args around it"""
+
+    what: str  # as a refusal names it, such as `gh issue edit`
+    repo: str | None
+    path: str  # such as issues/5 or pulls/comments/9
+    body: str
+    given: tuple[str, ...]  # gh's args as given
+    kept: tuple[str, ...]  # gh's args less every body flag, before any `--`
+    tail: tuple[str, ...]  # gh's args from `--` on
+    field: bool  # the body goes to gh as gh api's `-f body=`, else as `--body`
+    as_given: bool  # one body flag, from no stdin: args as given carry a body that needs no change
+
+    def record(self, default: str | None) -> str:
+        """The record's REST path, `repos/<owner>/<name>/<path>`, a repo the args leave to gh
+        (or a placeholder) filled from default, the repo gh works on; exit 2 without one"""
+        repo = self.repo
+        if repo is None or PLACEHOLDER[0] in repo.split("/") or PLACEHOLDER[1] in repo.split("/"):
+            if default is None:
+                raise ReleaseError(
+                    f"{self.what} is refused: shipmill gh reads the record's current body before an edit (spec 050), "
+                    "and can't tell its repo here; name it with -R owner/name, or owner/name in the endpoint"
+                )
+            if repo is None:
+                repo = default
+            else:
+                owner, name = repo.split("/")
+                default_owner, default_name = default.split("/")
+                repo = f"{default_owner if owner == PLACEHOLDER[0] else owner}/"
+                repo += default_name if name == PLACEHOLDER[1] else name
+        return f"repos/{repo}/{self.path}"
+
+    def args(self, carried: bool) -> list[str]:
+        """gh's args with the new body ending with the marker when the record's current body
+        carries it, and with any marker removed when it doesn't: an edit never marks a
+        person's record nor unmarks an agent's. A body that needs no change keeps its args"""
+        text = _sized(stripped(self.body), self.what) if carried else stripped(self.body)
+        if text == self.body and self.as_given:
+            return list(self.given)
+        body = ["-f", f"body={text}"] if self.field else ["--body", text]
+        return [*self.kept, *body, *self.tail]
+
+
+def body_edit(args: Sequence[str], read: BodyRead) -> BodyEdit | None:
+    """S-050-3: the body edit gh's args ask for: `issue edit` or `pr edit` of one record with
+    --body/-b or --body-file/-F, or `api -X PATCH` on an issue, pull request, comment, review
+    comment, or review with a `body` field; None for every other call, whose args reach gh as
+    given (S-050-6). read gives a body file's text. An edit whose record shipmill gh can't name,
+    and an api edit with --input, exit 2 before gh runs"""
+    if not args or args[0] == "--":
+        return None
+    if args[0] == "api":
+        return _api_edit(args, read)
+    if args[0] not in _EDITS:
+        return None
+    group = _GROUP_FLAGS[args[0]]
+    positional, _ = _scan(args[1:], group.long, group.short)
+    if not positional or positional[0] != "edit":
+        return None
+    what = f"gh {args[0]} edit"
+    positional, flags = _scan(args[1:], _EDIT_FLAGS.long, _EDIT_FLAGS.short)
+    if _helped(flags):
+        return None
+    kept, taken, tail = _split(args, _EDIT_FLAGS, lambda name, _: name in _BODY_FLAGS)
+    if not taken:
+        return None  # no body written: labels, a title, assignees
+    names = {name for name, _ in taken}
+    if names & {"--body", "-b"} and names & {"--body-file", "-F"}:
+        raise ReleaseError(f"{what} takes --body or --body-file, not both")
+    targets = positional[1:]
+    kind = "issue" if args[0] == "issue" else "pull request"
+    url = _ITEM_URL.fullmatch(targets[0]) if len(targets) == 1 else None
+    numbered = _NUMBER.fullmatch(targets[0]) if len(targets) == 1 else None
+    if url is not None:
+        repo, number = url.group(1), int(url.group(2))
+    elif numbered is not None:
+        repo, number = named_repo(args), int(numbered.group(1))
+    else:
+        named = "names none" if not targets else f"names {' '.join(targets)}"
+        raise ReleaseError(
+            f"{what} with a body flag {named}: shipmill gh reads the {kind}'s current body before it edits it "
+            f"(spec 050), and needs one {kind} by its number or URL; edit each on its own"
+        )
+    name, value = taken[-1]
+    stdin = name in ("--body-file", "-F") and value == "-"
+    body = value if name in ("--body", "-b") else read(name, value)
+    path = f"{_EDITS[args[0]]}/{number}"
+    return BodyEdit(what, repo, path, body, tuple(args), tuple(kept), tuple(tail), False, len(taken) == 1 and not stdin)
+
+
+# -- #1312: the needs-decision label moves only as the protocol says -------------------------------
+
+DECISION_LABEL = "needs-decision"
+_LABEL_KINDS = {"issue": "issue", "pr": "pull request"}
+
+
+@dataclass(frozen=True, slots=True)
+class LabelEdit:
+    """An edit gh's args ask for that adds or removes the needs-decision label: the command as
+    a refusal names it, the item's repo as the args name it (None for the repo gh picks), its
+    number, and which way the label goes"""
+
+    what: str  # such as `gh issue edit`
+    repo: str | None
+    number: int
+    adds: bool
+    removes: bool
+
+    def target(self, default: str | None) -> str:
+        """The item's repo: the one the args name, else default, the repo gh works on; exit 2
+        without one"""
+        repo = self.repo or default
+        if repo is None:
+            raise ReleaseError(
+                f"{self.what} with {DECISION_LABEL} is refused: shipmill gh reads the item's question before the label "
+                "moves (#1312), and can't tell its repo here; name it with -R owner/name"
+            )
+        return repo
+
+
+def _names_decision(value: str) -> bool:
+    """Whether a label flag's value names needs-decision, alone or in gh's comma list, in any case"""
+    return any(part.strip().lower() == DECISION_LABEL for part in value.split(","))
+
+
+def label_edit(args: Sequence[str]) -> LabelEdit | None:
+    """#1312: the needs-decision label edit gh's args ask for: `issue edit` or `pr edit` with
+    --add-label or --remove-label naming it, alone or in a comma list; None for every other
+    call. One that names no one item by its number or URL exits 2, since its question can't be
+    read"""
+    if not args or args[0] not in _LABEL_KINDS:
+        return None
+    group = _GROUP_FLAGS[args[0]]
+    positional, _ = _scan(args[1:], group.long, group.short)
+    if not positional or positional[0] != "edit":
+        return None
+    positional, flags = _scan(args[1:], _EDIT_FLAGS.long, _EDIT_FLAGS.short)
+    if _helped(flags):
+        return None
+    adds = any(name == "--add-label" and _names_decision(value) for name, value in flags)
+    removes = any(name == "--remove-label" and _names_decision(value) for name, value in flags)
+    if not adds and not removes:
+        return None
+    what = f"gh {args[0]} edit"
+    kind = _LABEL_KINDS[args[0]]
+    targets = positional[1:]
+    url = _ITEM_URL.fullmatch(targets[0]) if len(targets) == 1 else None
+    numbered = _NUMBER.fullmatch(targets[0]) if len(targets) == 1 else None
+    if url is not None:
+        return LabelEdit(what, url.group(1), int(url.group(2)), adds, removes)
+    if numbered is not None:
+        return LabelEdit(what, named_repo(args), int(numbered.group(1)), adds, removes)
+    named = "names none" if not targets else f"names {' '.join(targets)}"
+    raise ReleaseError(
+        f"{what} with {DECISION_LABEL} {named}: shipmill gh reads the {kind}'s needs-decision question before the "
+        f"label moves (#1312), and needs one {kind} by its number or URL; edit each on its own"
+    )
+
+
+def _api_edit(args: Sequence[str], read: BodyRead) -> BodyEdit | None:
+    """`gh api -X PATCH` on a body endpoint with a `body` field, as `body_edit` reads it"""
+    positional, flags = _scan(args[1:], _API_LONG, _API_SHORT)
+    methods = [value for name, value in flags if name in _METHOD_FLAGS]
+    if not positional or not methods or methods[-1].upper() != "PATCH":
+        return None
+    found = _API_EDITS.fullmatch(_endpoint(positional[0]))
+    if found is None:
+        return None
+    what = f"gh api -X PATCH {positional[0]}"
+    if any(name == "--input" for name, _ in flags):
+        raise ReleaseError(
+            f"{what} with --input is refused: shipmill gh keeps the agent marker an edit's record was created with, "
+            "or its lack (spec 050), and can't read a body from --input; pass it with -F body=@<file> instead"
+        )
+    kept, taken, tail = _split(
+        args[1:], _Flags(_API_LONG, _API_SHORT), lambda name, value: _field(name, value) == "body"
+    )
+    if not taken:
+        return None  # no body written: a state, a title
+    name, value = taken[-1]
+    body = value.partition("=")[2]
+    stdin = False
+    if name in ("-F", "--field") and body.startswith("@"):
+        stdin = body == "@-"
+        body = read(name, body[1:])
+    as_given = len(taken) == 1 and not stdin
+    return BodyEdit(
+        what, found.group(1), found.group(2), body, tuple(args), ("api", *kept), tuple(tail), True, as_given
+    )
+
+
+def current_body(capture: GhCapture, binary: Path, env: Mapping[str, str], record: str, what: str) -> str:
+    """S-050-3: the current body of the record at REST path record, read through gh with env,
+    the identity the edit writes with; GitHub's null, a record written with no body, is empty.
+    A body that can't be read exits 2, so the edit doesn't run"""
+
+    def refused(why: str) -> ReleaseError:
+        return ReleaseError(
+            f"{what} is refused: the current body of {record} can't be read ({why}), and shipmill gh keeps the agent "
+            "marker an edit's record was created with, or its lack (spec 050); the edit didn't run"
+        )
+
+    code, out = capture([str(binary), "api", record], env)
+    if code != 0:
+        raise refused(f"gh api {record} exited {code}")
+    try:
+        found = json.loads(out)
+    except json.JSONDecodeError:
+        raise refused("gh's answer isn't JSON") from None
+    if not isinstance(found, dict) or "body" not in found:
+        raise refused("gh's answer has no body")
+    body = found["body"]
+    if body is None:
+        return ""
+    if not isinstance(body, str):
+        raise refused(f"its body is {type(body).__name__}, not text")
+    return body
+
+
+def edited_args(
+    edit: BodyEdit, default: str | None, binary: Path, env: Mapping[str, str], capture: GhCapture
+) -> list[str]:
+    """S-050-3: gh's args for edit, once the record's current body is read with env; default is
+    the repo gh works on when the args name none"""
+    record = edit.record(default)
+    return edit.args(carries(current_body(capture, binary, env, record, edit.what)))
+
+
+# -- #1313: a parent closes only once no person's sub-issue is left open under it ----------------
+
+
+@dataclass(frozen=True, slots=True)
+class IssueClose:
+    """The issue `gh issue close` names: its repo as the args name it (None for the repo gh
+    picks) and its number"""
+
+    repo: str | None
+    number: int
+
+    def target(self, default: str | None) -> str:
+        """The issue's repo: the one the args name, else default, the repo gh works on; exit 2
+        without one"""
+        repo = self.repo or default
+        if repo is None:
+            raise ReleaseError(
+                f"gh issue close {self.number} is refused: shipmill gh reads its open sub-issues before it closes "
+                "(#1313), and can't tell its repo here; name it with -R owner/name"
+            )
+        return repo
+
+
+def issue_close(args: Sequence[str]) -> IssueClose | None:
+    """#1313: the issue `gh issue close <number | url>` closes, flags anywhere; None for every
+    other call and for its --help. One that names no one issue by its number or URL exits 2,
+    since its sub-issues can't be read"""
+    if not args or args[0] != "issue":
+        return None
+    group = _GROUP_FLAGS["issue"]
+    positional, _ = _scan(args[1:], group.long, group.short)
+    if not positional or positional[0] != "close":
+        return None
+    positional, flags = _scan(args[1:], _CLOSE_FLAGS.long, _CLOSE_FLAGS.short)
+    if _helped(flags):
+        return None
+    targets = positional[1:]
+    url = _ITEM_URL.fullmatch(targets[0]) if len(targets) == 1 else None
+    numbered = _NUMBER.fullmatch(targets[0]) if len(targets) == 1 else None
+    if url is not None:
+        return IssueClose(url.group(1), int(url.group(2)))
+    if numbered is not None:
+        return IssueClose(named_repo(args), int(numbered.group(1)))
+    named = "names none" if not targets else f"names {' '.join(targets)}"
+    raise ReleaseError(
+        f"gh issue close {named}: shipmill gh reads the issue's open sub-issues before it closes (#1313), and needs "
+        "one issue by its number or URL"
+    )
+
+
+# -- S-081-1, S-081-2: the text a write sends, for the leak check -------------------------------
+
+# Per gh group: the flags that take a value, and, among them, those whose value names a file gh
+# reads and sends; a group not listed takes only -R/--repo, so any other flag's value reads as
+# an argument, which is checked all the same
+_RELEASE_FLAGS = _Flags(
+    frozenset(
+        {"--discussion-category", "--notes", "--notes-file", "--notes-start-tag", "--repo", "--target", "--title"}
+    ),
+    frozenset("nFRt"),
+)
+_WORKFLOW_FLAGS = _Flags(frozenset({"--field", "--raw-field", "--ref", "--repo"}), frozenset("fFrR"))
+_GIST_FLAGS = _Flags(frozenset({"--add", "--desc", "--filename", "--remove"}), frozenset("adfr"))
+_OTHER_FLAGS = _Flags(frozenset({"--repo"}), frozenset("R"))
+_SENT_FLAGS = {
+    "issue": _GROUP_FLAGS["issue"],
+    "pr": _Flags(_GROUP_FLAGS["pr"].long | _PR_MERGE_LONG, _GROUP_FLAGS["pr"].short | _PR_MERGE_SHORT),
+    "api": _Flags(_API_LONG, _API_SHORT),
+    "release": _RELEASE_FLAGS,
+    "workflow": _WORKFLOW_FLAGS,
+    "gist": _GIST_FLAGS,
+}
+_FILE_FLAGS = {  # the flags whose value is a file gh sends, and how a finding names its text
+    "issue": {"--body-file": "the body", "-F": "the body"},
+    "pr": {"--body-file": "the body", "-F": "the body"},
+    "release": {"--notes-file": "the notes", "-F": "the notes"},
+}
+_FIELD_FILES = {"api": frozenset({"-F", "--field"}), "workflow": frozenset({"-F", "--field"})}  # key=@file
+_FIELDS = {"api": _API_FIELDS, "workflow": frozenset({"-f", "-F", "--field", "--raw-field"})}
+_NAMED = {  # how a finding names a flag's value
+    "--body": "the body",
+    "-b": "the body",
+    "--title": "the title",
+    "-t": "the title",
+    "--notes": "the notes",
+    "-n": "the notes",
+    "--subject": "the subject",
+}
+
+
+def _values(args: Sequence[str], flags: _Flags) -> list[tuple[str | None, str]]:
+    """Every text args hold, with the flag it is the value of (None for an argument): a value
+    flag takes the next argument, or its rest after `=` or its letter, as `_scan` reads it; a
+    short cluster with no value flag in it is an argument itself, so a value bundled with a
+    flag the table doesn't know (`-dtext`) is still read. Nothing after `--` is a flag"""
+    found: list[tuple[str | None, str]] = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        index += 1
+        if arg == "--":
+            found.extend((None, rest) for rest in args[index:])
+            break
+        if arg.startswith("--"):
+            name, equals, value = arg.partition("=")
+            if name in flags.long and not equals and index < len(args):
+                value, index = args[index], index + 1
+            if equals or name in flags.long:
+                found.append((name, value))
+            continue
+        if not arg.startswith("-") or len(arg) == 1:
+            found.append((None, arg))
+            continue
+        for at, letter in enumerate(arg[1:], start=2):
+            if letter not in flags.short:
+                continue
+            value = arg[at:].removeprefix("=")
+            if not value and index < len(args):
+                value, index = args[index], index + 1
+            found.append((f"-{letter}", value))
+            if at > 2:  # letters before it the table may misread (`-dAcme` as -d, -A, -c...): the cluster too
+                found.append((None, arg))
+            break
+        else:
+            found.append((None, arg))
+    return found
+
+
+def sent_texts(args: Sequence[str], read: BodyRead) -> list[Text]:
+    """S-081-1, S-081-2: every text gh's args send, as they reach gh: each argument, each flag's
+    value (a title, a body, a label, a `-f name=value` field), and the content of each file the
+    write reads (`--body-file`, `-F`, `--notes-file`, `--input`, an `@file` field, a gist's
+    files), read with read; a file named `-` is stdin, which read gives as well (the caller
+    hands gh the same text on its stdin). The args aren't changed"""
+    if not args:
+        return []
+    group = args[0]
+    texts: list[Text] = []
+    files = _FILE_FLAGS.get(group, {})
+    for name, value in _values(args[1:], _SENT_FLAGS.get(group, _OTHER_FLAGS)):
+        if name is None:
+            texts.append(Text("an argument", value))
+        elif name in files:
+            texts.append(Text(files[name], read(name, value)))
+        elif name == "--input" and group == "api":
+            where = "the --input on stdin" if value == "-" else f"the --input file {value}"
+            texts.append(Text(where, read(name, value)))
+        elif name in _FIELDS.get(group, frozenset()):
+            key, _, text = value.partition("=")
+            if name in _FIELD_FILES.get(group, frozenset()) and text.startswith("@"):
+                text = read(name, text[1:])
+            texts.append(Text(f"the field {key}", text))
+        else:
+            texts.append(Text(_NAMED.get(name, f"the {name}"), value))
+    if group == "gist":
+        texts.extend(_gist_files(args, read))
+    return texts
+
+
+def _gist_files(args: Sequence[str], read: BodyRead) -> list[Text]:
+    """The local files a gist write uploads, `-` for stdin: `gh gist create`'s positional
+    arguments past `create`, or stdin when it names none (`cat notes | gh gist create`); `gh
+    gist edit`'s source file after the gist, else its `--add` file"""
+    positional, flags = _scan(args[1:], _GIST_FLAGS.long, _GIST_FLAGS.short)
+    if not positional:
+        return []
+    if positional[0] in ("create", "new"):
+        paths = positional[1:] or ["-"]
+    elif positional[0] == "edit":
+        added = [value for name, value in flags if name in ("-a", "--add")]
+        paths = positional[2:3] or added[-1:]
+    else:
+        return []
+    return [
+        Text("the file on stdin" if path == "-" else f"the file {path}", read(f"gist {positional[0]}", path))
+        for path in paths
+    ]
+
+
+GhFeed = Callable[[Sequence[str], Mapping[str, str], bytes], int]  # argv, env, and gh's stdin in, its exit code out
+
+
+def stdin_bytes(stdin: TextIO) -> bytes:
+    """stdin's bytes as they came, for gh to get unchanged: a stream over bytes (the terminal's)
+    read from its buffer, so no decoder sees them; a text-only stream (a test's) as UTF-8"""
+    if isinstance(stdin, io.TextIOWrapper):
+        raw: bytes = stdin.buffer.read()
+        return raw
+    return stdin.read().encode("utf-8")
+
+
+def feed_gh(argv: Sequence[str], env: Mapping[str, str], stdin: bytes) -> int:
+    """Run gh as `run_gh` does, but with stdin fed the bytes shipmill read from its own stdin
+    for the leak check (spec 081), so gh reads the very bytes that were checked"""
+    code = subprocess.run(list(argv), env=dict(env), input=stdin, check=False).returncode
+    return code if code >= 0 else 128 - code
+
+
+def has_agents(top: Path | None) -> bool:
+    """S-081-19, D-102: whether the checkout at top (None: outside one git reads) has a config
+    with an [agents] section, where a public write needs the private file; a config that isn't
+    TOML exits 2 naming it"""
+    if top is None or not (top / CONFIG_PATH).is_file():
+        return False
+    return "agents" in read_unchecked(top / CONFIG_PATH)
+
+
+_REPOS_PATH = re.compile(r"repos/([^/]+)/([^/]+)(?:/.*)?", re.IGNORECASE)
+# an issue's or a pull request's URL, whose repo gh writes to whatever repo it works on
+_TARGET_URL = re.compile(r"https?://(?:www\.)?github\.com/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/(?:issues|pull)/.*", re.I)
+_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+
+
+def _named_target(args: Sequence[str]) -> tuple[bool, str | None]:
+    """The repo an argument of an issue, pr, or repo command names over -R and the checkout's:
+    (True, its owner/name), (True, None) for one read as public (a URL that names no repo on
+    github.com, a repo without its owner, a project, which belongs to no repo), else (False, None)"""
+    group = args[0]
+    if group == "project":
+        return True, None
+    if group not in ("issue", "pr", "repo"):
+        return False, None
+    flags = _SENT_FLAGS.get(group, _OTHER_FLAGS)
+    positional, _ = _scan(args[1:], flags.long, flags.short)
+    if group == "repo":
+        if len(positional) < 2:
+            return False, None
+        matched = _REPO.fullmatch(positional[1].removeprefix("https://").removesuffix(".git"))
+        return True, None if matched is None else matched.group(1)
+    for given in positional[1:]:
+        if _URL.match(given):
+            matched = _TARGET_URL.fullmatch(given)
+            return True, None if matched is None else matched.group(1)
+    return False, None
+
+
+# #1372: gh's own command groups that act on one repo, the one -R, GH_REPO, or the checkout
+# names; per group, its value flags and the flags that scope a command to an org, an owner, or
+# the user instead, whose repo can't be placed. Any other first word (an alias, an extension,
+# a group of the user's or the host's) writes where shipmill can't tell
+_SCOPE_FLAGS = frozenset({"--org", "-o", "--owner", "--user", "-u"})
+_REPO_GROUPS: Mapping[str, _Flags | None] = {
+    "issue": None,
+    "pr": None,
+    "repo": None,
+    "release": None,
+    "label": None,
+    "run": None,
+    "workflow": None,
+    "cache": None,
+    "browse": None,
+    "agent-task": None,
+    "ruleset": _Flags(frozenset({"--org", "--repo", "--limit"}), frozenset("oRL")),
+    "secret": _Flags(
+        frozenset({"--app", "--body", "--env", "--env-file", "--org", "--repos", "--repo", "--visibility"}),
+        frozenset("abefoRrv"),
+    ),
+    "variable": _Flags(
+        frozenset({"--body", "--env", "--env-file", "--org", "--repos", "--repo", "--visibility"}),
+        frozenset("befoRrv"),
+    ),
+    "attestation": _Flags(
+        frozenset(
+            {
+                "--owner",
+                "--repo",
+                "--bundle",
+                "--digest-alg",
+                "--hostname",
+                "--limit",
+                "--predicate-type",
+                "--signer-repo",
+                "--signer-workflow",
+                "--cert-identity",
+                "--cert-identity-regex",
+                "--cert-oidc-issuer",
+                "--custom-trusted-root",
+                "--format",
+                "--jq",
+                "--template",
+            }
+        ),
+        frozenset("oRbdLqt"),
+    ),
+}
+
+
+def _unplaced(args: Sequence[str]) -> bool:
+    """#1372: whether a write's repo can't be placed: its first word isn't one of gh's own
+    groups that act on a repo, or a flag scopes it to an org, an owner, or the user"""
+    if args[0] not in _REPO_GROUPS:
+        return True
+    flags = _REPO_GROUPS[args[0]]
+    if flags is None:
+        return False
+    _, given = _scan(args[1:], flags.long, flags.short)
+    return any(name in _SCOPE_FLAGS for name, _ in given)
+
+
+def write_repo(args: Sequence[str], default: str | None) -> str | None:
+    """S-081-2, S-081-3: the repo a write goes to, as owner/name: for `gh api`, the endpoint's
+    `repos/<owner>/<name>` (its {owner} and {repo} filled from default), and None for any other
+    endpoint (graphql, a gist, the user), which names no repo; None for `gh gist`; the repo an
+    issue's or a pull request's URL argument names, or `gh repo`'s repo argument; None for `gh
+    project`; None for a write whose repo can't be placed (an alias, an extension, an org-,
+    owner- or user-scoped command, #1372); else gh's -R/--repo, None when it names a repo off
+    github.com, else default, the repo gh works on. None reads as public"""
+    if not args:
+        return default
+    if args[0] == "gist":
+        return None
+    if args[0] == "api":
+        positional, _ = _scan(args[1:], _API_LONG, _API_SHORT)
+        found = _REPOS_PATH.fullmatch(_endpoint(positional[0])) if positional else None
+        if found is None:
+            return None
+        owner, name = found.group(1), found.group(2)
+        if PLACEHOLDER[0] in (owner, name) or PLACEHOLDER[1] in (owner, name):
+            if default is None:
+                return None
+            default_owner, default_name = default.split("/")
+            owner = default_owner if owner == PLACEHOLDER[0] else owner
+            name = default_name if name == PLACEHOLDER[1] else name
+        return f"{owner}/{name}"
+    named, target = _named_target(args)
+    if named:
+        return target
+    if _unplaced(args):
+        return None
+    head = args[: list(args).index("--")] if "--" in args else args
+    if head and head[-1] in _REPO_FLAGS:
+        return None  # -R with no repo: gh refuses it, and nothing is sent
+    given = repo_value(args)
+    if given is None:
+        return default
+    matched = _REPO.fullmatch(given)
+    return None if matched is None else matched.group(1)
+
+
+# -- S-030-25, D-104: a decision on a known vulnerability is asked, never decided -----------------
+
+DECIDED_MARK = re.compile(r"<!-- shipmill:decided(?:\s[^>]*)?-->")  # spec 030's decided marker, as veto.py reads it
+# a CVE or GitHub advisory id, in any case: GHSA's three groups of four use GitHub's 32 letters and digits
+ADVISORY = re.compile(r"\b(?:CVE-\d{4}-\d{4,}|GHSA(?:-[23456789cfghjmpqrvwx]{4}){3})\b", re.IGNORECASE)
+_COMMENT_EDIT = re.compile(r"issues/comments/([0-9]+)")  # a BodyEdit's path of an issue's or a pull request's comment
+_ISSUE_OF = re.compile(r".*/repos/[^/]+/[^/]+/issues/([1-9][0-9]*)")  # a comment's issue_url
+_API_ITEM_COMMENTS = re.compile(r"repos/([^/]+/[^/]+)/issues/([0-9]+)/comments/?", re.IGNORECASE)
+
+
+@dataclass(frozen=True, slots=True)
+class DecidedComment:
+    """A comment holding spec 030's decided marker that gh's args post or edit in: the command as
+    a refusal names it, the item's repo as the args name it (None for the repo gh picks; gh
+    api's {owner} and {repo} kept), and how the item is found: its number, else a pull
+    request's branch, else the comment an edit names, whose item is read; and the comment's body"""
+
+    what: str
+    repo: str | None
+    number: int | None
+    branch: str | None
+    comment_id: int | None
+    body: str
+
+
+def _target(args: Sequence[str], flags: _Flags) -> tuple[str | None, int | None, str | None]:
+    """The item `gh issue|pr <sub> <target>` names, read with flags: its repo as named (a URL's,
+    else -R's), its number, or a pull request's branch; (repo, None, None) when it names none"""
+    positional, _ = _scan(args[1:], flags.long, flags.short)
+    targets = positional[1:]
+    if len(targets) != 1:
+        return named_repo(args), None, None
+    url = _ITEM_URL.fullmatch(targets[0])
+    if url is not None:
+        return url.group(1), int(url.group(2)), None
+    numbered = _NUMBER.fullmatch(targets[0])
+    if numbered is not None:
+        return named_repo(args), int(numbered.group(1)), None
+    return named_repo(args), None, targets[0] if args[0] == "pr" else None
+
+
+def decided_comment(args: Sequence[str], edit: BodyEdit | None) -> DecidedComment | None:
+    """S-030-25: the decided comment gh's args post once `marked_args` made them (`issue|pr
+    comment`, `issue|pr close|reopen --comment`, `gh api`'s POST on an item's comments), or the
+    issue comment edit writes the marker into; None for every other call"""
+    if edit is not None:
+        found = _COMMENT_EDIT.fullmatch(edit.path)
+        if found is None or DECIDED_MARK.search(edit.body) is None:
+            return None
+        return DecidedComment(edit.what, edit.repo, None, None, int(found.group(1)), edit.body)
+    comment = posted_comment(args)
+    if comment is None or DECIDED_MARK.search(comment.body) is None:
+        return None
+    repo, number, branch = _posted_on(args, comment)
+    return DecidedComment(comment.what, repo, number, branch, None, comment.body)
+
+
+def _posted_on(args: Sequence[str], comment: PostedComment) -> tuple[str | None, int | None, str | None]:
+    """The item the comment gh's args post goes on, as `_target` reads it: its repo as named,
+    its number, or a pull request's branch"""
+    if args[0] == "api":
+        positional, _ = _scan(args[1:], _API_LONG, _API_SHORT)
+        api = _API_ITEM_COMMENTS.fullmatch(_endpoint(positional[0]))
+        if api is None:  # posted_comment read it as one
+            raise ReleaseError(f"{comment.what}: its item can't be told from {positional[0]!r}")
+        return api.group(1), int(api.group(2)), None
+    group = _GROUP_FLAGS[args[0]]
+    sub = _scan(args[1:], group.long, group.short)[0][0]
+    return _target(args, _CLOSE_FLAGS if (args[0], sub) in _CLOSES else _COMMENT_FLAGS)
+
+
+def _filled(repo: str | None, default: str | None) -> str | None:
+    """repo with gh api's {owner} and {repo} filled from default, or default when it is None"""
+    if repo is None:
+        return default
+    owner, name = repo.split("/")
+    if PLACEHOLDER[0] not in (owner, name) and PLACEHOLDER[1] not in (owner, name):
+        return repo
+    if default is None:
+        return None
+    default_owner, default_name = default.split("/")
+    return f"{default_owner if owner == PLACEHOLDER[0] else owner}/{default_name if name == PLACEHOLDER[1] else name}"
+
+
+def hold_decided(
+    decided: DecidedComment, default: str | None, binary: Path, env: Mapping[str, str], capture: GhCapture
+) -> None:
+    """S-030-25, D-104: exit 2 before gh runs when the item the decided comment goes on names a
+    CVE or GHSA id in its body, its comments, or the decided comment itself, read through gh
+    with env: such a decision is asked, whatever its zone's level. default is the repo gh works
+    on when the args name none. Fails closed: an item or a thread that can't be read refuses"""
+    head = f"{decided.what} is refused"
+    why = (
+        "shipmill gh reads its item's body and comments for a CVE or GHSA id before a decided comment posts, since "
+        "a decision on a known vulnerability is asked (D-104)"
+    )
+    repo = _filled(decided.repo, default)
+    if repo is None:
+        raise ReleaseError(f"{head}: {why}, and can't tell the item's repo here; name it with -R owner/name")
+
+    def read(argv: list[str], what: str) -> str:
+        code, out = capture([str(binary), *argv], env)
+        if code != 0:
+            raise ReleaseError(f"{head}: {why}, and {what} can't be read (gh {' '.join(argv[:2])} exited {code})")
+        return out
+
+    number = decided.number
+    if decided.comment_id is not None:
+        url = read(["api", f"repos/{repo}/issues/comments/{decided.comment_id}", "--jq", ".issue_url"], "its comment")
+        found = _ISSUE_OF.fullmatch(url.strip())
+        if found is None:
+            raise ReleaseError(f"{head}: {why}, and its comment names no issue or pull request ({url.strip()[:80]!r})")
+        number = int(found.group(1))
+    elif number is None and decided.branch is not None:
+        out = read(
+            ["pr", "view", decided.branch, "-R", repo, "--json", "number", "--jq", ".number"], "its pull request"
+        )
+        if _NUMBER.fullmatch(out.strip()) is None:
+            raise ReleaseError(f"{head}: {why}, and gh named its pull request {out.strip()[:80]!r}, not a number")
+        number = int(out.strip())
+    if number is None:
+        raise ReleaseError(f"{head}: {why}, and the args name no item; name it by its number or URL")
+    item = f"{repo}#{number}"
+    body = read(["api", f"repos/{repo}/issues/{number}", "--jq", '.body // ""'], f"{item}'s body")
+    comments = read(
+        ["api", "--paginate", f"repos/{repo}/issues/{number}/comments", "--jq", '.[] | (.body // "")'],
+        f"{item}'s comments",
+    )
+    named = next((m.group(0) for m in map(ADVISORY.search, (body, comments, decided.body)) if m is not None), None)
+    if named is None:
+        return
+    raise ReleaseError(
+        f"{head}: {item} names {named}, and a decision on a known vulnerability is asked whatever its zone's level "
+        "(D-104, spec 030). Ask it instead: a comment whose first line is `<!-- shipmill:needs-decision -->`, then "
+        "the needs-decision label (github-issue-triage's needs-decision.md, Asking)"
+    )
+
+
+# -- #1947: a relay answers a needs-decision question the item already carries ---------------------
+
+# every page of an item's comments, one JSON line each: (login, author association, body)
+_THREAD_JQ = '.[] | [(.user.login // "ghost"), (.author_association // "NONE"), (.body // "")] | @json'
+
+
+@dataclass(frozen=True, slots=True)
+class RelayComment:
+    """A relay with an answer line that gh's args post: the command as a refusal names it, the
+    item it goes on as `_target` reads it, and its body"""
+
+    what: str
+    repo: str | None
+    number: int | None
+    branch: str | None
+    body: str
+
+
+def relay_comment(args: Sequence[str]) -> RelayComment | None:
+    """#1947: the comment gh's args post once `marked_args` made them, when its first line is a
+    `Decision by` relay header with an answer line past it, as answer.answers reads it; None for
+    every other call, and for an edit or a status comment, which posts no new relay"""
+    comment = posted_comment(args)
+    if comment is None or DECISION_BY.match(first_line(comment.body)) is None:
+        return None
+    from shipmill import answer  # answer reads triage_state.py through decision_label, which imports this module
+
+    if not answer.answers(comment.body):
+        return None
+    repo, number, branch = _posted_on(args, comment)
+    return RelayComment(comment.what, repo, number, branch, comment.body)
+
+
+def _told(bot_login: Callable[[], str], refused: str) -> Callable[[], str]:
+    """bot_login, its failure refusing the write with the reason it couldn't be read"""
+
+    def login() -> str:
+        try:
+            return bot_login()
+        except ReleaseError as exc:
+            raise ReleaseError(
+                f"{refused}, and the App's bot login, which tells its questions, can't be read: {exc}"
+            ) from None
+
+    return login
+
+
+def hold_relay_question(
+    relay: RelayComment,
+    default: str | None,
+    binary: Path,
+    env: Mapping[str, str],
+    capture: GhCapture,
+    bot_login: Callable[[], str] | None,
+) -> None:
+    """#1947: exit 2 before gh runs when the relay's item carries no needs-decision question by
+    an OWNER, MEMBER, or COLLABORATOR, or by the App (bot_login, None as the host) for it to
+    answer, read from the item's comments through gh with env in one call (one more for a pull
+    request named by its branch): pr_gate.py counts only an answer after its question (S-055-5),
+    so the gate would ask again. A veto relay after a decided marker passes (D-103). Fails
+    closed: an item or comments that can't be read refuse the relay"""
+    from shipmill import answer  # as in relay_comment
+
+    head = f"{relay.what} is refused"
+    why = "shipmill gh reads its item's comments for the needs-decision question a relay answers (#1947)"
+    repo = _filled(relay.repo, default)
+    if repo is None:
+        raise ReleaseError(f"{head}: {why}, and can't tell the item's repo here; name it with -R owner/name")
+
+    def read(argv: list[str], what: str) -> str:
+        code, out = capture([str(binary), *argv], env)
+        if code != 0:
+            raise ReleaseError(f"{head}: {why}, and {what} can't be read (gh {' '.join(argv[:2])} exited {code})")
+        return out
+
+    number = relay.number
+    if number is None and relay.branch is not None:
+        out = read(["pr", "view", relay.branch, "-R", repo, "--json", "number", "--jq", ".number"], "its pull request")
+        if _NUMBER.fullmatch(out.strip()) is None:
+            raise ReleaseError(f"{head}: {why}, and gh named its pull request {out.strip()[:80]!r}, not a number")
+        number = int(out.strip())
+    if number is None:
+        raise ReleaseError(f"{head}: {why}, and the args name no item; name it by its number or URL")
+    item = f"{repo}#{number}"
+    comments: list[tuple[str, str, str]] = []
+    thread = read(["api", "--paginate", f"repos/{repo}/issues/{number}/comments", "--jq", _THREAD_JQ], item)
+    for line in thread.splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            raise ReleaseError(f"{head}: {why}, and {item}'s comments aren't JSON") from None
+        if not isinstance(row, list) or len(row) != 3 or not all(isinstance(part, str) for part in row):
+            raise ReleaseError(f"{head}: {why}, and gh printed {line[:80]!r}, not a comment of {item}")
+        comments.append((row[0], row[1], row[2]))
+    if not answer.unasked(relay.body, comments, None if bot_login is None else _told(bot_login, f"{head}: {why}")):
+        return
+    raise ReleaseError(
+        f"{head}: {item} carries no needs-decision question by the App or an OWNER, MEMBER, or COLLABORATOR for its "
+        "relay to answer, and pr_gate.py counts only an answer after its question (S-055-5), so the gate would ask "
+        "again. Post the question first, a comment whose first line is `<!-- shipmill:needs-decision -->` "
+        f"(needs-decision.md, Asking), then relay the answer with `{cli_command()} decision answer {number} <option> "
+        f"--by <login>` (or `--own <text>`). A goal plan carries no question: relay its answer with `{cli_command()} "
+        f"goal-plan answer {number} accept|decline|hold|send-back --by <login>`, and a project's or an "
+        f"opportunity's move with `{cli_command()} project` or `{cli_command()} opportunity`"
+    )
+
+
+# -- Spec 090: a session's progress on an item goes in its one status comment ---------------------
+
+STATUS = "--status"  # shipmill's own flag of `gh issue comment` and `gh pr comment`, never passed to gh
+STATUS_MARKER = "<!-- shipmill:status -->"  # the status comment's first line, exactly
+_STATUS_REFUSED = ("--edit-last", "--delete-last", "--create-if-none", "--web", "-w", "--editor", "-e")
+_STATUS_WHY = "it writes the item's one status comment, creating it once and editing it after (spec 090)"
+# a login as GitHub allows one, bare: not inside a word, an email, a path, or a mention's own text
+_LOGIN = r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}"
+_BARE_MENTION = re.compile(rf"(?<![A-Za-z0-9_`@/.+-])@(?P<login>{_LOGIN})(?![A-Za-z0-9_-])(?!\[bot\])")
+_FENCE_LINE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)", re.DOTALL)
+_HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+# every page of an item's comments, oldest first, one JSON line each: (id, author's login, body)
+_STATUS_JQ = '.[] | [.id, (.user.login // "ghost"), (.body // "")] | @json'
+
+
+@dataclass(frozen=True, slots=True)
+class StatusWrite:
+    """S-090-1: a status write `gh issue|pr comment <n> --status` asks for: the command as a
+    refusal names it, the item's repo as the args name it (a URL's, else -R's; None for the repo gh
+    picks), its number, and the text the session gave"""
+
+    what: str  # such as `gh issue comment`
+    repo: str | None
+    number: int
+    text: str
+
+    def target(self, default: str | None) -> str:
+        """The item's repo: the one the args name, else default, the repo gh works on; exit 2
+        without one"""
+        repo = self.repo or default
+        if repo is None:
+            raise ReleaseError(
+                f"{self.what} {self.number} {STATUS} is refused: {_STATUS_WHY}, and its repo can't be told here; "
+                "name it with -R owner/name"
+            )
+        return repo
+
+
+def bare_mention(text: str) -> str | None:
+    """The first login text mentions bare, outside a code span, a fenced block, and an HTML
+    comment, as GitHub notifies it (D-61); None when it mentions nobody. An email, a path, and an
+    App's `@<slug>[bot]` mention nobody"""
+    kept: list[str] = []
+    fenced: str | None = None
+    for line in text.splitlines():
+        fence = _FENCE_LINE.match(line)
+        closes = fenced is not None and fence is not None and fence.group(1)[0] == fenced[0]
+        if fence is not None and (fenced is None or closes and len(fence.group(1)) >= len(fenced)):
+            fenced = fence.group(1) if fenced is None else None
+            continue
+        if fenced is None:
+            kept.append(line)
+    plain = _CODE_SPAN.sub(" ", _HTML_COMMENT.sub(" ", "\n".join(kept)))
+    found = _BARE_MENTION.search(plain)
+    return None if found is None else found["login"]
+
+
+def status_write(args: Sequence[str], read: BodyRead) -> tuple[StatusWrite | None, list[str]]:
+    """S-090-1, S-090-4: the status write shipmill's `--status` asks for, and gh's args without
+    it; None and args as given without the flag (one that is another flag's value, such as a
+    body, is no flag). It exits 2 before anything is read or written: on any command but `issue
+    comment` and `pr comment`; given twice or with a value; with no --body or --body-file, or both;
+    with --edit-last, --delete-last, --create-if-none, --web, or --editor; naming no one item by
+    its number or URL; and when the text has a line that is the status marker or mentions a login
+    bare. With --help gh prints its help and writes nothing. Nothing after `--` is a flag"""
+    head = list(args[: args.index("--")]) if "--" in args else list(args)
+    if not any(arg == STATUS or arg.startswith(f"{STATUS}=") for arg in head):
+        return None, list(args)
+    group = head[0] if head else ""
+    sub = None
+    if group in _GROUP_FLAGS:
+        positional, _ = _scan(args[1:], _GROUP_FLAGS[group].long, _GROUP_FLAGS[group].short)
+        sub = positional[0] if positional else None
+    if sub != "comment":
+        named = " ".join(a for a in head[:2] if not a.startswith(STATUS))
+        raise ReleaseError(
+            f"{STATUS} is refused on gh {named}: only `gh issue comment <n>` and `gh pr comment <n>` take it, since "
+            f"{_STATUS_WHY}"
+        )
+    what = f"gh {group} comment"
+    kept, taken, tail = _split(args, _COMMENT_FLAGS, lambda name, _: name == STATUS)
+    if not taken:  # only another flag's value, such as a body
+        return None, list(args)
+    if len(taken) > 1 or taken[0][1]:
+        how = f"given {len(taken)} times" if len(taken) > 1 else f"given a value ({taken[0][1]!r})"
+        raise ReleaseError(f"{what} {STATUS} is {how}; it is a switch: pass it once, alone")
+    rest = [*kept, *tail]
+    positional, flags = _scan(rest[1:], _COMMENT_FLAGS.long, _COMMENT_FLAGS.short)
+    if _helped(flags):
+        return None, rest
+    given = next((name for name in _STATUS_REFUSED if _on(flags, name)), None)
+    if given is not None:
+        raise ReleaseError(
+            f"{what} {STATUS} with {given} is refused: {_STATUS_WHY}; pass its text with --body or --body-file alone"
+        )
+    bodies = [(name, value) for name, value in flags if name in _BODY_FLAGS]
+    if not bodies:
+        raise ReleaseError(
+            f"{what} {STATUS} with no --body or --body-file is refused: {_STATUS_WHY}, from the text given; write "
+            "it to a file and pass --body-file"
+        )
+    names = {name for name, _ in bodies}
+    if names & {"--body", "-b"} and names & {"--body-file", "-F"}:
+        raise ReleaseError(f"{what} takes --body or --body-file, not both")
+    targets = positional[1:]
+    url = _ITEM_URL.fullmatch(targets[0]) if len(targets) == 1 else None
+    numbered = _NUMBER.fullmatch(targets[0]) if len(targets) == 1 else None
+    repo: str | None
+    if url is not None:
+        repo, number = url.group(1), int(url.group(2))
+    elif numbered is not None:
+        repo, number = named_repo(rest), int(numbered.group(1))
+    else:
+        named = "names none" if not targets else f"names {' '.join(targets)}"
+        raise ReleaseError(
+            f"{what} {STATUS} {named}: {_STATUS_WHY}, and needs one item by its number or URL to find that comment"
+        )
+    name, value = bodies[-1]
+    text = value if name in ("--body", "-b") else read(name, value)
+    if any(line.strip() == STATUS_MARKER for line in text.splitlines()):
+        raise ReleaseError(
+            f"{what} {number} {STATUS} is refused: its text has a line `{STATUS_MARKER}`, the line shipmill gh puts "
+            "first; give the text alone"
+        )
+    login = bare_mention(text)
+    if login is not None:
+        raise ReleaseError(
+            f"{what} {number} {STATUS} is refused: its text mentions @{login} bare, which emails them for progress "
+            f"that doesn't wait on them (D-61); write the login in a code span: `@{login}`"
+        )
+    return StatusWrite(what, repo, number, text), rest
+
+
+def status_body(text: str, now: dt.datetime) -> str:
+    """S-090-2: the status comment's whole body: the status marker, `Updated <YYYY-MM-DD HH:MM>
+    UTC` at now in UTC, a blank line, the text without any agent marker, and the agent marker as
+    its last line, once"""
+    when = now.astimezone(dt.UTC).strftime("%Y-%m-%d %H:%M")
+    return marked(f"{STATUS_MARKER}\nUpdated {when} UTC\n\n{stripped(text).strip()}")
+
+
+def is_status(body: str) -> bool:
+    """Whether a comment's first line is exactly the status marker"""
+    return body.partition("\n")[0].removesuffix("\r") == STATUS_MARKER
+
+
+def own_status(comments: Sequence[tuple[int, str, str]], login: str) -> int | None:
+    """S-090-3: the id of the writer's status comment among comments (id, author's login, body),
+    oldest first: the oldest whose first line is exactly the status marker, whose author is login
+    (case ignored), and whose body carries the agent marker; None when there is none. A marker
+    comment by anyone else, or without the agent marker, is a person's text (D-62)"""
+    return next(
+        (
+            comment_id
+            for comment_id, author, body in comments
+            if is_status(body) and author.lower() == login.lower() and carries(body)
+        ),
+        None,
+    )
+
+
+def status_comments(
+    capture: GhCapture, binary: Path, env: Mapping[str, str], write: StatusWrite, repo: str
+) -> list[tuple[int, str, str]]:
+    """S-090-3: every comment of the item, every page, oldest first, as (id, author's login,
+    body), read through gh with env, the identity the write goes out as. Comments that can't be
+    read exit 2, since creating then could leave a second status comment (S-090-4)"""
+    path = f"repos/{repo}/issues/{write.number}/comments"
+
+    def refused(why: str) -> ReleaseError:
+        return ReleaseError(
+            f"{write.what} {write.number} {STATUS} is refused: {repo}#{write.number}'s comments can't be read ({why}), "
+            "and writing without them could leave a second status comment (spec 090); nothing was written"
+        )
+
+    code, out = capture([str(binary), "api", "--paginate", path, "--jq", _STATUS_JQ], env)
+    if code != 0:
+        raise refused(f"gh api {path} exited {code}")
+    found: list[tuple[int, str, str]] = []
+    for line in out.splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            raise refused("gh's answer isn't JSON") from None
+        if (
+            not isinstance(row, list)
+            or len(row) != 3
+            or not isinstance(row[0], int)
+            or isinstance(row[0], bool)
+            or not all(isinstance(part, str) for part in row[1:])
+        ):
+            raise refused(f"gh printed {line[:80]!r}, not a comment")
+        found.append((row[0], row[1], row[2]))
+    return found
+
+
+def status_login(capture: GhCapture, binary: Path, env: Mapping[str, str], write: StatusWrite) -> str:
+    """S-090-3: the host's gh login, `gh api user --jq .login`, which a status write as the host
+    goes out as; exit 2 when it can't be read"""
+    code, out = capture([str(binary), "api", "user", "--jq", ".login"], env)
+    login = out.strip()
+    if code != 0 or re.fullmatch(_LOGIN, login) is None:
+        why = f"gh api user exited {code}" if code != 0 else f"gh printed {login[:80]!r}"
+        raise ReleaseError(
+            f"{write.what} {write.number} {STATUS} is refused: the host's gh login, whose status comment it edits, "
+            f"can't be read ({why}); nothing was written"
+        )
+    return login
+
+
+def status_args(
+    write: StatusWrite, repo: str, login: str, comments: Sequence[tuple[int, str, str]], body: str
+) -> list[str]:
+    """S-090-1: gh's args for the status write: a PATCH of the writer's status comment among
+    comments when there is one, else a create on the item's comments, each with body as its one
+    `body` field"""
+    found = own_status(comments, login)
+    if found is None:
+        return ["api", f"repos/{repo}/issues/{write.number}/comments", "-f", f"body={body}"]
+    return ["api", "-X", "PATCH", f"repos/{repo}/issues/comments/{found}", "-f", f"body={body}"]

@@ -1,0 +1,62 @@
+# Pre-commit hooks for turbo-attn.
+#
+# Install once:
+#   pip install pre-commit && pre-commit install
+#   pre-commit install --hook-type commit-msg   # enables the commitizen check
+#
+# CI runs the same ruff checks on every PR and treats failures as blocking.
+#
+# The commitizen commit-msg hook enforces Conventional Commits, which the
+# automated PyPI release (`cz bump` in .github/workflows/release.yml) relies
+# on to compute the version increment. A non-conventional message on main
+# would simply not trigger a release; the hook keeps that from happening by
+# accident locally. Merge commits are exempt by default.
+repos:
+  - repo: https://github.com/commitizen-tools/commitizen
+    rev: v4.10.1
+    hooks:
+      - id: commitizen
+        stages: [commit-msg]
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.15.15
+    hooks:
+      - id: ruff
+        args: [--fix]
+      - id: ruff-format
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: [--maxkb=500]
+
+  # File-size ceiling (CLAUDE.md "Gates"): no maintained .py over
+  # 1000 lines. Exemptions (kernels, csrc/third_party, internal, experiments)
+  # live in scripts/check_file_size.py. CI runs the same script in the `lint`
+  # job (.github/workflows/ci.yml) so it blocks on every PR too.
+  - repo: local
+    hooks:
+      - id: file-size-ceiling
+        name: file-size ceiling (<=1000 lines)
+        entry: python scripts/check_file_size.py
+        language: system
+        types: [python]
+        pass_filenames: true
+
+      # Docstring hygiene (stale-cruft cleanup, see CLAUDE.md "Comments carry durable WHY only").
+      # Local-only for now: only staged files are checked, and it is not yet
+      # wired into CI's blocking `lint` job — a few pre-existing docstrings
+      # still trip it repo-wide, so it isn't a clean gate until those are
+      # cleared. It's a heuristic backstop, not a substitute for judgment.
+      - id: docstring-hygiene
+        name: docstring-hygiene (no issue refs / history / benchmarks)
+        entry: python scripts/check_docstring_hygiene.py
+        language: system
+        types: [python]
+        pass_filenames: true

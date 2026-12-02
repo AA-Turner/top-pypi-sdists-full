@@ -1,0 +1,18 @@
+id: comprehension-among-arguments
+language: python
+severity: warning
+message: This comprehension is one of several arguments of a call. Give it a name on the line above, and pass the name.
+rule:
+  any:
+    - kind: dictionary_comprehension
+    - kind: list_comprehension
+    - kind: set_comprehension
+    - kind: generator_expression
+  inside:
+    any:
+      - kind: argument_list
+        has: { nthChild: 2 }
+      - kind: keyword_argument
+        inside:
+          kind: argument_list
+          has: { nthChild: 2 }

@@ -1,24 +1,14 @@
 Metadata-Version: 2.4
 Name: hatch-polylith-bricks
-Version: 1.5.8
+Version: 1.6.0
 Summary: Hatch build hook plugin for Polylith
-License: MIT
+License-Expression: MIT
 Author: David Vujic
-Requires-Python: >=3.8,<4.0
+Requires-Python: >=3.10
 Classifier: Framework :: Hatch
-Classifier: License :: OSI Approved :: MIT License
-Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
-Classifier: Programming Language :: Python :: 3.11
-Classifier: Programming Language :: Python :: 3.12
-Classifier: Programming Language :: Python :: 3.13
-Classifier: Programming Language :: Python :: 3.14
-Classifier: Programming Language :: Python :: 3.15
-Requires-Dist: hatchling (==1.*)
-Requires-Dist: tomlkit (==0.*)
-Project-URL: Homepage, https://davidvujic.github.io/python-polylith-docs/
+Requires-Dist: hatchling
+Requires-Dist: tomlkit
+Project-URL: Documentation, https://davidvujic.github.io/python-polylith-docs
 Project-URL: Repository, https://github.com/davidvujic/python-polylith
 Description-Content-Type: text/markdown
 

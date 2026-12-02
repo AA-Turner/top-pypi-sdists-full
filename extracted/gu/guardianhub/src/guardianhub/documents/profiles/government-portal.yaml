@@ -1,0 +1,30 @@
+# Government portals and their documents (MDoNER and similar): many official sites, PDFs and scans, English and
+# Hindi, date-sensitive notices, and a strict "official sources only, cite everything, refuse when unsure" stance.
+description: Official government websites and documents
+languages: [en, hi]
+facets:
+  - {name: organisation, label: Organisation}
+  - {name: state, label: State, values: [Arunachal Pradesh, Assam, Manipur, Meghalaya, Mizoram, Nagaland, Sikkim, Tripura]}
+  - {name: scheme, label: Scheme}
+  - {name: doc_type, label: Document type, values: [scheme guideline, circular, notification, tender, event, annual report, press release, form, faq, page]}
+  - {name: language, label: Language, values: [en, hi]}
+chunking:
+  max_tokens: 380
+  overlap_tokens: 50
+  keep_tables_whole: true
+embedding:
+  model: bge-m3
+  dim: 1024
+  sparse: false
+retrieval:
+  final_k: 8
+  recency_half_life_days: 540     # guidelines change slowly; notices and tenders matter while current
+  recency_weight: 0.2
+  authority_weight: 0.15
+answer:
+  min_support: 0.35
+  require_citations: true
+  refusal_message: "I could not find this in the official sources available to me."
+  disclaimer: "Answers are generated with the help of AI from official sources. The official documents prevail in case of any difference."
+crawl:
+  withdraw_after_missed_runs: 2

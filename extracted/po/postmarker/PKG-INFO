@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: postmarker
-Version: 4.0.1
+Version: 4.0.2
 Summary: Python client library for Postmark API
 Project-URL: Documentation, https://postmarker.readthedocs.io/en/stable/
 Project-URL: Changelog, https://github.com/Stranger6667/postmarker/blob/master/CHANGELOG.md

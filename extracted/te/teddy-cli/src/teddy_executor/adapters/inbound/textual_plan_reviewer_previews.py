@@ -17,6 +17,7 @@ from teddy_executor.adapters.inbound.textual_plan_reviewer_editor import (
     preview_edit_diff_viewer,
     spawn_editor,
 )
+from teddy_executor.core.domain.models.project_context import ContextItem
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +30,7 @@ async def do_preview_logic(app: ReviewerApp, node: Any, action: ActionData) -> N
         await preview_edit(app, action, node)
     elif action.type in ("EXECUTE", "RESEARCH"):
         await preview_text_action(app, action, node)
-    elif action.type == "READ":
+    elif action.type in ("READ", "MOVE", "DELETE"):
         await preview_readonly(app, action)
 
 
@@ -131,6 +132,19 @@ async def preview_text_action(app: ReviewerApp, action: ActionData, node: Any) -
         app._refresh_node(node)
 
 
+def _reviewer_session_root(app: ReviewerApp) -> Optional[str]:
+    """Returns the session root carried by the app's project context, if any.
+
+    The context may be absent, and a test double may answer with a non-string
+    attribute, so only a real string becomes a cache scope.
+    """
+    context = app.project_context
+    if context is None:
+        return None
+    root = getattr(context, "session_root", None)
+    return root if isinstance(root, str) else None
+
+
 def _resolve_read_resource(app: ReviewerApp, resource: str) -> Optional[dict]:
     """Resolve a READ resource: fetch URL content or validate file path.
 
@@ -139,11 +153,14 @@ def _resolve_read_resource(app: ReviewerApp, resource: str) -> Optional[dict]:
     """
     is_url = resource.startswith(("http://", "https://"))
     if is_url:
-        if app._web_scraper is None:
-            app.notify("No web scraper configured. Cannot fetch URL content.")
+        coordinator = getattr(app, "_web_content_service", None)
+        if coordinator is None:
+            app.notify("No web content service configured. Cannot fetch URL content.")
             return None
         try:
-            content = app._web_scraper.get_content(resource)
+            content = coordinator.fetch_one(
+                resource, session_root=_reviewer_session_root(app)
+            )
         except Exception:
             app.notify(f"Failed to fetch URL: {resource}")
             return None
@@ -169,15 +186,20 @@ def _resolve_read_resource(app: ReviewerApp, resource: str) -> Optional[dict]:
 
 
 async def preview_readonly(app: ReviewerApp, action: ActionData) -> None:
-    """Handle non-blocking preview for READ (read-only).
+    """Handle non-blocking preview for every read-only verb.
 
-    Opens the resource in an external editor without harvesting content.
-    Resources can be local file paths or URLs (http/https).
+    Opens the touched path in an external editor without harvesting content.
+    A READ names its target as ``resource``, a DELETE as ``path``, and a MOVE as
+    ``source``; local paths and URLs (http/https) are both supported.
     - CLI editors: subprocess.run() inside app.suspend()
     - GUI editors: Popen (background) — no ConfirmScreen (read-only, no save needed)
     - URLs: content is fetched and written to a temp file for viewing
     """
-    resource = action.params.get("resource") or action.params.get("path", "")
+    resource = (
+        action.params.get("resource")
+        or action.params.get("path")
+        or action.params.get("source", "")
+    )
     if not resource:
         return
 
@@ -235,6 +257,225 @@ async def preview_readonly(app: ReviewerApp, action: ActionData) -> None:
     # No additional cleanup needed here.
 
 
+async def open_context_node(app: ReviewerApp, node: Any) -> None:
+    """Open the file a context node names, or the picker a System row opens.
+
+    A target that cannot be resolved is reported rather than opened as an empty
+    buffer, because a blank editor would misrepresent a file that is not there.
+    """
+    from teddy_executor.adapters.inbound.textual_plan_reviewer_logic import (
+        is_system_row,
+    )
+
+    if is_system_row(node.data):
+        _open_agent_selector(app)
+        return
+
+    target = _context_target_path(app, node.data)
+    if target is None:
+        return
+
+    await launch_editor(app, "", persistent_path=target, skip_confirm=True)
+
+
+def _resolve_session_manifest(app: ReviewerApp) -> Optional[str]:
+    """Resolve the Session row to the session's own manifest file."""
+    context = app.project_context
+    session_root = context.session_root if context else None
+    if not session_root:
+        app.notify("No session in scope.")
+        return None
+    return _existing_path(
+        app, pathlib.Path(session_root) / "session.context", "Session manifest"
+    )
+
+
+def _resolve_turn_file(
+    app: ReviewerApp, filename: str, subject: str, unavailable_message: str
+) -> Optional[str]:
+    """Resolve a file inside the reviewed turn, reporting a plan that names none."""
+    plan_path = app.plan.plan_path
+    if not plan_path:
+        app.notify(unavailable_message)
+        return None
+    return _existing_path(app, pathlib.Path(plan_path).parent / filename, subject)
+
+
+def _resolve_persona_prompt(app: ReviewerApp, data: Any) -> Optional[str]:
+    """Resolve the persona leaf to the prompt file the session holds for it."""
+    from teddy_executor.core.utils.paths import match_prompt_stem
+
+    context = app.project_context
+    session_root = context.session_root if context else None
+    if not session_root:
+        app.notify("No session in scope.")
+        return None
+    agent = str(data.get("agent", "")).strip()
+    if not agent:
+        app.notify("The persona leaf names no agent.")
+        return None
+    prompt_dir = pathlib.Path(session_root)
+    entries = (
+        [entry for entry in prompt_dir.iterdir() if entry.is_file()]
+        if prompt_dir.is_dir()
+        else []
+    )
+    prompt_path = match_prompt_stem(entries, agent)
+    if prompt_path is None:
+        app.notify(f"No prompt file for {agent} in this session.")
+        return None
+    return _existing_path(app, prompt_path, "Persona prompt")
+
+
+def _context_target_path(app: ReviewerApp, data: Any) -> Optional[str]:
+    """Resolve a context node payload to the file it names, notifying on failure."""
+    from teddy_executor.adapters.inbound.textual_plan_reviewer_logic import (
+        HISTORY_LABEL,
+        SESSION_LABEL,
+        TURN_LABEL,
+        is_persona_leaf,
+    )
+
+    if isinstance(data, ContextItem):
+        return _existing_path(app, pathlib.Path(data.path), "Context file")
+
+    if data == SESSION_LABEL:
+        return _resolve_session_manifest(app)
+
+    if data == TURN_LABEL:
+        return _resolve_turn_file(
+            app,
+            "turn.context",
+            "Turn manifest",
+            "Turn context is unavailable for this plan.",
+        )
+
+    if data == HISTORY_LABEL:
+        return _resolve_turn_file(
+            app,
+            "input.md",
+            "Turn input",
+            "History is unavailable for this plan.",
+        )
+
+    if is_persona_leaf(data):
+        return _resolve_persona_prompt(app, data)
+
+    return None
+
+
+def _existing_path(
+    app: ReviewerApp, target: pathlib.Path, subject: str
+) -> Optional[str]:
+    """Return the target as a POSIX path when it exists, notifying when it does not."""
+    if not target.exists():
+        app.notify(f"{subject} not found: {target.as_posix()}")
+        return None
+    return target.as_posix()
+
+
+def _open_agent_selector(app: ReviewerApp) -> None:
+    """Open the persona picker, reporting instead of opening when it cannot act.
+
+    A switch needs a roster to choose from and a session to persist into, so an
+    absent handle, an unscoped session, an unreadable roster, and an empty
+    roster are each reported rather than rendered as a picker that cannot
+    deliver a persona.
+    """
+    from teddy_executor.adapters.inbound.textual_plan_reviewer_widgets import (
+        AgentSelectScreen,
+    )
+    from teddy_executor.core.domain.models.exceptions import AgentCatalogError
+
+    catalog = getattr(app, "_agent_catalog", None)
+    session_manager = getattr(app, "_session_manager", None)
+    if catalog is None or session_manager is None:
+        app.notify("Agent switching is unavailable in this reviewer.")
+        return
+
+    context = app.project_context
+    if context is None or not context.session_root:
+        app.notify("No session in scope.")
+        return
+
+    try:
+        roster = catalog.list_agents()
+    except AgentCatalogError as exc:
+        app.notify(f"Could not list agent personas: {exc}")
+        return
+
+    if not roster:
+        app.notify("No agent personas are installed.")
+        return
+
+    app.push_screen(
+        AgentSelectScreen(roster, current=context.agent_name),
+        callback=lambda selection: _apply_agent_selection(app, selection),
+    )
+
+
+def _apply_agent_selection(app: ReviewerApp, selection: Optional[str]) -> None:
+    """Persist the picked persona and repaint every surface that names it.
+
+    The switch behaves like ``resume -a``: ``set_session_agent`` records the
+    persona on the session and recomposes its agent+MRP prompt, so the next turn
+    is planned with the new persona while the current turn keeps the plan it
+    already composed.
+    """
+    from textual.widgets import Tree
+    from teddy_executor.adapters.inbound.textual_plan_reviewer_logic import (
+        _update_detail_view,
+        refresh_system_node,
+    )
+    from teddy_executor.core.utils.string import canonical_agent_name
+
+    if selection is None:
+        return
+
+    context = app.project_context
+    if context is None:
+        return
+
+    agent = canonical_agent_name(selection)
+    session_manager = getattr(app, "_session_manager", None)
+    if session_manager is not None and context.session_root:
+        session_name = pathlib.Path(context.session_root).name
+        session_manager.set_session_agent(session_name, agent)
+
+    context.agent_name = agent
+    context.model_name = _resolve_persona_model(app, agent)
+
+    refresh_system_node(app)
+    tree = app.query_one(Tree)
+    if tree.cursor_node is not None:
+        _update_detail_view(app, tree.cursor_node.data)
+    app.notify(f"Switched agent to {agent}")
+
+
+def _resolve_persona_model(app: ReviewerApp, agent: str) -> str:
+    """Resolve the model the picked persona answers with.
+
+    Mirrors the CLI banner's precedence — the ``--model`` flag, then the
+    persona's ``agents.<persona>`` overlay, then the global ``llm.model`` — and
+    reports ``Unknown`` when nothing resolves. The reviewer holds no reader for a
+    recorded flag override, so a ``--model`` run keeps the flag at the provider
+    while this row names the persona's model.
+    """
+    from teddy_executor.core.domain.models.config_schema import (
+        resolve_agent_llm_overrides,
+        resolve_effective_model,
+    )
+
+    model: Any = ""
+    config = app.config_service
+    if config is not None:
+        overlay = resolve_agent_llm_overrides(config.get_setting("agents", {}), agent)
+        model = resolve_effective_model(
+            None, overlay.get("model"), config.get_setting("llm.model", "")
+        )
+    return (str(model).strip() if model else "") or "Unknown"
+
+
 async def view_details_handler(app: "ReviewerApp") -> None:
     """Implementation for viewing action logs."""
     from textual.widgets import Tree
@@ -253,7 +494,14 @@ async def view_details_handler(app: "ReviewerApp") -> None:
         return
 
     if action.action_log:
-        log_content = format_action_log(action.action_log)
+        from teddy_executor.core.domain.models.config_schema import ReadConfig
+
+        read_max_lines = ReadConfig.max_lines
+        if app.config_service:
+            read_max_lines = app.config_service.get_setting(
+                "read.max_lines", ReadConfig.max_lines
+            )
+        log_content = format_action_log(action.action_log, read_max_lines)
         temp_file = app._system_env.create_temp_file(suffix=".md")
         app._log_preview_files.append(temp_file)
         await launch_editor(

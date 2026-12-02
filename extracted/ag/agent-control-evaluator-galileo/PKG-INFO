@@ -1,0 +1,73 @@
+Metadata-Version: 2.5
+Name: agent-control-evaluator-galileo
+Version: 8.17.0
+Summary: Galileo evaluators (Luna, Decision Models, LLM-as-judge) for agent-control
+Author: Agent Control Team
+License: Apache-2.0
+Requires-Python: >=3.12
+Requires-Dist: agent-control-evaluators>=8.17.0
+Requires-Dist: agent-control-models>=8.17.0
+Requires-Dist: galileo-core<5.0.0,>=4.4.0
+Requires-Dist: httpx>=0.24.0
+Requires-Dist: pydantic>=2.12.4
+Provides-Extra: dev
+Requires-Dist: agent-control-engine>=8.6.0; extra == 'dev'
+Requires-Dist: agent-control-sdk>=8.11.0; extra == 'dev'
+Requires-Dist: agent-control-telemetry>=8.6.0; extra == 'dev'
+Requires-Dist: mypy>=1.8.0; extra == 'dev'
+Requires-Dist: pytest-asyncio>=0.23.0; extra == 'dev'
+Requires-Dist: pytest-cov>=4.0.0; extra == 'dev'
+Requires-Dist: pytest>=8.0.0; extra == 'dev'
+Requires-Dist: ruff>=0.1.0; extra == 'dev'
+Description-Content-Type: text/markdown
+
+# Galileo Luna Evaluator
+
+Integration package for Galileo Luna evaluator.
+
+## Migrating from Luna2
+
+The `galileo.luna2` evaluator ID has been removed. Existing controls that use
+`galileo.luna2` should migrate to `galileo.luna` and update their evaluator
+configuration to use the direct Luna scorer fields. `scorer_id` is required;
+`scorer_label` and `scorer_version_id` are optional. `scorer_version_id` is a
+deprecated optional compatibility identifier; Orbit currently invokes the
+scorer's current default version. The evaluator calls the
+URL configured by `GALILEO_LUNA_INVOKE_URL`; the target must support the Luna
+scorer invoke request/response contract and internal Galileo secret auth. Also
+set `threshold` and `operator` as needed. If you still need the legacy Luna2
+evaluator, pin
+`agent-control-evaluator-galileo <8`.
+
+The optional evaluator `config` mirrors Orbit's allowlisted scorer-invoke
+configuration. Supported keys are `threshold`, `score_threshold`, and
+`request_timeout_seconds`; unsupported keys are rejected locally before an HTTP
+request is made.
+
+Agent Control always sends an Orbit execution timeout shorter than its HTTP
+deadline. When `request_timeout_seconds` is omitted, it defaults to 80% of the
+configured HTTP timeout (8 seconds for the default 10-second deadline).
+
+## Install
+
+Canonical install path:
+
+```bash
+pip install "agent-control-evaluators[galileo]"
+```
+
+Grandfathered convenience aliases remain available:
+
+```bash
+pip install "agent-control-sdk[galileo]"
+```
+
+Fallback direct wheel install:
+
+```bash
+pip install agent-control-evaluator-galileo
+```
+
+See full documentation in: https://docs.agentcontrol.dev/concepts/evaluators/contributing-evaluator
+
+Example with usage: https://docs.agentcontrol.dev/examples/galileo-luna

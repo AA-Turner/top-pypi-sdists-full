@@ -1,7 +1,6 @@
 import logging
 import os
 import shutil
-import signal
 import subprocess  # nosec B404
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Sequence
@@ -25,13 +24,14 @@ from teddy_executor.core.ports.outbound.config_service import IConfigService
 from teddy_executor.core.ports.outbound.file_system_manager import IFileSystemManager
 from teddy_executor.core.ports.outbound.session_repository import ISessionRepository
 from teddy_executor.core.utils.interrupt_guard import InterruptGuard
-from teddy_executor.core.utils.session_notices import format_interrupt_notice
+from teddy_executor.core.utils.paths import validate_session_segment
 from teddy_executor.core.utils.string import canonical_agent_name, slugify
 from teddy_executor.adapters.inbound.cli_formatter import format_project_context
 from teddy_executor.adapters.inbound.cli_helpers import (
     echo_and_copy,
     find_project_root,
 )
+from teddy_executor.adapters.inbound.interrupt_scope import interrupt_scope
 from teddy_executor.adapters.outbound.console_tooling import ConsoleToolingHelper
 from teddy_executor.core.services.update_checker import (
     background_check,
@@ -498,29 +498,12 @@ def _handle_startup_error(container: Container, error: Exception) -> None:
 
 
 def _determine_session_name(name: Optional[str], message: Optional[str]) -> str:
-    """Determine session name (slugify message if name is missing)."""
+    """Derive the session folder fragment, slugifying the message if unnamed."""
     if name:
         return name
     if message:
-        return slugify(message)
+        return slugify(message) or "session"
     return "session-auto"
-
-
-def _resolve_initial_turn(session_manager: ISessionManager, session_name: str) -> int:
-    """Resolves the process-relative turn baseline for the guardrails.
-
-    get_latest_turn returns a path string whose folder name is the turn ID. A
-    fresh session seeds turn 01 before the loop starts, so the baseline is 0; a
-    resume's latest turn is the last completed turn, so the baseline is that
-    turn. Non-numeric names (or test doubles) fall back to 0.
-    """
-    latest_turn_path = session_manager.get_latest_turn(session_name)
-    try:
-        latest_turn = int(Path(latest_turn_path).name) if latest_turn_path else 0
-        return max(0, latest_turn - 1) if latest_turn_path else 0
-    except (ValueError, TypeError):
-        # Handle non-numeric turn names or MagicMocks in tests
-        return 0
 
 
 def _emit_guard_termination(guard_reason: Optional[str]) -> None:
@@ -564,6 +547,57 @@ def _is_communication_turn(report: Any) -> bool:
     )
 
 
+def _prompt_after_interrupt(
+    container: Container,
+    guard: InterruptGuard,
+    pipeline: bool,
+    can_continue: bool = True,
+) -> Optional[str]:
+    """Resolve the interrupt collaborators and run the shared interrupt flow.
+
+    Presence and the interactor resolve here rather than at the loop's entry: a
+    turn that never interrupts must not depend on ports only the interrupt path
+    renders through.
+    """
+    from teddy_executor.adapters.inbound.cli_helpers import handle_interrupt
+    from teddy_executor.core.ports.outbound.system_environment import ISystemEnvironment
+    from teddy_executor.core.ports.outbound.user_interactor import IUserInteractor
+
+    return handle_interrupt(
+        guard,
+        container.resolve(IUserInteractor),
+        container.resolve(ISystemEnvironment),
+        can_continue=can_continue,
+        pipeline=pipeline,
+    )
+
+
+def _should_end_turn_loop(
+    report: Any,
+    turn_count: int,
+    loop_guard: ISessionLoopGuard,
+    pipeline: bool,
+    require_approval: bool,
+) -> bool:
+    """Decide whether the turn loop ends after a completed turn.
+
+    A communication turn shows the human is present and approves the
+    continuation, so the budget baseline is re-anchored before the limit check:
+    a message turn therefore never trips the limit.
+    """
+    cumulative_cost = float(report.metadata.get("cumulative_cost", 0.0))
+    if _is_communication_turn(report):
+        loop_guard.reset_baseline(turn_count, cumulative_cost)
+    should_continue, guard_reason = loop_guard.should_continue(
+        turn_count, cumulative_cost, require_approval
+    )
+    if not should_continue:
+        _emit_guard_termination(guard_reason)
+        return True
+    # Pipeline mode: exit cleanly after the first ## Message
+    return _should_exit_pipeline(pipeline, report)
+
+
 def _orchestrate_session_loop(  # noqa: PLR0913
     container: Container,
     session_name: str,
@@ -581,10 +615,13 @@ def _orchestrate_session_loop(  # noqa: PLR0913
     orchestrator = container.resolve(IRunPlanUseCase)
     session_manager = container.resolve(ISessionManager)
 
-    # Resolve initial state for process-relative guardrails
-    initial_turn = _resolve_initial_turn(session_manager, session_name)
+    # The loop's own counter restarts at 1 on every run, so the turn baseline is
+    # 0: a resumed run gets its full budget instead of one inflated by the turns
+    # the session already spent.
+    initial_turn = 0
 
-    # Resolve initial cost for process-relative guardrails
+    # The report's cumulative_cost is session-cumulative, so re-anchoring the
+    # cost baseline to the session total makes the cost delta start at zero.
     initial_cost = session_manager.get_cumulative_cost(session_name)
 
     loop_guard = container.resolve(
@@ -595,89 +632,76 @@ def _orchestrate_session_loop(  # noqa: PLR0913
         max_cost=max_cost,
     )
 
-    # Two-phase Ctrl+C interrupt (tracer bullet): the container shares ONE
-    # guard instance (punq.Scope.singleton — documented exception: signal
-    # disposition is process-global) between this boundary and the
-    # orchestrator's action-dispatch loop. The handler is installed for the
-    # whole turn loop; the boundary restores the previous disposition on exit.
+    # Two-phase Ctrl+C interrupt: the container shares ONE guard instance
+    # (punq.Scope.singleton — documented exception: signal disposition is
+    # process-global) between this boundary and the orchestrator's
+    # action-dispatch loop. The shared seam installs the handler and starts
+    # the quit-key listener for the whole turn loop, then stops the listener
+    # and releases the disposition on every exit path — including a raised
+    # validation exit or an interrupt.
     interrupt_guard = container.resolve(InterruptGuard)
-    previous_handler: Any = interrupt_guard.install()
-
-    # The quit-key listener is a process-global resource whose start()/stop()
-    # lifecycle this boundary owns (mirroring the InterruptGuard precedent): a
-    # single bare `q` self-delivers SIGINT so the shared guard runs the SAME
-    # WAITING/EXECUTING branch. It is started alongside the handler install and
-    # stopped in the finally below before the disposition is restored.
     quit_listener = container.resolve(IQuitKeyListener)
-    quit_listener.start()
+
     try:
-        turn_count = 0
-        while True:
-            turn_count += 1
-            session_name, report = orchestrator.resume(
-                session_name=session_name,
-                require_approval=require_approval,
-                pipeline=pipeline,
-                message=message,
-            )
-            # The injected reply is consumed by the first resume; a stale
-            # message must NOT re-plan later COMPLETE_TURNs.
-            message = None
-            if report is None:
-                break
+        with interrupt_scope(interrupt_guard, quit_listener):
+            turn_count = 0
+            while True:
+                turn_count += 1
+                try:
+                    session_name, report = orchestrator.resume(
+                        session_name=session_name,
+                        require_approval=require_approval,
+                        pipeline=pipeline,
+                        message=message,
+                    )
+                except KeyboardInterrupt:
+                    # The turn persisted nothing, so there is no cost to account
+                    # for: an answered reply continues straight into the next
+                    # instruction.
+                    reply = _prompt_after_interrupt(
+                        container, interrupt_guard, pipeline
+                    )
+                    if reply is None:
+                        break
+                    message = reply
+                    continue
+                # The injected reply is consumed by the first resume; a stale
+                # message must NOT re-plan later COMPLETE_TURNs.
+                message = None
+                if report is None:
+                    break
 
-            # In session mode, we do NOT exit on validation failure
-            # because the orchestrator triggers an automatic re-plan.
-            handle_report_output(
-                container, report, no_copy, silent=True, exit_on_failure=False
-            )
-
-            # Graceful interrupt drain (Bug 58 Option B): a bare `q`/Ctrl+C
-            # during action execution terminated the in-flight action and
-            # skipped the rest; the turn's report.md was already finalized by
-            # the orchestrator's turn-transition path. EXIT the session so the
-            # user regains control instead of auto-advancing to the next turn.
-            if interrupt_guard.interrupted.is_set():
-                typer.secho(
-                    format_interrupt_notice(interrupt_guard.source),
-                    fg=typer.colors.YELLOW,
+                # In session mode, we do NOT exit on validation failure
+                # because the orchestrator triggers an automatic re-plan.
+                handle_report_output(
+                    container, report, no_copy, silent=True, exit_on_failure=False
                 )
-                break
 
-            cumulative_cost = float(report.metadata.get("cumulative_cost", 0.0))
+                # Graceful interrupt drain (Bug 58 Option B): a bare `q`/Ctrl+C
+                # during action execution terminated the in-flight action and
+                # skipped the rest; the turn's report.md was already persisted by
+                # the orchestrator. Ask how to proceed and, when the operator
+                # answers, re-enter the loop with that answer as the next
+                # instruction instead of auto-advancing to a fresh turn.
+                if interrupt_guard.interrupted.is_set():
+                    reply = _prompt_after_interrupt(
+                        container, interrupt_guard, pipeline
+                    )
+                    if reply is None:
+                        break
+                    message = reply
 
-            # A communication turn means the human is present and approves the
-            # continuation, so re-anchor the budget BEFORE the limit check. The
-            # message turn therefore never trips the limit, and the next segment
-            # starts fresh. The guard itself gates the reset on
-            # guardrails.message_reset.
-            if _is_communication_turn(report):
-                loop_guard.reset_baseline(turn_count, cumulative_cost)
-
-            should_continue, guard_reason = loop_guard.should_continue(
-                turn_count, cumulative_cost, require_approval
-            )
-            if not should_continue:
-                _emit_guard_termination(guard_reason)
-                break
-
-            # Pipeline mode: exit cleanly after the first ## Message
-            if _should_exit_pipeline(pipeline, report):
-                break
+                if _should_end_turn_loop(
+                    report, turn_count, loop_guard, pipeline, require_approval
+                ):
+                    break
     except KeyboardInterrupt:
         # Immediate-exit semantics (Task Brief): Ctrl+C while nothing is in
-        # flight (prompts, planning) terminates the session with a notice —
-        # no report is generated and nothing is mutated.
-        typer.secho(
-            format_interrupt_notice(interrupt_guard.source),
-            fg=typer.colors.YELLOW,
+        # flight (prompts, planning) terminates the session — no report is
+        # generated and nothing is mutated, so there is nothing to continue.
+        _prompt_after_interrupt(
+            container, interrupt_guard, pipeline, can_continue=False
         )
-    finally:
-        # Caller-owned restoration contract: restore the SIGINT disposition
-        # that preceded the guard's install() when the turn loop ends. Stop the
-        # quit-key listener first so no keystrokes are read during restoration.
-        quit_listener.stop()
-        signal.signal(signal.SIGINT, previous_handler)
 
 
 def _format_drift_clause(
@@ -770,7 +794,12 @@ def _display_drift_notification(container: Container) -> list[str]:
     return fired
 
 
-def _display_update_notification(container: Container, cache_path: Path) -> list[str]:
+def _display_update_notification(
+    container: Container,
+    cache_path: Path,
+    *,
+    current_version: str | None = None,
+) -> list[str]:
     """Check the update cache and display a non-blocking notification
     if a newer version is available. Called on session startup, after
     the background check thread has been started. Gated by the
@@ -779,7 +808,8 @@ def _display_update_notification(container: Container, cache_path: Path) -> list
 
     Returns ``["checks.update"]`` when a newer version is actually
     displayed, else ``[]`` so the shared disable-footer can name the
-    fired check."""
+    fired check. ``current_version`` overrides the installed version so a
+    caller can pin the channel branch without patching module state."""
     config = container.resolve(IConfigService)
     if not config.get_setting("checks.update", True):
         return []
@@ -790,13 +820,15 @@ def _display_update_notification(container: Container, cache_path: Path) -> list
         latest = cache.get("latest_version", "")
         if not latest:
             return []
-        current = get_current_version()
+        current = current_version or get_current_version()
         if compare_versions(current, latest):
-            # A pre-release install comes from the PyPI experimental channel (--pre).
-            # `uv tool upgrade` cannot reliably move the tool off that flag back to
-            # stable, so force a reinstall from the default index instead.
+            # A pre-release install follows the pre-release channel recorded in
+            # its receipt, so a bare `uv tool upgrade` would overshoot to a newer
+            # dev release instead of the announced stable. `--prerelease disallow`
+            # lands on the stable and preserves the recorded install source that a
+            # forced reinstall discards.
             if is_prerelease(current):
-                command = "uv tool install teddy-cli --force"
+                command = "uv tool upgrade teddy-cli --prerelease disallow"
             else:
                 command = "uv tool upgrade teddy-cli"
             typer.echo(
@@ -859,6 +891,13 @@ def handle_new_session(  # noqa: PLR0913
 
         session_manager: ISessionManager = container.resolve(ISessionManager)
         user_interactor: IUserInteractor = container.resolve(IUserInteractor)
+
+        # Reject a typed name before asking anything, because a name that cannot
+        # become one portable path segment makes the answer unusable. The
+        # truthiness test mirrors _determine_session_name, where an empty name
+        # counts as absent and derives from the message instead.
+        if name:
+            validate_session_segment(name)
 
         # 2. Resolve message first if missing. Without a terminal nobody can
         # answer the opening prompt, so the run falls through to the existing

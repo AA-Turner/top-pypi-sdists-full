@@ -1,4 +1,5 @@
 import difflib
+import logging
 from typing import List, Optional
 
 import typer
@@ -9,6 +10,8 @@ from teddy_executor.core.domain.models import (
     Plan,
     ProjectContext,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def format_project_context(context: ProjectContext) -> str:
@@ -97,9 +100,24 @@ def echo_plan_summary(plan: Plan):
 
 
 def echo_skipped_action(action: ActionData, reason: str):
-    """Prints a colorized skip notification."""
-    message = f"[SKIPPED] {action.type}: {reason}"
-    typer.secho(message, fg=typer.colors.YELLOW, err=True)
+    """Narrates an action that never ran in the canonical two-line shape.
+
+    The header and status lines mirror ``ActionDispatcher.dispatch_and_execute``
+    so a skipped action reads exactly like a dispatched one, whatever stopped it
+    (deselection, a halt after a failure, or an interrupt drain). The reason stays
+    in the execution report's ``ActionLog.details`` and is traced at debug level
+    instead of being concatenated onto the console line.
+
+    Neither line is styled: a skip is not a warning, and both narrators of the
+    same event must render one shape. ``typer.echo`` rather than ``typer.secho``
+    because ``secho`` routes through ``typer.style``, whose ``reset`` parameter
+    defaults to true, so it appends a ``RESET_ALL`` escape even when no style is
+    requested -- plain output must carry no escape at all.
+    """
+    logger.debug("Skipped %s: %s", action.type, reason)
+    log_desc = f" - {action.description}" if action.description else ""
+    typer.echo(f"{action.type.upper()}{log_desc}", err=True)
+    typer.echo("SKIPPED", err=True)
 
 
 def style_text(text: str, style: str) -> str:

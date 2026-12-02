@@ -1,9 +1,8 @@
 from datetime import datetime, time
 from enum import Enum
-from typing import List, Union, Optional
+from typing import List, Literal, Union, Optional
 
 from pydantic import field_validator, Field
-from typing_extensions import Literal
 from pydantic.main import BaseModel
 
 
@@ -56,9 +55,13 @@ class H3Centroid(BaseModel):
     h3_centroid: str
 
 
+Coords = Union[Coordinates, H3Centroid, GeohashCentroid]
+"""Location input: lat/lng coordinates, an H3 cell centroid, or a geohash centroid."""
+
+
 class Location(BaseModel):
     id: str
-    coords: Coordinates
+    coords: Coords
 
     def __hash__(self):
         return hash(self.id)
@@ -168,14 +171,18 @@ class Property(str, Enum):
     Attributes:
         TRAVEL_TIME: Journey time in seconds
         DISTANCE: Journey distance in meters
+        DISTANCE_BREAKDOWN: Journey distance in meters split by transportation mode
         ROUTE: Detailed route information with turn-by-turn directions
         FARES: Public transport fare information (where available)
+        H3: H3 cells each route passes through
     """
 
     TRAVEL_TIME = "travel_time"
     DISTANCE = "distance"
+    DISTANCE_BREAKDOWN = "distance_breakdown"
     ROUTE = "route"
     FARES = "fares"
+    H3 = "h3"
 
 
 class CellProperty(str, Enum):

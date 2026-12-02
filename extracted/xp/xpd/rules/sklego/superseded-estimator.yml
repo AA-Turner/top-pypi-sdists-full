@@ -1,0 +1,40 @@
+id: superseded-estimator
+language: python
+severity: warning
+message: $C warns on scikit-lego 0.9.8 and later and asks for scikit-learn's QuantileRegressor. Use sklearn.linear_model.QuantileRegressor, which takes quantile= and alpha= and solves the same loss with a linear program.
+rule:
+  pattern: $F($$$A)
+  has: { field: function, any: [{ kind: attribute, has: { field: attribute, pattern: $C } }, { pattern: $C }] }
+constraints:
+  C: { regex: '^(QuantileRegression|LADRegression)$' }
+metadata: { since: "0.9.8" }
+---
+id: superseded-estimator
+language: python
+severity: warning
+message: RepeatingBasisFunction warns on scikit-lego 0.9.8 and later and asks for scikit-learn's SplineTransformer. Use SplineTransformer(extrapolation="periodic") on the column, inside a ColumnTransformer.
+rule:
+  pattern: $F($$$A)
+  has: { field: function, regex: '(^|\.)RepeatingBasisFunction$' }
+metadata: { since: "0.9.8" }
+---
+id: superseded-estimator
+language: python
+severity: warning
+message: $C warns on scikit-lego 0.9.8 and later and asks for fairlearn's ThresholdOptimizer around a scikit-learn LogisticRegression. Use ThresholdOptimizer with the constraint the warning names.
+rule:
+  pattern: $F($$$A)
+  has: { field: function, any: [{ kind: attribute, has: { field: attribute, pattern: $C } }, { pattern: $C }] }
+constraints:
+  C: { regex: '^(DemographicParityClassifier|EqualOpportunityClassifier)$' }
+metadata: { since: "0.9.8" }
+---
+id: superseded-estimator
+language: python
+severity: info
+message: IdentityTransformer() returns its input, which scikit-learn's FunctionTransformer() also does. Both returned the same array. Write FunctionTransformer(). In a ColumnTransformer or FeatureUnion, "passthrough" also works.
+rule:
+  pattern: $F()
+  has: { field: function, regex: '(^|\.)IdentityTransformer$' }
+fix: FunctionTransformer()
+metadata: { fix: unsafe }

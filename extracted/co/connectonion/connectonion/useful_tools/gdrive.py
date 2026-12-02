@@ -1,0 +1,623 @@
+"""
+Purpose: Google Drive integration tool for listing, searching, downloading, and uploading files via the Drive API
+LLM-Note:
+  Dependencies: imports from [hashlib, io, mimetypes, os, time, pathlib, requests, google.auth.transport.requests, googleapiclient.discovery, googleapiclient.http, google.oauth2.credentials] | imported by [useful_tools/__init__.py] | requires OAuth tokens from 'co auth google' | tested by [tests/unit/test_gdrive.py]
+  Data flow: Agent calls GDrive methods → _get_service() validates the ambient OpenOnion account and refreshes the access token via oo-api once per instance → Drive v3 API → returns file dicts or confirmations | list_files()/search_files() page through files().list() with 'trashed = false' | download() streams a binary file's media with one Range GET into NAME.part (resumed on a rerun, size- and md5-checked, renamed when complete) and uses export_media() in memory for Google-native docs | upload() sends a MediaFileUpload
+  State/Effects: reads GOOGLE_* env vars for OAuth tokens | makes HTTP calls to the Drive API | creates new local files on download (never overwrites: a taken name gets a -N suffix; agents stay inside the project unless allow_external_downloads) and remote files on upload | token refresh atomically saves the selected credential record
+  Integration: exposes GDrive class with list_files(), search_files(), download(), upload(), delete() | private metadata/byte helpers let the Gmail CLI stage a Drive file without writing it locally | used as agent tool via Agent(tools=[GDrive()])
+  Performance: network I/O per API call | listings page at 100/request | downloads stream in chunks
+  Errors: raises DriveDownloadError when a download stays stalled or arrives wrong, ValueError if OAuth not configured, if the Drive scope is missing, on unknown file ids, and on Google-native types with no export format | HttpError from the Drive API propagates
+
+Google Drive tool for managing files.
+
+Usage:
+    from connectonion import Agent, GDrive
+
+    drive = GDrive()
+    agent = Agent("assistant", tools=[drive])
+
+    # Agent can now use:
+    # - list_files(last)
+    # - search_files(query, last)
+    # - download(file_id, dest)
+    # - upload(path, name)
+    # - delete(file_id)
+
+Example:
+    from connectonion import Agent, GDrive
+
+    agent = Agent(
+        name="drive-assistant",
+        system_prompt="You are a Google Drive assistant.",
+        tools=[GDrive()]
+    )
+
+    agent.input("What did I change in Drive this week?")
+"""
+
+import hashlib
+import io
+import mimetypes
+import os
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import requests
+from google.oauth2.credentials import Credentials
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaFileUpload, MediaIoBaseDownload
+
+from ..backend import backend_url
+from ..project import project_root
+from ..credentials import require_ambient_api_key
+from ..provider_credentials import resolve_provider_credentials, refresh_credentials, token_expiry
+
+# Everything under this prefix is a Google-native doc: it has no bytes of its
+# own, so it must be exported to a real format rather than downloaded.
+NATIVE_PREFIX = "application/vnd.google-apps."
+
+# What each native type becomes on download, and the extension to give it.
+EXPORT_FORMATS = {
+    "application/vnd.google-apps.document": ("text/markdown", ".md"),
+    "application/vnd.google-apps.spreadsheet": ("text/csv", ".csv"),
+    "application/vnd.google-apps.presentation": ("application/pdf", ".pdf"),
+    "application/vnd.google-apps.drawing": ("application/pdf", ".pdf"),
+}
+
+# Drive returns only id/name/mimeType/kind unless asked; and in a list request
+# the file fields have to be nested under files(...).
+FILE_FIELDS = "id, name, mimeType, modifiedTime, size, webViewLink"
+LIST_FIELDS = f"nextPageToken, files({FILE_FIELDS})"
+
+# A binary download is one streamed GET of the file's media, resumed with
+# Range from what the .part file already holds (#3002).
+DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files"
+# Bytes are read and written this many at a time. A read waits for a whole
+# chunk, so what a stall or a dropped connection loses is at most one chunk.
+READ_CHUNK = 256 * 1024
+STALL_SECONDS = 60       # no byte from Drive for this long counts as a stall
+STALL_RETRIES = 5        # reconnects, from the bytes already on disk, before giving up
+PROGRESS_SECONDS = 5     # how often a progress line is reported
+
+
+class DriveDownloadError(Exception):
+    """A download that stalled or arrived wrong; the message says what is on disk and what to do."""
+
+
+class GDrive:
+    """Google Drive tool for listing, searching, downloading, and uploading files."""
+
+    @property
+    def _credentials(self):
+        if not hasattr(self, "_credential_record"):
+            self._credential_record = resolve_provider_credentials("google")
+        return self._credential_record
+
+    @_credentials.setter
+    def _credentials(self, value):
+        self._credential_record = value
+
+    def __init__(self, allow_external_downloads: bool = False):
+        """Initialize the Drive tool.
+
+        Validates that Google OAuth is configured with the Drive scope.
+        Raises ValueError if it is missing.
+
+        Args:
+            allow_external_downloads: Let download() write outside the project.
+                Off for agents, whose destination comes from a model; the CLI
+                turns it on because there the user typed the path (#1753).
+        """
+        from .google_scopes import granted_scopes
+        self._credentials = resolve_provider_credentials("google")
+        scopes = self._credentials.scopes
+        if not scopes:
+            self._credentials.require_configured()
+        if scopes and not scopes.intersection({"drive", "drive.readonly"}):
+            raise ValueError(
+                "Missing 'drive' scope.\n"
+                f"Current scopes: {scopes}\n"
+                "Please authorize Google Drive access:\n"
+                "  co auth google"
+            )
+
+        self._service = None
+        self._download_root = project_root().resolve()
+        self._allow_external_downloads = allow_external_downloads
+
+    def _get_service(self):
+        """Get the Drive API service, refreshing the access token once per instance.
+
+        Same contract as the Gmail tool: an access token lives an hour, so a
+        cached one is almost always stale by the next run — refresh up front
+        rather than doing expiry arithmetic that can silently skip.
+        """
+        if self._service:
+            return self._service
+
+        self._credentials.require_configured()
+        access_token = self._credentials.get("ACCESS_TOKEN")
+        expiry = token_expiry(self._credentials.get("TOKEN_EXPIRES_AT"))
+        if self._credentials.get("REFRESH_TOKEN") or not access_token or (expiry and expiry <= datetime.now(timezone.utc) + timedelta(minutes=5)):
+            access_token = self._refresh_via_backend(None)
+
+        creds = Credentials(
+            token=access_token,
+            expiry=self._token_expiry(),
+            refresh_handler=self._refresh_handler,
+            scopes=self._credentials.scopes or None
+        )
+
+        self._google_credentials = creds
+        self._service = build('drive', 'v3', credentials=creds)
+        return self._service
+
+    def _token_expiry(self) -> datetime | None:
+        expiry = token_expiry(self._credentials.get("TOKEN_EXPIRES_AT"))
+        return expiry.replace(tzinfo=None) if expiry else None
+
+    def _refresh_handler(self, request, scopes=None):
+        token = self._credentials.get("REFRESH_TOKEN")
+        if not token:
+            raise ValueError("Local Google refresh token missing. Run: co auth google")
+        return self._refresh_via_backend(token), self._token_expiry()
+
+    def _refresh_via_backend(self, refresh_token: str | None) -> str:
+        # The argument is retained for callers; it must belong to this record.
+        from ..provider_credentials import ProviderCredentialError
+        api_key = require_ambient_api_key()
+        if refresh_token and refresh_token != self._credentials.get("REFRESH_TOKEN"):
+            raise ProviderCredentialError("record_changed", "Refresh token differs from the selected account.", "co status")
+        return refresh_credentials(self._credentials, backend=backend_url(),
+                                   api_key=api_key)
+
+    @staticmethod
+    def _file_dict(item: dict) -> dict:
+        """Normalize a Drive file resource to the CLI/agent file shape."""
+        return {
+            "id": item.get("id", ""),
+            "name": item.get("name", ""),
+            "type": item.get("mimeType", ""),
+            "modified": item.get("modifiedTime", ""),
+            # Folders, shortcuts and native docs report no size.
+            "size": int(item["size"]) if item.get("size") else 0,
+            "link": item.get("webViewLink", ""),
+        }
+
+    def _list(self, query: str, last: int) -> list:
+        """Page through files().list() until `last` files are collected."""
+        service = self._get_service()
+        files = []
+        page_token = None
+
+        while len(files) < last:
+            result = service.files().list(
+                q=query,
+                orderBy="modifiedTime desc",
+                pageSize=min(last - len(files), 100),
+                fields=LIST_FIELDS,
+                pageToken=page_token,
+                includeItemsFromAllDrives=True,
+                supportsAllDrives=True,
+            ).execute()
+
+            files.extend(self._file_dict(item) for item in result.get("files", []))
+            page_token = result.get("nextPageToken")
+            if not page_token:
+                break
+
+        return files[:last]
+
+    # === Listing ===
+
+    def list_files(self, last: int = 20) -> list:
+        """List recently modified Drive files as dicts (id, name, type, modified, size, link).
+
+        Args:
+            last: Number of files to retrieve (default: 20)
+
+        Returns:
+            List of file dicts, most recently modified first
+        """
+        if last < 1:
+            return []
+        return self._list("trashed = false", last)
+
+    def search_files(self, query: str, last: int = 20) -> list:
+        """Find Drive files by name.
+
+        Drive matches `name contains` on token prefixes, not arbitrary
+        substrings: on "HelloWorld", 'Hello' matches and 'World' does not.
+
+        Args:
+            query: Text to look for in file names
+            last: Number of matches to return (default: 20)
+
+        Returns:
+            List of file dicts, most recently modified first
+        """
+        needle = query.strip()
+        if not needle or last < 1:
+            return []
+
+        # A quote or backslash in the name would otherwise break out of the
+        # query literal and make Drive reject the whole request.
+        escaped = needle.replace("\\", "\\\\").replace("'", "\\'")
+        return self._list(f"name contains '{escaped}' and trashed = false", last)
+
+    def format_files(self, files: list) -> str:
+        """Format file dicts into a readable list."""
+        if not files:
+            return "No files found."
+
+        output = [f"Found {len(files)} file(s):\n"]
+        for i, item in enumerate(files, 1):
+            output.append(f"{i}. {item['name']}")
+            output.append(f"   Type: {item['type']}")
+            output.append(f"   Modified: {item['modified']}")
+            output.append(f"   ID: {item['id']}\n")
+
+        return "\n".join(output)
+
+    def list_recent(self, last: int = 20) -> str:
+        """List recent Drive files as readable text (agent-facing counterpart of list_files)."""
+        return self.format_files(self.list_files(last=last))
+
+    def search(self, query: str, last: int = 20) -> str:
+        """Search Drive by file name and return readable text."""
+        files = self.search_files(query, last=last)
+        if not files:
+            return f"No files found matching: {query}"
+        return self.format_files(files)
+
+    # === Transfer ===
+
+    def get_account_email(self) -> str:
+        """Return the account confirmed by the selected Drive credentials."""
+        cached = getattr(self, "_account_email", None)
+        if cached:
+            return cached
+        result = self._get_service().about().get(fields="user(emailAddress)").execute()
+        address = result.get("user", {}).get("emailAddress")
+        if not isinstance(address, str) or not address.strip():
+            raise ValueError("Drive did not confirm the authenticated account; run co auth google.")
+        self._account_email = address.strip().casefold()
+        return self._account_email
+
+    def _get_meta(self, file_id: str) -> dict:
+        """Resolve at most 20 shortcuts, rejecting cycles and trashed targets."""
+        seen = set()
+        service = self._get_service()
+        for _ in range(20):
+            if file_id in seen:
+                raise ValueError("Drive shortcut cycle; select the target file directly.")
+            seen.add(file_id)
+            item = service.files().get(fileId=file_id, fields=f"{FILE_FIELDS}, md5Checksum, shortcutDetails, trashed",
+                                       supportsAllDrives=True).execute()
+            if item.get("trashed"):
+                raise ValueError("Drive file or shortcut is in the trash; restore it before attaching.")
+            if "shortcutDetails" not in item:
+                return item
+            file_id = item["shortcutDetails"].get("targetId")
+            if not isinstance(file_id, str) or not file_id:
+                raise ValueError("Drive shortcut target is missing or inaccessible.")
+        raise ValueError("Drive shortcut chain exceeds 20 entries; select the target directly.")
+
+    def get_info(self, file_id: str) -> dict:
+        """Inspect a resolved file without downloading it or changing sharing."""
+        item = self._get_meta(file_id)
+        export = EXPORT_FORMATS.get(item.get("mimeType"))
+        return {**self._file_dict(item), "raw_size":int(item["size"]) if item.get("size") is not None else None,
+                "export_type":export[0] if export else None, "export_suffix":export[1] if export else None,
+                "export_size":None, "sharing":"unchanged; recipient access unverified"}
+
+    def _get_file(self, file_id: str) -> dict:
+        """Get one Drive file's normalized metadata without downloading it."""
+        return self._file_dict(self._get_meta(file_id))
+
+    def _read_file(self, file_id: str, max_bytes: int | None = None) -> dict:
+        """Read a Drive file for another provider, exporting native docs.
+
+        This is the in-memory counterpart of download(). It never writes a
+        local file and can fail before or during download when `max_bytes` is
+        exceeded.
+        """
+        item = self._get_meta(file_id)
+        name, mime = item["name"], item["mimeType"]
+        if max_bytes is not None and item.get("size") and int(item["size"]) > max_bytes:
+            raise ValueError(f"Drive file exceeds the {max_bytes}-byte attachment limit.")
+
+        service = self._get_service()
+        if mime.startswith(NATIVE_PREFIX):
+            if mime not in EXPORT_FORMATS:
+                raise ValueError(
+                    f"'{name}' is a {mime.replace(NATIVE_PREFIX, '')} — Drive has "
+                    "no export format for it, so it cannot be downloaded or attached."
+                )
+            mime, suffix = EXPORT_FORMATS[mime]
+            request = service.files().export_media(fileId=item["id"], mimeType=mime)
+            name = f"{name}{suffix}"
+        else:
+            request = service.files().get_media(fileId=item["id"], supportsAllDrives=True)
+
+        buffer = io.BytesIO()
+        # The library default is a 100 MB chunk, which would defeat the
+        # attachment limit for sizeless Google-native exports. Keep memory
+        # bounded to at most roughly one small chunk beyond max_bytes.
+        chunk_size = min(1024 * 1024, max_bytes + 1) if max_bytes is not None else 1024 * 1024
+        downloader = MediaIoBaseDownload(buffer, request, chunksize=chunk_size)
+        done = False
+        while not done:
+            _, done = downloader.next_chunk()
+            if max_bytes is not None and buffer.tell() > max_bytes:
+                raise ValueError(f"Drive file exceeds the {max_bytes}-byte attachment limit.")
+
+        return {
+            "id": item["id"],
+            "name": name,
+            "type": mime,
+            "size": len(buffer.getvalue()),
+            "link": item.get("webViewLink", ""),
+            "data": buffer.getvalue(),
+            "original_type": item["mimeType"],
+            "export_type": mime if item["mimeType"].startswith(NATIVE_PREFIX) else None,
+        }
+
+    def download(self, file_id: str, dest: str = ".", progress=None) -> str:
+        """Download a Drive file, exporting Google-native docs to a real format.
+
+        Args:
+            file_id: Drive file id
+            dest: Destination directory, or a full file path (default: cwd).
+                An existing file is never replaced; the new one gets a -N suffix.
+            progress: optional callable given one status line at a time
+                (bytes, rate, ETA, stalls) while a file streams.
+
+        A file with bytes of its own streams into "<name>.part" and is renamed
+        when its size and md5 match Drive's. Running the same download again
+        resumes from what the .part file already holds.
+
+        Returns:
+            Confirmation with the path written
+        """
+        item = self._get_meta(file_id)
+        if item["mimeType"].startswith(NATIVE_PREFIX):
+            exported = self._read_file(file_id)
+            return f"Downloaded to {self._write_new(self._target(dest, exported['name']), exported['data'])}"
+        return f"Downloaded to {self._stream(item, self._target(dest, item['name']), progress)}"
+
+    def _target(self, dest: str, name: str) -> Path:
+        """The path a download should take: dest itself, or a safe form of name inside it."""
+        path = Path(dest).expanduser()
+        if path.is_dir():
+            # The name is chosen by whoever shared the file, and Drive allows
+            # '/' in names: keep the last segment only, so "../../.zshrc"
+            # cannot climb out of the folder the user picked (#1753).
+            name = os.path.basename(str(name).replace("\\", "/"))
+            # Control characters can forge CLI output (including ANSI escapes).
+            name = "".join("_" if ord(c) < 32 or ord(c) == 127 else c for c in name)
+            path = path / (name if name not in {"", ".", ".."} else "download")
+
+        if not self._allow_external_downloads:
+            try:
+                path.parent.resolve().relative_to(self._download_root)
+            except ValueError:
+                raise PermissionError(f"Download directory is outside the project: {dest}") from None
+        return path
+
+    @staticmethod
+    def _write_new(path: Path, data: bytes) -> Path:
+        """Write data to the first free name: path, then path-1, path-2 ..."""
+        # Never replace what is already there — a same-named file, or a symlink
+        # planted at the name, gets a "-N" suffix instead of being written through.
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        attempt = 0
+        while True:
+            candidate = path if attempt == 0 else path.parent / f"{path.stem}-{attempt}{path.suffix}"
+            try:
+                descriptor = os.open(candidate, flags, 0o600)
+                break
+            except FileExistsError:
+                attempt += 1
+        try:
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(data)
+        except Exception:
+            candidate.unlink(missing_ok=True)
+            raise
+        return candidate
+
+    def _stream(self, item: dict, path: Path, progress=None) -> Path:
+        """Stream a binary file into <final>.part, resuming what it holds, then rename it to final."""
+        final = _free_name(path)
+        part = _PartFile(final.with_name(final.name + ".part"))
+        total = int(item["size"])
+        say = progress or (lambda line: None)
+        if part.size > total:
+            part.reset()
+        if part.size:
+            say(f"resuming {part.path.name}: {_human(part.size)} of {_human(total)} already on disk")
+        meter = _Meter(total, part.size, say)
+        with self._media_session() as session, part:
+            self._fill(session, item["id"], part, total, meter, say)
+        _check(part, item, total)
+        if os.path.lexists(final):  # appeared while we downloaded: never replace it
+            final = _free_name(final)
+        os.rename(part.path, final)
+        say(f"done: {_human(total)} in {meter.elapsed()}")
+        return final
+
+    def _fill(self, session, file_id: str, part: "_PartFile", total: int, meter: "_Meter", say) -> None:
+        """Fetch until part holds total bytes, reconnecting from what is on disk; give up after STALL_RETRIES."""
+        stalls = 0
+        while part.size < total:
+            before, why = part.size, "the stream ended early"
+            try:
+                self._fetch(session, file_id, part, meter)
+            except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError) as error:
+                timed_out = "timed out" in str(error).lower()
+                why = f"no data from Drive for {STALL_SECONDS} s" if timed_out else "the connection dropped"
+            where = f"at {_human(part.size)} of {_human(total)}"
+            if part.size > before:
+                stalls = 0
+                if part.size < total:
+                    say(f"{why} {where}; resuming from there")
+                continue
+            stalls += 1
+            if stalls > STALL_RETRIES:
+                raise DriveDownloadError(
+                    f"Stuck: {why} {where}, {stalls} times in a row. The partial download is kept at "
+                    f"{part.path}; run the same command again to resume from there.")
+            say(f"stalled: {why} {where}; reconnecting from there (attempt {stalls} of {STALL_RETRIES})")
+
+    def _media_session(self):
+        """An HTTP session that signs requests with this instance's Google credentials."""
+        from google.auth.transport.requests import AuthorizedSession
+        self._get_service()
+        return AuthorizedSession(self._google_credentials)
+
+    @staticmethod
+    def _fetch(session, file_id: str, part: "_PartFile", meter: "_Meter") -> None:
+        """One streamed GET of the file's bytes from part.size onward, appended to part as they arrive."""
+        headers = {"Range": f"bytes={part.size}-"} if part.size else {}
+        with session.get(f"{DRIVE_FILES_URL}/{file_id}", params={"alt": "media", "supportsAllDrives": "true"},
+                         headers=headers, stream=True, timeout=(30, STALL_SECONDS)) as response:
+            response.raise_for_status()
+            if part.size and response.status_code != 206:
+                part.reset()  # the server sent the whole file, not the rest of it
+            for chunk in response.iter_content(READ_CHUNK):
+                part.append(chunk)
+                meter.update(part.size)
+
+    def upload(self, path: str, name: str = None) -> dict:
+        """Upload a local file to Drive.
+
+        Args:
+            path: Local file path
+            name: Name to give it in Drive (default: the file's own name)
+
+        Returns:
+            File dict for the created file
+        """
+        local = Path(path).expanduser()
+        if not local.is_file():
+            raise ValueError(f"File not found: {path}")
+
+        service = self._get_service()
+        media = MediaFileUpload(
+            str(local),
+            mimetype=mimetypes.guess_type(local.name)[0] or "application/octet-stream",
+            resumable=True,
+        )
+        created = service.files().create(
+            body={"name": name or local.name},
+            media_body=media,
+            fields=FILE_FIELDS,
+            supportsAllDrives=True,
+        ).execute()
+
+        return self._file_dict(created)
+
+    def delete(self, file_id: str) -> str:
+        """Move a Drive file to the trash.
+
+        Trashing rather than deleting outright — an agent calling this by
+        mistake should be recoverable from the Drive UI.
+
+        Args:
+            file_id: Drive file id
+
+        Returns:
+            Confirmation message
+        """
+        service = self._get_service()
+        service.files().update(
+            fileId=file_id,
+            body={"trashed": True},
+            supportsAllDrives=True,
+        ).execute()
+        return f"Moved to trash: {file_id}"
+
+
+def _free_name(path: Path) -> Path:
+    """The first of path, path-1, path-2 ... with nothing at it and no symlink at its .part.
+
+    A download's .part file sits beside this name, so running the same
+    download again finds the same name and resumes its .part.
+    """
+    attempt = 0
+    while True:
+        candidate = path if attempt == 0 else path.parent / f"{path.stem}-{attempt}{path.suffix}"
+        if not os.path.lexists(candidate) and not os.path.islink(candidate.with_name(candidate.name + ".part")):
+            return candidate
+        attempt += 1
+
+
+class _PartFile:
+    """The .part file a download appends to, with its size and the md5 of what it holds."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        self._handle = os.fdopen(os.open(path, flags, 0o600), "r+b")
+        self.digest, self.size = hashlib.md5(), 0
+        for block in iter(lambda: self._handle.read(READ_CHUNK), b""):
+            self.digest.update(block)
+            self.size += len(block)
+
+    def append(self, chunk: bytes) -> None:
+        self._handle.write(chunk)
+        self.digest.update(chunk)
+        self.size += len(chunk)
+
+    def reset(self) -> None:
+        self._handle.seek(0)
+        self._handle.truncate()
+        self.digest, self.size = hashlib.md5(), 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self._handle.close()
+
+
+class _Meter:
+    """Reports bytes, rate and time left every PROGRESS_SECONDS while a download runs."""
+
+    def __init__(self, total: int, start: int, say):
+        self.total, self.start, self.say = total, start, say
+        self.began = self.last = time.monotonic()
+
+    def update(self, done: int) -> None:
+        now = time.monotonic()
+        if now - self.last < PROGRESS_SECONDS:
+            return
+        self.last = now
+        rate = (done - self.start) / max(now - self.began, 1e-9)
+        left = f"{(self.total - done) / rate:.0f} s left" if rate else "time left unknown"
+        self.say(f"{_human(done)} of {_human(self.total)} ({done * 100 // max(self.total, 1)}%), "
+                 f"{_human(rate)}/s, {left}")
+
+    def elapsed(self) -> str:
+        return f"{time.monotonic() - self.began:.0f} s"
+
+
+def _check(part: _PartFile, item: dict, total: int) -> None:
+    """Size and md5 must match Drive's before the .part becomes the file; a mismatch removes it."""
+    expected = item.get("md5Checksum")
+    if part.size == total and (not expected or part.digest.hexdigest() == expected):
+        return
+    part.path.unlink()
+    raise DriveDownloadError(
+        f"The download of {item['name']} did not match Drive ({_human(part.size)} of {_human(total)}"
+        f"{', md5 differs' if part.size == total else ''}); the partial file was removed. "
+        "Run the same command again to download it afresh.")
+
+
+def _human(count: float) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if count < 1024 or unit == "GB":
+            return f"{count:.0f} {unit}" if unit == "B" else f"{count:.1f} {unit}"
+        count /= 1024

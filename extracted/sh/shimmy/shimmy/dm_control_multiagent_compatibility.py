@@ -31,7 +31,8 @@ def _unravel_ma_timestep(timestep: dm_env.TimeStep, agents: list[AgentID]) -> tu
     # set terminated and truncated
     term, trunc = False, False
     if timestep.last():
-        if timestep.discount == 0:
+        # https://github.com/deepmind/dm_env/blob/master/docs/index.md#example-sequences
+        if timestep.discount > 0:
             trunc = True
         else:
             term = True
@@ -166,7 +167,7 @@ class DmControlMultiAgentCompatibilityV0(ParallelEnv, EzPickle):
     def observation_space(self, agent: AgentID) -> gymnasium.spaces.Space:
         """observation_space.
 
-        Get the observation space from the underlying meltingpot substrate.
+        Get the observation space from the underlying dm-control env.
 
         Args:
             agent (AgentID): agent
@@ -268,7 +269,7 @@ class DmControlMultiAgentCompatibilityV0(ParallelEnv, EzPickle):
             self.agents
         ), f"Must have actions for all {len(self.agents)} agents, currently only found {len(actions)}."
 
-        timestep = self._env.step(actions.values())
+        timestep = self._env.step([actions[agent] for agent in self.agents])
 
         obs, rewards, terminations, truncations, infos = _unravel_ma_timestep(
             timestep, self.agents

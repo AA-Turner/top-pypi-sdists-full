@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
     from helion.runtime.kernel import BoundKernel
+    from helion.runtime.kernel import Kernel
 
 # ``cpu_codegen_target`` reports the full opt-in capacity as the AB budget.
 # ``gb300_target`` restores the production probes, including the 28 KiB AB
@@ -396,16 +397,45 @@ def bf16_mm_args(
     k: int,
     *,
     rhs_k_major: bool = True,
+    lhs_k_major: bool = True,
     device: torch.device | str = "cpu",
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Random 16-bit operands and an argument output for ``plain_mm_into``."""
-    a = torch.randn((m, k), dtype=torch.bfloat16, device=device)
+    """Random 16-bit operands and an argument output for ``plain_mm_into``.
+
+    ``lhs_k_major=False`` gives an M-major A (``x.T`` of a weight gradient)."""
+    a = (
+        torch.randn((m, k), dtype=torch.bfloat16, device=device)
+        if lhs_k_major
+        else torch.randn((k, m), dtype=torch.bfloat16, device=device).T
+    )
     b = (
         torch.randn((n, k), dtype=torch.bfloat16, device=device).T
         if rhs_k_major
         else torch.randn((k, n), dtype=torch.bfloat16, device=device)
     )
     return a, b, torch.empty((m, n), dtype=torch.bfloat16, device=device)
+
+
+def clc_fringe_config(**changes: object) -> helion.Config:
+    """The CLC 256x256 CTA pair (a scheduler warp publishing each work tile to
+    both CTAs' mailboxes), the CuTe default of a bf16 GEMM whose N is
+    narrower than the tile (``plain_mm_into`` over 131072x144x288): every tile
+    is a fringe tile, stored by the epilogue warps through the predicated SIMT
+    store, which no named barrier keeps in step."""
+    return helion.Config.from_dict(
+        {
+            "block_sizes": [256, 256, 64],
+            "pid_type": "persistent_interleaved",
+            "l2_groupings": [4],
+            "cute_pdl": True,
+            "tcgen05_ab_stages": 5,
+            "tcgen05_cluster_m": 2,
+            "tcgen05_persistence_model": "clc_persistent",
+            "tcgen05_strategy": "role_local_with_scheduler",
+            "tcgen05_warp_spec_scheduler_warps": 1,
+        }
+        | changes
+    )
 
 
 def aligned_n_bf16_config(**changes: object) -> helion.Config:
@@ -570,3 +600,46 @@ def scaled_bmm_args(
     mask = torch.randn(m, n, device=device, dtype=torch.bfloat16)
     padded = torch.empty(batch, m, row, device=device, dtype=torch.bfloat16)
     return (a, b, mask, padded[..., :n]), padded
+
+
+def make_bias_residual_gelu_kernel() -> Kernel[torch.Tensor]:
+    @helion.kernel(backend="cute")
+    def cute_matmul_bias_residual_gelu(
+        x: torch.Tensor,
+        y: torch.Tensor,
+        bias: torch.Tensor,
+        residual: torch.Tensor,
+    ) -> torch.Tensor:
+        m, k = x.size()
+        _, n = y.size()
+        out = torch.empty([m, n], dtype=x.dtype, device=x.device)
+        for tile_m, tile_n in hl.tile([m, n]):
+            acc = hl.zeros([tile_m, tile_n], dtype=torch.float32)
+            for tile_k in hl.tile(k):
+                acc = torch.addmm(acc, x[tile_m, tile_k], y[tile_k, tile_n])
+            out[tile_m, tile_n] = torch.nn.functional.gelu(
+                1.25 * acc + 0.5 * residual[tile_m, tile_n] + bias[tile_n],
+                approximate="tanh",
+            ).to(x.dtype)
+        return out
+
+    return cute_matmul_bias_residual_gelu
+
+
+def make_tcgen05_persistent_config(**overrides: object) -> helion.Config:
+    """Build a ``helion.Config`` for the tcgen05 + TMA pipeline path."""
+    defaults: dict[str, object] = {
+        "block_sizes": [128, 256, 16],
+        "l2_groupings": [1],
+        "loop_orders": [[0, 1]],
+        "num_stages": 2,
+        "num_warps": 8,
+        "pid_type": "flat",
+        "tcgen05_cluster_m": 1,
+        "tcgen05_ab_stages": 2,
+        "tcgen05_acc_stages": 2,
+        "tcgen05_c_stages": 2,
+        "tcgen05_num_epi_warps": 4,
+    }
+    defaults.update(overrides)
+    return helion.Config(**defaults)  # type: ignore[arg-type]

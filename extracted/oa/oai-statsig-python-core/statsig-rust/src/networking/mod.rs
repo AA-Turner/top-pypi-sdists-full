@@ -4,8 +4,10 @@ mod network_client;
 pub mod network_error;
 pub mod providers;
 pub mod proxy_config;
+mod read_throttle;
 pub(crate) mod retry;
 mod statsig_url;
+pub(crate) use read_throttle::{ReadBatch, ReadKind, SINGLE_THROTTLE_ATTEMPT, is_deferred};
 
 pub use http_types::*;
 pub use network_client::*;

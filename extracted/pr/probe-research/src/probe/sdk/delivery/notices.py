@@ -9,6 +9,7 @@ from ...foundation.safe_warn import safe_warn as _diagnostics
 from .journal.journal import Journal
 from .ops.ignored_points import warn_recorded_ignored
 from .status_fields import StatusField
+from .journal.failures.dead_letters import cap_causes, count_cause, get_refusal_reason, make_dead_letter
 
 # Eager, not lazy (review of #2056): first importing a module during
 # interpreter finalization made an uncaught Ctrl-C exit 1 instead of
@@ -91,6 +92,8 @@ class DeliveryNoticesMixin:
         #: How many of those the server refused for what the caller sent (the dead-letter
         #: record's flags, as `outbox.drained` counts them), so the loss alert can excuse them.
         self._dead_lettered_caller = dict.fromkeys(_CALLER_REFUSALS, 0)
+        #: Each of those by cause (`dead_letters.get_cause_key`), sent capped (B3).
+        self._dead_lettered_by_cause: dict[str, int] = {}
         self._last_status: dict = {}
         self._reported: dict = {}
         self._reported_at = self._notice_polled_at
@@ -139,6 +142,35 @@ class DeliveryNoticesMixin:
         notices.note(notices.DROP, "{n} write(s) dropped before they reached the outbox",
                      detail=detail)
 
+    @property
+    def lost_writes(self) -> int:
+        """This process's writes lost so far: dropped before the outbox, or refused for good (a dead letter)."""
+        return int(getattr(self, "dropped_writes", 0)) + int(getattr(self, "_dead_lettered_mine", 0))
+
+    def _count_dead_letter(self, entry: dict) -> None:
+        """One of this process's writes lost for good, in the counts `sdk.delivery.summary` sends."""
+        self._dead_lettered_mine += 1
+        code = str(entry.get("status") or "none")
+        self._dead_lettered_by_status[code] = self._dead_lettered_by_status.get(code, 0) + 1
+        for flag in _CALLER_REFUSALS:
+            self._dead_lettered_caller[flag] += bool(entry.get(flag))
+        count_cause(self.__dict__.setdefault("_dead_lettered_by_cause", {}), entry)
+
+    def _record_refused_write(self, op: dict, exc: BaseException) -> None:
+        """A write the journal refused for good before queueing it (`errors.ForeignRunWrite`): lost
+        as a dead letter is, so counted and said as one, never as a full outbox's drop."""
+        try:
+            entry = make_dead_letter(op, error=str(exc), reason=get_refusal_reason(exc), exc=exc)
+            self._count_dead_letter(entry)
+            notices = self._notices
+            notices.note(
+                notices.REFUSED,
+                "{n} of this process's writes were refused before they were queued",
+                detail=str(exc)[:200],
+            )
+        except Exception:  # noqa: BLE001 -- a notice may never break a write
+            pass
+
     def _poll_delivery(self, *, force: bool = False) -> None:
         """Say, in THIS process, when this process's writes are in trouble:
         dead letters of its own runs, an auth block, a queue stalled for 10
@@ -155,15 +187,15 @@ class DeliveryNoticesMixin:
             status = Journal.read_status(self.journal.dir) or {}
             notices = self._notices
             recent = self.journal.recent_dead_letters()
-            fresh = [e for e in recent if str(e.get("op_id")) not in self._dead_seen]
+            new = [e for e in recent if str(e.get("op_id")) not in self._dead_seen]
+            # A letter sent again by itself and refused again (`auto_retries.RETRIED_KEY`) was
+            # counted when it first failed: not this process's loss again, yet it still accounts
+            # for its own place in the failed count (`unnamed`).
+            fresh = [e for e in new if not e.get("retried")]
             self._dead_seen = {str(e.get("op_id")) for e in recent}
             mine = [e for e in fresh if e.get("run_ref") in self._my_runs]
-            self._dead_lettered_mine += len(mine)
             for entry in mine:
-                code = str(entry.get("status") or "none")
-                self._dead_lettered_by_status[code] = self._dead_lettered_by_status.get(code, 0) + 1
-                for flag in _CALLER_REFUSALS:
-                    self._dead_lettered_caller[flag] += bool(entry.get(flag))
+                self._count_dead_letter(entry)
             self._last_status = status
             if mine:
                 notices.note(
@@ -176,7 +208,7 @@ class DeliveryNoticesMixin:
             # Dead letters no status entry accounts for were written by a worker
             # that predates 1.7 (it names no runs): the machine's, said so.
             failed = int(status.get(StatusField.FAILED) or 0)
-            unnamed = failed - self._failed_seen - len(fresh)
+            unnamed = failed - self._failed_seen - len(new)
             if unnamed > 0:
                 notices.note(
                     notices.DEAD_LETTER,
@@ -249,19 +281,29 @@ class DeliveryNoticesMixin:
                 "dead_lettered": self._dead_lettered_mine,
                 "discarded": int(getattr(self, "_discarded_requests", 0) or 0),
             }
-            caller = getattr(self, "_dead_lettered_caller", {})
+            caller = dict(getattr(self, "_dead_lettered_caller", {}))
             counts.update({key: caller.get(flag, 0) for flag, key in _CALLER_REFUSALS.items()})
             delta = {k: v - int(self._reported.get(k, 0)) for k, v in counts.items()}
+            # ONE copy of each tally, read for both this event's delta and `_reported`: a write
+            # refused on another thread (`_record_refused_write`) adds keys while this runs, and
+            # iterating the live dict raised, or a key landing between the two reads was lost.
+            statuses = dict(self._dead_lettered_by_status)
+            causes = dict(getattr(self, "_dead_lettered_by_cause", {}))
             by_status = {
                 code: n - int((self._reported.get("dead_lettered_by_status") or {}).get(code, 0))
-                for code, n in self._dead_lettered_by_status.items()
+                for code, n in statuses.items()
             }
             by_status = {code: n for code, n in by_status.items() if n > 0}
+            reported_causes = self._reported.get("dead_lettered_by_cause") or {}
+            by_cause = cap_causes({
+                key: n - int(reported_causes.get(key, 0)) for key, n in causes.items()
+            })
             if not final and not any(delta.values()):
                 return
             props: dict[str, Any] = {
                 **delta,
                 "dead_lettered_by_status": by_status or None,
+                "dead_lettered_by_cause": by_cause,
                 "pending": int(status.get(StatusField.PENDING) or 0),
                 "oldest_pending_s": _age_seconds(status.get(StatusField.OLDEST_PENDING)),
                 "auth_blocked_s": _age_seconds(
@@ -271,7 +313,9 @@ class DeliveryNoticesMixin:
                 "interval_s": round(now - self._reported_at, 1),
             }
             self._reported = {
-                **counts, "dead_lettered_by_status": dict(self._dead_lettered_by_status)
+                **counts,
+                "dead_lettered_by_status": statuses,
+                "dead_lettered_by_cause": causes,
             }
             self._reported_at = now
             base_url = self.settings.base_url

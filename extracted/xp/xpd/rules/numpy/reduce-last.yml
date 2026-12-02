@@ -1,0 +1,19 @@
+id: reduce-last
+language: python
+severity: warning
+message: This builds every running total to read the last one, which ran 8 times slower on 1,000,000 values and adds up more rounding. Write $NP.sum($X).
+rule: { pattern: "$NP.cumsum($X)[-1]" }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+fix: $NP.sum($X)
+metadata: { fix: unsafe }
+---
+id: reduce-last
+language: python
+severity: warning
+message: This builds every running product to read the last one, which ran 2.2 times slower on 1,000,000 values. Write $NP.prod($X).
+rule: { pattern: "$NP.cumprod($X)[-1]" }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+fix: $NP.prod($X)
+metadata: { fix: unsafe }

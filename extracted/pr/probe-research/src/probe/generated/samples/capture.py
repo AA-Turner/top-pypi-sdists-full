@@ -93,8 +93,12 @@ class Plan(Record):
     #: Miles `num_rollout`, SkyRL `max_training_steps`; None when unknown up front.
     expected_steps: int | None = Field(default=None, ge=0)
     producers: list[Producer] = Field(default_factory=list, max_length=MAX_PRODUCERS)
-    #: The full reward `result` reads against; a task's own `reward_max` overrides it.
+    #: The pass mark a producer sent (a task's own `reward_max` overrides it); `DEFAULT_REWARD_MAX` when none did, for
+    #: older clients only (D16): read `pass_mark`.
     reward_max: float = DEFAULT_REWARD_MAX
+    #: The run's pass mark: the reward a rollout passes at with no verdict of its own. A person's mark
+    #: (`set_pass_mark`) outranks a task's, which outranks the producer's. None: nobody stated one (no pass/fail).
+    pass_mark: float | None = None
     #: The framework's staleness limit; a sample past it reads `is_over_limit` (its staleness is kept).
     max_staleness: int | None = Field(default=None, ge=0)
     #: The terminal manifest: without `final_step` + `is_closed` capture answers "no, completion unproven".

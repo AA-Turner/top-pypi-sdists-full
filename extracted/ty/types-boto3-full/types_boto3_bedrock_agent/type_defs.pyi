@@ -87,6 +87,7 @@ from .literals import (
     SharePointAuthTypeType,
     SortOrderType,
     TypeType,
+    UserContextModeForRetrievalType,
     VpcConfigurationStatusType,
     VpcProtocolType,
     VpcResolutionModeType,
@@ -562,6 +563,7 @@ __all__ = (
     "TransformationFunctionTypeDef",
     "TransformationLambdaConfigurationTypeDef",
     "TransformationTypeDef",
+    "TrustedIdentitySourceTypeDef",
     "UnfulfilledNodeInputFlowValidationDetailsTypeDef",
     "UnknownConnectionConditionFlowValidationDetailsTypeDef",
     "UnknownConnectionSourceFlowValidationDetailsTypeDef",
@@ -750,6 +752,10 @@ class CreateFlowVersionRequestTypeDef(TypedDict):
     flowIdentifier: str
     description: NotRequired[str]
     clientToken: NotRequired[str]
+
+class TrustedIdentitySourceTypeDef(TypedDict):
+    identityStoreArn: NotRequired[str]
+    identityProviderArn: NotRequired[str]
 
 class CreatePromptVersionRequestTypeDef(TypedDict):
     promptIdentifier: str
@@ -3388,6 +3394,8 @@ class KnowledgeBaseTypeDef(TypedDict):
     storageConfiguration: NotRequired[StorageConfigurationTypeDef]
     failureReasons: NotRequired[list[str]]
     metadataConfigurations: NotRequired[list[MetadataConfigurationTypeDef]]
+    userContextModeForRetrieval: NotRequired[UserContextModeForRetrievalType]
+    trustedIdentitySources: NotRequired[list[TrustedIdentitySourceTypeDef]]
 
 KnowledgeBaseConfigurationUnionTypeDef = Union[
     KnowledgeBaseConfigurationTypeDef, KnowledgeBaseConfigurationOutputTypeDef
@@ -3482,6 +3490,8 @@ class CreateKnowledgeBaseRequestTypeDef(TypedDict):
     clientToken: NotRequired[str]
     description: NotRequired[str]
     storageConfiguration: NotRequired[StorageConfigurationTypeDef]
+    userContextModeForRetrieval: NotRequired[UserContextModeForRetrievalType]
+    trustedIdentitySources: NotRequired[Sequence[TrustedIdentitySourceTypeDef]]
     tags: NotRequired[Mapping[str, str]]
 
 class UpdateKnowledgeBaseRequestTypeDef(TypedDict):
@@ -3492,6 +3502,8 @@ class UpdateKnowledgeBaseRequestTypeDef(TypedDict):
     description: NotRequired[str]
     storageConfiguration: NotRequired[StorageConfigurationTypeDef]
     metadataConfigurations: NotRequired[Sequence[MetadataConfigurationTypeDef]]
+    userContextModeForRetrieval: NotRequired[UserContextModeForRetrievalType]
+    trustedIdentitySources: NotRequired[Sequence[TrustedIdentitySourceTypeDef]]
 
 class PromptFlowNodeConfigurationOutputTypeDef(TypedDict):
     sourceConfiguration: PromptFlowNodeSourceConfigurationOutputTypeDef

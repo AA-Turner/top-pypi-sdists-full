@@ -72,8 +72,9 @@ def row_steps(checkpoint: dict, steps: tuple) -> tuple:
     return steps
 
 
-# --preset blank: a π0.5 robot described entirely by flags (the API's "custom").
-PI05_PRESET_CHOICES = (*PRESET_LAYOUTS, "blank")
+# --preset custom: a π0.5 robot described entirely by flags. Its older spelling, blank, still
+# parses but isn't offered, since the API's create refuses it: the SDK sends custom for either.
+PI05_PRESET_CHOICES = (*PRESET_LAYOUTS, "custom")
 
 
 def _pi05_rtc(checkpoint: dict, *, note: bool = True) -> str:
@@ -228,7 +229,7 @@ def build_pi05_embodiment(
     """The embodiment a π0.5 create sends, and the robot it describes once the control plane
     fills the preset and openpi's defaults (for the summary). A preset fixes the robot's
     wire (cameras, widths, rate); the repo's detected fields fill the rest, and flags win."""
-    if preset not in (None, *PI05_PRESET_CHOICES, "custom"):
+    if preset not in (None, *PI05_PRESET_CHOICES, "blank"):
         raise ValueError(f"--preset is one of {', '.join(PI05_PRESET_CHOICES)}")
     detected = dict(detected or {})
     if asset_id is not None and isinstance(assets, dict) and assets:
@@ -260,14 +261,14 @@ def build_pi05_embodiment(
             raise ValueError(
                 f"this checkpoint's state is {state} wide and its actions {actions}: they "
                 f"aren't joint targets, so it isn't the {label} preset's robot; use --preset "
-                "blank with --camera key=slot … --hz"
+                "custom with --camera key=slot … --hz"
             )
         width = actions or state
         if width and (width != template["action_dim"] or width != template["state_dim"]):
             raise ValueError(
                 f"this checkpoint's actions are {width} wide, and the {label} preset's "
                 f"{template['action_dim']}: pick the preset of the robot it was trained on, "
-                "or --preset blank with --camera key=slot … --hz"
+                "or --preset custom with --camera key=slot … --hz"
             )
         # A LeRobot checkpoint fixes its cameras: send the preset's names for them as Detect
         # matched them (the server's one rule), unless --camera names them.
@@ -284,7 +285,7 @@ def build_pi05_embodiment(
                     f"this checkpoint's cameras ({found}) aren't the {label} preset's "
                     f"({', '.join(key for key, _ in PRESET_LAYOUTS[wire_preset].cameras)}): "
                     "name each with --camera key=slot (in the checkpoint's order), or "
-                    "--preset blank"
+                    "--preset custom"
                 )
     else:
         detected_cameras = [
@@ -620,7 +621,7 @@ def create(*, repo, given, preset, camera, hz, path, executed, steps, joint_unit
                                     executed=executed, steps=steps, joint_unit=joint_unit)
     try:
         region = cmd.parse_region(region)
-        if robot.get("preset") not in (None, *PI05_PRESET_CHOICES, "custom"):
+        if robot.get("preset") not in (None, *PI05_PRESET_CHOICES, "blank"):
             raise ValueError(f"--preset is one of {', '.join(PI05_PRESET_CHOICES)} for π0.5")
         rtc = cmd.parse_rtc(rtc)
     except ValueError as error:

@@ -1,22 +1,51 @@
 ---
-# Tasks specific for macOS
-- name: "macOS | Check installed package version"
-  ansible.builtin.shell: |
-    set -o pipefail
-    pkgutil --pkg-info 'com.zabbix.pkg.ZabbixAgent' | grep 'version:' | cut -d ' ' -f 2
-  register: pkgutil_version
-  check_mode: false
-  changed_when: false
-  failed_when: pkgutil_version.rc == 2
+- name: "Set zabbix_agent_version_long for amd64"
+  when:
+    - zabbix_agent_version_long is not defined
+    - ansible_facts['architecture'] == 'x86_64'
+  set_fact:
+    zabbix_agent_version_long: "{{
+      _zabbix_agent_mac_amd64_releases[zabbix_agent_mac_install_type][zabbix_agent_version | string] }}"
 
-- name: "macOS | Download the Zabbix package"
+- name: "Get version for arm64"
+  when:
+    - zabbix_agent_version_long is not defined
+    - ansible_facts['architecture'] == 'aarch64'
+  block:
+    - name: "Get latest zabbix releases"
+      uri:
+        url: "{{ zabbix_agent_releases_url }}"
+        return_content: true
+        status_code: [200, 304]
+      register: _zabbix_agent_versions
+      run_once: true
+      check_mode: false
+
+    - name: "Set zabbix_agent_version_long for arm64"
+      set_fact:
+        zabbix_agent_version_long: "{{ _zabbix_agent_versions.json | json_query(_latest_release) }}"
+      vars:
+        _latest_release: "versions[?version=='{{ zabbix_agent_version }}'].latest_release.release | [0]"
+
+- name: "Download the Zabbix package"
   ansible.builtin.get_url:
-    url: "{{ zabbix_mac_download_link }}"
-    dest: "/tmp/{{ zabbix_mac_package }}"
+    url: "{{ zabbix_agent_download_url }}"
+    dest: "/tmp/{{ zabbix_agent_download_filename }}"
     mode: 0644
-  when: pkgutil_version.stdout != zabbix_version_long
+  register: _zabbix_agent_mac_download
 
-- name: "macOS | Install the Zabbix package"
-  ansible.builtin.command: installer -pkg "/tmp/{{ zabbix_mac_package }}" -target /
+- name: "Install agent from {{ zabbix_agent_mac_install_type }}"
+  include_tasks: "install-Darwin-{{ zabbix_agent_mac_install_type }}.yml"
+
+- name: "Create log dir zabbix-agent"
+  ansible.builtin.file:
+    path: "{{ zabbix_agent_log_dir }}"
+    owner: zabbix
+    group: zabbix
+    mode: "0755"
+    state: directory
   become: true
-  when: pkgutil_version.stdout != zabbix_version_long
+
+# sudo launchctl print system/com.zabbix.zabbix_agentd
+# sudo launchctl bootstrap system /Library/LaunchDaemons/com.zabbix.zabbix_agentd.plist
+# sudo launchctl bootout system /Library/LaunchDaemons/com.zabbix.zabbix_agentd.plist

@@ -37,6 +37,14 @@ impl Default for RequestArgs {
 }
 
 impl RequestArgs {
+    pub(crate) fn timeout(&self) -> std::time::Duration {
+        if self.timeout_ms == 0 {
+            std::time::Duration::from_secs(10)
+        } else {
+            std::time::Duration::from_millis(self.timeout_ms)
+        }
+    }
+
     #[must_use]
     pub fn new() -> Self {
         RequestArgs {
@@ -152,6 +160,13 @@ impl<'a> NetworkRequest<'a> {
 #[async_trait]
 pub trait NetworkProvider: Sync + Send {
     async fn send(&self, method: &HttpMethod, args: &RequestArgs) -> Response;
+
+    /// Return true only if every send method returns the response to the requested URL
+    /// without following redirects. This lets a caller observing retry headers trust
+    /// their source even when the provider cannot expose the final URL.
+    fn does_not_follow_redirects(&self) -> bool {
+        false
+    }
 
     /// Prefers HTTP/2 while allowing the provider's existing HTTP/1 transport.
     /// Fallback must preserve response limits and redirect policy, and must not replay a

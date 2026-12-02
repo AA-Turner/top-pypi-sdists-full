@@ -1,0 +1,16 @@
+id: iv-arguments-swapped
+language: python
+severity: warning
+message: In linearmodels, $C takes exog before endog, and $A and $B are named the other way round. The model then instruments the exogenous regressors and treats the endogenous one as exogenous. On the mroz data the coefficient on educ was 0.2021 that way, against 0.0664 in the right order. Write $C($Y, $B, $A, ...).
+rule:
+  kind: call
+  all:
+    - pattern: $C($Y, $A, $B, $$$REST)
+    - has: { field: function, matches: lm-class }
+constraints:
+  A: { any: [{ kind: identifier }, { kind: subscript }, { kind: attribute }], regex: '(?i)endog', not: { regex: '(?i)exog' } }
+  B: { any: [{ kind: identifier }, { kind: subscript }, { kind: attribute }], regex: '(?i)exog', not: { regex: '(?i)endog' } }
+fix: $C($Y, $B, $A, $$$REST)
+metadata: { fix: unsafe }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(IVLIML|IVGMMCUE|IVJIVE)$' }, { all: [{ regex: '(^|\.)(IV2SLS|IVGMM)$' }, { matches: from-linearmodels }] }] }

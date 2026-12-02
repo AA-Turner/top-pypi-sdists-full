@@ -1,0 +1,216 @@
+# Project:   scalo
+# File:      deployment/native_deps.py
+# Purpose:   Runtime native dependency declarations for container images
+# Language:  Python
+#
+# License:   Apache-2.0
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+
+"""Runtime native dependency contracts -- mirrors scalo-rs's ``scalo::deployment::native_deps``.
+
+For Python apps, the equivalent of scalo-rs's ``for_scalo_features`` is
+``for_scalo_extras`` -- pass the list of scalo-py optional extras the app uses,
+get back the runtime APT packages and any custom repos needed.
+
+No extra installs anything: the wheels carry their C libraries (confluent-kafka
+bundles a librdkafka with OpenSSL and zlib linked in), and the Python image
+holds its own OpenSSL. The base packages the Dockerfile always installs include
+``ca-certificates``, the CA store those libraries read.
+"""
+
+from enum import StrEnum
+from typing import Any, Self
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .registry import DEFAULT_DISTRO_CODENAME
+
+
+class BaseDistro(StrEnum):
+    """A distro release scalo resolves runtime package names for (scalo-rs ``BaseDistro``)."""
+
+    TRIXIE = "trixie"
+    BOOKWORM = "bookworm"
+    NOBLE = "noble"
+    JAMMY = "jammy"
+    FOCAL = "focal"
+
+
+def _known_distro(codename: str) -> BaseDistro | None:
+    """The release ``codename`` names, or None for one scalo has no package names for."""
+    try:
+        return BaseDistro(codename)
+    except ValueError:
+        return None
+
+
+_LIBGIT2_PACKAGES: dict[BaseDistro, str] = {
+    BaseDistro.TRIXIE: "libgit2-1.9",
+    BaseDistro.BOOKWORM: "libgit2-1.5",
+    BaseDistro.NOBLE: "libgit2-1.7",
+    BaseDistro.JAMMY: "libgit2-1.1",
+    BaseDistro.FOCAL: "libgit2-28",
+}
+
+
+def libgit2_runtime_package(codename: str) -> str:
+    """Runtime libgit2 package name for a Debian/Ubuntu suite.
+
+    The library version is part of the package name and there is no virtual
+    provider, so each release has its own: trixie ``libgit2-1.9``, bookworm
+    ``libgit2-1.5``, noble ``libgit2-1.7``, jammy ``libgit2-1.1`` and focal
+    ``libgit2-28``. This is the same table as scalo-rs's ``libgit2_package``.
+
+    Args:
+        codename: Release codename, one of the ``BaseDistro`` values.
+
+    Returns:
+        The apt package name for that release.
+
+    Raises:
+        ValueError: If ``codename`` is not a release scalo knows. A guessed
+            name fails the image build with ``Unable to locate package``.
+    """
+    distro = _known_distro(codename)
+    if distro is None:
+        known = ", ".join(sorted(BaseDistro))
+        raise ValueError(f"No libgit2 package is known for release {codename!r}, expected one of: {known}")
+    return _LIBGIT2_PACKAGES[distro]
+
+
+class AptRepoContract(BaseModel):
+    """A custom APT repository."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    key_url: str
+    """GPG key URL for the repo."""
+
+    key_fingerprint: str = ""
+    """Expected OpenPGP fingerprint of ``key_url``, uppercase hex, no spaces.
+
+    Asserted before the key is dearmoured into the keyring. Without it the build
+    downloads the key fresh every time and trusts whatever comes back: a
+    compromised mirror or an intercepted TLS session serves its own key,
+    ``signed-by`` then validates the attacker's repo, and the image installs the
+    attacker's packages. Pinning converts an every-build trust-on-first-use into a one-time
+    one; it does not establish that the key was legitimate to begin with.
+
+    Empty skips the check, for a repo whose fingerprint has not been derived.
+    """
+
+    keyring: str
+    """Local keyring file path (e.g., ``/usr/share/keyrings/vendor.gpg``)."""
+
+    url: str
+    """Repository base URL (e.g., ``https://apt.vendor.example/deb``)."""
+
+    codename: str = ""
+    """Distribution codename (e.g., ``noble``, ``bookworm``).
+
+    If empty, the contract's ``distro_codename`` at generation time.
+    """
+
+    packages: list[str] = Field(default_factory=list)
+    """APT packages to install from this specific repo."""
+
+
+class NativeDepsContract(BaseModel):
+    """Runtime native dependencies for a container image.
+
+    Populate via ``NativeDepsContract.for_scalo_extras`` from the list of
+    ``pyproject.toml`` extras the app uses, or via ``for_scalo_features``
+    for polyglot apps that re-bind a Rust core.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    apt_repos: list[AptRepoContract] = Field(default_factory=list)
+    """Custom APT repositories to add before installing packages."""
+
+    apt_packages: list[str] = Field(default_factory=list)
+    """APT packages to install from default repos."""
+
+    distro: BaseDistro | None = Field(default=None, exclude_if=lambda value: value is None)
+    """The release the package names were resolved for, as scalo-rs records it.
+
+    None, and left out of the emitted contract, when the contract does not say.
+    """
+
+    unresolved_base_image: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    """The base image whose release could not be derived, so the default was assumed.
+
+    Left out of the emitted contract when unset.
+    """
+
+    contradicted_base_image: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    """The base image that names a different release from the one config stated.
+
+    Left out of the emitted contract when unset.
+    """
+
+    distro_codename: str = DEFAULT_DISTRO_CODENAME
+    """Base-image distro suite the package names were selected for.
+
+    Stated explicitly rather than sniffed from the base-image string, and
+    recorded in the emitted contract so CI can audit which suite an image
+    targets. Drives soname-versioned package names (e.g. libgit2). A contract
+    that names ``distro`` but not this takes it from ``distro``.
+    """
+
+    @model_validator(mode="before")
+    @classmethod
+    def _codename_follows_distro(cls, data: Any) -> Any:
+        """Read ``distro_codename`` from ``distro`` when only ``distro`` is given, as scalo-rs writes it."""
+        if isinstance(data, dict) and data.get("distro") is not None and "distro_codename" not in data:
+            return {**data, "distro_codename": data["distro"]}
+        return data
+
+    def is_empty(self) -> bool:
+        """True if there are no native deps to install."""
+        return not self.apt_repos and not self.apt_packages
+
+    @classmethod
+    def for_scalo_extras(
+        cls,
+        extras: list[str],  # noqa: ARG003, V107 -- no extra maps to a package, and callers still pass them
+        base_image: str,  # noqa: ARG003, V107 -- the signature matches for_scalo_features
+        *,
+        distro_codename: str = DEFAULT_DISTRO_CODENAME,
+    ) -> Self:
+        """Build runtime native deps from a list of scalo optional extras.
+
+        Pass the same extra strings used in ``pyproject.toml`` (e.g.
+        ``"kafka"``, ``"secrets-azure"``). No extra maps to a package, so the
+        contract records only the release, from ``distro_codename``.
+        ``base_image`` is accepted for parity with :meth:`for_scalo_features`.
+        """
+        return cls(distro=_known_distro(distro_codename), distro_codename=distro_codename)
+
+    @classmethod
+    def for_scalo_features(
+        cls,
+        features: list[str],
+        base_image: str,  # noqa: ARG003, V107 -- the release comes from distro_codename, never sniffed from the image
+        *,
+        distro_codename: str = DEFAULT_DISTRO_CODENAME,
+    ) -> Self:
+        """Build runtime native deps from a list of scalo-rs feature flags.
+
+        Mirrors scalo-rs's ``NativeDepsContract::for_scalo_features`` for
+        polyglot apps that re-bind Rust cores. Feature strings match Cargo
+        feature names exactly. The scalo-rs release build links librdkafka,
+        OpenSSL, zlib and zstd statically, so only ``directory-config-git``
+        installs a package: libgit2, named for ``distro_codename``.
+        """
+        packages = [libgit2_runtime_package(distro_codename)] if "directory-config-git" in features else []
+        return cls(apt_packages=packages, distro=_known_distro(distro_codename), distro_codename=distro_codename)
+
+
+__all__ = [
+    "DEFAULT_DISTRO_CODENAME",
+    "AptRepoContract",
+    "BaseDistro",
+    "NativeDepsContract",
+    "libgit2_runtime_package",
+]

@@ -24,22 +24,19 @@ jobs:
     strategy:
       matrix:
         platform:
-          - runner: ubuntu-22.04
+          - runner: ubuntu-24.04
             target: x86_64
             maturin_args: ""
-          - runner: ubuntu-22.04
+          - runner: ubuntu-24.04
             target: x86
             maturin_args: ""
-          - runner: ubuntu-22.04
+          - runner: ubuntu-24.04
             target: aarch64
             maturin_args: --no-default-features --features openssl-tls,kubederive,ws,latest,runtime
-          - runner: ubuntu-22.04
+          - runner: ubuntu-24.04
             target: armv7
             maturin_args: --no-default-features --features openssl-tls,kubederive,ws,latest,runtime
-          - runner: ubuntu-22.04
-            target: s390x
-            maturin_args: ""
-          - runner: ubuntu-22.04
+          - runner: ubuntu-24.04
             target: ppc64le
             maturin_args: ""
     steps:
@@ -55,14 +52,6 @@ jobs:
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
           manylinux: auto
           before-script-linux: |
-            # --- s390x baseline z10 ---------------------------------
-            if [[ "${{ matrix.platform.target }}" == "s390x" ]]; then
-                export CFLAGS="-march=z10 -mzarch"
-                export CXXFLAGS="$CFLAGS"
-                export RUSTFLAGS="-C target-cpu=z10"
-            fi
-            # --------------------------------------------------------
-
             # If we're running on rhel centos, install needed packages.
             if command -v yum &> /dev/null; then
                 yum update -y && yum install -y perl-core openssl openssl-devel pkgconfig libatomic
@@ -87,16 +76,16 @@ jobs:
     strategy:
       matrix:
         platform:
-          - runner: ubuntu-22.04
+          - runner: ubuntu-24.04
             target: x86_64
             maturin_args: ""
-          - runner: ubuntu-22.04
+          - runner: ubuntu-24.04
             target: x86
             maturin_args: ""
-          - runner: ubuntu-22.04
+          - runner: ubuntu-24.04
             target: aarch64
             maturin_args: --no-default-features --features openssl-tls,kubederive,ws,latest,runtime
-          - runner: ubuntu-22.04
+          - runner: ubuntu-24.04
             target: armv7
             maturin_args: --no-default-features --features openssl-tls,kubederive,ws,latest,runtime
     steps:
@@ -112,14 +101,6 @@ jobs:
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
           manylinux: musllinux_1_2
           before-script-linux: |
-            # --- s390x baseline z10 ---------------------------------
-            if [[ "${{ matrix.platform.target }}" == "s390x" ]]; then
-                export CFLAGS="-march=z10 -mzarch"
-                export CXXFLAGS="$CFLAGS"
-                export RUSTFLAGS="-C target-cpu=z10"
-            fi
-            # --------------------------------------------------------
-
             # If we're running on rhel centos, install needed packages.
             if command -v yum &> /dev/null; then
                 yum update -y && yum install -y perl-core openssl openssl-devel pkgconfig libatomic

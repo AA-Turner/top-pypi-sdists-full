@@ -53,15 +53,18 @@ jobs:
     continue-on-error: ${{ matrix.ansible == 'devel' }}
     permissions:
       contents: write  # Required for uploading coverage reports
+    env:
+      # Prefetched sp_WhoIsActive.sql so tests skip the GitHub download.
+      WHOISACTIVE_LOCAL_FILE: ${{ github.workspace }}/prefetch/sp_WhoIsActive.sql
     strategy:
       matrix:
         # https://docs.ansible.com/ansible/latest/reference_appendices/release_and_maintenance.html#ansible-core-support-matrix
         ansible:
           # It's important that Sanity is tested against all stable-X.Y branches
           # Testing against `devel` may fail as new tests are added.
-          - stable-2.19
           - stable-2.20
           - stable-2.21
+          - stable-2.22
           - devel
     runs-on: ubuntu-latest
     steps:
@@ -86,7 +89,7 @@ jobs:
         working-directory: ./ansible_collections/${{env.NAMESPACE}}/${{env.COLLECTION_NAME}}
 
       # See the reports at https://codecov.io/gh/lowlydba/lowlydba.sqlserver
-      - uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           fail_ci_if_error: false
         env:
@@ -128,7 +131,32 @@ jobs:
   # multiple versions see the following for an example:
   # https://github.com/ansible-collections/community.zabbix/tree/master/.github/workflows
 
+  # Fetch files that tests would otherwise download straight from GitHub (rate limits/403s),
+  # retrying here once, then hand them to the integration jobs as an artifact.
+  prefetch:
+    name: Prefetch test downloads
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - name: Download sp_WhoIsActive
+        run: |
+          mkdir -p prefetch
+          curl --fail --silent --show-error --location \
+            --retry 5 --retry-delay 10 --retry-all-errors \
+            --output prefetch/sp_WhoIsActive.sql \
+            https://raw.githubusercontent.com/amachanic/sp_whoisactive/master/sp_WhoIsActive.sql
+          test -s prefetch/sp_WhoIsActive.sql
+
+      - name: Upload prefetched files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-test-prefetch
+          path: prefetch/
+          if-no-files-found: error
+          retention-days: 1
   integration:
+    needs: [prefetch]
     runs-on: ubuntu-latest
     name: I (Ⓐ${{ matrix.ansible }}+py${{ matrix.python }})
     # Historically ~17m avg, ~31m max; guard against hung SQL Server containers
@@ -136,6 +164,9 @@ jobs:
     continue-on-error: ${{ matrix.ansible == 'devel' }}
     permissions:
       contents: write  # Required for uploading coverage reports
+    env:
+      # Prefetched sp_WhoIsActive.sql so tests skip the GitHub download.
+      WHOISACTIVE_LOCAL_FILE: ${{ github.workspace }}/prefetch/sp_WhoIsActive.sql
     services:
       sqlserver:
         image: mcr.microsoft.com/mssql/server:2025-latest # zizmor: ignore[unpinned-images] -- Trusted publisher for this CI use case
@@ -148,12 +179,12 @@ jobs:
       fail-fast: false
       matrix:
         ansible:
-          - stable-2.19
           - stable-2.20
           - stable-2.21
+          - stable-2.22
           - devel
         python:
-          - 3.10
+          - 3.11
 
     steps:
       - name: Check out code
@@ -161,6 +192,12 @@ jobs:
         with:
           path: ansible_collections/${{env.NAMESPACE}}/${{env.COLLECTION_NAME}}
           persist-credentials: false
+
+      - name: Download prefetched test files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-test-prefetch
+          path: ${{ github.workspace }}/prefetch
 
       - name: Set integration test options
         working-directory: ./ansible_collections/${{env.NAMESPACE}}/${{env.COLLECTION_NAME}}/tests/integration
@@ -180,7 +217,7 @@ jobs:
         working-directory: ./ansible_collections/${{env.NAMESPACE}}/${{env.COLLECTION_NAME}}
 
       # See the reports at https://codecov.io/gh/lowlydba/lowlydba.sqlserver
-      - uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           fail_ci_if_error: false
         env:
@@ -189,9 +226,9 @@ jobs:
   ci-test-rollup:
     name: Are we good? (Linux)
     runs-on: ubuntu-slim
-    needs: [sanity, integration, pester]
+    needs: [sanity, prefetch, integration, pester]
     if: always()
     steps:
-      - uses: lowlydba/are-we-good@f506ed6324f55ec5e4ff5d92204a72c7f1c2b4f8 # v1.0.5
+      - uses: lowlydba/are-we-good@6b10e5f2697555fbaf7f8f37ce38d4454c954a4c # v1.2.2
         with:
           jobs: ${{ toJSON(needs) }}

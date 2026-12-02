@@ -289,7 +289,7 @@ class TestAnApplicationsRunOverA2AReachesItsCompanies:
     """Found on r1: a company's turn reached its always-on deployment over
     A2A, and its agent answered that it had no tool to ask the company it works with — the
     adapter, which runs every A2A task, reached the gateway with the run's token alone and
-    without the application's companies, which only the AG-UI and Vercel runs were given.
+    without the agent's companies, which only the AG-UI and Vercel runs were given.
     """
 
     @pytest.mark.asyncio
@@ -298,8 +298,8 @@ class TestAnApplicationsRunOverA2AReachesItsCompanies:
     ) -> None:
         from agent_runtimes.adapters.base import AgentContext
         from agent_runtimes.adapters.pydantic_ai_adapter import PydanticAIAdapter
-        from agent_runtimes.apps import poppy_connections, principal
-        from agent_runtimes.models.models import remember_app_instance
+        from agent_runtimes.agents import poppy_connections, principal
+        from agent_runtimes.models.models import remember_agentspec_instance
         from agent_runtimes.tests.test_pydantic_ai_adapter_model_budget import _Agent
 
         seen: list[dict[str, str]] = []
@@ -330,8 +330,8 @@ class TestAnApplicationsRunOverA2AReachesItsCompanies:
             pact=None,
             commerce=None,
         )
-        remember_app_instance(
-            "agent-kept", {"app_uid": "01APP", "deployment_uid": "dep-kept"}
+        remember_agentspec_instance(
+            "agent-kept", {"agentspec_uid": "01APP", "deployment_uid": "dep-kept"}
         )
         poppy_connections.remember_agent("agent-kept", app)
         principal.give_principal_token("dep-kept", "principal-token", expires_in=3600)
@@ -346,7 +346,7 @@ class TestAnApplicationsRunOverA2AReachesItsCompanies:
                 )
             ]
         finally:
-            remember_app_instance("agent-kept", None)
+            remember_agentspec_instance("agent-kept", None)
             poppy_connections.forget()
             principal.forget_principal_token("dep-kept")
         [company] = agent.calls[0]["toolsets"]

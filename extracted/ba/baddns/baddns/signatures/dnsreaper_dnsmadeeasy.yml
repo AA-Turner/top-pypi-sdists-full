@@ -1,0 +1,13 @@
+identifiers:
+  cnames: []
+  ips: []
+  nameservers:
+  - type: word
+    value: dnsmadeeasy
+  - type: word
+    value: digicertdns.com
+  not_cnames: []
+matcher_rule: null
+mode: dns_nosoa
+service_name: dnsmadeeasy.com
+source: dnsreaper

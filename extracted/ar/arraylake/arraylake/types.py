@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, time, timedelta
 from enum import Enum, StrEnum
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Generic, Literal, Self, TypeAlias, TypedDict, TypeVar
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Generic, Literal, Self, TypeAlias, TypedDict, TypeVar, get_args
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -517,10 +517,22 @@ class RepoVisibility(StrEnum):
 
 Platform = Literal["s3", "s3-compatible", "minio", "gs", "azure"]
 
+
+class BucketPlatform(StrEnum):
+    S3 = "s3"
+    S3_COMPATIBLE = "s3-compatible"
+    MINIO = "minio"
+    GS = "gs"
+    AZURE = "azure"
+
+
+# A newer server can name a platform this client does not know. Raising while parsing would break every bucket and
+# repo listing, not just the unknown bucket, so responses keep the raw string. Requests stay strictly typed as ``Platform``.
+ResponsePlatform: TypeAlias = OpenEnum[BucketPlatform]
+
 _REDACTED = "**********"
 
 
-# Server copy: server/arraylake_api/schema/credentials.py
 class RedactedReprModel(BaseModel):
     """Base model that masks sensitive fields in ``repr()``/``str()`` output.
 
@@ -595,6 +607,23 @@ class R2CustomerManagedRoleAuth(BaseModel):
         return _reveal_or_mask_secret(v, info)
 
 
+class S3CompatibleWebIdentityAuth(BaseModel):
+    """Temporary credentials vended through an S3-compatible store's STS ``AssumeRoleWithWebIdentity``.
+
+    Arraylake acts as an OpenID provider: the store trusts Arraylake's issuer, and each credential
+    request exchanges a short-lived signed token that carries the repo prefix. No customer secret is
+    stored, so there is nothing to mask.
+    """
+
+    method: Literal["s3_compatible_web_identity"]
+    # The OpenID client id the store was configured with; tokens are minted for this audience.
+    audience: str = Field(min_length=1)
+    # ARN the store reports for the provider's role policy, e.g. arn:minio:iam:::role/<id>.
+    role_arn: str | None = None
+    # Defaults to the bucket's extra_config["endpoint_url"] when unset.
+    sts_endpoint_url: str | None = None
+
+
 AZURE_STORAGE_ACCOUNT_PATTERN = r"^[a-z0-9]{3,24}$"
 AzureStorageAccount = Annotated[str, StringConstraints(pattern=AZURE_STORAGE_ACCOUNT_PATTERN)]
 
@@ -606,7 +635,11 @@ class AzureDelegatedCredentialsAuth(BaseModel):
 
 
 CustomerManagedRoleAuth: TypeAlias = (
-    AWSCustomerManagedRoleAuth | GCPCustomerManagedRoleAuth | R2CustomerManagedRoleAuth | AzureDelegatedCredentialsAuth
+    AWSCustomerManagedRoleAuth
+    | GCPCustomerManagedRoleAuth
+    | R2CustomerManagedRoleAuth
+    | S3CompatibleWebIdentityAuth
+    | AzureDelegatedCredentialsAuth
 )
 
 
@@ -637,6 +670,37 @@ class AnonymousAuth(BaseModel):
 
 
 AuthConfig: TypeAlias = CustomerManagedRoleAuth | BucketPolicyAuth | HmacAuth | AnonymousAuth
+
+
+def _known_auth_methods() -> frozenset[str]:
+    return frozenset(
+        method
+        for model in get_args(AuthConfig)
+        for method in get_args(model.model_fields["method"].annotation)  # each model's ``method`` is a Literal
+    )
+
+
+class UnknownAuth(BaseModel):
+    """The auth method of a bucket from a server newer than this client.
+
+    Only the method name is kept: the rest of the config is dropped because it may hold secrets this client cannot redact.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    method: str
+
+    @field_validator("method")
+    @classmethod
+    def _reject_known_method(cls, method: str) -> str:
+        # A known method with a malformed config must fail loudly, not be mistaken for a newer method.
+        if method in _known_auth_methods():
+            raise ValueError(f"The auth config for method {method!r} is malformed.")
+        return method
+
+
+# A newer server can name an auth method this client does not know; one such bucket must not break every listing.
+ResponseAuthConfig: TypeAlias = AuthConfig | UnknownAuth
 
 
 class BucketModel(BaseModel):
@@ -739,7 +803,6 @@ class BucketModel(BaseModel):
         else:
             raise ValueError(f"Unsupported platform for VCC store config: {self.platform}")
 
-    # Server copy: server/arraylake_api/services/icechunk_storage.py:bucket_obstore_store
     def as_obstore_store(
         self,
         credentials: TempCredentials | None,
@@ -885,6 +948,8 @@ class Bucket(BucketModel):
     created: datetime = Field(default_factory=utc_now)
     updated: datetime
     created_by: EmailStr | None = None
+    # Widens BucketModel.platform, which requests keep strictly typed.
+    platform: ResponsePlatform  # type: ignore[assignment]
 
     # NOTE: To prevent credential leakage, we don't share the auth_config here.
 
@@ -992,6 +1057,7 @@ AuthConfigPatch: TypeAlias = (
     AWSRoleAuthPatch
     | GCPCustomerManagedRoleAuth
     | R2AuthPatch
+    | S3CompatibleWebIdentityAuth
     | AzureDelegatedCredentialsAuth
     | BucketPolicyAuth
     | HmacAuth
@@ -1040,6 +1106,7 @@ class NewBucket(BucketModel):
             "aws_customer_managed_role",
             "gcp_customer_managed_role",
             "r2_customer_managed_role",
+            "s3_compatible_web_identity",
             "azure_credential_delegation",
             "anonymous",
             "hmac",
@@ -1060,6 +1127,8 @@ class NewBucket(BucketModel):
                     and ".r2." in info.data["extra_config"]["endpoint_url"]
                 ):
                     raise ValueError("R2 customer managed role is only supported for R2 buckets.")
+            if auth_config.method == "s3_compatible_web_identity" and not info.data["platform"] == "s3-compatible":
+                raise ValueError("S3-compatible web identity is only supported for s3-compatible buckets.")
             if auth_config.method == "azure_credential_delegation" and not info.data["platform"] == "azure":
                 raise ValueError("Azure credential delegation is only supported for azure buckets.")
             _validate_role_auth_shared_secret(auth_config)
@@ -1107,6 +1176,7 @@ class BucketModifyRequest(BaseModel):
             "aws_customer_managed_role",
             "gcp_customer_managed_role",
             "r2_customer_managed_role",
+            "s3_compatible_web_identity",
             "azure_credential_delegation",
             "anonymous",
             "hmac",
@@ -1129,7 +1199,7 @@ class BucketResponse(Bucket):
     """A response after successfully creating a bucket configuration."""
 
     is_default: bool
-    auth_config: AuthConfig | None = None
+    auth_config: ResponseAuthConfig | None = None
     health: BucketHealth | None = None
 
 
@@ -1374,6 +1444,7 @@ class SubscriptionStatus(StrEnum):
     ACTIVE = "active"
     ORPHANED = "orphaned"
     PENDING_CLAIM = "pending_claim"
+    REVOKED = "revoked"
 
 
 class ExchangeListingPricingModel(StrEnum):
@@ -1435,6 +1506,8 @@ class RepoSubscriptionInfo(BaseModel):
     pricing_type: OpenEnum[SubscriptionPricingType] | None = None
     price_minor_units: int | None = None
     currency: str = "USD"
+    # Set only on a revoked subscription
+    revoked_at: datetime | None = None
 
 
 class RepoHealth(BaseModel):
@@ -1692,14 +1765,12 @@ class ApiClientResponse(BaseModel):
         return datetime_to_isoformat(dt)
 
 
-# Server copy: server/arraylake_api/schema/credentials.py
 class CredentialRefresh(BaseModel):
     """Absolute https URL that returns a fresh credential of the same shape; the caller sends its own Authorization."""
 
     url: str
 
 
-# Server copy: server/arraylake_api/schema/credentials.py
 class _RefreshableCredentials(RedactedReprModel):
     """A shared wire contract: fields are only ever added, with defaults, never renamed, removed or retyped.
     Clients ignore unknown fields and treat an unknown ``provider`` as unsupported for that container."""
@@ -1710,7 +1781,6 @@ class _RefreshableCredentials(RedactedReprModel):
         return self.model_copy(update={"refresh": CredentialRefresh(url=url)})
 
 
-# Server copy: server/arraylake_api/schema/credentials.py
 class S3Credentials(_RefreshableCredentials):
     provider: Literal["s3"] = "s3"
     aws_access_key_id: str
@@ -1721,7 +1791,6 @@ class S3Credentials(_RefreshableCredentials):
     __redacted_repr_fields__ = frozenset({"aws_access_key_id", "aws_secret_access_key", "aws_session_token"})
 
 
-# Server copy: server/arraylake_api/schema/credentials.py
 class GSCredentials(_RefreshableCredentials):
     provider: Literal["gcs"] = "gcs"
     access_token: str
@@ -1731,7 +1800,6 @@ class GSCredentials(_RefreshableCredentials):
     __redacted_repr_fields__ = frozenset({"access_token"})
 
 
-# Server copy: server/arraylake_api/schema/credentials.py
 class AzureCredentials(_RefreshableCredentials):
     provider: Literal["azure"] = "azure"
     sas_token: str  # User delegation SAS token
@@ -1744,7 +1812,6 @@ class AzureCredentials(_RefreshableCredentials):
 KNOWN_CREDENTIAL_PROVIDERS = frozenset({"s3", "gcs", "azure"})
 
 
-# Server copy: server/arraylake_api/schema/credentials.py
 def _infer_credential_provider(value: Any) -> Any:
     # Servers older than the provider field send no tag; infer it from the fields each shape always had.
     if isinstance(value, Mapping) and "provider" not in value:
@@ -1754,20 +1821,17 @@ def _infer_credential_provider(value: Any) -> Any:
     return value
 
 
-# Server copy: server/arraylake_api/schema/credentials.py
 # Validation picks the member by its provider literal; the schema stays a plain anyOf, since a oneOf would break old clients.
 TempCredentials: TypeAlias = Annotated[S3Credentials | GSCredentials | AzureCredentials, BeforeValidator(_infer_credential_provider)]
 
 
 ### Icechunk workarounds
 # GcsBearerCredential is not included in AnyGcsCredential, so we need to create a new type alias
-# Server copy: server/arraylake_api/services/icechunk_storage.py
 ICECHUNK_ANY_CREDENTIAL: TypeAlias = (
     icechunk.AnyS3Credential | icechunk.GcsBearerCredential | icechunk.AnyGcsCredential | icechunk.AnyAzureCredential | None
 )
 
 
-# Server copy: server/arraylake_api/schema/credentials.py
 class VirtualChunkCredentials(BaseModel):
     """Credentials and refresh metadata for a single virtual chunk bucket.
 
@@ -1783,7 +1847,7 @@ class VirtualChunkCredentials(BaseModel):
     credentials: TempCredentials | None = None
     org: OrgName
     bucket_nickname: BucketNickname
-    platform: Platform
+    platform: ResponsePlatform
     # If set, create a VCC with this name at runtime (e.g., for filtered subscriptions
     # where subsync writes placeholder refs like vcc://__al_source/CHUNK_ID)
     # If None, assume the VCC already exists
@@ -1839,7 +1903,6 @@ class VirtualChunkCredentials(BaseModel):
             raise ValueError(f"Unsupported platform for VCC store config: {self.platform}")
 
 
-# Server copy: server/arraylake_api/schema/credentials.py
 class OpenRepoResponse(BaseModel):
     """Everything the client needs to open an icechunk repo."""
 

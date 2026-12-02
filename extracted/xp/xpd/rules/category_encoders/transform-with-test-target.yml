@@ -1,0 +1,37 @@
+id: transform-with-test-target
+language: python
+severity: error
+message: transform($X, $Y) gives a LeaveOneOutEncoder the test labels, and it takes each row's own label out of its code. It scored 0.691 AUC on data with no signal, against 0.517 without the labels. Call $E.transform($X).
+rule:
+  any:
+    - pattern: $E.transform($X, y=$Y)
+    - pattern: $E.transform($X, $Y)
+  inside:
+    stopBy: { kind: function_definition }
+    any: [{ kind: function_definition }, { kind: module }]
+    has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $E } }, { has: { field: right, regex: '(^|[^\w])LeaveOneOutEncoder\(' } }] }
+constraints:
+  X: { regex: '(?i)(^|[^a-z])(test|holdout)([^a-z]|$)|(^|(^|[^a-z])(x|df|data)_)(val|valid|validation)([^a-z]|$)', not: { regex: '(?i)train|concat|append|stack' } }
+  Y: { not: { any: [{ kind: keyword_argument }, { regex: '^(True|False|None)$' }] } }
+fix: $E.transform($X)
+metadata: { fix: unsafe }
+---
+id: transform-with-test-target
+language: python
+severity: info
+message: transform($X, $Y) passes the test labels to the encoder. The target in transform is for the training rows, where it adds the noise of sigma or randomized=True. Call $E.transform($X).
+rule:
+  any:
+    - pattern: $E.transform($X, y=$Y)
+    - pattern: $E.transform($X, $Y)
+  inside:
+    stopBy: { kind: function_definition }
+    any: [{ kind: function_definition }, { kind: module }]
+    all:
+      - has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $E } }, { has: { field: right, regex: '(^|[^\w])(CatBoostEncoder|CountTargetEncoder|GLMMEncoder|JamesSteinEncoder|MEstimateEncoder|QuantileEncoder|SummaryEncoder|TargetEncoder|WOEEncoder|PolynomialWrapper)\(' } }] }
+      - not: { has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $E } }, { has: { field: right, regex: '(^|[^\w])LeaveOneOutEncoder\(' } }] } }
+constraints:
+  X: { regex: '(?i)(^|[^a-z])(test|holdout)([^a-z]|$)|(^|(^|[^a-z])(x|df|data)_)(val|valid|validation)([^a-z]|$)', not: { regex: '(?i)train|concat|append|stack' } }
+  Y: { not: { any: [{ kind: keyword_argument }, { regex: '^(True|False|None)$' }] } }
+fix: $E.transform($X)
+metadata: { fix: unsafe }

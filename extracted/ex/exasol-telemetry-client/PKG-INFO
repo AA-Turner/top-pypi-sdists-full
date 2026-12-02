@@ -1,0 +1,25 @@
+Metadata-Version: 2.4
+Name: exasol-telemetry-client
+Version: 0.2.1
+Summary: 
+License-Expression: MIT
+License-File: LICENSE
+Keywords: exasol,telemetry
+Author: Exasol AG
+Author-email: opensource@exasol.com
+Requires-Python: >=3.10,<4.0
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Requires-Dist: requests (>=2.33.0,<3)
+Requires-Dist: urllib3 (>=2.6.3,<3)
+Project-URL: Homepage, https://github.com/exasol/telemetry-client-python
+Project-URL: Repository, https://github.com/exasol/telemetry-client-python
+Description-Content-Type: text/markdown
+
+# telemetry-client-python
+Telemetry client library for python
+

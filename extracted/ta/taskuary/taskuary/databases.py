@@ -1,0 +1,137 @@
+"""Named database cards: Postgres, MySQL, ClickHouse, Snowflake, BigQuery.
+
+WHY THESE EXIST WHEN "Any database (connection string)" ALREADY WORKS. That card asks you to know
+the SQLAlchemy URL shape and which driver to install, which is fine if you already do and a dead
+end if you do not - and "is Postgres supported?" is a question the Connections page should answer
+by having a card called Postgres on it. So these are the same executor with the dialect filled in,
+the default port known, and the driver named in the error you actually get.
+
+ONE EXECUTOR, FIVE TYPES. Each card either takes the pieces (host, database, user, and the
+password from its write-only secret) and this builds the URL, or takes a full `conn_str` and this
+gets out of the way. Everything downstream - the query, the row cap, the ODBC fallback - is
+db.run_report, unchanged.
+
+THEY ARE ALL READS. scopes puts every one at `read` and none of them ships a write verb: a report
+or an agent runs SELECTs. Changing data in a production database is not something this card can
+be talked into, whatever the query says, because the engine's own user is the ceiling - so point
+these at a read-only account and the ladder holds even if everything above it fails.
+"""
+import re
+from urllib.parse import quote_plus
+
+from .config import port_number
+
+# dialect, default port, the pip package whose absence you will otherwise learn about cryptically
+ENGINES = {
+    'postgresql': ('postgresql+psycopg2', 5432, 'psycopg2-binary'),
+    'mysql': ('mysql+pymysql', 3306, 'pymysql'),
+    'clickhouse': ('clickhouse+http', 8123, 'clickhouse-sqlalchemy'),
+    'snowflake': ('snowflake', None, 'snowflake-sqlalchemy'),
+    'bigquery': ('bigquery', None, 'sqlalchemy-bigquery'),
+    # (the owner, 2026-11-08: "all the ones that say coming soon just add them now") - CockroachDB speaks the Postgres wire, so the
+    # Postgres driver reads it; Oracle by service name (python-oracledb, thin: no Oracle client); DuckDB a file, opened read-only
+    'cockroachdb': ('postgresql+psycopg2', 26257, 'psycopg2-binary'),
+    'oracle': ('oracle+oracledb', 1521, 'oracledb'),
+    'duckdb': ('duckdb', None, 'duckdb-engine'),
+}
+PROBE = {'oracle': 'SELECT 1 FROM DUAL'}           # the card's Test: Oracle has no FROM-less SELECT
+
+
+# WHAT A SQL STATEMENT DOES IS ITS GRAMMAR (walk 35: a DELETE's card read "Read this query: DELETE FROM ..."): its own leading keyword, past
+# comments and brackets - a WITH's by the statement its CTEs lead into. Structure, never meaning.
+READS = frozenset({'select', 'show', 'describe', 'desc', 'explain', 'values', 'table', 'pragma'})
+_LEADS = re.compile(r'^(?:\s+|--[^\n]*(?:\n|$)|/\*.*?\*/|\()*([A-Za-z]+)', re.S)
+_WRITES = re.compile(r'\b(insert|update|delete|merge)\b', re.I)
+def statement(query) -> str:
+    "The statement's kind, lower-case ('select', 'delete', 'update', 'drop' ...) - '' where the text has no leading keyword."
+    q = re.sub(r"'(?:[^']|'')*'", "''", str(query or ''))
+    if not (m := _LEADS.match(q)): return ''
+    k = m.group(1).lower()
+    return (w.group(1).lower() if (w := _WRITES.search(q, m.end())) else 'select') if k == 'with' else k
+
+
+# EVERY EXECUTOR THAT RUNS A SQL STATEMENT, and every field a call names its statement by (walk 36: a Postgres DELETE sent as `sql` ran with no
+# card - the write check knew two types and one field). The executors read `query`; `sql` or `statement` is folded into it once (with_statement),
+# so what is judged is exactly what runs.
+SQL = frozenset({*ENGINES, 'mssql', 'database', 'sqlite'})
+STATEMENT_KEYS = ('query', 'sql', 'statement')
+_DESTROYS = re.compile(r'\b(delete|drop|truncate)\b', re.I)
+def _stmts(cfg) -> list: return list(dict.fromkeys(str(cfg[k]) for k in STATEMENT_KEYS if str((cfg or {}).get(k) or '').strip()))
+
+
+def with_statement(cfg: dict) -> dict:
+    "The call with its statement under `query`, whichever field named it; two different ones stay both, joined - one statement they are not."
+    rest = {k: v for k, v in (cfg or {}).items() if k not in STATEMENT_KEYS}
+    return {**rest, 'query': '; '.join(qs)} if (qs := _stmts(cfg)) else rest
+
+
+def kind(cfg: dict) -> str:
+    """A SQL call as one kind of the owner's rulebook (presspolicy): 'read' only where every statement it names is provably one SELECT (db.read_only,
+    its grammar); 'destroy_data' where one deletes, drops or truncates; else a write through his connection. Not provably a read is a write.
+    No statement at all runs nothing - its executor says so."""
+    from .db import _QUOTED, read_only
+    bad = []
+    for q in _stmts(cfg):
+        try: read_only(q)
+        except ValueError: bad.append(q)
+    if not bad: return 'read'
+    return 'destroy_data' if any(_DESTROYS.search(_QUOTED.sub(' ', q)) for q in bad) else 'send_connector'
+
+
+def url_for(engine: str, cfg: dict) -> str:
+    """The SQLAlchemy URL for one card. `conn_str` always wins - somebody who has one should not
+    have to take it apart into fields to use it."""
+    if (cfg.get('conn_str') or '').strip():
+        return cfg['conn_str'].strip()
+    dialect, port, _pkg = ENGINES[engine]
+    user, pw = cfg.get('user') or '', cfg.get('password') or ''
+    db = (cfg.get('database') or '').strip()
+    host = (cfg.get('host') or '').strip()
+
+    if engine == 'bigquery':
+        # no host, no password: the project is the authority and credentials come from the
+        # environment (GOOGLE_APPLICATION_CREDENTIALS or the gcloud login), like every other
+        # Google client. A dataset is optional and scopes unqualified table names.
+        project = (cfg.get('project') or db).strip()
+        if not project: raise RuntimeError('BigQuery needs a project')
+        return f"bigquery://{project}" + (f"/{cfg['dataset'].strip()}" if cfg.get('dataset') else '')
+
+    if engine == 'duckdb':
+        path = (cfg.get('path') or db).strip()
+        if not path: raise RuntimeError('DuckDB needs the path of its database file')
+        return f"duckdb:///{path}?access_mode=read_only"
+
+    if engine == 'snowflake':
+        # snowflake://user:pw@account/database/schema?warehouse=&role= - the account identifier
+        # goes where a host would, and warehouse is usually required for a query to run at all.
+        account = (cfg.get('account') or host).strip()
+        if not (account and user): raise RuntimeError('Snowflake needs an account identifier and a user')
+        tail = f"/{db}" + (f"/{cfg['schema'].strip()}" if cfg.get('schema') else '') if db else ''
+        opts = [f'{k}={quote_plus(str(cfg[k]))}' for k in ('warehouse', 'role') if cfg.get(k)]
+        return (f"snowflake://{quote_plus(user)}:{quote_plus(pw)}@{account}{tail}"
+                + (f"?{'&'.join(opts)}" if opts else ''))
+
+    if not host: raise RuntimeError(f'{engine} needs a host')
+    if not db: raise RuntimeError(f'{engine} needs a database name')
+    at = f"{quote_plus(user)}:{quote_plus(pw)}@" if user else ''
+    raw = cfg.get('port') or port
+    try: where = f"{host}:{port_number(raw)}"
+    except ValueError: raise RuntimeError(f'{engine} port {raw!r} is not a number from 1 to 65535') from None
+    return f'{dialect}://{at}{where}/' + (f'?service_name={quote_plus(db)}' if engine == 'oracle' else db)
+
+
+def runner(engine: str):
+    """One executor per card, all the same code with the dialect bound."""
+    def run(cfg):
+        from . import db
+        try:
+            return db.run_report({**cfg, 'conn_str': url_for(engine, cfg)})
+        except ImportError as e:
+            # ...A MISSING DRIVER IS THE CARD'S INSTALL BUTTON (deps.missing - round 3, 2026-11-22: it said "run: pip install ..." with no button,
+            # where every other card offers the install): a driver the button cannot install is said in plain words
+            from . import deps
+            if (m := deps.missing(e, engine)): raise m from e
+            raise RuntimeError(f"{engine}'s driver ({ENGINES[engine][2]}) is not installed on this computer") from e
+    run.__doc__ = (f'{{"query"}} - run a read-only SQL query against {engine} through SQLAlchemy. '
+                   f'Give the card host/database/user (password is its secret), or a full conn_str.')
+    return run

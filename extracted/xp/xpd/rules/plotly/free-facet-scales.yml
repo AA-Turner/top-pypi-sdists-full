@@ -1,0 +1,109 @@
+id: free-facet-scales
+language: python
+severity: info
+message: matches=None gives each facet its own scale, so the same value sits at a different height in each panel. A value of 5 was drawn at 0.70 of one panel and at 0.45 of the next. Tufte's small multiples keep one design in every frame so that only the data varies. Drop matches=None to keep the shared axes that px draws, unless the panels have different units.
+rule:
+  kind: call
+  pattern: $FN($$$ARGS)
+  all:
+    - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^update_[xy]axes$' } }, { has: { field: object, matches: figure } }] }
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^matches$' } }, { has: { field: value, kind: none } }] } }
+utils:
+  new-faceted-figure:
+    kind: call
+    all:
+      - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(area|bar|box|choropleth|density_contour|density_heatmap|ecdf|funnel|histogram|imshow|line|line_geo|pie|scatter|scatter_geo|strip|timeline|violin)$' } }, { has: { field: object, matches: { px: { ALIAS: { pattern: $PX } } } } }] }
+      - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^(facet_col|facet_row|facet_col_wrap)$' } } }
+  figure-expr:
+    any:
+      - matches: new-faceted-figure
+      - kind: call
+        all:
+          - has: { field: function, kind: attribute, has: { field: attribute, regex: '^(update_|add_|for_each_)' } }
+          - has: { stopBy: { not: { any: [{ kind: call }, { kind: attribute }] } }, matches: new-faceted-figure }
+  figure:
+    any:
+      - matches: figure-expr
+      - { kind: identifier, pattern: $FIG }
+rewriters:
+  - id: drop
+    rule: { kind: keyword_argument, has: { field: name, regex: ^matches$ } }
+    fix: ""
+  - id: keep
+    rule:
+      pattern: $ARG
+      not:
+        any:
+          - kind: comment
+          - kind: line_continuation
+          - kind: keyword_argument
+            has: { field: name, regex: ^matches$ }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [drop, keep], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: $FN($REST)
+metadata: { style: house, fix: unsafe, holds: { FIG: { matches: figure-expr } } }
+---
+id: free-facet-scales
+language: python
+severity: info
+message: make_subplots gives each panel its own y scale, and this loop draws $Y in every panel, so the same value sits at a different height in each one. A bar of 5 next to a bar of 10 was drawn just as tall. Tufte's small multiples keep one design in every frame so that only the data varies. Pass shared_yaxes="all" to make_subplots.
+rule:
+  kind: call
+  all:
+    - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^add_trace$' } }, { has: { field: object, matches: figure } }] }
+    - has:
+        field: arguments
+        has:
+          nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }
+          kind: call
+          all:
+            - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(Scatter|Scattergl|Bar|Box|Violin)$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+            - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^y$' } }, { has: { field: value, kind: subscript, pattern: $Y, has: { field: subscript, kind: string, not: { regex: '(?i)^[rbu]*["'']values?["'']$' } } } }] } }
+            - not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^(yaxis)$' } } } }
+    - matches: loop-cell
+    - not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^(secondary_y)$' } } } }
+    - not: { inside: { stopBy: end, kind: module, regex: 'matches|shared_yaxes|yaxis[0-9]*_range|update_yaxes\([^)]*range' } }
+utils:
+  new-subplots-without-shared-y:
+    kind: call
+    all:
+      - has: { field: function, regex: '(^|\.)make_subplots$' }
+      - inside: { stopBy: end, kind: module, has: { stopBy: end, any: [{ kind: import_statement }, { kind: import_from_statement }], regex: 'plotly\.(subplots|tools)|from plotly import [^\n]*(subplots|tools)' } }
+      - not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^shared_yaxes$' } } } }
+  figure-expr:
+    any:
+      - matches: new-subplots-without-shared-y
+      - kind: call
+        all:
+          - has: { field: function, kind: attribute, has: { field: attribute, regex: '^(update_|add_|for_each_)' } }
+          - has: { stopBy: { not: { any: [{ kind: call }, { kind: attribute }] } }, matches: new-subplots-without-shared-y }
+  figure:
+    any:
+      - matches: figure-expr
+      - { kind: identifier, pattern: $FIG }
+  loop-cell:
+    kind: call
+    has:
+      field: arguments
+      has:
+        all:
+          - any:
+              - { kind: keyword_argument, has: { field: name, regex: '^(row|col)$' } }
+              - { nthChild: { position: 2, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }, { kind: keyword_argument }] } } } }
+              - { nthChild: { position: 3, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }, { kind: keyword_argument }] } } } }
+          - any: [{ matches: cell-var }, { has: { stopBy: end, matches: cell-var } }]
+  cell-var:
+    kind: identifier
+    pattern: $V
+    not: { inside: { kind: keyword_argument, field: name } }
+    inside:
+      stopBy: end
+      kind: for_statement
+      any:
+        - has: { field: left, any: [{ pattern: $V }, { has: { stopBy: end, pattern: $V } }] }
+        - has: { field: body, has: { stopBy: end, kind: assignment, has: { field: left, any: [{ pattern: $V }, { has: { stopBy: end, pattern: $V } }] } } }
+metadata: { style: house, holds: { FIG: { matches: figure-expr } } }

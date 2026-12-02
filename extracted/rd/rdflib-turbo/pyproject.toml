@@ -1,0 +1,90 @@
+[build-system]
+requires = ["maturin==1.16.0"]
+build-backend = "maturin"
+
+[project]
+name = "rdflib-turbo"
+version = "0.2.0a53"
+description = "Native exact-term RDF datasets, parsing and SPARQL for Python"
+readme = "README.md"
+requires-python = ">=3.11,<3.16"
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE-MIT", "LICENSE-APACHE", "vendor/**/LICENSE*"]
+authors = [{ name = "DataRoad Inc, Delaware, USA, trading as Legra" }]
+dependencies = ["rdflib>=7.3,<8"]
+
+[project.urls]
+Repository = "https://github.com/legra-ai/rdflib-turbo"
+Issues = "https://github.com/legra-ai/rdflib-turbo/issues"
+
+[project.scripts]
+rdfpipe-turbo = "rdflib_turbo_alias:rdfpipe_command"
+sparqlquery-turbo = "rdflib_turbo_alias:sparqlquery_command"
+csv2rdf-turbo = "rdflib_turbo_alias:csv2rdf_command"
+rdf2dot-turbo = "rdflib_turbo_alias:rdf2dot_command"
+rdfs2dot-turbo = "rdflib_turbo_alias:rdfs2dot_command"
+rdfgraphisomorphism-turbo = "rdflib_turbo_alias:rdfgraphisomorphism_command"
+
+[project.optional-dependencies]
+test = [
+    "packaging>=26.3",
+    "owlrl==7.6.2",
+    "pyshacl-turbo>=0.5.0",
+    "pytest<10,>=8",
+    "pytest-cov>=7.1,<8",
+    "ruff>=0.12",
+    "owlrl-turbo>=0.2.0a1,<0.3",
+]
+
+[tool.maturin]
+profile = "release"
+locked = true
+editable-profile = "release"
+features = ["pyo3/extension-module", "pyo3/abi3-py311", "persistence"]
+python-source = "python"
+module-name = "rdflib_turbo._native"
+include = [{path = "rdflib_turbo_alias.py", format = "wheel"}, {path = "rdflib_turbo_alias.pth", format = "wheel"}, {path = "tools/**/*", format = "sdist"}, {path = ".cargo/config.toml", format = "sdist"}, {path = "uv.lock", format = "sdist"}, {path = "build_support/**/*", format = "sdist"}, {path = "vendor/**/*", format = "sdist"}, {path = "crates/store-bridge/**/*", format = "sdist"}, {path = "tests/**/*", format = "sdist"}, {path = "docs/**/*", format = "sdist"}, {path = "scripts/**/*", format = "sdist"}, {path = ".github/**/*", format = "sdist"}, {path = "rust-toolchain.toml", format = "sdist"}]
+exclude = ["**/target/**/*", "**/__pycache__/**/*", "docs/plans/**", "docs/parity-evidence/**"]
+
+# Apply the same SDK minimum to user source builds and wheel tags, not just CI.
+[tool.maturin.target.aarch64-apple-darwin]
+macos-deployment-target = "11.0"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "RUF"]
+
+[tool.coverage.run]
+source = ["rdflib_turbo", "rdflib_turbo_alias"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true
+
+[tool.uv.sources]
+pyshacl-turbo = { path = "../pyshacl-turbo", editable = true }
+
+[dependency-groups]
+dev = [
+    "mypy>=1.15,<3",
+    "ruff>=0.12",
+]
+coverage = [
+    "rdflib==7.6.0",
+    "owlrl==7.6.2",
+    "pyshacl==0.40.1",
+    "pyshacl-turbo[test]==0.7.0",
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "ruff==0.17.4",
+    "owlrl-turbo==0.2.0a1",
+]
+packaging = [
+    "twine==7.0.0",
+]

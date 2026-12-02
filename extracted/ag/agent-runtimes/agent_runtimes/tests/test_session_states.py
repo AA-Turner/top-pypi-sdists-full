@@ -21,9 +21,9 @@ from typing import Any, Dict, List
 import pytest
 from fastapi.testclient import TestClient
 
-from agent_runtimes.apps import sessions
-from agent_runtimes.apps.local_rule import holder
-from agent_runtimes.apps.record import (
+from agent_runtimes.agents import sessions
+from agent_runtimes.agents.local_rule import holder
+from agent_runtimes.agents.record import (
     SESSION_KINDS,
     SESSION_STATES,
     session_facts,
@@ -44,11 +44,11 @@ PACKAGE = Path(sessions.__file__).resolve().parents[2]
 def _open(client: TestClient, uid: str, person: str = "ada") -> None:
     events_of(
         client.post(
-            "/api/v1/apps/sessions",
+            "/api/v1/agents/sessions",
             headers=as_(person),
             json={
                 "agent": "notes-assistant",
-                "app_uid": "app-1",
+                "agentspec_uid": "app-1",
                 "version": 3,
                 "opener": "One",
                 "session": uid,
@@ -73,12 +73,12 @@ def test_the_shape_in_the_record_and_describe(
     runtime: Runtime,  # noqa: F811 - the fixture
     remote: TestClient,  # noqa: F811 - the fixture
 ) -> None:
-    runtime.make("notes-assistant", ASSISTANT, {"app_uid": "app-1", "version": 3})
+    runtime.make("notes-assistant", ASSISTANT, {"agentspec_uid": "app-1", "version": 3})
     _open(remote, "session-0101")
     [opened] = _state_entries(runtime, "session-0101")
     assert opened == {
         "kind": "session",
-        "app": "notes-assistant",
+        "agentspec": "notes-assistant",
         "state": "open",
         "agent": "notes-assistant",
         "harness": None,
@@ -89,7 +89,7 @@ def test_the_shape_in_the_record_and_describe(
         # Kept in files by a runtime started by hand: the process that holds it (`local_rule`).
         "held_by": holder(),
     }
-    said = remote.get("/api/v1/apps/sessions/session-0101", headers=as_("ada")).json()
+    said = remote.get("/api/v1/agents/sessions/session-0101", headers=as_("ada")).json()
     assert {
         k: said[k]
         for k in (
@@ -121,39 +121,39 @@ def test_describe_after_each_operation_and_the_entries(
     runtime: Runtime,  # noqa: F811 - the fixture
     remote: TestClient,  # noqa: F811 - the fixture
 ) -> None:
-    runtime.make("notes-assistant", ASSISTANT, {"app_uid": "app-1", "version": 3})
+    runtime.make("notes-assistant", ASSISTANT, {"agentspec_uid": "app-1", "version": 3})
     _open(remote, "session-0102")
     paused = remote.post(
-        "/api/v1/apps/sessions/session-0102/stop", headers=as_("ada")
+        "/api/v1/agents/sessions/session-0102/stop", headers=as_("ada")
     ).json()
     assert (paused["state"], paused["turn"]) == ("paused", "idle")
     # Stop of a paused one: 409.
-    again = remote.post("/api/v1/apps/sessions/session-0102/stop", headers=as_("ada"))
+    again = remote.post("/api/v1/agents/sessions/session-0102/stop", headers=as_("ada"))
     assert (again.status_code, again.json()["detail"]) == (
         409,
         "Session session-0102 is paused already.",
     )
     events_of(
         remote.post(
-            "/api/v1/apps/sessions/session-0102/resume", headers=as_("ada"), json={}
+            "/api/v1/agents/sessions/session-0102/resume", headers=as_("ada"), json={}
         )
     )
     assert (
-        remote.get("/api/v1/apps/sessions/session-0102", headers=as_("ada")).json()[
+        remote.get("/api/v1/agents/sessions/session-0102", headers=as_("ada")).json()[
             "state"
         ]
         == "open"
     )
     # Resume of an open one: 409.
     open_again = remote.post(
-        "/api/v1/apps/sessions/session-0102/resume", headers=as_("ada"), json={}
+        "/api/v1/agents/sessions/session-0102/resume", headers=as_("ada"), json={}
     )
     assert (open_again.status_code, open_again.json()["detail"]) == (
         409,
         "Session session-0102 is open, not paused.",
     )
     ended = remote.post(
-        "/api/v1/apps/sessions/session-0102/end", headers=as_("ada")
+        "/api/v1/agents/sessions/session-0102/end", headers=as_("ada")
     ).json()
     assert (ended["state"], ended["turn"]) == ("ended", "idle")
     states = [(e["kind"], e["state"]) for e in _state_entries(runtime, "session-0102")]
@@ -187,8 +187,8 @@ def test_stopped_posted_answers_422_in_a_sentence(
     runtime: Runtime,  # noqa: F811 - the fixture
     remote: TestClient,  # noqa: F811 - the fixture
 ) -> None:
-    runtime.make("notes-assistant", ASSISTANT, {"app_uid": "app-1", "version": 3})
-    refused = remote.get("/api/v1/apps/sessions?state=stopped", headers=as_("ada"))
+    runtime.make("notes-assistant", ASSISTANT, {"agentspec_uid": "app-1", "version": 3})
+    refused = remote.get("/api/v1/agents/sessions?state=stopped", headers=as_("ada"))
     assert (refused.status_code, refused.json()["detail"]) == (
         422,
         "There is no session state 'stopped': one of open, paused, ended.",
@@ -218,7 +218,7 @@ def test_a_graceful_stop_leaves_paused_entries_for_two_held_sessions(
     runtime: Runtime,  # noqa: F811 - the fixture
     remote: TestClient,  # noqa: F811 - the fixture
 ) -> None:
-    runtime.make("notes-assistant", ASSISTANT, {"app_uid": "app-1", "version": 3})
+    runtime.make("notes-assistant", ASSISTANT, {"agentspec_uid": "app-1", "version": 3})
     _open(remote, "session-0103")
     _open(remote, "session-0104", person="bob")
     import asyncio
@@ -235,8 +235,8 @@ def test_a_graceful_stop_leaves_paused_entries_for_two_held_sessions(
 
 def test_the_only_stopped_left_in_the_code_is_the_runs_end_word() -> None:
     for relative in (
-        "agent_runtimes/apps/sessions.py",
-        "agent_runtimes/routes/apps.py",
+        "agent_runtimes/agents/sessions.py",
+        "agent_runtimes/routes/agentspecs.py",
     ):
         lines = (PACKAGE / relative).read_text().splitlines()
         for number, line in enumerate(lines, 1):

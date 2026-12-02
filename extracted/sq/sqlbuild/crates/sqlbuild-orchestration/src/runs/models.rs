@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::credentials::models::Action;
 use crate::declarations::models::PoolSlots;
-use crate::runs::constants::{RUN_LAUNCHED_EVENT, SINK_DELIVERIES_EVENT};
+use crate::runs::constants::{CANCEL_REQUESTED_EVENT, RUN_LAUNCHED_EVENT, SINK_DELIVERIES_EVENT};
 use crate::runs::types::{CommandPlanner, PreparedPublication};
 use crate::snapshots::models::WriterNode;
 
@@ -148,6 +148,8 @@ pub enum RunStatus {
     Cancelled,
     /// A group member the group did not run because a job it depends on failed.
     Skipped,
+    /// A group member that ran, failed nothing of its own, and skipped nodes because another member's nodes did not succeed.
+    Blocked,
 }
 
 impl RunStatus {
@@ -311,6 +313,16 @@ pub struct CancelRunRequest {
     pub reason: String,
 }
 
+/// A person's cancel of a member job inside its group run, while the member is still queued or running.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CancelMemberRequest {
+    pub event_id: Uuid,
+    pub group_run_id: Uuid,
+    pub job_key: String,
+    pub reason: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct RunRecord {
     pub run_id: Uuid,
@@ -352,7 +364,18 @@ pub struct RunRecord {
     pub started_at: Option<DateTime<Utc>>,
     pub ended_at: Option<DateTime<Utc>>,
     pub cancel_requested_at: Option<DateTime<Utc>>,
-    pub selection_json: BTreeSet<String>,
+    /// Who asked to cancel the run: `principal:<id>` for a person, otherwise the actor, such as `local-control-store-owner`; null until a cancel is requested.
+    #[serde(default)]
+    pub cancelled_by: Option<String>,
+    /// The display name of the person who cancelled the run; never set for other actors.
+    #[serde(default)]
+    pub canceller_name: Option<String>,
+    /// The reason given with the cancel; null until a cancel is requested.
+    #[serde(default)]
+    pub cancel_reason: Option<String>,
+    /// The latest heartbeat the server has from the run's worker, while a worker holds the run; null before one claims it and once the run ends.
+    #[serde(default)]
+    pub last_heartbeat_at: Option<DateTime<Utc>>,
     pub node_counts_json: BTreeMap<String, i64>,
     /// Error-severity audit failures the run let through; a group sums its members'.
     #[serde(default)]
@@ -404,6 +427,9 @@ pub struct RunRecord {
     /// A group run's: each published version a member passed over as it started, by generation; empty for every other run.
     #[serde(default)]
     pub skipped_versions: Vec<SkippedVersion>,
+    /// Where a failed run failed outside any node and its error code, as its `run_failed` event says, with the run's status reason as the message; null for every other status and when its failed nodes or audits say why.
+    #[serde(default)]
+    pub failure: Option<RunFailureCause>,
 }
 
 /// A node a claimed run waits for and the run holding it, unnamed when that run is in another location or target.
@@ -551,6 +577,13 @@ pub struct RunNodeRecord {
     pub skipped_because_of: Option<String>,
 }
 
+/// One run's nodes, as a group run's read lists them for the group run and each of its member runs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct RunNodesRecord {
+    pub run_id: Uuid,
+    pub nodes: Vec<RunNodeRecord>,
+}
+
 /// Recall event metadata of a run. Payloads are left out: they can carry SQL, request settings and error text.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct RunEventRecord {
@@ -643,6 +676,8 @@ pub struct RunStatementRecord {
     pub affected_rows: Option<i64>,
     pub sql_available: bool,
     pub sql_unavailable_reason: Option<String>,
+    /// Where the read that listed it stopped: pass it as `after` to read only the statements that changed since.
+    pub cursor: i64,
 }
 
 /// One statement's executed SQL; `sql` is null when capture was off or retention dropped it.
@@ -808,6 +843,8 @@ pub enum RunOutcome {
     Cancelled,
     /// Only a group sets it, on a member it did not run because a job the member depends on failed.
     Skipped,
+    /// Only the server sets it, on a member that ran, failed nothing of its own, and skipped nodes because another member's nodes did not succeed.
+    Blocked,
 }
 
 impl RunOutcome {
@@ -819,6 +856,7 @@ impl RunOutcome {
             Self::Failed => "failed",
             Self::Cancelled => "cancelled",
             Self::Skipped => "skipped",
+            Self::Blocked => "blocked",
         }
     }
 }
@@ -904,6 +942,14 @@ pub enum RunChange {
         #[serde(default)]
         reason: String,
     },
+    /// The server confirmed the run's worker stopped or vanished without finishing it; each node it was still building fails with the lost-worker code and this as its record. Only the scheduler publishes it, just before `Finished`.
+    WorkerLost {
+        /// The claim the worker held, its identity on the server.
+        worker_id: Uuid,
+        /// The last heartbeat the server had from it; `None` when none arrived.
+        last_heartbeat_at: Option<DateTime<Utc>>,
+        exit_code: Option<i64>,
+    },
     Finished {
         outcome: RunOutcome,
         reason: String,
@@ -971,11 +1017,49 @@ impl RunChange {
             Self::Compiled { .. } => "run_compiled",
             Self::Unresponsive => "run_unresponsive",
             Self::Recovered => "run_recovered",
-            Self::CancelRequested { .. } => "run_cancel_requested",
+            Self::CancelRequested { .. } => CANCEL_REQUESTED_EVENT,
+            Self::WorkerLost { .. } => "run_worker_lost",
             Self::Finished { .. } => "run_terminated",
             Self::ClaimsReleased { .. } => "run_claims_released",
             Self::AuditFailuresIgnored { .. } => "run_audit_failures_ignored",
             Self::SinkDeliveries { .. } => SINK_DELIVERIES_EVENT,
+        }
+    }
+
+    /// The error text and failure phase a node's finishing fact gives it: what its worker reported, or which lost worker it was building on and when the server last heard from that worker.
+    pub(crate) fn node_failure(self) -> (Option<String>, Option<String>) {
+        match self {
+            Self::NodeFinished {
+                error_message,
+                phase,
+                ..
+            } => (error_message, phase),
+            Self::WorkerLost {
+                worker_id,
+                last_heartbeat_at,
+                exit_code,
+            } => {
+                let ended: String = exit_code.map_or_else(
+                    || "stopped or vanished".to_owned(),
+                    |code| format!("exited with code {code}"),
+                );
+                let heard: String = last_heartbeat_at.map_or_else(
+                    || "no heartbeat from it reached the server".to_owned(),
+                    |at| {
+                        format!(
+                            "its last heartbeat reached the server at {}",
+                            at.format("%Y-%m-%d %H:%M:%S UTC")
+                        )
+                    },
+                );
+                (
+                    Some(format!(
+                        "Worker lost while building this node: worker {worker_id} {ended} before finishing it; {heard}"
+                    )),
+                    None,
+                )
+            }
+            _ => (None, None),
         }
     }
 
@@ -1474,4 +1558,17 @@ pub struct ViewedSelection {
     pub keys: Option<std::collections::BTreeSet<String>>,
     /// Why `sqb` refuses the selection; then no key is picked.
     pub error: Option<SelectionProblem>,
+}
+
+/// A worker's queued changes in the order it made them, sent together.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunChangeBatch {
+    pub changes: Vec<RunChangeRequest>,
+}
+
+/// For each change of a batch, in order, whether it was new rather than a retry already stored.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct RunChangeBatchReceipt {
+    pub applied: Vec<bool>,
 }

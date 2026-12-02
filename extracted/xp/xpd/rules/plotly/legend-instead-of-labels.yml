@@ -1,0 +1,139 @@
+id: legend-instead-of-labels
+language: python
+severity: info
+message: This figure names its few lines in a legend, so the reader looks back and forth between the legend and the lines. Tufte asks for labels on the graphic itself, with no legend required. Write each name at the end of its line with mode="lines+text" and text, or with fig.add_annotation, and set showlegend=False.
+rule:
+  kind: call
+  all:
+    - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(Figure|FigureWidget)$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+    - has:
+        field: arguments
+        any:
+          - has: { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, matches: named-lines }
+          - has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^data$' } }, { has: { field: value, matches: named-lines } }] }
+    - not: { inside: { stopBy: end, kind: module, regex: 'showlegend|annotation|textposition|[+]text|text[+]' } }
+    - not: { inside: { stopBy: end, kind: module, has: { stopBy: end, kind: call, all: [{ has: { field: function, kind: attribute, has: { field: attribute, regex: '^update_traces$' } } }, has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(mode)$' } }, { has: { field: value, regex: '^["'']markers["'']$'  } }] } }] } } }
+utils:
+  named-lines:
+    kind: list
+    all:
+      - has: { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, matches: named-line }
+      - has: { nthChild: { position: 2, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, matches: named-line }
+      - not: { has: { nthChild: { position: 3, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, not: { matches: named-line } } }
+      - not: { has: { nthChild: { position: 4, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, not: { matches: named-line } } }
+      - not: { has: { nthChild: { position: 5, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } } } }
+  named-line:
+    kind: call
+    all:
+      - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(Scatter)$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+      - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^(name)$' } } }
+      - not: { has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(mode)$' } }, { has: { field: value, regex: '^["'']markers["'']$'  } }] } } }
+      - not: { has: { field: arguments, has: { kind: dictionary_splat } } }
+metadata: { style: house }
+---
+id: legend-instead-of-labels
+language: python
+severity: info
+message: This figure names its few lines in a legend, so the reader looks back and forth between the legend and the lines. Tufte asks for labels on the graphic itself, with no legend required. Write each name at the end of its line with mode="lines+text" and text, or with fig.add_annotation, and set showlegend=False.
+rule:
+  kind: expression_statement
+  all:
+    - matches: line-add
+    - has: { kind: call, has: { field: function, kind: attribute, has: { field: object, matches: figure } } }
+    - not: { follows: { stopBy: { matches: holds-binder }, matches: line-add } }
+    - precedes: { stopBy: { matches: holds-binder }, matches: line-add }
+    - not: { precedes: { stopBy: { matches: holds-binder }, matches: line-add, precedes: { stopBy: { matches: holds-binder }, matches: line-add, precedes: { stopBy: { matches: holds-binder }, matches: line-add, precedes: { stopBy: { matches: holds-binder }, matches: line-add } } } } }
+    - not: { follows: { stopBy: { matches: holds-binder }, matches: other-add } }
+    - not: { precedes: { stopBy: { matches: holds-binder }, matches: other-add } }
+    - not: { inside: { stopBy: { kind: function_definition }, any: [{ kind: for_statement }, { kind: while_statement }] } }
+    - not: { inside: { stopBy: end, kind: module, regex: 'showlegend|annotation|textposition|[+]text|text[+]' } }
+    - not: { inside: { stopBy: end, kind: module, has: { stopBy: end, kind: call, all: [{ has: { field: function, kind: attribute, has: { field: attribute, regex: '^update_traces$' } } }, has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(mode)$' } }, { has: { field: value, regex: '^["'']markers["'']$'  } }] } }] } } }
+utils:
+  new-empty-figure:
+    kind: call
+    all:
+      - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(Figure|FigureWidget)$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+      - not: { has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, not: { kind: keyword_argument } } } }
+      - not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^(data)$' } } } }
+  line-add:
+    kind: expression_statement
+    has:
+      kind: call
+      all:
+        - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^add_trace$' } }, { has: { field: object, pattern: $FIG } }] }
+        - has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, matches: named-line } }
+        - not: { has: { field: arguments, has: { nthChild: { position: 2, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } } } } }
+  other-add:
+    not: { matches: line-add }
+    has: { stopBy: end, kind: call, has: { field: function, kind: attribute, all: [{ has: { field: object, pattern: $FIG } }, { has: { field: attribute, regex: '^add_', not: { regex: '^add_(annotation|shape|layout_image|vline|hline|vrect|hrect)$' } } }] } }
+  figure-expr:
+    any:
+      - matches: new-empty-figure
+      - kind: call
+        all:
+          - has: { field: function, kind: attribute, has: { field: attribute, regex: '^(update_|add_|for_each_)' } }
+          - has: { stopBy: { not: { any: [{ kind: call }, { kind: attribute }] } }, matches: new-empty-figure }
+  figure:
+    any:
+      - matches: figure-expr
+      - { kind: identifier, pattern: $FIG }
+  named-lines:
+    kind: list
+    all:
+      - has: { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, matches: named-line }
+      - has: { nthChild: { position: 2, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, matches: named-line }
+      - not: { has: { nthChild: { position: 3, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, not: { matches: named-line } } }
+      - not: { has: { nthChild: { position: 4, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, not: { matches: named-line } } }
+      - not: { has: { nthChild: { position: 5, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } } } }
+  named-line:
+    kind: call
+    all:
+      - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(Scatter)$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+      - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^(name)$' } } }
+      - not: { has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(mode)$' } }, { has: { field: value, regex: '^["'']markers["'']$'  } }] } } }
+      - not: { has: { field: arguments, has: { kind: dictionary_splat } } }
+  fig-target:
+    any:
+      - pattern: $FIG
+      - any: [{ kind: pattern_list }, { kind: tuple_pattern }, { kind: list_pattern }]
+        has: { stopBy: end, pattern: $FIG, not: { inside: { any: [{ kind: attribute }, { kind: subscript }] } } }
+  binder:
+    any:
+      - any: [{ kind: assignment }, { kind: augmented_assignment }, { kind: for_statement }, { kind: for_in_clause }]
+        has: { field: left, matches: fig-target }
+      - { kind: as_pattern_target, has: { stopBy: end, pattern: $FIG } }
+      - { kind: named_expression, has: { field: name, pattern: $FIG } }
+  holds-binder: { any: [{ matches: binder }, { has: { stopBy: end, matches: binder } }] }
+metadata: { style: house, holds: { FIG: { matches: figure-expr } } }
+---
+id: legend-instead-of-labels
+language: python
+severity: info
+message: px.line with $C names each line in a legend, so the reader looks back and forth between the legend and the lines. Tufte asks for labels on the graphic itself, with no legend required. Write each name at the end of its line with fig.add_annotation, or with text on the last point, and set showlegend=False.
+rule:
+  kind: call
+  all:
+    - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(line)$' } }, { has: { field: object, matches: { px: { ALIAS: { pattern: $PX } } } } }] }
+    - has:
+        field: arguments
+        has:
+          kind: keyword_argument
+          pattern: $C
+          any:
+            - all: [{ has: { field: name, regex: '^color$' } }, { has: { field: value, kind: string } }]
+            - all:
+                - has: { field: name, regex: '^y$' }
+                - has:
+                    field: value
+                    kind: list
+                    all:
+                      - has: { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, kind: string }
+                      - has: { nthChild: { position: 2, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, kind: string }
+                      - not: { has: { nthChild: { position: 3, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, not: { kind: string } } }
+                      - not: { has: { nthChild: { position: 4, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, not: { kind: string } } }
+                      - not: { has: { nthChild: { position: 5, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } } } }
+    - not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^(line_group)$' } } } }
+    - not: { has: { field: arguments, has: { kind: dictionary_splat } } }
+    - not: { inside: { stopBy: end, kind: module, regex: 'showlegend|annotation|textposition|[+]text|text[+]' } }
+    - not: { inside: { stopBy: end, kind: module, has: { stopBy: end, kind: call, all: [{ has: { field: function, kind: attribute, has: { field: attribute, regex: '^update_traces$' } } }, has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(mode)$' } }, { has: { field: value, regex: '^["'']markers["'']$'  } }] } }] } } }
+metadata: { style: house }

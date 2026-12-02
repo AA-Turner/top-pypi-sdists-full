@@ -6,12 +6,21 @@ automatically manages collectors and merges their contents into the workflow's
 return dict.
 """
 
-from typing import Any, Dict, Mapping, Optional
+import contextvars
+from collections.abc import Mapping
+from typing import Any
 
 from pydantic import ValidationError
 
 from application_sdk._logging import get_logger
 from application_sdk.outputs.models import Artifact, Metric
+
+__all__ = [
+    "OutputCollector",
+    "current_outputs",
+    "get_outputs",
+]
+
 
 _logger = get_logger(__name__)
 
@@ -39,8 +48,8 @@ class OutputCollector:
 
     def __init__(self) -> None:
         """Initialize an empty output collector."""
-        self._metrics: Dict[str, Metric] = {}
-        self._artifacts: Dict[str, Artifact] = {}
+        self._metrics: dict[str, Metric] = {}
+        self._artifacts: dict[str, Artifact] = {}
 
     def add_metric(self, metric: Metric) -> None:
         """Add or accumulate a metric.
@@ -96,7 +105,7 @@ class OutputCollector:
         for artifact in other._artifacts.values():
             self.add_artifact(artifact)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Serialize collected outputs to a namespaced dict.
 
         Returns:
@@ -108,7 +117,7 @@ class OutputCollector:
             >>> collector.to_dict()
             {'metrics': {'count': 100}}
         """
-        result: Dict[str, Any] = {}
+        result: dict[str, Any] = {}
         if self._metrics:
             result["metrics"] = {}
             for m in self._metrics.values():
@@ -134,8 +143,8 @@ class OutputCollector:
     @classmethod
     def from_dict(
         cls,
-        metrics: Optional[Mapping[str, Any]],
-        artifacts: Optional[Mapping[str, Any]],
+        metrics: Mapping[str, Any] | None,
+        artifacts: Mapping[str, Any] | None,
     ) -> "OutputCollector":
         """Rebuild a collector from the namespaces ``to_dict()`` produces.
 
@@ -188,7 +197,7 @@ class OutputCollector:
             collector.add_artifact(artifact)
         return collector
 
-    def merge_with(self, base: Dict[str, Any]) -> Dict[str, Any]:
+    def merge_with(self, base: dict[str, Any]) -> dict[str, Any]:
         """Merge collected outputs into an existing return dict.
 
         Args:
@@ -206,3 +215,31 @@ class OutputCollector:
             True if any metrics or artifacts have been added.
         """
         return bool(self._metrics or self._artifacts)
+
+
+current_outputs: contextvars.ContextVar[OutputCollector | None] = (
+    contextvars.ContextVar("workflow_outputs", default=None)
+)
+
+
+def get_outputs() -> OutputCollector:
+    """Get the output collector for the current execution context.
+
+    Call add_metric() / add_artifact() on the returned collector.
+    The SDK interceptor handles everything else automatically.
+
+    Returns:
+        OutputCollector: The collector for the current activity or workflow.
+            Creates a new collector if one doesn't exist for this context.
+
+    Example:
+        >>> from application_sdk.outputs import get_outputs, Metric, Artifact
+        >>> outputs = get_outputs()
+        >>> outputs.add_metric(Metric(name="tables-extracted", value=150))
+        >>> outputs.add_artifact(Artifact(name="debug-logs", path="artifacts/debug.tgz"))
+    """
+    collector = current_outputs.get()
+    if collector is None:
+        collector = OutputCollector()
+        current_outputs.set(collector)
+    return collector

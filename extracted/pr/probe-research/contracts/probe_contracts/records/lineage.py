@@ -67,5 +67,3 @@ class LineageRelation(StrEnum):
     # Project -> project (0421: the links of 0153 / 0401, moved here).
     #: "This project drew on that one." Between two projects only.
     REFERENCES = "references"
-    #: "This project is a part of that one": replaced filing under a parent (0401). Between two projects only.
-    PART_OF = "part_of"

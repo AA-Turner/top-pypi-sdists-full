@@ -58,6 +58,7 @@ from nab_index.lazy_wheel import (
     RangeOutcome,
 )
 from nab_index.parsed_listing import encode as encode_parsed
+from nab_index.prepared_listing import PreparedListing, PreparedListingCache
 from nab_index.transport import AsyncHttpTransport, HttpError
 from nab_markersets._compat import get_int_max_str_digits
 from nab_provider.metadata import parse_metadata
@@ -977,6 +978,37 @@ class TestFragmentedUrlSidecarFetch:
         assert transport.paths == [wheel_path + ".metadata"]
 
 
+@pytest.mark.parametrize("prepared", ["same", "different", "absent", "unhashed"])
+def test_prepared_sidecar_requires_the_current_digest(
+    tmp_path: Path, prepared: str
+) -> None:
+    current = "Metadata-Version: 2.2\nName: demo\nVersion: 1\nRequires-Dist: new\n"
+    old = current.replace("new", "old")
+    url = "https://files.example.com/demo-1-py3-none-any.whl.metadata"
+    path = urlsplit(url).path
+    cache = _make_cache(tmp_path / "actual")
+    staged = _make_cache(tmp_path / "staged")
+    if prepared != "absent":
+        staged.put_metadata("demo", url, current if prepared == "same" else old)
+    transport = _PathRoutingTransport({path: current.encode()})
+    digest = (
+        None
+        if prepared == "unhashed"
+        else ("sha256", hashlib.sha256(current.encode()).hexdigest())
+    )
+
+    async def fetch() -> str:
+        client = CachedAsyncSimpleClient(transport, cache, prepared_metadata=staged)
+        try:
+            return await client.get_metadata_text("demo", "1", url, digest)
+        finally:
+            await client.aclose()
+
+    assert asyncio.run(fetch()) == current
+    assert transport.paths == ([] if prepared == "same" else [path])
+    assert cache.get_metadata("demo", url) == current
+
+
 class TestCacheControlLifetime:
     def test_none_when_field_absent(self) -> None:
         assert _cache_control_lifetime(None) is None
@@ -1320,6 +1352,80 @@ class TestGetFiles:
         _, new_policy = cached
         assert new_policy.etag == "old-etag"
         assert new_policy.max_age == 600
+
+    @pytest.mark.parametrize("status", [200, 304])
+    @pytest.mark.parametrize("parsed", [False, True])
+    def test_confirmed_listing_with_file_filters(
+        self, tmp_path: Path, status: int, *, parsed: bool
+    ) -> None:
+        cache = _make_cache(tmp_path)
+        policy = _stale_etag_policy()
+        digest = cache.put_simple("pkg", LISTING_BYTES, policy)
+        assert digest is not None
+        if parsed:
+            files = _parse_files(
+                LISTING, "https://pypi.org/simple/", "pkg", page_url=policy.page_url
+            )
+            cache.put_simple_parsed(
+                "pkg", encode_parsed(files, digest, page_url=policy.page_url)
+            )
+
+        filters = PreparedListingCache(cache, 0, lambda _files, _wanted: [])
+        body = LISTING_BYTES if status == 200 else b""
+        transport = _FakeTransport([_FakeResponse(body, status=status)])
+
+        async def get() -> list[WheelFile | SdistFile] | PreparedListing:
+            async with CachedAsyncSimpleClient(transport, cache) as client:
+                return await client.get_files("pkg", file_filters=filters)
+
+        result = asyncio.run(get())
+        assert isinstance(result, PreparedListing) is parsed
+        records = (
+            result.snapshot.complete()
+            if isinstance(result, PreparedListing)
+            else result
+        )
+        assert [file.version for file in records] == ["1.0"]
+        assert len(transport.calls) == 1
+
+    @pytest.mark.parametrize(
+        ("replacement", "page_url"),
+        [
+            (RELISTING_BYTES, "https://pypi.org/simple/pkg/"),
+            (LISTING_BYTES, "https://mirror.example/simple/pkg/"),
+        ],
+    )
+    def test_304_refetches_a_page_replaced_during_revalidation(
+        self, tmp_path: Path, replacement: bytes, page_url: str
+    ) -> None:
+        cache = _make_cache(tmp_path)
+        policy = _stale_etag_policy()
+        cache.put_simple("pkg", LISTING_BYTES, policy)
+
+        class ReplacingTransport(_FakeTransport):
+            async def get(
+                self, url: str, *, headers: dict[str, str] | None = None
+            ) -> _FakeResponse:
+                if headers and "If-None-Match" in headers:
+                    cache.put_simple(
+                        "pkg",
+                        replacement,
+                        replace(policy, page_url=page_url, etag="v2"),
+                    )
+                return await super().get(url, headers=headers)
+
+        transport = ReplacingTransport(
+            [_FakeResponse(b"", status=304), _FakeResponse(LISTING_BYTES)]
+        )
+        files = _run_get_files(transport, cache, "pkg")
+
+        assert [file.version for file in files] == ["1.0"]
+        assert [
+            headers.get("If-None-Match") for _, headers in transport.calls if headers
+        ] == ["v1", None]
+        stored = cache.get_simple("pkg")
+        assert stored is not None
+        assert stored[0] == LISTING_BYTES
 
     def test_bare_304_retains_stored_max_age(self, tmp_path: Path) -> None:
         cache = _make_cache(tmp_path)

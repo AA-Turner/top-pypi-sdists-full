@@ -105,6 +105,34 @@ def get_client_name() -> str:
     return _client_name
 
 
+_AGENT_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+# Harnesses set these only in processes they spawn. CLAUDECODE and CURSOR_TRACE_ID are
+# not markers: editors set them in every integrated terminal.
+_AGENT_MARKERS: tuple[tuple[str, str], ...] = (
+    ("CLAUDE_CODE_CHILD_SESSION", "claude-code"),
+    ("CODEX_THREAD_ID", "codex"),
+    ("GEMINI_CLI", "gemini-cli"),
+    ("COPILOT_CLI", "copilot"),
+    ("COPILOT_AGENT", "copilot"),
+    ("CURSOR_AGENT", "cursor"),
+    ("OPENCODE", "opencode"),
+    ("GOOSE_TERMINAL", "goose"),
+    ("AMP_CURRENT_THREAD_ID", "amp"),
+    ("CLINE_ACTIVE", "cline"),
+    ("ROO_ACTIVE", "roo-code"),
+    ("QWEN_CODE", "qwen-code"),
+)
+
+
+def detect_agent(env: Mapping[str, str] = os.environ) -> str | None:
+    """The agent harness that launched this process: ARRAYLAKE_AGENT, then AI_AGENT, then harness markers."""
+    for var in ("ARRAYLAKE_AGENT", "AI_AGENT"):
+        if (value := env.get(var)) and _AGENT_NAME.fullmatch(value):
+            return value
+    return next((name for var, name in _AGENT_MARKERS if env.get(var)), None)
+
+
 @functools.cache
 def _get_session_id() -> str:
     """Session ID for this Python process.
@@ -353,6 +381,8 @@ class ArraylakeHttpClient:
         self.verify_ssl: bool = bool(config.get("service.ssl.verify", True))
         self.ssl_cafile: str | None = config.get("service.ssl.cafile", None)
 
+        user_agent = f"arraylake-{get_client_name()}/{arraylake.__version__}"
+        agent = detect_agent()
         self._default_headers = {
             "accept": "application/vnd.earthmover+json",
             # technically we don't enforce this, for now it's for debugging purposes
@@ -360,8 +390,9 @@ class ArraylakeHttpClient:
             "client-version": arraylake.__version__,
             "x-arraylake-client": f"{get_client_name()}/{arraylake.__version__}",
             "x-arraylake-source": get_client_name(),
-            "user-agent": f"arraylake-{get_client_name()}/{arraylake.__version__}",
+            "user-agent": f"{user_agent} agent/{agent}" if agent else user_agent,
             "arraylake-session-id": _get_session_id(),
+            **({"x-arraylake-agent": agent} if agent else {}),
         }
 
         self._async_lock = asyncio.Lock()

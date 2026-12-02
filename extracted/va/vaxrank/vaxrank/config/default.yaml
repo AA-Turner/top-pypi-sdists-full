@@ -1,0 +1,503 @@
+# Vaxrank default configuration.
+#
+# Every value below mirrors the in-code default, so an empty config plus this
+# file produces identical behavior to running vaxrank with no --config at all.
+# Copy this file, change what you want, and pass it via:
+#
+#     vaxrank --config my-config.yaml ...
+#
+# You can also dump it any time via:
+#
+#     vaxrank --print-default-config > my-config.yaml
+#
+# Top-level sections:
+#
+#   epitopes           (modality-agnostic) Filter / score MHC ligand
+#                      predictions: logistic IC50 / percentile-rank
+#                      knobs, the topiary DSL
+#                      ``filter_expr`` / ``score_expr``, and
+#                      ``default_methods`` for multi-predictor inputs.
+#
+#   vaccine_peptides   (modality-agnostic) Per-variant antigen-window
+#                      selection + the *ranking* of those windows:
+#                      length, padding, ``combined_score_expr``,
+#                      ``ranking_rules``,
+#                      ``score_fraction_of_best``, and the
+#                      antigen-design knobs that apply to every
+#                      modality (``antigen_content``,
+#                      ``epitopes_per_antigen``, ``candidates_per_slot``,
+#                      ``min_antigen_length_aa``, ``max_antigen_length_aa``).
+#                      Section name kept for back-compat with
+#                      pre-mRNA configs.
+#
+#   peptide            Peptide-vaccine assembly + a peptide-only
+#                      ``manufacturability`` sub-section
+#                      (synthesis-difficulty rules + thresholds).
+#
+#   mrna               mRNA-vaccine assembly.
+#
+# Adding a new modality (e.g. ``dna:``) is a new top-level section
+# that pairs with a registry entry in ``vaxrank/modalities.py``.
+#
+# Resolution order (highest precedence first) for any single value:
+#
+#   explicit CLI flag  >  per-modality section  >
+#       (antigen-design knobs only) vaccine_peptides  >
+#       built-in default
+#
+# Pre-2.19 layouts (``vaccine_constructs:`` wrapper, top-level
+# ``manufacturability:``, ``vaccine_peptides.manufacturability:``)
+# still load with a one-cycle DeprecationWarning — see the loader
+# migrations in ``vaxrank/config/loader.py::_migrate_legacy_layout``.
+
+
+epitopes:
+  # ---- Reference comparisons ----
+  # annotation_reference keeps the annotated/supplied WT role. The opt-in
+  # patient_background uses exact Isovar cDNA pairs and never falls back to
+  # annotation when those pairs are missing. It does not change target ranking.
+  comparison_reference: annotation_reference
+  # For patient_background: focal or supplied_somatic_haplotype. Both retain
+  # germline and unexplained edits; a computed baseline is not observed normal
+  # tissue or protein expression. See docs/patient-background-comparisons.md.
+  patient_background_baseline: focal
+
+  # ---- Scalar scoring knobs ----
+  #
+  # NOTE: these knobs feed the *implicit default* score expression
+  # (a logistic transform of IC50 or percentile rank). When you set
+  # ``score_expr`` below, that expression replaces the default
+  # wholesale and the scalars below are ignored. Same for
+  # ``filter_expr`` superseding ``affinity_cutoff`` /
+  # ``percentile_rank_cutoff``.
+  #
+  # IC50 (nM) at which the logistic epitope score equals 0.5.
+  logistic_midpoint: 350.0
+  # Width parameter controlling the steepness of the logistic curve.
+  logistic_width: 150.0
+  # Drop epitopes whose normalized score falls below this threshold.
+  min_score: 0.00001
+  # Maximum IC50 (nM) considered. Above this, default scoring drives
+  # to 0. Ignored when ``filter_expr`` is set.
+  affinity_cutoff: 5000.0
+  # Percentile-rank cutoff (used in scoring_mode: percentile_rank).
+  # Ignored when ``filter_expr`` is set.
+  percentile_rank_cutoff: 10.0
+  # 'affinity' (default) | 'percentile_rank'. Picks which axis the
+  # *implicit default* logistic uses; ignored when ``score_expr`` is set.
+  scoring_mode: affinity
+
+  # ---- Topiary DSL (optional, overrides scalar knobs above when set) ----
+  #
+  # Method-scoped access has several quote-free forms that all parse
+  # identically — pick whichever reads best for you:
+  #
+  #   affinity[mhcflurry]       (bare identifier in brackets)
+  #   ba[mhcflurry]             (alias: ba == affinity, "binding affinity")
+  #   affinity['mhcflurry']     (string literal in brackets — explicit)
+  #   mhcflurry_affinity        (underscore-joined, method-prefixed)
+  #   mhcflurry_ba              (combine both: ba alias + method prefix)
+  #
+  # Versioned predictors take a second bracket arg:
+  #
+  #   affinity[netmhcpan, "4.1b"].value
+  #
+  # filter_expr is a boolean DSL string evaluated against the topiary
+  # DataFrame: it drops rows wholesale before scoring. Examples:
+  #   "affinity <= 500"
+  #   "affinity <= 500 & percentile_rank <= 2"
+  #   "affinity[mhcflurry] <= 500 | affinity[netmhcpan] <= 500"
+  # filter_expr: null
+
+  # score_expr is a numeric DSL string producing one score per
+  # (peptide, allele) group. When unset, vaxrank synthesizes the default
+  # logistic node from the scalar knobs above. Examples:
+  #   "affinity.logistic_normalized(350, 150)"
+  #   "affinity[mhcflurry].logistic_normalized(350, 150) * 0.5
+  #     + affinity[netmhcpan].logistic_normalized(350, 150) * 0.5"
+  #
+  # NOTE on multi-model blends: averaging *transformed* scores is
+  # NOT the same thing as transforming an *averaged* affinity, because
+  # the logistic is non-linear. Both are reasonable; pick the one
+  # that matches your intent.
+  #
+  #   transform-then-average (defensive, picks the "weakest credible
+  #   binder" out of the panel; one bad model can drag the score down):
+  #     "affinity[mhcflurry].logistic_normalized(350, 150) * 0.5
+  #      + affinity[netmhcpan].logistic_normalized(350, 150) * 0.5"
+  #
+  #   average-then-transform (smooths the inputs first; one bad
+  #   model is partially absorbed by the other):
+  #     "((affinity[mhcflurry] + affinity[netmhcpan]) / 2)
+  #        .logistic_normalized(350, 150)"
+  #
+  # The two diverge most where the panel disagrees (e.g. one model
+  # at 50 nM, the other at 5000 nM) — the regime where this knob
+  # actually matters.
+  # score_expr: null
+
+  # ---- Default predictor methods (only matters with multi-model inputs) ----
+  # When an input source (e.g. LENS) emits multiple predictor models for the
+  # same topiary Kind, unqualified DSL refs (``affinity.value``) need a
+  # default method. Set per Kind below; otherwise vaxrank auto-picks
+  # (mhcflurry > netmhcpan > netmhcstabpan > alphabetical).
+  # default_methods:
+  #   pMHC_affinity: mhcflurry
+  #   pMHC_stability: netmhcstabpan
+  #   pMHC_presentation: mhcflurry
+
+  # Cap on epitope predictions retained per variant during processing
+  # (set 0 to keep everything; higher values cost more time). The same
+  # setting is also accepted as ``vaccine_peptides.max_epitopes_per_candidate``
+  # — pick one section, never both (vaxrank errors if both are set).
+  # top_epitopes_per_candidate: 1000
+
+  # ---- Attribution of peptide-level (allele-free) evidence ----
+  # How allele-free evidence (e.g. antigen_processing, proteasome_cleavage) is
+  # projected onto patient alleles ('all' | 'top_k' | 'best').
+  allele_free_evidence: all
+  # Axis used when allele_free_evidence selects top allele(s) ('auto' |
+  # 'presentation' | 'affinity' | 'rank').
+  allele_selection_axis: auto
+
+
+isovar:
+  # RNA-only reconstruction; null derives the target from resolved peptide size K.
+  # Target 2*K-1 (49 for 25mers); actual output can be shorter. No reference padding.
+  protein_sequence_length: null
+  protein_context_peptide_length: null
+  protein_sequence_preference: balanced  # support / context are explicit alternatives
+  # Relative compatible read-name support, not all alternate reads or per-base depth.
+  min_protein_sequence_support_fraction: 0.85
+  # Independent absolute floor at every retained cDNA base (read objects, not names).
+  min_variant_sequence_coverage: 2
+  # Native --input-isovar controls use sources.<family>.<section>.<name>.
+  # Sections: admission, reconstruction, reads (variant_orfs/SV), protein (variant_orfs).
+  # Omitted sources use producer defaults and IsovarAdmission defaults:
+  # allow_partial=false, allow_ambiguous=false, min_fragments=2.
+  # See docs/isovar-inputs.md; these do not change ordinary VCF/BAM settings.
+
+vaccine_peptides:
+  # ---- Length / position ----
+  preferred_length: 25
+  min_length: 25
+  max_length: 25
+  # Explicit legacy RNA request: preferred_length + 2*padding; null uses adaptive
+  # RNA context. Explicit isovar.protein_sequence_length takes precedence.
+  # DNA-only fallback retains its separate built-in padding of 5.
+  padding_around_mutation: null
+
+  # ---- Distinct target regions and optional vaccine-wide category limits ----
+  max_windows_per_antigen_source: 3
+  antigen_allocation:
+    min_per_kind: {}
+    max_per_kind: {}
+    # Optional event/context restrictions, independent of input format.
+    # Empty lists impose no restriction. Types/contexts are case insensitive.
+    # variant_types: [SNV, INDEL, "SV:DEL"]
+    # variant_contexts: [annotated, ncORF]
+  # Legacy overlapping-candidate limit, used only when the source-window
+  # setting is explicitly null (also the frozen openvax-v1/replay behavior).
+  per_mutation: 1
+
+  # ---- Score / ranking ----
+  # DSL expression evaluated per VaccinePeptide to produce
+  # combined_score (used for final construct ranking across input formats).
+  # Bindings: target_epitope_score, self_epitope_score,
+  # expression_score, n_rna_alt, n_rna_ref, n_rna_overlapping,
+  # n_rna_supporting_protein_sequence, n_alt_reads, n_ref_reads,
+  # n_overlapping_reads, n_alt_reads_supporting_protein_sequence,
+  # n_dna_alt, n_dna_ref, n_dna_overlapping, n_mutant_amino_acids.
+  # Functions: sqrt, log, log1p, exp, min, max, abs, pow.
+  # The default below IS the canonical formula — there is no
+  # separate mode enum. Sample alternatives:
+  #   "target_epitope_score"                        (epitope-only)
+  #   "n_rna_alt * target_epitope_score"            (linear in RNA evidence)
+  #   "sqrt(n_alt_reads) * target_epitope_score"    (explicit read weighting)
+  #   "log1p(n_rna_alt) * target_epitope_score"     (log-compressed)
+  combined_score_expr: "sqrt(n_rna_alt) * target_epitope_score"
+  # Keep candidates whose score is at least this fraction of the best
+  # before lexicographic tie-breaking.
+  score_fraction_of_best: 0.99
+
+  # Window-selection tie-break rules (legacy default below), separate from
+  # final combined-score ordering across variants/antigens. The
+  # 'manufacturability' sentinel expands inline using the manufacturability
+  # rules + thresholds in the section below. Available rules:
+  # target_epitope_score, n_alt_reads, n_alt_reads_supporting,
+  # self_epitope_score, n_mutant_amino_acids, mutation_distance_from_edge,
+  # manufacturability.
+  ranking_rules:
+    - target_epitope_score
+    - n_alt_reads
+    - manufacturability
+    - n_alt_reads_supporting
+    - self_epitope_score
+    - n_mutant_amino_acids
+    - mutation_distance_from_edge
+
+  # LENS source categories admitted to vaccine-construct ranking. CTA/SELF,
+  # ERV, and SPLICE are visible in the neoepitope report but require an
+  # explicit opt-in because a source label alone does not establish a safe
+  # tumor-specific target or an exact translated junction.
+  included_lens_sources:
+    - SNV
+    - INDEL
+    - FUSION
+
+  # When true (legacy default), drop variants whose vaccine peptides cover
+  # zero mutant epitopes from the report. Set false to keep every variant
+  # for which any vaccine peptide could be assembled — useful when the
+  # report itself is downstream input to an independent predictor.
+  require_target_epitopes_in_variant: true
+
+  # ---- Cross-modality antigen-design defaults ----
+  # Inherited by every active modality section unless overridden there.
+  antigen_content: mutation_spanning
+  epitopes_per_antigen: 1
+  candidates_per_slot: 1
+  # Optional modality-wide amino-acid length bounds; null defers to each
+  # modality section (15-35 aa for peptide, 25-50 aa for mRNA).
+  min_antigen_length_aa: null
+  max_antigen_length_aa: null
+
+
+# ----------------------------------------------------------------------
+# Per-modality construct-assembly sections.
+#
+# Default --vaccine-type is 'peptide mrna' (both modalities at once).
+# Add a section per active modality. Antigen-design knobs (length
+# bounds, antigen_content, epitopes_per_antigen, candidates_per_slot)
+# live in ``vaccine_peptides:`` above and apply to every modality
+# unless overridden inside the modality section.
+#
+# The peptide section also carries a ``manufacturability:``
+# sub-section — solid-phase peptide synthesis rules don't apply to
+# in-vivo-translated mRNA, so they're scoped to peptide.
+# ``vaccine_peptides.ranking_rules``'s ``manufacturability``
+# sentinel still expands using the rules + thresholds in
+# ``peptide.manufacturability`` (a no-op tie-break when peptide
+# isn't an active modality).
+#
+# Every key below is optional; the modality sub-trees ship
+# uncommented because they reflect the in-code default values, but
+# you can collapse a section to ``peptide: {}`` / ``mrna: {}``
+# (or omit it entirely) if you'd rather inherit from the built-in
+# defaults.
+# ----------------------------------------------------------------------
+
+peptide:
+  # Peptide-vaccine assembly knobs. Cross-modality antigen-design
+  # values live in ``vaccine_peptides:`` and apply here too unless
+  # overridden in this section.
+  mode: slp                            # slp | minimal_epitope | multi_epitope
+  linker: G4Sx3                        # multi_epitope linker; (G4S)3 = GGGGSGGGGSGGGGS
+  antigens_per_construct: 1            # SLP default; 5+ for multi_epitope
+  max_constructs: 20                   # PGV-001 pool size
+  n_terminal_acetyl: false             # marked in vendor order form
+  c_terminal_amide: false
+  scale_mg: 5.0
+  purity_percent: 95.0
+  counterion: TFA
+  num_pools: 1                         # >1 partitions emitted SLPs into K balanced injection pools
+  # Per-trial formulation policy for multi-pool SLP partitioning (used when num_pools > 1).
+  pool_partition:
+    strong_rank_threshold: 0.5         # <= % rank counted as strong MHC binder
+    medium_rank_threshold: 2.0         # <= % rank counted as medium MHC binder
+    strong_score_threshold: 0.5        # score fallback when % rank is absent
+    medium_score_threshold: 0.1
+    strong_allele_weight: 3.0          # competition weight for strong MHC binders
+    medium_allele_weight: 1.0          # competition weight for medium MHC binders
+    allele_competition_weight: 100.0   # primary objective: separate same-MHC competitors
+    cysteine_pair_weight: 10.0         # secondary objective: separate Cys-containing peptides
+    gravy_balance_weight: 2.0          # tertiary objective: balance max 7-mer GRAVY
+    charge_balance_weight: 1.0         # tertiary objective: balance net charge at charge_ph
+    charge_ph: 7.0                     # formulation buffer pH for Henderson-Hasselbalch charge
+    max_swap_passes: 50                # steepest-descent 2-swap local search cap
+
+  # Peptide-only synthesis-difficulty rules + thresholds. Used as a
+  # tie-break when ``vaccine_peptides.ranking_rules`` references the
+  # ``manufacturability`` sentinel; auto-skipped from
+  # peptide-only report sections when --vaccine-type doesn't
+  # include 'peptide'.
+  manufacturability:
+    # ---- Numeric thresholds (passed to the rule functions) ----
+    max_c_terminal_hydropathy: 1.5
+    min_kmer_hydropathy: 0.0
+    max_kmer_hydropathy_low_priority: 1.5
+    max_kmer_hydropathy_high_priority: 2.5
+
+    # Ordered list of synthesis-difficulty rules. The order below
+    # matches the legacy hard-coded tie-break order (preserved
+    # byte-for-byte). 'n_terminal_methionine' is registered but not
+    # in the legacy default — uncomment to enable.
+    rules:
+      - cysteine_count
+      - cterm_hydropathy
+      - max_hydropathy_high
+      - difficult_n_terminal
+      - c_terminal_cysteine
+      - c_terminal_proline
+      - n_terminal_asparagine
+      # - n_terminal_methionine
+      - aspartate_proline
+      - max_hydropathy_low
+      - min_hydropathy
+
+
+mrna:
+  # mRNA-vaccine assembly knobs. BioNTech FixVac (Sahin 2017) is
+  # the canonical reference for these defaults.
+  linker: G4Sx2                        # (G4S)2 = GGGGSGGGGS
+  antigens_per_construct: 5            # FixVac canonical
+  max_constructs: 2                    # FixVac 2x pentatope = 10 antigens
+  max_length_nt: 4000
+  signal_peptide: HLA_B
+  include_mitd: true
+  mitd: HLA_B
+  utr_5p: HBB
+  utr_3p: HBB_FI
+  poly_a_length: 120
+  poly_a_segmented: false              # set true for BNT162b2-style A30+linker+A70
+  poly_a_first_segment: 30
+  poly_a_segment_linker: GCATATGACT
+  codon_species: null                  # derive from reference/host; explicit override supported
+  codon_method: use_best_codon         # | match_codon_usage | harmonize_rca
+  # Per-trial synthesis-safe mRNA CDS optimization & sequence QC policy.
+  cds_optimization:
+    optimizer: dnachisel               # dnachisel | lineardesign
+    lineardesign_executable: lineardesign
+    lineardesign_lambda: 0.0
+    gc_min: null                       # e.g. 0.35 (synthesis-safe preset)
+    gc_max: null                       # e.g. 0.68 (synthesis-safe preset)
+    gc_window_nt: 50
+    max_homopolymer_length: null       # e.g. 5 (avoids runs >= 6 nt)
+    avoid_t7_terminator: false         # avoids ATCTGTT cryptic T7 class-II terminator
+    avoid_restriction_sites: []        # e.g. [BsaI, BbsI, SapI] or raw DNA motifs
+    uridine_depletion: false           # minimizes U content in CDS
+    uridine_depletion_weight: 1.0
+    avoid_uu_dinucleotides: false
+    compute_mfe: false                 # optional ViennaRNA whole-CDS + 5'-window MFE
+    initiation_window_nt: 40
+  optimize_linkers: null               # auto: reuse one VCF/BAM predictor; otherwise keep shared linker
+  # Per-trial policy for joint antigen ordering + linker + cleavage optimization.
+  junction_optimization:
+    optimize_order: false              # true enables Held-Karp DP (N<=12) / 2-opt (N>12) reordering
+    exact_dp_max_antigens: 12
+    include_signal_peptide_boundary: true
+    include_mitd_boundary: true
+    strong_burden_weight: 100.0        # weight per strong chimeric binder (<= junction_rank_strong)
+    mild_burden_weight: 10.0           # weight per mild chimeric binder (<= junction_rank_mild)
+    cleavage_penalty_weight: 5.0       # weight for boundary proteasomal cleavage penalty (1 - prob)
+    cleavage_scoring: none             # none | pepsickle
+    pepsickle_human_only: false
+    pepsickle_threshold: 0.5
+    linker_length_penalty: 0.01
+    worst_rank_tiebreak_weight: 0.001
+    max_2opt_passes: 50
+  junction_predictor: null             # one mhctools model, for junction queries only
+  junction_alleles: null               # declared genotype, or VCF/BAM --mhc-alleles; never inferred coverage
+  junction_predictor_path: null
+  junction_predictor_models_path: null
+  junction_candidates: ""              # comma-separated; "" = library default
+  junction_rank_strong: 0.5            # %rank below = strong-binder hit
+  junction_rank_mild: 2.0
+
+
+# Per-trial thresholds for ``vaxrank compare`` run-to-run diff reports.
+compare:
+  top_k_values: [5, 10, 20]
+  primary_top_k: 10
+  score_relative_change_threshold: 0.25
+  expression_fold_change_threshold: 1.5
+  rank_shift_highlight_threshold: 3
+  include_pdf: false
+
+
+# Per-trial policy for cross-species MHC allele LOH / silencing / expression status.
+mhc_allele_status:
+  mask_lost_alleles: true              # zero ranking credit on confirmed DNA LOH alleles
+  mask_silenced_alleles: true          # zero ranking credit on confirmed transcriptionally silenced alleles
+  mask_unresolvable_alleles: false     # keep unresolvable (e.g. 10x 3' low UMI) alleles credited with caveat
+  expression_weight_mode: binary       # binary | continuous_ratio
+  dna_loh_max_copy_number: 0.5
+  min_scrna_resolvable_umis: 20
+  silenced_tumor_to_immune_ratio: 0.1
+  silenced_bulk_allele_ratio: 0.1
+  min_purity_for_bulk_ase_call: 0.5
+
+
+# Per-trial policy for cross-species DNA somatic MHC & APM variant/LoF detection.
+apm_variants:
+  enabled: true
+  flag_missense_as_review: true
+  auto_mask_mhc_gene_lof_when_homozygous_locus: true
+  min_rna_alt_reads_confirmed: 1
+  extra_apm_genes: []
+  extra_mhc_genes: []
+
+
+# Per-trial policy for bulk RNA-seq MHC ASE estimation & companion tool ingestion.
+mhc_expression:
+  kmer_size: 21
+  min_discriminating_kmers: 5
+  min_locus_supporting_reads: 10
+  default_tumor_purity: null
+  lohhla_pvalue_threshold: 0.01
+  dash_deletion_threshold: 0.5
+  lilac_min_copy_number: 0.5
+
+
+# Per-trial policy for single-cell RNA-seq tumor-cluster extraction, nTPM, and MHC ASE.
+scrna_tumor:
+  min_cells_per_cluster: 5
+  min_somatic_variant_cells_for_tumor: 3
+  min_somatic_variant_fraction_for_tumor: 0.05
+  max_immune_marker_ntpm_for_tumor: 1500.0
+  min_immune_marker_ntpm_for_control: 1000.0
+  max_stromal_marker_ntpm_for_tumor: 3000.0
+  silenced_apm_tumor_to_immune_ratio: 0.1
+  min_scrna_resolvable_umis: 20
+  chemistry: unknown
+  tumor_markers: []
+  explicit_tumor_clusters: []
+  explicit_immune_clusters: []
+
+
+# Per-trial policy for multi-modality AntigenClonality estimation and integration (#4).
+# mode: annotate (default, preserves rankings) | weight | gate | tier
+clonality:
+  mode: annotate
+  clonal_threshold: 0.85
+  subclonal_threshold: 0.50
+  min_clonal_probability: 0.50
+  min_clonality: 0.30
+  weight_exponent: 1.0
+  subclonal_floor: 0.10
+  unassessed_weight: 1.0
+  persistence_bonus: 0.0
+  caller_discordance_threshold: 0.25
+  min_scrna_detection_power: 0.50
+  min_scrna_covered_cells: 5
+  min_subcluster_cells: 5
+  min_subcluster_ntpm: 1.0
+  min_subcluster_alt_reads: 2
+  min_latest_depth_for_loss: 20
+  gene_level_combination: min
+  multi_region_aggregation: mean
+  require_measured: false
+  by_antigen_kind: {}
+
+
+# Per-trial policy for tumor_board_dossier.json hard gates, review flags, and --selection-overrides.
+tumor_board:
+  forbid_override_exact_unsafe_self: true
+  forbid_override_all_mhc_lost: true
+  max_normal_alt_vaf: 0.02
+  min_retained_mhc_score: 0.0
+  require_dossier_sha256_match: true
+  require_citation_keys: true
+  require_rationale: true
+  max_gravy_review_threshold: 2.0
+  min_rna_alt_reads_review_threshold: 3
+  flag_dna_only_proxy_for_review: true

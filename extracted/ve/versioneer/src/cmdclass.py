@@ -1,5 +1,5 @@
 import os, sys # --STRIP DURING BUILD
-from typing import Any, Dict, List, Optional, Tuple # --STRIP DURING BUILD
+from typing import Any, ClassVar, Dict, List, Optional, Tuple # --STRIP DURING BUILD
 from .header import LONG_VERSION_PY, get_root, get_config_from_root # --STRIP DURING BUILD
 from .get_versions import get_versions # --STRIP DURING BUILD
 from .from_file import write_to_version_file # --STRIP DURING BUILD
@@ -33,7 +33,7 @@ def get_cmdclass(cmdclass: Optional[Dict[str, Any]] = None):
 
     class cmd_version(Command):
         description = "report generated version string"
-        user_options: List[Tuple[str, str, str]] = []
+        user_options: ClassVar[List[Tuple[str, str, str]]] = []
         boolean_options: List[str] = []
 
         def initialize_options(self) -> None:
@@ -128,7 +128,12 @@ def get_cmdclass(cmdclass: Optional[Dict[str, Any]] = None):
     cmds["build_ext"] = cmd_build_ext
 
     if "cx_Freeze" in sys.modules:  # cx_freeze enabled?
-        from cx_Freeze.dist import build_exe as _build_exe  # type: ignore
+        try:
+            from cx_Freeze.command.build_exe import (  # type: ignore
+                BuildEXE as _build_exe
+            )
+        except ImportError:  # cx_Freeze < 6.11
+            from cx_Freeze.dist import build_exe as _build_exe  # type: ignore
         # nczeczulin reports that py2exe won't like the pep440-style string
         # as FILEVERSION, but it can be used for PRODUCTVERSION, e.g.
         # setup(console=[{

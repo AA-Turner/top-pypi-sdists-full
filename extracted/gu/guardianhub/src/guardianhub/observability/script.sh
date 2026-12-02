@@ -1,0 +1,7 @@
+export OTEL_EXPORTER_OTLP_ENDPOINT="http://langfuse.guardianhub.com"
+export OTEL_EXPORTER_OTLP_TRACES_TIMEOUT=10000
+export LANGFUSE_PROJECT_ID="cmm9p2ug8000130078ksjqbbr"
+export LANGFUSE_PUBLIC_KEY="${LANGFUSE_PUBLIC_KEY:?set LANGFUSE_PUBLIC_KEY}"
+export LANGFUSE_SECRET_KEY="${LANGFUSE_SECRET_KEY:?set LANGFUSE_SECRET_KEY}"
+
+pytest tests/test_baggage.py::TestLangfuseClient -s

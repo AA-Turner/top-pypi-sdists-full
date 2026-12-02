@@ -100,6 +100,7 @@ class RunCheckMixin:
                     missing.append(f"launch_{slot}")
             if launch.get("errors"):
                 advisories.append("launch_errors")
+        advisories.extend(_get_input_advisories(self, run_id, launch))
         n_lockfiles = snapshot_meta.get("n_lockfiles")
         if isinstance(n_lockfiles, int) and n_lockfiles == 0:
             advisories.append("no_lockfiles")
@@ -177,6 +178,33 @@ class RunCheckMixin:
         except Exception:  # noqa: BLE001 -- unread is not absent
             return None
         return [item for item in rows if kind is None or item.get("kind") == kind]
+
+
+#: Pin words on a `consumes` edge (`meta.pin`, server): a version word, or no version at all.
+_ADVISORY_PINS = {"label": "label_inputs", "moving": "moving_inputs"}
+
+
+def _get_input_advisories(client, run_id: str, launch: dict) -> list[str]:
+    """`unresolved_inputs` (config lines that did not link, `launch.inputs_unresolved`), then
+    `label_inputs` / `moving_inputs` (a used input pinned only by a version word, or by nothing).
+    The edges are read only for a run that named config inputs; a failed read adds nothing.
+    Twin: `app/runs/reads/reproduce.py`."""
+    found: list[str] = []
+    if launch.get("inputs_unresolved"):
+        found.append("unresolved_inputs")
+    if not launch.get("config_inputs"):
+        return found
+    try:
+        edges = client.run_edges(run_id)
+    except Exception:  # noqa: BLE001 -- unread is not unpinned
+        return found
+    pins = {
+        (edge.get("meta") or {}).get("pin")
+        for edge in edges or []
+        if isinstance(edge, dict) and edge.get("relation") == "consumes"
+    }
+    found.extend(advisory for pin, advisory in _ADVISORY_PINS.items() if pin in pins)
+    return found
 
 
 def _read_run_ingest(client, run_id: str) -> dict | None:

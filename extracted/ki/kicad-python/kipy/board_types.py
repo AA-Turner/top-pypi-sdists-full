@@ -416,6 +416,7 @@ class BoardShape(BoardItem):
 
     @property
     def proto(self):
+        self._pack()
         return self._proto
 
     @property

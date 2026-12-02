@@ -139,8 +139,12 @@ def _create_cosmos3(
 ) -> None:
     """`deployments create --base cosmos3-nano-policy`: the export's robot, the robot's camera
     names and executed actions; nothing else may be set."""
+    if preset is not None:
+        raise cli.typer.BadParameter(
+            f"--preset doesn't apply to {LABEL} deployments, whose robot flags are --camera and "
+            "--executed.", param_hint="'--preset'")
     unsupported = {key: value for key, value in given.items() if key not in ("path", "executed")}
-    if (preset not in (None, "custom") or hz is not None or steps is not None
+    if (hz is not None or steps is not None
             or joint_unit is not None or rtc_prefix is not None or rtc not in (None, "off")
             or any(value is not None for value in unsupported.values())):
         raise cli.typer.BadParameter(

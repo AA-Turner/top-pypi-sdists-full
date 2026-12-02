@@ -21,6 +21,8 @@ def _get_kwargs(
     search_term: Union[Unset, None, str] = UNSET,
     storage: Union[Unset, None, str] = UNSET,
     csv_separator: Union[Unset, None, str] = UNSET,
+    csv_has_header: Union[Unset, None, bool] = UNSET,
+    filters: Union[Unset, None, str] = UNSET,
     sig: Union[Unset, None, str] = UNSET,
     exp: Union[Unset, None, str] = UNSET,
 ) -> Dict[str, Any]:
@@ -44,6 +46,10 @@ def _get_kwargs(
     params["storage"] = storage
 
     params["csv_separator"] = csv_separator
+
+    params["csv_has_header"] = csv_has_header
+
+    params["filters"] = filters
 
     params["sig"] = sig
 
@@ -93,6 +99,8 @@ def sync_detailed(
     search_term: Union[Unset, None, str] = UNSET,
     storage: Union[Unset, None, str] = UNSET,
     csv_separator: Union[Unset, None, str] = UNSET,
+    csv_has_header: Union[Unset, None, bool] = UNSET,
+    filters: Union[Unset, None, str] = UNSET,
     sig: Union[Unset, None, str] = UNSET,
     exp: Union[Unset, None, str] = UNSET,
 ) -> Response[Any]:
@@ -110,6 +118,8 @@ def sync_detailed(
         search_term (Union[Unset, None, str]):
         storage (Union[Unset, None, str]):
         csv_separator (Union[Unset, None, str]):
+        csv_has_header (Union[Unset, None, bool]):
+        filters (Union[Unset, None, str]):
         sig (Union[Unset, None, str]):
         exp (Union[Unset, None, str]):
 
@@ -133,6 +143,8 @@ def sync_detailed(
         search_term=search_term,
         storage=storage,
         csv_separator=csv_separator,
+        csv_has_header=csv_has_header,
+        filters=filters,
         sig=sig,
         exp=exp,
     )
@@ -158,6 +170,8 @@ async def asyncio_detailed(
     search_term: Union[Unset, None, str] = UNSET,
     storage: Union[Unset, None, str] = UNSET,
     csv_separator: Union[Unset, None, str] = UNSET,
+    csv_has_header: Union[Unset, None, bool] = UNSET,
+    filters: Union[Unset, None, str] = UNSET,
     sig: Union[Unset, None, str] = UNSET,
     exp: Union[Unset, None, str] = UNSET,
 ) -> Response[Any]:
@@ -175,6 +189,8 @@ async def asyncio_detailed(
         search_term (Union[Unset, None, str]):
         storage (Union[Unset, None, str]):
         csv_separator (Union[Unset, None, str]):
+        csv_has_header (Union[Unset, None, bool]):
+        filters (Union[Unset, None, str]):
         sig (Union[Unset, None, str]):
         exp (Union[Unset, None, str]):
 
@@ -198,6 +214,8 @@ async def asyncio_detailed(
         search_term=search_term,
         storage=storage,
         csv_separator=csv_separator,
+        csv_has_header=csv_has_header,
+        filters=filters,
         sig=sig,
         exp=exp,
     )

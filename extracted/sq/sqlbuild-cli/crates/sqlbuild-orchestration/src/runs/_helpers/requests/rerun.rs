@@ -1,0 +1,196 @@
+//! Retry immutable execution inputs, narrowing only to durable unfinished outcomes or to named nodes of the source run.
+
+use std::collections::BTreeSet;
+
+use serde_json::from_value;
+use uuid::Uuid;
+
+use crate::authorization::main::decisions::authorize_listing::authorize_listing;
+use crate::authorization::main::decisions::authorize_person::authorize_person;
+use crate::credentials::models::{Action, AuditContext, DefaultRole, PermissionScope};
+use crate::runs::_helpers::lifecycle::pinned_jobs::{build_settings, narrow_pinned_jobs};
+use crate::runs::_helpers::requests::permissions::authorize_execution;
+use crate::runs::constants::{RETRY_ACTOR, UNFINISHED_NODE_STATUSES};
+use crate::runs::models::{RerunRequest, RunCommand, RunKind, RunOrigin, RunRequest, RunStatus};
+use crate::snapshots::constants::SOURCE_KEY_PREFIX;
+use crate::snapshots::main::write_sets::job_write_set::job_write_set;
+use crate::snapshots::main::write_sets::needed_functions::needed_functions;
+use crate::store::errors::ControlError;
+use crate::store::main::query::query;
+use crate::store::models::{ControlTransaction, Parameter};
+
+pub(crate) async fn frozen_rerun(
+    transaction: ControlTransaction,
+    credentials: (&AuditContext, Option<Uuid>),
+    request: &RerunRequest,
+) -> Result<(ControlTransaction, (AuditContext, RunRequest)), ControlError> {
+    freeze(transaction, credentials, (request, false)).await
+}
+
+/// An automatic retry of `nodes` of a source run, which may still be under way: they are its failures and what they block.
+pub(crate) async fn frozen_retry(
+    transaction: ControlTransaction,
+    (source_run_id, retry_id): (Uuid, Uuid),
+    (nodes, reason): (&BTreeSet<String>, String),
+) -> Result<(ControlTransaction, RunRequest), ControlError> {
+    let context = AuditContext {
+        actor: RETRY_ACTOR.into(),
+        granting_role: "system:scheduler".into(),
+        request_id: retry_id,
+        ip_address: None,
+    };
+    let (transaction, rows) = query(
+        transaction,
+        "SELECT priority FROM sqb_runs WHERE run_id=$1",
+        vec![Parameter::Id(source_run_id)],
+    )
+    .await?;
+    let request = RerunRequest {
+        run_id: retry_id,
+        source_run_id,
+        from_failure: false,
+        reason,
+        priority: rows
+            .first()
+            .and_then(|row| row["priority"].as_i64())
+            .unwrap_or_default(),
+        nodes: nodes.iter().cloned().collect(),
+    };
+    let (transaction, (_, frozen)) =
+        freeze(transaction, (&context, None), (&request, true)).await?;
+    Ok((transaction, frozen))
+}
+
+async fn freeze(
+    transaction: ControlTransaction,
+    (context, credentials): (&AuditContext, Option<Uuid>),
+    (request, under_way): (&RerunRequest, bool),
+) -> Result<(ControlTransaction, (AuditContext, RunRequest)), ControlError> {
+    let (mut transaction, rows) = query(
+        transaction,
+        "SELECT request_json, status FROM sqb_runs WHERE run_id=$1",
+        vec![Parameter::Id(request.source_run_id)],
+    )
+    .await?;
+    let Some(source) = rows.first() else {
+        if let Some(credentials) = credentials {
+            authorize_person(
+                transaction,
+                (context, credentials),
+                &PermissionScope::action(Action::RunRerun, None),
+                DefaultRole::None,
+            )
+            .await?;
+        }
+        return Err(ControlError::Invalid("source run was not found".into()));
+    };
+    let status: RunStatus = from_value(source["status"].clone())
+        .map_err(|error| ControlError::Invalid(error.to_string()))?;
+    let mut frozen: RunRequest = from_value(source["request_json"].clone())
+        .map_err(|error| ControlError::Invalid(error.to_string()))?;
+    let named: BTreeSet<&str> = request.nodes.iter().map(String::as_str).collect();
+    if !named.is_empty() {
+        if request.from_failure {
+            return Err(ControlError::Invalid(
+                "rerun either named nodes or from failure".into(),
+            ));
+        }
+        if let Some(credentials) = credentials {
+            (transaction, _) = authorize_listing(
+                transaction,
+                (context, credentials),
+                (frozen.location_id, &frozen.target),
+                DefaultRole::None,
+            )
+            .await?;
+        }
+        frozen.selection.retain(|key| named.contains(key.as_str()));
+    }
+    if request.from_failure {
+        let rows;
+        (transaction, rows) = query(
+            transaction,
+            &format!(
+                "SELECT node_key FROM sqb_run_nodes WHERE run_id=$1 AND kind='node' AND status IN ({UNFINISHED_NODE_STATUSES})"
+            ),
+            vec![Parameter::Id(request.source_run_id)],
+        )
+        .await?;
+        let failed: BTreeSet<_> = rows
+            .iter()
+            .filter_map(|row| row["node_key"].as_str())
+            .collect();
+        frozen.selection.retain(|key| failed.contains(key.as_str()));
+    }
+    let narrowed: usize = frozen.selection.len();
+    (transaction, (frozen.selection, frozen.write_set)) =
+        rerun_scope(transaction, &frozen, &frozen.selection).await?;
+    narrow_pinned_jobs(&mut frozen);
+    frozen.chain_run_id = Some(frozen.chain_run_id.unwrap_or(request.source_run_id));
+    frozen.run_id = request.run_id;
+    frozen.origin = RunOrigin::Rerun;
+    frozen.parent_run_id = None;
+    frozen.root_run_id = request.run_id;
+    frozen.trigger_id = None;
+    frozen.tick_id = None;
+    frozen.rerun_of_run_id = Some(request.source_run_id);
+    frozen.retry = None;
+    frozen.requested_by = context.actor.clone();
+    frozen.priority = request.priority;
+    let mut context = context.clone();
+    if let Some(credentials) = credentials {
+        (transaction, context) = authorize_execution(
+            transaction,
+            (&context, credentials),
+            (&frozen, Action::RunRerun),
+        )
+        .await?;
+        frozen.requested_by.clone_from(&context.actor);
+    }
+    if !status.is_terminal() && !under_way {
+        return Err(ControlError::Invalid(
+            "rerun requires a terminal source run".into(),
+        ));
+    }
+    if request.from_failure && frozen.selection.is_empty() {
+        return Err(ControlError::Invalid(
+            "source run has no failed, cancelled, skipped or unreached nodes".into(),
+        ));
+    }
+    if narrowed != named.len() && !named.is_empty() {
+        return Err(ControlError::Invalid(
+            "rerun nodes must be in the source run's selection".into(),
+        ));
+    }
+    Ok((transaction, (context, frozen)))
+}
+
+/// What a rerun of `selection` builds and writes: `selection`, for a build with the functions its nodes call, which every build of them plans, and the source run's writers among them and, for a build, every source they load.
+pub(crate) async fn rerun_scope(
+    transaction: ControlTransaction,
+    source: &RunRequest,
+    selection: &BTreeSet<String>,
+) -> Result<(ControlTransaction, (BTreeSet<String>, BTreeSet<String>)), ControlError> {
+    let selection: BTreeSet<String> = if source.command == RunCommand::Build {
+        needed_functions(&transaction.store, source.snapshot_id, selection).await?
+    } else {
+        selection.clone()
+    };
+    let settings = build_settings((&source.settings, &source.job_settings));
+    let (transaction, writers) =
+        job_write_set(transaction, source.snapshot_id, (&selection, &settings)).await?;
+    let mut write_set: BTreeSet<String> = source
+        .write_set
+        .iter()
+        .filter(|key| writers.contains(*key))
+        .cloned()
+        .collect();
+    if source.command == RunCommand::Build && source.kind != RunKind::Group {
+        write_set.extend(
+            writers
+                .into_iter()
+                .filter(|key| key.starts_with(SOURCE_KEY_PREFIX)),
+        );
+    }
+    Ok((transaction, (selection, write_set)))
+}

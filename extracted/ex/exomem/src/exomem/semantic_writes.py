@@ -50,6 +50,7 @@ from . import (
     unit_edges,
     unit_references,
     vault,
+    vault_skills,
 )
 from . import (
     find as find_module,
@@ -132,7 +133,9 @@ def _reject_generic_structured_item_write(path: str, source: str) -> None:
 def rewrite_wikilinks_for_move(text: str, old_rel: str, new_rel: str) -> tuple[str, int]:
     """Pure canonical path-only rewrite shared by move staging and review carry.
 
-    An origin carrier is recorded data, so a link inside one keeps its bytes.
+    It rewrites the links a write reads as live (`vault.rewritable_link_ranges`): a link in code,
+    in a fence or in an origin carrier keeps its bytes. The pointer-write proof counts links by
+    the same grammar, so a page it must admit changes only inside link targets.
     The count covers only links whose bytes change. A bare-name link to a file
     that keeps its basename resolves as before and keeps its bytes, so a page
     holding only such links is neither rewritten nor, when append-only, refused.
@@ -144,17 +147,20 @@ def rewrite_wikilinks_for_move(text: str, old_rel: str, new_rel: str) -> tuple[s
     old_stripped = managed_relative(old_full)
     new_stripped = managed_relative(new_full)
     old_basename = old_no_ext.rsplit("/", 1)[-1]
+    if old_basename not in text:
+        # Each target this move rewrites ends in the old basename, so a text without it holds none.
+        # A batch asks this of every referring page for every move, and the link grammar below
+        # costs more than this check.
+        return text, 0
     new_basename = new_no_ext.rsplit("/", 1)[-1]
     changed = 0
-    inside_carrier = provenance.in_carrier(text)
-
-    def replace(match: re.Match[str]) -> str:
-        nonlocal changed
-        original = match.group(0)
-        if inside_carrier(match.start(), match.end()):
-            return original
-        target = match.group(1).strip()
-        alias = match.group(2) or ""
+    pieces: list[str] = []
+    kept = 0
+    for start, end in vault.rewritable_link_ranges(text):
+        # A link's target holds no `|`, so the first one starts its alias.
+        target, bar, label = text[start + 2 : end - 2].partition("|")
+        alias = bar + label
+        target = target.strip()
         target_path, marker, anchor = target.partition("#")
         anchor_suffix = f"#{anchor}" if marker else ""
         target_path = target_path.rstrip()
@@ -168,13 +174,14 @@ def rewrite_wikilinks_for_move(text: str, old_rel: str, new_rel: str) -> tuple[s
         ):
             replacement = new_basename
         else:
-            return original
+            continue
         rewritten = f"[[{replacement}{anchor_suffix}{alias}]]"
-        if rewritten != original:
+        if rewritten != text[start:end]:
             changed += 1
-        return rewritten
-
-    return MOVE_WIKILINK_PATTERN.sub(replace, text), changed
+            pieces += (text[kept:start], rewritten)
+            kept = end
+    pieces.append(text[kept:])
+    return "".join(pieces), changed
 
 
 def _bounded_feedback_text(value: str, truncation: dict[str, int]) -> str:
@@ -422,11 +429,11 @@ class SemanticWriteError(ValueError):
                 **dict(self.details or {}),
                 "mutated": False,
             }
-        if self.code == relation_barrier.CODE:
+        if self.code in relation_barrier.REMEDIATIONS:
             return {
                 "code": self.code,
                 "message": self.reason,
-                "remediation": relation_barrier.REMEDIATION,
+                "remediation": relation_barrier.REMEDIATIONS[self.code],
                 **dict(self.details or {}),
                 "validation_state": "rejected",
                 "mutated": False,
@@ -1080,10 +1087,12 @@ class CreationCommit:
     ignored_review_fields: tuple[str, ...] = ()
     #: The hash of the page as this commit wrote it, as `ExistingCommit.after_hash` is for an edit.
     after_hash: str | None = None
+    #: Whether the page this commit wrote is a `SKILL.md` page without the fields that make it a skill.
+    not_a_skill: bool = False
 
-    def review_field_warnings(self) -> list[str]:
-        """The one warning a commit owes for the review fields it dropped, if any."""
-        return relation_review.review_field_warnings(self.ignored_review_fields)
+    def receipt_warnings(self) -> list[str]:
+        """What a commit adds to its receipt's warnings: the review fields it dropped, and a page that is no skill."""
+        return [*relation_review.review_field_warnings(self.ignored_review_fields), *_not_a_skill_warning(self)]
 
     def as_dict(self) -> dict[str, Any]:
         value = {
@@ -1233,10 +1242,12 @@ class ExistingCommit:
     after_hash: str | None = None
     #: Review fields the commit dropped because the page takes no relation review.
     ignored_review_fields: tuple[str, ...] = ()
+    #: Whether the page this commit wrote is a `SKILL.md` page without the fields that make it a skill.
+    not_a_skill: bool = False
 
-    def review_field_warnings(self) -> list[str]:
-        """The one warning a commit owes for the review fields it dropped, if any."""
-        return relation_review.review_field_warnings(self.ignored_review_fields)
+    def receipt_warnings(self) -> list[str]:
+        """What a commit adds to its receipt's warnings: the review fields it dropped, and a page that is no skill."""
+        return [*relation_review.review_field_warnings(self.ignored_review_fields), *_not_a_skill_warning(self)]
 
     def as_dict(self) -> dict[str, Any]:
         value = {
@@ -1331,6 +1342,15 @@ class MovePreflight:
                 for item in self.evaluations
             },
         }
+
+
+def _not_a_skill_warning(commit: CreationCommit | ExistingCommit) -> list[str]:
+    return [vault_skills.NOT_A_SKILL] if commit.not_a_skill else []
+
+
+def _leaves_no_skill(state: Any) -> bool:
+    """Whether the page `state` describes is a `SKILL.md` page without the fields that make it a skill."""
+    return vault_skills.is_skill_file(state.path) and vault_skills.recognise(state.path, state.frontmatter) is None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2171,6 +2191,7 @@ def _preflight_existing(
     # re-spell stays self-consistent, and a canonical input is a no-op.
     path = vault.canonical_vault_rel(root, path)
     entry_generation = _entry_commit_generation(root)
+    entry_identity = semantic_contract.entry_store_identity(root)
     with mutation_timing_span(timings, "preflight.read_guarded"):
         exact_before_source, primary_guard = vault.read_guarded_text(root, root / path)
     raw_before_hash = vault.content_hash(exact_before_source)
@@ -2464,7 +2485,7 @@ def _preflight_existing(
         operation=operation,
     )
     if refusal is not None:
-        raise SemanticWriteError(relation_barrier.CODE, refusal.reason, details=refusal.details())
+        raise SemanticWriteError(refusal.code, refusal.reason, details=refusal.details())
 
     manifest = activation_manifest.load_manifest(root)
     boundary = activation_manifest.plan_activation_boundary(
@@ -2514,6 +2535,7 @@ def _preflight_existing(
             corpus_census=before_corpus_census,
             status_dependencies=after_corpus.status_dependencies,
             definitions=semantic_contract.page_definitions_witnesses(before, after),
+            entry_store_identity=entry_identity,
         )
     return ExistingPreflight(
         applicability,
@@ -3016,7 +3038,7 @@ def _records_routing_from_terms(
     try:
         from . import capture_method, collection_claims, due_state
 
-        targets = due_state.routing_targets(vault_root)
+        targets = due_state.routing_targets(vault_root, projected=True)
         routed = collection_claims.route(terms, targets, facets=facets)
         if routed is None:
             return None
@@ -3435,6 +3457,7 @@ def commit_existing(
     return replace(
         committed,
         ignored_review_fields=preflight.ignored_review_fields,
+        not_a_skill=_leaves_no_skill(preflight.after),
         structure_suggestion=suggestion,
         records_routing=delivered_routing,
         due_state=due,
@@ -5556,6 +5579,7 @@ def _preflight_creation(
             details=closure_plan.inspection.public_details(),
         )
     entry_generation = _entry_commit_generation(root)
+    entry_identity = semantic_contract.entry_store_identity(root)
     started = time.perf_counter()
     try:
         result, state, corpus_census, before_corpus, source, after_corpus = _evaluate_structural(
@@ -5633,6 +5657,7 @@ def _preflight_creation(
                 sorted(set(before_corpus.status_dependencies) | {state.status_dependency})
             ),
             definitions=semantic_contract.page_definitions_witnesses(state),
+            entry_store_identity=entry_identity,
         )
         return CreationPreflight(
             "full",
@@ -5684,6 +5709,7 @@ def _preflight_creation(
             sorted(set(before_corpus.status_dependencies) | {state.status_dependency})
         ),
         definitions=semantic_contract.page_definitions_witnesses(state),
+        entry_store_identity=entry_identity,
     )
     profile = _is_profile(root, state.page_type)
     return CreationPreflight(
@@ -5721,7 +5747,7 @@ def _refuse_generic_relations(
     writer: str,
     predecessor_path: str | None,
 ) -> None:
-    """Refuse a creation that adds a generic relation."""
+    """Refuse a creation that adds a generic relation, or a plain link between two entities."""
     refusal = relation_barrier.evaluate(
         state,
         after_corpus,
@@ -5731,7 +5757,7 @@ def _refuse_generic_relations(
         writer=writer,
     )
     if refusal is not None:
-        raise SemanticWriteError(relation_barrier.CODE, refusal.reason, details=refusal.details())
+        raise SemanticWriteError(refusal.code, refusal.reason, details=refusal.details())
 
 
 def _entry_commit_generation(root: Path):  # noqa: ANN201 - int | None
@@ -5750,6 +5776,7 @@ def _capture_validity_stamp(
     corpus_census: tuple | None = None,
     status_dependencies: tuple[tuple[str, str], ...] | None = None,
     definitions: tuple[Any, ...] = (),
+    entry_store_identity: semantic_contract.StoreIdentity | None = None,
 ) -> tuple | None:
     """Assemble the preflight validity stamp WITHOUT a second corpus walk.
 
@@ -5776,6 +5803,7 @@ def _capture_validity_stamp(
             if corpus_census is not None
             else semantic_contract.cached_corpus_census(root)
         ),
+        entry_store_identity=entry_store_identity,
     )
     if sc_token is None:
         return None
@@ -5896,6 +5924,7 @@ def _creation_post_commit(
     return replace(
         committed,
         after_hash=vault.content_hash(preflight.source),
+        not_a_skill=_leaves_no_skill(preflight.semantic_state),
         structure_suggestion=suggestion,
         records_routing=delivered_routing,
         due_state=due,

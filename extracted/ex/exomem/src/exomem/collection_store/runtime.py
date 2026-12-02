@@ -914,6 +914,10 @@ IMPORT_IDLE_SECONDS = 1.0
 IMPORT_RETRY_SECONDS = 30.0
 #: First retry of a missing derived source; repeated stops back off to IMPORT_RETRY_SECONDS.
 DERIVED_RETRY_SECONDS = 2.0
+#: How long the idle scope-set tick waits before it reads the epoch again. A policy-document edit or a change of
+#: the connector requirement moves the epoch with no write to the store, and an edit of the access file never moves
+#: it. A write wakes every tick; the read costs a policy load and a file read.
+SCOPES_IDLE_SECONDS = 30.0
 #: Rows per derived backfill batch; each tick runs one batch for one building collection.
 BACKFILL_BATCH_ROWS = 128
 #: Paths per pending-view publication window: one collection's summary pages at their bounds.
@@ -1542,8 +1546,9 @@ class StoreServer:
         # When each maintenance tick is next due; between two requests the most overdue one runs.
         self._ticks = {
             "create": 0.0, "import": 0.0, "backfill": 0.0, "views": 0.0, "derived": 0.0,
-            "registry": 0.0, "anchors": 0.0,
+            "registry": 0.0, "anchors": 0.0, "scopes": 0.0,
         }
+        self._scope_retry = None  # when the scope-set pass next tries its unresolved rows, made at its first tick
         self._served_at = 0.0  # when the store thread last finished a request
         self._slice_ended = 0.0  # when the store thread last finished a slice of derivation
         self._slice_cut = False  # whether that slice ended at its deadline with intents still due
@@ -1580,6 +1585,8 @@ class StoreServer:
         self._lease_refused = {}  # maintenance step -> the lease refusal last logged for it
         self._backfill_last = ""  # the collection the last batch advanced; the next one follows it
         self._references_seeded = None  # the writer handle whose reference build states were last seeded
+        self._folds_checked = None  # the writer handle whose collections were last checked for an unbuilt folded key
+        self._fold_refused = {}  # collection id -> when its refused folded build is retried
         self.pending_create = None  # the marker entries a served create left pending, until it finishes
         self._requests = deque()
         self._record_requests = set()
@@ -2664,8 +2671,9 @@ class StoreServer:
         collection whose batch is refused waits the retry interval; the others keep advancing.
         """
         from ..governance import principal
-        from . import capability, index_migrations, reference_index
+        from . import capability, index_migrations, reference_index, timeline_index
         from .preview import _mutate, preview_store
+        from .typed_storage import TypedStorageError
 
         if self.runtime is None or self._idle_released() or not capability.records_summary_enabled(self.root):
             return IMPORT_IDLE_SECONDS
@@ -2685,6 +2693,42 @@ class StoreServer:
             except Exception:  # noqa: BLE001 - a store that cannot seed now is retried next tick
                 logger.warning("reference index seeding could not run; retrying later", exc_info=True)
                 return IMPORT_RETRY_SECONDS
+        if timeline_index.requested(self.runtime.path):
+            # A timeline query asked for a field's index; its state row makes the field due below.
+            try:
+                with principal.library_scope(), preview_store(self.root, self.runtime) as writer:
+                    _mutate(self.root, writer.seed_timeline_indexes)
+            except Exception:  # noqa: BLE001 - the asking query asks again when it is retried
+                self._retrying("timeline index seeding could not run")
+        now = time.monotonic()
+        if self._folds_checked is not self.runtime._handle or any(at <= now for at in self._fold_refused.values()):
+            # Once per writer handle, like the seeding above, and again when a refused build's delay ends: a
+            # collection whose manifest derives a folded key that its ready plan lacks gets a targeted build,
+            # which the batches below then advance. A build that ends starts the next one itself, so this one
+            # read is the only per-handle cost.
+            try:
+                with connection.store_reader(self.runtime.path, self.runtime.reader_pool()) as reader:
+                    folded = index_migrations.folded_due(reader)
+                self._fold_refused = {cid: at for cid, at in self._fold_refused.items() if cid in folded}
+                folded = [cid for cid in folded if self._fold_refused.get(cid, 0.0) <= now]
+                if folded:
+                    with principal.library_scope(), preview_store(self.root, self.runtime) as writer:
+                        for collection_id in folded:
+                            try:
+                                _mutate(self.root, writer.begin_folded_build, collection_id)
+                                self._fold_refused.pop(collection_id, None)
+                            except (ValueError, KeyError, TypeError, TypedStorageError):
+                                # This collection's own data refused the build. It is retried after the delay
+                                # and the others still start theirs. A wrong refusal costs that collection its
+                                # title index: its lookup reports it as being prepared until a retry succeeds.
+                                logger.warning("folded index build of %s could not start; retrying later",
+                                               collection_id, exc_info=True)
+                                self._fold_refused[collection_id] = time.monotonic() + IMPORT_RETRY_SECONDS
+                # A writer's `handle` is a new proxy on each access and never matches, so record the runtime's own.
+                self._folds_checked = self.runtime._handle
+            except Exception:  # noqa: BLE001 - a store that cannot check now is retried next tick
+                logger.warning("folded index check could not run; retrying later", exc_info=True)
+                return IMPORT_RETRY_SECONDS
         try:
             with connection.store_reader(self.runtime.path, self.runtime.reader_pool()) as reader:
                 due = index_migrations.backfill_due(reader)
@@ -2696,15 +2740,16 @@ class StoreServer:
                                   if at > now and any(cid == row[0] for row in due)}
         due = [row for row in due if row[0] not in self._backfill_refused]
         if not due:
-            return min((at - now for at in self._backfill_refused.values()), default=IMPORT_IDLE_SECONDS)
-        collection_id, projection, rollup, references = next(
+            return min((at - now for at in (*self._backfill_refused.values(), *self._fold_refused.values())),
+                       default=IMPORT_IDLE_SECONDS)
+        collection_id, projection, rollup, references, timelines = next(
             (row for row in due if row[0] > self._backfill_last), due[0])
         self._backfill_last = collection_id
         try:
             with principal.library_scope(), preview_store(self.root, self.runtime) as writer:
                 try:
                     _mutate(self.root, writer.backfill_derived, collection_id, limit=BACKFILL_BATCH_ROWS,
-                            projection=projection, rollup=rollup, references=references)
+                            projection=projection, rollup=rollup, references=references, timeline=timelines)
                 except Exception:  # noqa: BLE001 - one refused collection leaves the others to advance
                     logger.warning("derived backfill of %s could not advance; retrying later",
                                    collection_id, exc_info=True)
@@ -2893,6 +2938,48 @@ class StoreServer:
         return {rederive.ADVANCED: 0.0, rederive.WAITING: DERIVED_RETRY_SECONDS}.get(
             outcome, IMPORT_IDLE_SECONDS
         )
+
+    def _scopes_tick(self):
+        """Derive the stored scope sets that a commit did not write, or that a new epoch made old.
+
+        The job is ``vault_store.scope_pass``: one bounded transaction per tick, resumed from the store's own
+        cursor after a restart, and never while the registry pass or an intent is due. A plain read decides
+        first, as the registry tick does, so a tick with nothing to do opens no writer.
+        """
+        from ..governance import policy, principal
+        from ..vault_store import derivation, rederive, scope_pass
+        from ..vault_store import mode as store_mode
+        from .preview import preview_store
+
+        if self.runtime is None or self._idle_released():
+            return SCOPES_IDLE_SECONDS
+        if self._scope_retry is None:
+            self._scope_retry = scope_pass.Retry()
+        try:
+            if not store_mode.store_mode_for_reads(self.root):
+                return IMPORT_RETRY_SECONDS
+            with connection.store_reader(self.runtime.path, self.runtime.reader_pool()) as reader:
+                outcome = scope_pass.pending(reader, self.root, self._scope_retry)
+                if outcome == rederive.READY and derivation.due(reader):
+                    # Committed pages derive first; the pass derives rows that are current.
+                    outcome = rederive.WAITING
+            if outcome == rederive.READY:
+                # Derived rows only, so the batch holds no vault boundary, as a drain does.
+                with (principal.library_scope(), preview_store(self.root, self.runtime) as writer,
+                      state_paths.outside_resolution_scope(), policy.outside_request_policy_snapshot(),
+                      derivation.scope(self.root)):
+                    outcome = scope_pass.settle(self.root, writer, self._scope_retry)
+        except Exception:  # noqa: BLE001 - a refused batch leaves the rows behind the store, and a later tick retries
+            logger.warning(
+                "the scope sets of the vault store could not advance; retrying later",
+                exc_info=True,
+            )
+            return IMPORT_RETRY_SECONDS
+        if outcome in (rederive.ADVANCED, rederive.WAITING):
+            return 0.0 if outcome == rederive.ADVANCED else DERIVED_RETRY_SECONDS
+        # Rows that stayed unresolved wait for their own delay, which may fall due before the next look at the epoch.
+        retry = self._scope_retry
+        return min(SCOPES_IDLE_SECONDS, retry.wait(time.monotonic())) if retry.due else SCOPES_IDLE_SECONDS
 
     def _aside(self):
         """Whether background work ends after its current batch or window, which only frees the store sooner.

@@ -1,0 +1,39 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "xpd"
+requires-python = ">=3.13"
+license = "MIT AND Apache-2.0 AND BSD-3-Clause AND BSD-2-Clause AND NCSA AND MPL-2.0 AND ISC AND MIT-0 AND PSF-2.0"
+license-files = ["LICENSE-MIT", "LICENSE-APACHE", "licenses/*"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Programming Language :: Rust",
+  "Topic :: Software Development :: Quality Assurance",
+]
+dynamic = ["version", "description", "readme", "keywords"]
+dependencies = [
+  "fastmcp[tasks]~=4.2.0",
+  "pyyaml>=6",
+]
+
+[project.urls]
+Documentation = "https://bjoernaagaard.github.io/xpd/"
+Repository = "https://github.com/bjoernaagaard/xpd"
+
+[tool.maturin]
+bindings = "bin"
+python-source = "python"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = ["D", "COM812", "ISC001", "CPY"]
+
+[tool.ruff.lint.per-file-ignores]
+"py/*.py" = ["T20", "INP001"]

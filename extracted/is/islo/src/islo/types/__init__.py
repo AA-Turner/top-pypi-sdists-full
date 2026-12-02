@@ -6,7 +6,18 @@ import typing
 from importlib import import_module
 
 if typing.TYPE_CHECKING:
+    from .agent_chat_history_item import AgentChatHistoryItem
+    from .agent_chat_inputs_response import AgentChatInputsResponse
+    from .agent_mcp import AgentMcp
     from .agent_result import AgentResult
+    from .agent_session_event_response import AgentSessionEventResponse
+    from .agent_session_list_item_response import AgentSessionListItemResponse
+    from .agent_step import AgentStep
+    from .agent_suggestion_response import AgentSuggestionResponse
+    from .agent_suggestion_response_type import AgentSuggestionResponseType
+    from .agent_transcript_summary import AgentTranscriptSummary
+    from .agent_transcript_summary_scope import AgentTranscriptSummaryScope
+    from .agent_turn_ref import AgentTurnRef
     from .agentic_transition_input import AgenticTransitionInput
     from .agentic_transition_input_instructions import (
         AgenticTransitionInputInstructions,
@@ -16,6 +27,7 @@ if typing.TYPE_CHECKING:
     from .agentic_transition_option import AgenticTransitionOption
     from .agentic_transition_option_params_value import (
         AgenticTransitionOptionParamsValue,
+        AgenticTransitionOptionParamsValue_Failure,
         AgenticTransitionOptionParamsValue_Input,
         AgenticTransitionOptionParamsValue_Literal,
         AgenticTransitionOptionParamsValue_Output,
@@ -32,12 +44,27 @@ if typing.TYPE_CHECKING:
     from .artifact_ref_external_ref import (
         ArtifactRefExternalRef,
         ArtifactRefExternalRef_Github,
+        ArtifactRefExternalRef_Gitlab,
         ArtifactRefExternalRef_Islo,
+        ArtifactRefExternalRef_Jira,
         ArtifactRefExternalRef_Linear,
         ArtifactRefExternalRef_Slack,
         ArtifactRefExternalRef_Url,
     )
     from .artifact_summary import ArtifactSummary
+    from .audit_report import AuditReport
+    from .audit_seal import AuditSeal
+    from .audit_seal_algorithm import AuditSealAlgorithm
+    from .audit_seal_format import AuditSealFormat
+    from .audit_segment_seal import AuditSegmentSeal
+    from .audit_segment_seal_format import AuditSegmentSealFormat
+    from .audit_segment_seal_linkage import AuditSegmentSealLinkage
+    from .audit_segment_seal_state import AuditSegmentSealState
+    from .audit_session_link import AuditSessionLink
+    from .audit_summary import AuditSummary
+    from .audit_summary_seal_state import AuditSummarySealState
+    from .audit_verification import AuditVerification
+    from .audit_verification_state import AuditVerificationState
     from .auth_method import AuthMethod
     from .auth_strategy_schema import AuthStrategySchema
     from .auth_strategy_schema_mode import AuthStrategySchemaMode
@@ -74,21 +101,43 @@ if typing.TYPE_CHECKING:
     from .auth_verifier_zero import AuthVerifierZero
     from .auth_verifier_zero_type import AuthVerifierZeroType
     from .auto_resume_policy import AutoResumePolicy
+    from .awaiting_answer import AwaitingAnswer
+    from .awaiting_decision import AwaitingDecision
     from .basic_auth_verifier import BasicAuthVerifier
     from .bearer_static_verifier import BearerStaticVerifier
+    from .billing_blocked import BillingBlocked
+    from .billing_blocked_reason import BillingBlockedReason
     from .binary_condition_input import BinaryConditionInput
     from .binary_condition_output import BinaryConditionOutput
+    from .byo_connection_state import ByoConnectionState
+    from .byo_provider_status import ByoProviderStatus
+    from .byo_setup_mode import ByoSetupMode
+    from .byo_setup_response import ByoSetupResponse
+    from .byo_source_kind import ByoSourceKind
+    from .byo_status_response import ByoStatusResponse
+    from .canvas_sandbox_ref import CanvasSandboxRef
+    from .chat_attachment import ChatAttachment
+    from .chat_attachment_reference import ChatAttachmentReference
+    from .chat_line_run import ChatLineRun
+    from .claimable_identity import ClaimableIdentity
+    from .claimable_identity_provider import ClaimableIdentityProvider
     from .client_inference_api import ClientInferenceApi
+    from .closed import Closed
     from .cloud_provider import CloudProvider
     from .cloud_role_ref import CloudRoleRef
     from .cloud_role_response import CloudRoleResponse
     from .cloud_role_type import CloudRoleType
+    from .codex_poll_request import CodexPollRequest
+    from .codex_poll_view import CodexPollView
+    from .codex_poll_view_status import CodexPollViewStatus
+    from .collaborator_membership import CollaboratorMembership
     from .compound_condition_input import CompoundConditionInput
     from .compound_condition_output import CompoundConditionOutput
     from .compute_event_detail_response import ComputeEventDetailResponse
     from .compute_event_detail_response_result import (
         ComputeEventDetailResponseResult,
         ComputeEventDetailResponseResult_Agent,
+        ComputeEventDetailResponseResult_Decision,
         ComputeEventDetailResponseResult_Empty,
         ComputeEventDetailResponseResult_Exec,
         ComputeEventDetailResponseResult_Sandbox,
@@ -103,30 +152,77 @@ if typing.TYPE_CHECKING:
         ConditionOperand_Trigger,
     )
     from .conditional_transition_input import ConditionalTransitionInput
+    from .conditional_transition_input_from import ConditionalTransitionInputFrom
     from .conditional_transition_input_params_value import (
         ConditionalTransitionInputParamsValue,
+        ConditionalTransitionInputParamsValue_Failure,
         ConditionalTransitionInputParamsValue_Input,
         ConditionalTransitionInputParamsValue_Literal,
         ConditionalTransitionInputParamsValue_Output,
     )
+    from .conditional_transition_input_to import ConditionalTransitionInputTo
     from .conditional_transition_output import ConditionalTransitionOutput
+    from .conditional_transition_output_from import ConditionalTransitionOutputFrom
     from .conditional_transition_output_params_value import (
         ConditionalTransitionOutputParamsValue,
+        ConditionalTransitionOutputParamsValue_Failure,
         ConditionalTransitionOutputParamsValue_Input,
         ConditionalTransitionOutputParamsValue_Literal,
         ConditionalTransitionOutputParamsValue_Output,
     )
+    from .conditional_transition_output_to import ConditionalTransitionOutputTo
     from .connection_status import ConnectionStatus
     from .container_registry_response import ContainerRegistryResponse
     from .content_type_content_filter import ContentTypeContentFilter
     from .content_type_content_filter_direction import ContentTypeContentFilterDirection
+    from .control_item import ControlItem
+    from .control_item_action import ControlItemAction
+    from .control_item_actor import ControlItemActor, ControlItemActor_Manager, ControlItemActor_User
+    from .control_plane_git_source import ControlPlaneGitSource
+    from .conversation_read_state import ConversationReadState
+    from .conversation_runtime_locator import ConversationRuntimeLocator
+    from .conversation_summary import ConversationSummary
+    from .conversation_summary_lifecycle import ConversationSummaryLifecycle
     from .create_session_response import CreateSessionResponse
     from .credit_balance import CreditBalance
     from .custom_integration import CustomIntegration
     from .custom_integrations_policy import CustomIntegrationsPolicy
     from .custom_service import CustomService
     from .custom_service_create_response import CustomServiceCreateResponse
-    from .custom_services_response import CustomServicesResponse
+    from .daily_artifacts import DailyArtifacts
+    from .daily_bucket import DailyBucket
+    from .decision_agent_create import DecisionAgentCreate
+    from .decision_agent_create_input_kind import DecisionAgentCreateInputKind
+    from .decision_agent_create_questions_value import (
+        DecisionAgentCreateQuestionsValue,
+        DecisionAgentCreateQuestionsValue_Choice,
+        DecisionAgentCreateQuestionsValue_Noul,
+        DecisionAgentCreateQuestionsValue_Score,
+    )
+    from .decision_agent_response import DecisionAgentResponse
+    from .decision_agent_response_input_kind import DecisionAgentResponseInputKind
+    from .decision_agent_response_questions_value import (
+        DecisionAgentResponseQuestionsValue,
+        DecisionAgentResponseQuestionsValue_Choice,
+        DecisionAgentResponseQuestionsValue_Noul,
+        DecisionAgentResponseQuestionsValue_Score,
+    )
+    from .decision_choice_question import DecisionChoiceQuestion
+    from .decision_input_binding import DecisionInputBinding
+    from .decision_item import DecisionItem
+    from .decision_noul_question import DecisionNoulQuestion
+    from .decision_option import DecisionOption
+    from .decision_result import DecisionResult
+    from .decision_score_question import DecisionScoreQuestion
+    from .decision_step import DecisionStep
+    from .decision_step_outputs_value import DecisionStepOutputsValue
+    from .device_code_view import DeviceCodeView
+    from .display_hint import DisplayHint
+    from .effort_alias import EffortAlias
+    from .effort_alias_harness import EffortAliasHarness
+    from .effort_catalog import EffortCatalog
+    from .effort_level_rule import EffortLevelRule
+    from .effort_level_rule_harness import EffortLevelRuleHarness
     from .empty_result import EmptyResult
     from .environment_entry_kind import EnvironmentEntryKind
     from .environment_entry_placement import EnvironmentEntryPlacement
@@ -141,12 +237,25 @@ if typing.TYPE_CHECKING:
     from .environment_variable_input_placement import EnvironmentVariableInputPlacement
     from .error_code import ErrorCode
     from .error_response import ErrorResponse
+    from .event_trigger_section_input import EventTriggerSectionInput
+    from .event_trigger_section_input_event import EventTriggerSectionInputEvent
+    from .event_trigger_section_output import EventTriggerSectionOutput
+    from .event_trigger_section_output_event import EventTriggerSectionOutputEvent
     from .exec_request import ExecRequest
     from .exec_response import ExecResponse
     from .exec_result import ExecResult
     from .exec_result_response import ExecResultResponse
+    from .exec_step import ExecStep
+    from .facets_response import FacetsResponse
+    from .factory_agent_turn_response import FactoryAgentTurnResponse
     from .factory_failure_code import FactoryFailureCode
     from .factory_failure_domain import FactoryFailureDomain
+    from .factory_metrics_response import FactoryMetricsResponse
+    from .factory_overview import FactoryOverview
+    from .factory_overview_item import FactoryOverviewItem
+    from .factory_response import FactoryResponse
+    from .factory_status import FactoryStatus
+    from .failed_stage import FailedStage
     from .file_upload_status_response import FileUploadStatusResponse
     from .gateway_action import GatewayAction
     from .gateway_profile_detail_response import GatewayProfileDetailResponse
@@ -162,9 +271,15 @@ if typing.TYPE_CHECKING:
         GatewayProfileResponseIntegrationPolicy_Custom,
     )
     from .gateway_rule_response import GatewayRuleResponse
+    from .gateway_rule_response_tls_mode import GatewayRuleResponseTlsMode
     from .git_hub_external_ref import GitHubExternalRef
     from .git_hub_repository_selector import GitHubRepositorySelector
     from .git_hub_repository_selector_kind import GitHubRepositorySelectorKind
+    from .git_lab_external_ref import GitLabExternalRef
+    from .git_lab_external_ref_id import GitLabExternalRefId
+    from .git_lab_project import GitLabProject
+    from .git_lab_project_selector import GitLabProjectSelector
+    from .git_lab_project_selector_kind import GitLabProjectSelectorKind
     from .git_source import GitSource
     from .header_equals_verifier import HeaderEqualsVerifier
     from .hmac_algorithm import HmacAlgorithm
@@ -181,6 +296,11 @@ if typing.TYPE_CHECKING:
     from .idempotency_config_header import IdempotencyConfigHeader
     from .idempotency_config_header_param import IdempotencyConfigHeaderParam
     from .idempotency_config_json_path import IdempotencyConfigJsonPath
+    from .identity_preview import IdentityPreview
+    from .identity_preview_provider import IdentityPreviewProvider
+    from .identity_run import IdentityRun
+    from .identity_suggestion_response import IdentitySuggestionResponse
+    from .idle import Idle
     from .incoming_webhook import IncomingWebhook
     from .incoming_webhook_action import (
         IncomingWebhookAction,
@@ -268,28 +388,42 @@ if typing.TYPE_CHECKING:
     from .input_binding import InputBinding
     from .integration_detail_response import IntegrationDetailResponse
     from .integration_level import IntegrationLevel
-    from .integration_list_response import IntegrationListResponse
     from .integration_provider import IntegrationProvider
-    from .integration_providers_response import IntegrationProvidersResponse
     from .integration_status import IntegrationStatus
     from .integration_trigger_section_input import IntegrationTriggerSectionInput
     from .integration_trigger_section_input_selector import (
         IntegrationTriggerSectionInputSelector,
         IntegrationTriggerSectionInputSelector_Github,
+        IntegrationTriggerSectionInputSelector_Gitlab,
+        IntegrationTriggerSectionInputSelector_Jira,
         IntegrationTriggerSectionInputSelector_Linear,
+        IntegrationTriggerSectionInputSelector_Sentry,
         IntegrationTriggerSectionInputSelector_Slack,
     )
     from .integration_trigger_section_output import IntegrationTriggerSectionOutput
     from .integration_trigger_section_output_selector import (
         IntegrationTriggerSectionOutputSelector,
         IntegrationTriggerSectionOutputSelector_Github,
+        IntegrationTriggerSectionOutputSelector_Gitlab,
+        IntegrationTriggerSectionOutputSelector_Jira,
         IntegrationTriggerSectionOutputSelector_Linear,
+        IntegrationTriggerSectionOutputSelector_Sentry,
         IntegrationTriggerSectionOutputSelector_Slack,
     )
     from .ip_allowlist_verifier import IpAllowlistVerifier
     from .islo_error_code import IsloErrorCode
     from .islo_knowledge_item_external_ref import IsloKnowledgeItemExternalRef
     from .islo_knowledge_item_external_ref_kind import IsloKnowledgeItemExternalRefKind
+    from .jira_external_ref import JiraExternalRef
+    from .jira_forge_connect_response import JiraForgeConnectResponse
+    from .jira_installation_state import JiraInstallationState
+    from .jira_pair_code_request import JiraPairCodeRequest
+    from .jira_pair_code_state import JiraPairCodeState
+    from .jira_pair_preview_response import JiraPairPreviewResponse
+    from .jira_site_disconnect_response import JiraSiteDisconnectResponse
+    from .jira_site_response import JiraSiteResponse
+    from .jira_site_selector import JiraSiteSelector
+    from .jira_site_selector_kind import JiraSiteSelectorKind
     from .job_deploy_request import JobDeployRequest
     from .job_list_item import JobListItem
     from .job_manifest_input import JobManifestInput
@@ -310,10 +444,11 @@ if typing.TYPE_CHECKING:
     from .job_param_spec_type_one import JobParamSpecTypeOne
     from .job_param_spec_type_zero import JobParamSpecTypeZero
     from .job_response import JobResponse
+    from .job_run_create import JobRunCreate
     from .job_run_list_item import JobRunListItem
     from .job_run_response import JobRunResponse
-    from .job_run_status import JobRunStatus
     from .job_run_step_timeline_entry import JobRunStepTimelineEntry
+    from .job_run_stop_request import JobRunStopRequest
     from .job_schedule_response import JobScheduleResponse
     from .job_section import JobSection
     from .job_version_response import JobVersionResponse
@@ -354,15 +489,20 @@ if typing.TYPE_CHECKING:
     from .jwt_verifier import JwtVerifier
     from .knowledge_binding import KnowledgeBinding
     from .knowledge_binding_type import KnowledgeBindingType
+    from .knowledge_item_create import KnowledgeItemCreate
     from .knowledge_item_list_response import KnowledgeItemListResponse
     from .knowledge_item_response import KnowledgeItemResponse
+    from .knowledge_item_update import KnowledgeItemUpdate
     from .knowledge_level import KnowledgeLevel
     from .knowledge_link_input import KnowledgeLinkInput
     from .knowledge_link_response import KnowledgeLinkResponse
     from .knowledge_link_type import KnowledgeLinkType
+    from .knowledge_restore_request import KnowledgeRestoreRequest
     from .knowledge_status import KnowledgeStatus
+    from .knowledge_surface_target import KnowledgeSurfaceTarget
     from .knowledge_version_list_response import KnowledgeVersionListResponse
     from .knowledge_version_response import KnowledgeVersionResponse
+    from .latest_line_run_summary import LatestLineRunSummary
     from .legacy_init_capability import LegacyInitCapability
     from .lifecycle_policy import LifecyclePolicy
     from .line_agent_config import LineAgentConfig
@@ -371,6 +511,8 @@ if typing.TYPE_CHECKING:
         LineAgentConfigInstructions_Knowledge,
         LineAgentConfigInstructions_Literal,
     )
+    from .line_choice_question import LineChoiceQuestion
+    from .line_choice_question_kind import LineChoiceQuestionKind
     from .line_condition_input import (
         LineConditionInput,
         LineConditionInput_All,
@@ -380,6 +522,10 @@ if typing.TYPE_CHECKING:
         LineConditionInput_Eq,
         LineConditionInput_Exists,
         LineConditionInput_Falsy,
+        LineConditionInput_Gt,
+        LineConditionInput_Gte,
+        LineConditionInput_Lt,
+        LineConditionInput_Lte,
         LineConditionInput_Missing,
         LineConditionInput_Ne,
         LineConditionInput_Not,
@@ -395,6 +541,10 @@ if typing.TYPE_CHECKING:
         LineConditionOutput_Eq,
         LineConditionOutput_Exists,
         LineConditionOutput_Falsy,
+        LineConditionOutput_Gt,
+        LineConditionOutput_Gte,
+        LineConditionOutput_Lt,
+        LineConditionOutput_Lte,
         LineConditionOutput_Missing,
         LineConditionOutput_Ne,
         LineConditionOutput_Not,
@@ -402,10 +552,17 @@ if typing.TYPE_CHECKING:
         LineConditionOutput_Truthy,
     )
     from .line_deploy_request import LineDeployRequest
+    from .line_event_delivery_result import LineEventDeliveryResult
+    from .line_event_delivery_result_status import LineEventDeliveryResultStatus
+    from .line_event_response import LineEventResponse
     from .line_limits_input import LineLimitsInput
     from .line_limits_input_budget_usd import LineLimitsInputBudgetUsd
+    from .line_limits_input_timeout import LineLimitsInputTimeout
     from .line_limits_output import LineLimitsOutput
+    from .line_limits_output_timeout import LineLimitsOutputTimeout
+    from .line_manager_config import LineManagerConfig
     from .line_manifest_input import LineManifestInput
+    from .line_manifest_input_required_machine_level import LineManifestInputRequiredMachineLevel
     from .line_manifest_input_transitions_item import (
         LineManifestInputTransitionsItem,
         LineManifestInputTransitionsItem_Agentic,
@@ -413,12 +570,22 @@ if typing.TYPE_CHECKING:
     )
     from .line_manifest_input_trigger import (
         LineManifestInputTrigger,
+        LineManifestInputTrigger_Event,
         LineManifestInputTrigger_IntegrationTrigger,
         LineManifestInputTrigger_Manual,
         LineManifestInputTrigger_Schedule,
         LineManifestInputTrigger_Webhook,
     )
+    from .line_manifest_input_triggers_item import (
+        LineManifestInputTriggersItem,
+        LineManifestInputTriggersItem_Event,
+        LineManifestInputTriggersItem_IntegrationTrigger,
+        LineManifestInputTriggersItem_Manual,
+        LineManifestInputTriggersItem_Schedule,
+        LineManifestInputTriggersItem_Webhook,
+    )
     from .line_manifest_output import LineManifestOutput
+    from .line_manifest_output_required_machine_level import LineManifestOutputRequiredMachineLevel
     from .line_manifest_output_transitions_item import (
         LineManifestOutputTransitionsItem,
         LineManifestOutputTransitionsItem_Agentic,
@@ -426,12 +593,55 @@ if typing.TYPE_CHECKING:
     )
     from .line_manifest_output_trigger import (
         LineManifestOutputTrigger,
+        LineManifestOutputTrigger_Event,
         LineManifestOutputTrigger_IntegrationTrigger,
         LineManifestOutputTrigger_Manual,
         LineManifestOutputTrigger_Schedule,
         LineManifestOutputTrigger_Webhook,
     )
+    from .line_manifest_output_triggers_item import (
+        LineManifestOutputTriggersItem,
+        LineManifestOutputTriggersItem_Event,
+        LineManifestOutputTriggersItem_IntegrationTrigger,
+        LineManifestOutputTriggersItem_Manual,
+        LineManifestOutputTriggersItem_Schedule,
+        LineManifestOutputTriggersItem_Webhook,
+    )
+    from .line_question import LineQuestion
+    from .line_question_kind import LineQuestionKind
     from .line_response import LineResponse
+    from .line_response_triggers_item import (
+        LineResponseTriggersItem,
+        LineResponseTriggersItem_Event,
+        LineResponseTriggersItem_IntegrationTrigger,
+        LineResponseTriggersItem_Manual,
+        LineResponseTriggersItem_Schedule,
+        LineResponseTriggersItem_Webhook,
+    )
+    from .line_run_actor import LineRunActor
+    from .line_run_actor_type import LineRunActorType
+    from .line_run_ask_request import LineRunAskRequest
+    from .line_run_control_request import LineRunControlRequest
+    from .line_run_conversation import LineRunConversation
+    from .line_run_conversation_composer import (
+        LineRunConversationComposer,
+        LineRunConversationComposer_AwaitingAnswer,
+        LineRunConversationComposer_AwaitingDecision,
+        LineRunConversationComposer_Closed,
+        LineRunConversationComposer_Idle,
+        LineRunConversationComposer_Working,
+    )
+    from .line_run_conversation_items_item import (
+        LineRunConversationItemsItem,
+        LineRunConversationItemsItem_Control,
+        LineRunConversationItemsItem_Decision,
+        LineRunConversationItemsItem_ManagerMessage,
+        LineRunConversationItemsItem_Question,
+        LineRunConversationItemsItem_Stage,
+        LineRunConversationItemsItem_Trigger,
+        LineRunConversationItemsItem_UserMessage,
+    )
+    from .line_run_create import LineRunCreate
     from .line_run_debug_environment import LineRunDebugEnvironment
     from .line_run_debug_response import LineRunDebugResponse
     from .line_run_debug_stage import LineRunDebugStage
@@ -439,49 +649,188 @@ if typing.TYPE_CHECKING:
     from .line_run_detail import LineRunDetail
     from .line_run_failure import LineRunFailure
     from .line_run_failure_summary import LineRunFailureSummary
+    from .line_run_message_accepted import LineRunMessageAccepted
+    from .line_run_message_accepted_recipient import (
+        LineRunMessageAcceptedRecipient,
+        LineRunMessageAcceptedRecipient_Manager,
+    )
+    from .line_run_message_create import LineRunMessageCreate
+    from .line_run_message_create_answers_value import LineRunMessageCreateAnswersValue
+    from .line_run_name_update import LineRunNameUpdate
+    from .line_run_open_question import LineRunOpenQuestion
+    from .line_run_question_create import LineRunQuestionCreate
     from .line_run_retry_action import LineRunRetryAction
+    from .line_run_retry_request import LineRunRetryRequest
     from .line_run_stage_detail import LineRunStageDetail
+    from .line_run_stage_detail_kind import LineRunStageDetailKind
     from .line_run_stage_summary import LineRunStageSummary
+    from .line_run_steer_request import LineRunSteerRequest
+    from .line_run_steer_request_fanout import LineRunSteerRequestFanout
+    from .line_run_stop import LineRunStop
+    from .line_run_stop_actor import LineRunStopActor
+    from .line_run_stop_actor_kind import LineRunStopActorKind
     from .line_run_summary import LineRunSummary
+    from .line_run_version_response import LineRunVersionResponse
     from .line_schedule_response import LineScheduleResponse
+    from .line_schedule_update import LineScheduleUpdate
     from .line_section import LineSection
     from .line_stage import LineStage
+    from .line_stage_effort import LineStageEffort
+    from .line_stage_effort_zero import LineStageEffortZero
+    from .line_stage_fanout import (
+        LineStageFanout,
+        LineStageFanout_Failure,
+        LineStageFanout_Input,
+        LineStageFanout_Literal,
+        LineStageFanout_Output,
+    )
+    from .line_stage_harness import LineStageHarness
+    from .line_stage_harness_zero import LineStageHarnessZero
+    from .line_stage_model_provider import LineStageModelProvider
+    from .line_stage_model_provider_zero import LineStageModelProviderZero
+    from .line_stage_skills import LineStageSkills
+    from .line_steer_stage import LineSteerStage
+    from .line_suggestion_batch_item import LineSuggestionBatchItem
+    from .line_suggestion_batch_response import LineSuggestionBatchResponse
+    from .line_suggestion_batch_result import LineSuggestionBatchResult
+    from .line_suggestion_batch_result_status import LineSuggestionBatchResultStatus
+    from .line_suggestion_deploy_request import LineSuggestionDeployRequest
+    from .line_suggestion_deploy_response import LineSuggestionDeployResponse
+    from .line_suggestion_preview_response import LineSuggestionPreviewResponse
+    from .line_suggestion_response import LineSuggestionResponse
+    from .line_suggestion_response_code_hosts_item import LineSuggestionResponseCodeHostsItem
+    from .line_suggestion_response_required_machine_level import LineSuggestionResponseRequiredMachineLevel
+    from .line_suggestion_run_input import LineSuggestionRunInput
+    from .line_suggestion_run_input_kind import LineSuggestionRunInputKind
+    from .line_update import LineUpdate
+    from .line_update_status import LineUpdateStatus
     from .line_version_response import LineVersionResponse
     from .linear_external_ref import LinearExternalRef
     from .linear_issue_selector import LinearIssueSelector
     from .linear_issue_selector_kind import LinearIssueSelectorKind
+    from .list_page_agent_chat_history_item import ListPageAgentChatHistoryItem
+    from .list_page_agent_session_event_response import ListPageAgentSessionEventResponse
+    from .list_page_agent_session_list_item_response import ListPageAgentSessionListItemResponse
+    from .list_page_agent_suggestion_response import ListPageAgentSuggestionResponse
+    from .list_page_annotated_union_prompt_agent_response_script_agent_response_decision_agent_response_field_info_annotation_none_type_required_true_discriminator_type import (
+        ListPageAnnotatedUnionPromptAgentResponseScriptAgentResponseDecisionAgentResponseFieldInfoAnnotationNoneTypeRequiredTrueDiscriminatorType,
+    )
+    from .list_page_annotated_union_prompt_agent_response_script_agent_response_decision_agent_response_field_info_annotation_none_type_required_true_discriminator_type_items_item import (
+        ListPageAnnotatedUnionPromptAgentResponseScriptAgentResponseDecisionAgentResponseFieldInfoAnnotationNoneTypeRequiredTrueDiscriminatorTypeItemsItem,
+        ListPageAnnotatedUnionPromptAgentResponseScriptAgentResponseDecisionAgentResponseFieldInfoAnnotationNoneTypeRequiredTrueDiscriminatorTypeItemsItem_Decision,
+        ListPageAnnotatedUnionPromptAgentResponseScriptAgentResponseDecisionAgentResponseFieldInfoAnnotationNoneTypeRequiredTrueDiscriminatorTypeItemsItem_Prompt,
+        ListPageAnnotatedUnionPromptAgentResponseScriptAgentResponseDecisionAgentResponseFieldInfoAnnotationNoneTypeRequiredTrueDiscriminatorTypeItemsItem_Script,
+    )
+    from .list_page_audit_summary import ListPageAuditSummary
+    from .list_page_claimable_identity import ListPageClaimableIdentity
+    from .list_page_cloud_role_response import ListPageCloudRoleResponse
+    from .list_page_compute_region_response import ListPageComputeRegionResponse
+    from .list_page_container_registry_response import ListPageContainerRegistryResponse
+    from .list_page_conversation_summary import ListPageConversationSummary
+    from .list_page_custom_service import ListPageCustomService
+    from .list_page_environment_list_item import ListPageEnvironmentListItem
+    from .list_page_factory_response import ListPageFactoryResponse
+    from .list_page_gateway_profile_response import ListPageGatewayProfileResponse
+    from .list_page_git_lab_project import ListPageGitLabProject
+    from .list_page_identity_suggestion_response import ListPageIdentitySuggestionResponse
+    from .list_page_integration_provider import ListPageIntegrationProvider
+    from .list_page_integration_status import ListPageIntegrationStatus
+    from .list_page_jira_site_response import ListPageJiraSiteResponse
+    from .list_page_job_list_item import ListPageJobListItem
+    from .list_page_job_run_list_item import ListPageJobRunListItem
+    from .list_page_job_version_response import ListPageJobVersionResponse
+    from .list_page_knowledge_item_list_response import ListPageKnowledgeItemListResponse
+    from .list_page_knowledge_version_list_response import ListPageKnowledgeVersionListResponse
+    from .list_page_latest_line_run_summary import ListPageLatestLineRunSummary
+    from .list_page_line_event_response import ListPageLineEventResponse
+    from .list_page_line_response import ListPageLineResponse
+    from .list_page_line_run_summary import ListPageLineRunSummary
+    from .list_page_line_suggestion_response import ListPageLineSuggestionResponse
+    from .list_page_line_version_response import ListPageLineVersionResponse
+    from .list_page_machine_build import ListPageMachineBuild
+    from .list_page_machine_response import ListPageMachineResponse
+    from .list_page_subscription_view import ListPageSubscriptionView
+    from .list_page_template_list_item import ListPageTemplateListItem
+    from .list_page_trigger_catalog_item import ListPageTriggerCatalogItem
+    from .list_page_user_identifier_response import ListPageUserIdentifierResponse
+    from .list_page_view_response import ListPageViewResponse
     from .list_sessions_response import ListSessionsResponse
     from .literal_binding import LiteralBinding
+    from .machine_activity import MachineActivity
+    from .machine_author_prompt import MachineAuthorPrompt
+    from .machine_build import MachineBuild
+    from .machine_build_level import MachineBuildLevel
+    from .machine_build_reason import MachineBuildReason
+    from .machine_build_request import MachineBuildRequest
+    from .machine_build_request_level import MachineBuildRequestLevel
+    from .machine_build_status import MachineBuildStatus
+    from .machine_component_result import MachineComponentResult
+    from .machine_component_result_state import MachineComponentResultState
+    from .machine_level_upgrade import MachineLevelUpgrade
+    from .machine_level_upgrade_from_level import MachineLevelUpgradeFromLevel
+    from .machine_level_upgrade_to_level import MachineLevelUpgradeToLevel
+    from .machine_repo import MachineRepo
+    from .machine_response import MachineResponse
+    from .machine_response_capabilities_item import MachineResponseCapabilitiesItem
+    from .machine_response_level import MachineResponseLevel
+    from .machine_response_platform import MachineResponsePlatform
+    from .machine_response_status import MachineResponseStatus
+    from .machine_schedule import MachineSchedule
+    from .machine_verification_report import MachineVerificationReport
+    from .manager_actor import ManagerActor
+    from .manager_factory_target import ManagerFactoryTarget
+    from .manager_message_item import ManagerMessageItem
+    from .manager_recipient import ManagerRecipient
+    from .manager_turn_summary import ManagerTurnSummary
+    from .manifest_source_value import ManifestSourceValue
     from .manual_trigger_section import ManualTriggerSection
     from .mapping_part import MappingPart, MappingPart_Literal, MappingPart_Source
     from .mapping_part_literal import MappingPartLiteral
     from .mapping_part_source import MappingPartSource
+    from .mcp_entry import McpEntry
     from .not_condition_input import NotConditionInput
     from .not_condition_output import NotConditionOutput
     from .output_binding import OutputBinding
-    from .paginated_knowledge_response import PaginatedKnowledgeResponse
-    from .paginated_knowledge_version_response import PaginatedKnowledgeVersionResponse
+    from .output_binding_type import OutputBindingType
     from .paginated_sandbox_response import PaginatedSandboxResponse
     from .paginated_snapshot_response import PaginatedSnapshotResponse
+    from .param_schema import ParamSchema
+    from .param_schema_items import ParamSchemaItems
+    from .param_schema_type import ParamSchemaType
     from .payload_mapping import PayloadMapping
     from .payload_mapping_type import PayloadMappingType
+    from .pending_line_run import PendingLineRun
     from .pricing_tier import PricingTier
+    from .prompt_agent_create import PromptAgentCreate
+    from .prompt_agent_create_effort import PromptAgentCreateEffort
+    from .prompt_agent_create_harness import PromptAgentCreateHarness
+    from .prompt_agent_create_model_provider import PromptAgentCreateModelProvider
+    from .prompt_agent_response import PromptAgentResponse
+    from .prompt_agent_response_model_provider import PromptAgentResponseModelProvider
     from .provider_app import ProviderApp
     from .query_equals_verifier import QueryEqualsVerifier
+    from .question_item import QuestionItem
+    from .question_item_answers_value import QuestionItemAnswersValue
+    from .question_item_kind import QuestionItemKind
+    from .question_option import QuestionOption
     from .regex_content_filter import RegexContentFilter
     from .regex_content_filter_direction import RegexContentFilterDirection
     from .registry_provider import RegistryProvider
     from .resolved_stage import ResolvedStage
     from .resolved_stage_harness import ResolvedStageHarness
+    from .resolved_stage_harness_zero import ResolvedStageHarnessZero
     from .resolved_stage_kind import ResolvedStageKind
     from .rule_reorder_item import RuleReorderItem
     from .run_agent_exec_step_action import RunAgentExecStepAction
     from .run_agent_exec_step_action_command import RunAgentExecStepActionCommand
     from .run_agent_exec_step_action_harness import RunAgentExecStepActionHarness
+    from .run_agent_exec_step_action_harness_zero import RunAgentExecStepActionHarnessZero
     from .run_agent_session_step_action import RunAgentSessionStepAction
     from .run_agent_session_step_action_command import RunAgentSessionStepActionCommand
     from .run_agent_session_step_action_harness import RunAgentSessionStepActionHarness
+    from .run_agent_session_step_action_harness_zero import RunAgentSessionStepActionHarnessZero
     from .run_agent_session_step_action_model_provider import RunAgentSessionStepActionModelProvider
+    from .run_agent_session_step_action_model_provider_zero import RunAgentSessionStepActionModelProviderZero
     from .run_agent_session_step_action_prompt import (
         RunAgentSessionStepActionPrompt,
         RunAgentSessionStepActionPrompt_Knowledge,
@@ -491,6 +840,17 @@ if typing.TYPE_CHECKING:
         RunAgentSessionStepActionResumePrompt,
         RunAgentSessionStepActionResumePrompt_Knowledge,
         RunAgentSessionStepActionResumePrompt_Literal,
+    )
+    from .run_agent_session_step_action_skills import RunAgentSessionStepActionSkills
+    from .run_collaborator import RunCollaborator
+    from .run_collaborator_role import RunCollaboratorRole
+    from .run_decision_step_action import RunDecisionStepAction
+    from .run_decision_step_action_input_kind import RunDecisionStepActionInputKind
+    from .run_decision_step_action_state import (
+        RunDecisionStepActionState,
+        RunDecisionStepActionState_Input,
+        RunDecisionStepActionState_Literal,
+        RunDecisionStepActionState_StepOutput,
     )
     from .run_section_input import RunSectionInput
     from .run_section_input_timeout import RunSectionInputTimeout
@@ -513,10 +873,16 @@ if typing.TYPE_CHECKING:
     from .sandbox_response import SandboxResponse
     from .sandbox_result import SandboxResult
     from .sandbox_spec import SandboxSpec
+    from .sandbox_template_ref import SandboxTemplateRef
     from .schedule_section import ScheduleSection
     from .schedule_trigger_section import ScheduleTriggerSection
+    from .script_agent_create import ScriptAgentCreate
+    from .script_agent_response import ScriptAgentResponse
     from .selector_scope import SelectorScope
+    from .sentry_project_selector import SentryProjectSelector
+    from .sentry_project_selector_kind import SentryProjectSelectorKind
     from .session_info import SessionInfo
+    from .session_ref import SessionRef
     from .session_status import SessionStatus
     from .setup_script import SetupScript
     from .setup_step_result import SetupStepResult
@@ -537,8 +903,50 @@ if typing.TYPE_CHECKING:
     from .snapshot_response import SnapshotResponse
     from .snapshot_result import SnapshotResult
     from .snapshot_step_action import SnapshotStepAction
+    from .src_lines_schemas_runs_trigger_summary import SrcLinesSchemasRunsTriggerSummary
+    from .src_schemas_trigger_summary_trigger_summary import SrcSchemasTriggerSummaryTriggerSummary
+    from .stage_failure_binding import StageFailureBinding
+    from .stage_group import StageGroup
+    from .stage_item import StageItem
+    from .stage_item_steps_item import (
+        StageItemStepsItem,
+        StageItemStepsItem_Agent,
+        StageItemStepsItem_Decision,
+        StageItemStepsItem_Exec,
+    )
     from .stage_operand import StageOperand
+    from .stage_ref import StageRef
+    from .stage_result import StageResult
+    from .step_copy import StepCopy
+    from .step_output_binding import StepOutputBinding
     from .step_output_claim import StepOutputClaim
+    from .subscription_kind import SubscriptionKind
+    from .subscription_session_summary import SubscriptionSessionSummary
+    from .subscription_status import SubscriptionStatus
+    from .subscription_usage_summary import SubscriptionUsageSummary
+    from .subscription_view import SubscriptionView
+    from .subscription_window_payload import SubscriptionWindowPayload
+    from .suggested_agent_conflict import SuggestedAgentConflict
+    from .suggested_agent_preview import SuggestedAgentPreview
+    from .suggested_agent_preview_action import SuggestedAgentPreviewAction
+    from .suggested_agent_result import SuggestedAgentResult
+    from .suggested_agent_result_action import SuggestedAgentResultAction
+    from .surface_event_response import SurfaceEventResponse
+    from .surface_event_response_event_type import SurfaceEventResponseEventType
+    from .surface_open_request import SurfaceOpenRequest
+    from .surface_open_request_target import (
+        SurfaceOpenRequestTarget,
+        SurfaceOpenRequestTarget_Knowledge,
+        SurfaceOpenRequestTarget_Terminal,
+        SurfaceOpenRequestTarget_Web,
+    )
+    from .surface_opened import SurfaceOpened
+    from .surface_opened_target import (
+        SurfaceOpenedTarget,
+        SurfaceOpenedTarget_Knowledge,
+        SurfaceOpenedTarget_Terminal,
+        SurfaceOpenedTarget_Web,
+    )
     from .task_input import TaskInput
     from .task_output import TaskOutput
     from .task_step_input import TaskStepInput
@@ -549,6 +957,7 @@ if typing.TYPE_CHECKING:
         TaskStepInputRunAgent_Exec,
         TaskStepInputRunAgent_Session,
     )
+    from .task_step_input_timeout import TaskStepInputTimeout
     from .task_step_output import TaskStepOutput
     from .task_step_output_exec import TaskStepOutputExec
     from .task_step_output_outputs import TaskStepOutputOutputs
@@ -557,19 +966,56 @@ if typing.TYPE_CHECKING:
         TaskStepOutputRunAgent_Exec,
         TaskStepOutputRunAgent_Session,
     )
-    from .tenant_regions_response import TenantRegionsResponse
+    from .task_step_output_timeout import TaskStepOutputTimeout
+    from .template_list_item import TemplateListItem
+    from .template_response import TemplateResponse
+    from .template_response_init import (
+        TemplateResponseInit,
+        TemplateResponseInit_Custom,
+        TemplateResponseInit_Full,
+        TemplateResponseInit_Minimal,
+    )
+    from .template_response_platform import TemplateResponsePlatform
+    from .tenant_agent_conversation_response import TenantAgentConversationResponse
+    from .tenant_chat_runtime import TenantChatRuntime
+    from .tenant_chat_runtime_model_provider import TenantChatRuntimeModelProvider
+    from .tenant_chat_settings import TenantChatSettings
+    from .terminal_surface_target import TerminalSurfaceTarget
     from .timestamp_check import TimestampCheck
+    from .timestamp_range import TimestampRange
     from .transition_operand import TransitionOperand
+    from .transition_target import TransitionTarget
+    from .transition_target_params_value import (
+        TransitionTargetParamsValue,
+        TransitionTargetParamsValue_Failure,
+        TransitionTargetParamsValue_Input,
+        TransitionTargetParamsValue_Literal,
+        TransitionTargetParamsValue_Output,
+    )
     from .trigger_catalog_item import TriggerCatalogItem
-    from .trigger_catalog_list_response import TriggerCatalogListResponse
+    from .trigger_event_detail import TriggerEventDetail
+    from .trigger_event_effect import TriggerEventEffect
+    from .trigger_event_effect_kind import TriggerEventEffectKind
+    from .trigger_event_page import TriggerEventPage
+    from .trigger_event_summary import TriggerEventSummary
+    from .trigger_info import TriggerInfo
+    from .trigger_item import TriggerItem
     from .trigger_operand import TriggerOperand
     from .trigger_path_binding import TriggerPathBinding
     from .trigger_path_binding_type import TriggerPathBindingType
-    from .trigger_summary import TriggerSummary
     from .unary_condition_input import UnaryConditionInput
     from .unary_condition_output import UnaryConditionOutput
     from .url_external_ref import UrlExternalRef
     from .url_external_ref_kind import UrlExternalRefKind
+    from .usage_window_name import UsageWindowName
+    from .user_actor import UserActor
+    from .user_actor_kind import UserActorKind
+    from .user_identifier_response import UserIdentifierResponse
+    from .user_message_item import UserMessageItem
+    from .user_message_item_channel import UserMessageItemChannel
+    from .user_message_item_kind import UserMessageItemKind
+    from .user_message_item_recipient import UserMessageItemRecipient, UserMessageItemRecipient_Manager
+    from .user_ref import UserRef
     from .validation_error import ValidationError
     from .validation_error_loc_item import ValidationErrorLocItem
     from .value_source import (
@@ -591,18 +1037,55 @@ if typing.TYPE_CHECKING:
     from .value_source_raw_body import ValueSourceRawBody
     from .verification_gate import VerificationGate
     from .verification_section import VerificationSection
+    from .view_api_capability import ViewApiCapability
+    from .view_api_capability_method import ViewApiCapabilityMethod
+    from .view_api_confirm import ViewApiConfirm
+    from .view_api_confirm_method import ViewApiConfirmMethod
+    from .view_api_preview import ViewApiPreview
+    from .view_api_result import ViewApiResult
+    from .view_asset import ViewAsset
+    from .view_asset_media_type import ViewAssetMediaType
+    from .view_bundle import ViewBundle
+    from .view_configuration import ViewConfiguration
+    from .view_content import ViewContent
+    from .view_contract import ViewContract
+    from .view_contract_contract import ViewContractContract
+    from .view_receipt import ViewReceipt
+    from .view_response import ViewResponse
+    from .waiting_machine import WaitingMachine
+    from .waiting_machine_published_level import WaitingMachinePublishedLevel
+    from .waiting_machine_reason import WaitingMachineReason
+    from .waiting_machine_required_level import WaitingMachineRequiredLevel
+    from .wake_run import WakeRun
+    from .wake_run_event import WakeRunEvent
+    from .web_surface_target import WebSurfaceTarget
+    from .web_surface_target_visibility import WebSurfaceTargetVisibility
     from .webhook_action_attempt import WebhookActionAttempt
     from .webhook_delivery_detail import WebhookDeliveryDetail
     from .webhook_delivery_summary import WebhookDeliverySummary
     from .webhook_trigger_section import WebhookTriggerSection
+    from .window_limit_reset import WindowLimitReset
+    from .working import Working
 _dynamic_imports: typing.Dict[str, str] = {
+    "AgentChatHistoryItem": ".agent_chat_history_item",
+    "AgentChatInputsResponse": ".agent_chat_inputs_response",
+    "AgentMcp": ".agent_mcp",
     "AgentResult": ".agent_result",
+    "AgentSessionEventResponse": ".agent_session_event_response",
+    "AgentSessionListItemResponse": ".agent_session_list_item_response",
+    "AgentStep": ".agent_step",
+    "AgentSuggestionResponse": ".agent_suggestion_response",
+    "AgentSuggestionResponseType": ".agent_suggestion_response_type",
+    "AgentTranscriptSummary": ".agent_transcript_summary",
+    "AgentTranscriptSummaryScope": ".agent_transcript_summary_scope",
+    "AgentTurnRef": ".agent_turn_ref",
     "AgenticTransitionInput": ".agentic_transition_input",
     "AgenticTransitionInputInstructions": ".agentic_transition_input_instructions",
     "AgenticTransitionInputInstructions_Knowledge": ".agentic_transition_input_instructions",
     "AgenticTransitionInputInstructions_Literal": ".agentic_transition_input_instructions",
     "AgenticTransitionOption": ".agentic_transition_option",
     "AgenticTransitionOptionParamsValue": ".agentic_transition_option_params_value",
+    "AgenticTransitionOptionParamsValue_Failure": ".agentic_transition_option_params_value",
     "AgenticTransitionOptionParamsValue_Input": ".agentic_transition_option_params_value",
     "AgenticTransitionOptionParamsValue_Literal": ".agentic_transition_option_params_value",
     "AgenticTransitionOptionParamsValue_Output": ".agentic_transition_option_params_value",
@@ -615,11 +1098,26 @@ _dynamic_imports: typing.Dict[str, str] = {
     "ArtifactRef": ".artifact_ref",
     "ArtifactRefExternalRef": ".artifact_ref_external_ref",
     "ArtifactRefExternalRef_Github": ".artifact_ref_external_ref",
+    "ArtifactRefExternalRef_Gitlab": ".artifact_ref_external_ref",
     "ArtifactRefExternalRef_Islo": ".artifact_ref_external_ref",
+    "ArtifactRefExternalRef_Jira": ".artifact_ref_external_ref",
     "ArtifactRefExternalRef_Linear": ".artifact_ref_external_ref",
     "ArtifactRefExternalRef_Slack": ".artifact_ref_external_ref",
     "ArtifactRefExternalRef_Url": ".artifact_ref_external_ref",
     "ArtifactSummary": ".artifact_summary",
+    "AuditReport": ".audit_report",
+    "AuditSeal": ".audit_seal",
+    "AuditSealAlgorithm": ".audit_seal_algorithm",
+    "AuditSealFormat": ".audit_seal_format",
+    "AuditSegmentSeal": ".audit_segment_seal",
+    "AuditSegmentSealFormat": ".audit_segment_seal_format",
+    "AuditSegmentSealLinkage": ".audit_segment_seal_linkage",
+    "AuditSegmentSealState": ".audit_segment_seal_state",
+    "AuditSessionLink": ".audit_session_link",
+    "AuditSummary": ".audit_summary",
+    "AuditSummarySealState": ".audit_summary_seal_state",
+    "AuditVerification": ".audit_verification",
+    "AuditVerificationState": ".audit_verification_state",
     "AuthMethod": ".auth_method",
     "AuthStrategySchema": ".auth_strategy_schema",
     "AuthStrategySchemaMode": ".auth_strategy_schema_mode",
@@ -654,20 +1152,42 @@ _dynamic_imports: typing.Dict[str, str] = {
     "AuthVerifierZero": ".auth_verifier_zero",
     "AuthVerifierZeroType": ".auth_verifier_zero_type",
     "AutoResumePolicy": ".auto_resume_policy",
+    "AwaitingAnswer": ".awaiting_answer",
+    "AwaitingDecision": ".awaiting_decision",
     "BasicAuthVerifier": ".basic_auth_verifier",
     "BearerStaticVerifier": ".bearer_static_verifier",
+    "BillingBlocked": ".billing_blocked",
+    "BillingBlockedReason": ".billing_blocked_reason",
     "BinaryConditionInput": ".binary_condition_input",
     "BinaryConditionOutput": ".binary_condition_output",
+    "ByoConnectionState": ".byo_connection_state",
+    "ByoProviderStatus": ".byo_provider_status",
+    "ByoSetupMode": ".byo_setup_mode",
+    "ByoSetupResponse": ".byo_setup_response",
+    "ByoSourceKind": ".byo_source_kind",
+    "ByoStatusResponse": ".byo_status_response",
+    "CanvasSandboxRef": ".canvas_sandbox_ref",
+    "ChatAttachment": ".chat_attachment",
+    "ChatAttachmentReference": ".chat_attachment_reference",
+    "ChatLineRun": ".chat_line_run",
+    "ClaimableIdentity": ".claimable_identity",
+    "ClaimableIdentityProvider": ".claimable_identity_provider",
     "ClientInferenceApi": ".client_inference_api",
+    "Closed": ".closed",
     "CloudProvider": ".cloud_provider",
     "CloudRoleRef": ".cloud_role_ref",
     "CloudRoleResponse": ".cloud_role_response",
     "CloudRoleType": ".cloud_role_type",
+    "CodexPollRequest": ".codex_poll_request",
+    "CodexPollView": ".codex_poll_view",
+    "CodexPollViewStatus": ".codex_poll_view_status",
+    "CollaboratorMembership": ".collaborator_membership",
     "CompoundConditionInput": ".compound_condition_input",
     "CompoundConditionOutput": ".compound_condition_output",
     "ComputeEventDetailResponse": ".compute_event_detail_response",
     "ComputeEventDetailResponseResult": ".compute_event_detail_response_result",
     "ComputeEventDetailResponseResult_Agent": ".compute_event_detail_response_result",
+    "ComputeEventDetailResponseResult_Decision": ".compute_event_detail_response_result",
     "ComputeEventDetailResponseResult_Empty": ".compute_event_detail_response_result",
     "ComputeEventDetailResponseResult_Exec": ".compute_event_detail_response_result",
     "ComputeEventDetailResponseResult_Sandbox": ".compute_event_detail_response_result",
@@ -679,26 +1199,71 @@ _dynamic_imports: typing.Dict[str, str] = {
     "ConditionOperand_Transition": ".condition_operand",
     "ConditionOperand_Trigger": ".condition_operand",
     "ConditionalTransitionInput": ".conditional_transition_input",
+    "ConditionalTransitionInputFrom": ".conditional_transition_input_from",
     "ConditionalTransitionInputParamsValue": ".conditional_transition_input_params_value",
+    "ConditionalTransitionInputParamsValue_Failure": ".conditional_transition_input_params_value",
     "ConditionalTransitionInputParamsValue_Input": ".conditional_transition_input_params_value",
     "ConditionalTransitionInputParamsValue_Literal": ".conditional_transition_input_params_value",
     "ConditionalTransitionInputParamsValue_Output": ".conditional_transition_input_params_value",
+    "ConditionalTransitionInputTo": ".conditional_transition_input_to",
     "ConditionalTransitionOutput": ".conditional_transition_output",
+    "ConditionalTransitionOutputFrom": ".conditional_transition_output_from",
     "ConditionalTransitionOutputParamsValue": ".conditional_transition_output_params_value",
+    "ConditionalTransitionOutputParamsValue_Failure": ".conditional_transition_output_params_value",
     "ConditionalTransitionOutputParamsValue_Input": ".conditional_transition_output_params_value",
     "ConditionalTransitionOutputParamsValue_Literal": ".conditional_transition_output_params_value",
     "ConditionalTransitionOutputParamsValue_Output": ".conditional_transition_output_params_value",
+    "ConditionalTransitionOutputTo": ".conditional_transition_output_to",
     "ConnectionStatus": ".connection_status",
     "ContainerRegistryResponse": ".container_registry_response",
     "ContentTypeContentFilter": ".content_type_content_filter",
     "ContentTypeContentFilterDirection": ".content_type_content_filter_direction",
+    "ControlItem": ".control_item",
+    "ControlItemAction": ".control_item_action",
+    "ControlItemActor": ".control_item_actor",
+    "ControlItemActor_Manager": ".control_item_actor",
+    "ControlItemActor_User": ".control_item_actor",
+    "ControlPlaneGitSource": ".control_plane_git_source",
+    "ConversationReadState": ".conversation_read_state",
+    "ConversationRuntimeLocator": ".conversation_runtime_locator",
+    "ConversationSummary": ".conversation_summary",
+    "ConversationSummaryLifecycle": ".conversation_summary_lifecycle",
     "CreateSessionResponse": ".create_session_response",
     "CreditBalance": ".credit_balance",
     "CustomIntegration": ".custom_integration",
     "CustomIntegrationsPolicy": ".custom_integrations_policy",
     "CustomService": ".custom_service",
     "CustomServiceCreateResponse": ".custom_service_create_response",
-    "CustomServicesResponse": ".custom_services_response",
+    "DailyArtifacts": ".daily_artifacts",
+    "DailyBucket": ".daily_bucket",
+    "DecisionAgentCreate": ".decision_agent_create",
+    "DecisionAgentCreateInputKind": ".decision_agent_create_input_kind",
+    "DecisionAgentCreateQuestionsValue": ".decision_agent_create_questions_value",
+    "DecisionAgentCreateQuestionsValue_Choice": ".decision_agent_create_questions_value",
+    "DecisionAgentCreateQuestionsValue_Noul": ".decision_agent_create_questions_value",
+    "DecisionAgentCreateQuestionsValue_Score": ".decision_agent_create_questions_value",
+    "DecisionAgentResponse": ".decision_agent_response",
+    "DecisionAgentResponseInputKind": ".decision_agent_response_input_kind",
+    "DecisionAgentResponseQuestionsValue": ".decision_agent_response_questions_value",
+    "DecisionAgentResponseQuestionsValue_Choice": ".decision_agent_response_questions_value",
+    "DecisionAgentResponseQuestionsValue_Noul": ".decision_agent_response_questions_value",
+    "DecisionAgentResponseQuestionsValue_Score": ".decision_agent_response_questions_value",
+    "DecisionChoiceQuestion": ".decision_choice_question",
+    "DecisionInputBinding": ".decision_input_binding",
+    "DecisionItem": ".decision_item",
+    "DecisionNoulQuestion": ".decision_noul_question",
+    "DecisionOption": ".decision_option",
+    "DecisionResult": ".decision_result",
+    "DecisionScoreQuestion": ".decision_score_question",
+    "DecisionStep": ".decision_step",
+    "DecisionStepOutputsValue": ".decision_step_outputs_value",
+    "DeviceCodeView": ".device_code_view",
+    "DisplayHint": ".display_hint",
+    "EffortAlias": ".effort_alias",
+    "EffortAliasHarness": ".effort_alias_harness",
+    "EffortCatalog": ".effort_catalog",
+    "EffortLevelRule": ".effort_level_rule",
+    "EffortLevelRuleHarness": ".effort_level_rule_harness",
     "EmptyResult": ".empty_result",
     "EnvironmentEntryKind": ".environment_entry_kind",
     "EnvironmentEntryPlacement": ".environment_entry_placement",
@@ -713,12 +1278,25 @@ _dynamic_imports: typing.Dict[str, str] = {
     "EnvironmentVariableInputPlacement": ".environment_variable_input_placement",
     "ErrorCode": ".error_code",
     "ErrorResponse": ".error_response",
+    "EventTriggerSectionInput": ".event_trigger_section_input",
+    "EventTriggerSectionInputEvent": ".event_trigger_section_input_event",
+    "EventTriggerSectionOutput": ".event_trigger_section_output",
+    "EventTriggerSectionOutputEvent": ".event_trigger_section_output_event",
     "ExecRequest": ".exec_request",
     "ExecResponse": ".exec_response",
     "ExecResult": ".exec_result",
     "ExecResultResponse": ".exec_result_response",
+    "ExecStep": ".exec_step",
+    "FacetsResponse": ".facets_response",
+    "FactoryAgentTurnResponse": ".factory_agent_turn_response",
     "FactoryFailureCode": ".factory_failure_code",
     "FactoryFailureDomain": ".factory_failure_domain",
+    "FactoryMetricsResponse": ".factory_metrics_response",
+    "FactoryOverview": ".factory_overview",
+    "FactoryOverviewItem": ".factory_overview_item",
+    "FactoryResponse": ".factory_response",
+    "FactoryStatus": ".factory_status",
+    "FailedStage": ".failed_stage",
     "FileUploadStatusResponse": ".file_upload_status_response",
     "GatewayAction": ".gateway_action",
     "GatewayProfileDetailResponse": ".gateway_profile_detail_response",
@@ -730,9 +1308,15 @@ _dynamic_imports: typing.Dict[str, str] = {
     "GatewayProfileResponseIntegrationPolicy_All": ".gateway_profile_response_integration_policy",
     "GatewayProfileResponseIntegrationPolicy_Custom": ".gateway_profile_response_integration_policy",
     "GatewayRuleResponse": ".gateway_rule_response",
+    "GatewayRuleResponseTlsMode": ".gateway_rule_response_tls_mode",
     "GitHubExternalRef": ".git_hub_external_ref",
     "GitHubRepositorySelector": ".git_hub_repository_selector",
     "GitHubRepositorySelectorKind": ".git_hub_repository_selector_kind",
+    "GitLabExternalRef": ".git_lab_external_ref",
+    "GitLabExternalRefId": ".git_lab_external_ref_id",
+    "GitLabProject": ".git_lab_project",
+    "GitLabProjectSelector": ".git_lab_project_selector",
+    "GitLabProjectSelectorKind": ".git_lab_project_selector_kind",
     "GitSource": ".git_source",
     "HeaderEqualsVerifier": ".header_equals_verifier",
     "HmacAlgorithm": ".hmac_algorithm",
@@ -747,6 +1331,11 @@ _dynamic_imports: typing.Dict[str, str] = {
     "IdempotencyConfig_Header": ".idempotency_config",
     "IdempotencyConfig_HeaderParam": ".idempotency_config",
     "IdempotencyConfig_JsonPath": ".idempotency_config",
+    "IdentityPreview": ".identity_preview",
+    "IdentityPreviewProvider": ".identity_preview_provider",
+    "IdentityRun": ".identity_run",
+    "IdentitySuggestionResponse": ".identity_suggestion_response",
+    "Idle": ".idle",
     "IncomingWebhook": ".incoming_webhook",
     "IncomingWebhookAction": ".incoming_webhook_action",
     "IncomingWebhookActionDeleteSandbox": ".incoming_webhook_action_delete_sandbox",
@@ -828,24 +1417,38 @@ _dynamic_imports: typing.Dict[str, str] = {
     "InputBinding": ".input_binding",
     "IntegrationDetailResponse": ".integration_detail_response",
     "IntegrationLevel": ".integration_level",
-    "IntegrationListResponse": ".integration_list_response",
     "IntegrationProvider": ".integration_provider",
-    "IntegrationProvidersResponse": ".integration_providers_response",
     "IntegrationStatus": ".integration_status",
     "IntegrationTriggerSectionInput": ".integration_trigger_section_input",
     "IntegrationTriggerSectionInputSelector": ".integration_trigger_section_input_selector",
     "IntegrationTriggerSectionInputSelector_Github": ".integration_trigger_section_input_selector",
+    "IntegrationTriggerSectionInputSelector_Gitlab": ".integration_trigger_section_input_selector",
+    "IntegrationTriggerSectionInputSelector_Jira": ".integration_trigger_section_input_selector",
     "IntegrationTriggerSectionInputSelector_Linear": ".integration_trigger_section_input_selector",
+    "IntegrationTriggerSectionInputSelector_Sentry": ".integration_trigger_section_input_selector",
     "IntegrationTriggerSectionInputSelector_Slack": ".integration_trigger_section_input_selector",
     "IntegrationTriggerSectionOutput": ".integration_trigger_section_output",
     "IntegrationTriggerSectionOutputSelector": ".integration_trigger_section_output_selector",
     "IntegrationTriggerSectionOutputSelector_Github": ".integration_trigger_section_output_selector",
+    "IntegrationTriggerSectionOutputSelector_Gitlab": ".integration_trigger_section_output_selector",
+    "IntegrationTriggerSectionOutputSelector_Jira": ".integration_trigger_section_output_selector",
     "IntegrationTriggerSectionOutputSelector_Linear": ".integration_trigger_section_output_selector",
+    "IntegrationTriggerSectionOutputSelector_Sentry": ".integration_trigger_section_output_selector",
     "IntegrationTriggerSectionOutputSelector_Slack": ".integration_trigger_section_output_selector",
     "IpAllowlistVerifier": ".ip_allowlist_verifier",
     "IsloErrorCode": ".islo_error_code",
     "IsloKnowledgeItemExternalRef": ".islo_knowledge_item_external_ref",
     "IsloKnowledgeItemExternalRefKind": ".islo_knowledge_item_external_ref_kind",
+    "JiraExternalRef": ".jira_external_ref",
+    "JiraForgeConnectResponse": ".jira_forge_connect_response",
+    "JiraInstallationState": ".jira_installation_state",
+    "JiraPairCodeRequest": ".jira_pair_code_request",
+    "JiraPairCodeState": ".jira_pair_code_state",
+    "JiraPairPreviewResponse": ".jira_pair_preview_response",
+    "JiraSiteDisconnectResponse": ".jira_site_disconnect_response",
+    "JiraSiteResponse": ".jira_site_response",
+    "JiraSiteSelector": ".jira_site_selector",
+    "JiraSiteSelectorKind": ".jira_site_selector_kind",
     "JobDeployRequest": ".job_deploy_request",
     "JobListItem": ".job_list_item",
     "JobManifestInput": ".job_manifest_input",
@@ -866,10 +1469,11 @@ _dynamic_imports: typing.Dict[str, str] = {
     "JobParamSpecTypeOne": ".job_param_spec_type_one",
     "JobParamSpecTypeZero": ".job_param_spec_type_zero",
     "JobResponse": ".job_response",
+    "JobRunCreate": ".job_run_create",
     "JobRunListItem": ".job_run_list_item",
     "JobRunResponse": ".job_run_response",
-    "JobRunStatus": ".job_run_status",
     "JobRunStepTimelineEntry": ".job_run_step_timeline_entry",
+    "JobRunStopRequest": ".job_run_stop_request",
     "JobScheduleResponse": ".job_schedule_response",
     "JobSection": ".job_section",
     "JobVersionResponse": ".job_version_response",
@@ -908,21 +1512,28 @@ _dynamic_imports: typing.Dict[str, str] = {
     "JwtVerifier": ".jwt_verifier",
     "KnowledgeBinding": ".knowledge_binding",
     "KnowledgeBindingType": ".knowledge_binding_type",
+    "KnowledgeItemCreate": ".knowledge_item_create",
     "KnowledgeItemListResponse": ".knowledge_item_list_response",
     "KnowledgeItemResponse": ".knowledge_item_response",
+    "KnowledgeItemUpdate": ".knowledge_item_update",
     "KnowledgeLevel": ".knowledge_level",
     "KnowledgeLinkInput": ".knowledge_link_input",
     "KnowledgeLinkResponse": ".knowledge_link_response",
     "KnowledgeLinkType": ".knowledge_link_type",
+    "KnowledgeRestoreRequest": ".knowledge_restore_request",
     "KnowledgeStatus": ".knowledge_status",
+    "KnowledgeSurfaceTarget": ".knowledge_surface_target",
     "KnowledgeVersionListResponse": ".knowledge_version_list_response",
     "KnowledgeVersionResponse": ".knowledge_version_response",
+    "LatestLineRunSummary": ".latest_line_run_summary",
     "LegacyInitCapability": ".legacy_init_capability",
     "LifecyclePolicy": ".lifecycle_policy",
     "LineAgentConfig": ".line_agent_config",
     "LineAgentConfigInstructions": ".line_agent_config_instructions",
     "LineAgentConfigInstructions_Knowledge": ".line_agent_config_instructions",
     "LineAgentConfigInstructions_Literal": ".line_agent_config_instructions",
+    "LineChoiceQuestion": ".line_choice_question",
+    "LineChoiceQuestionKind": ".line_choice_question_kind",
     "LineConditionInput": ".line_condition_input",
     "LineConditionInput_All": ".line_condition_input",
     "LineConditionInput_Always": ".line_condition_input",
@@ -931,6 +1542,10 @@ _dynamic_imports: typing.Dict[str, str] = {
     "LineConditionInput_Eq": ".line_condition_input",
     "LineConditionInput_Exists": ".line_condition_input",
     "LineConditionInput_Falsy": ".line_condition_input",
+    "LineConditionInput_Gt": ".line_condition_input",
+    "LineConditionInput_Gte": ".line_condition_input",
+    "LineConditionInput_Lt": ".line_condition_input",
+    "LineConditionInput_Lte": ".line_condition_input",
     "LineConditionInput_Missing": ".line_condition_input",
     "LineConditionInput_Ne": ".line_condition_input",
     "LineConditionInput_Not": ".line_condition_input",
@@ -944,34 +1559,88 @@ _dynamic_imports: typing.Dict[str, str] = {
     "LineConditionOutput_Eq": ".line_condition_output",
     "LineConditionOutput_Exists": ".line_condition_output",
     "LineConditionOutput_Falsy": ".line_condition_output",
+    "LineConditionOutput_Gt": ".line_condition_output",
+    "LineConditionOutput_Gte": ".line_condition_output",
+    "LineConditionOutput_Lt": ".line_condition_output",
+    "LineConditionOutput_Lte": ".line_condition_output",
     "LineConditionOutput_Missing": ".line_condition_output",
     "LineConditionOutput_Ne": ".line_condition_output",
     "LineConditionOutput_Not": ".line_condition_output",
     "LineConditionOutput_NotContains": ".line_condition_output",
     "LineConditionOutput_Truthy": ".line_condition_output",
     "LineDeployRequest": ".line_deploy_request",
+    "LineEventDeliveryResult": ".line_event_delivery_result",
+    "LineEventDeliveryResultStatus": ".line_event_delivery_result_status",
+    "LineEventResponse": ".line_event_response",
     "LineLimitsInput": ".line_limits_input",
     "LineLimitsInputBudgetUsd": ".line_limits_input_budget_usd",
+    "LineLimitsInputTimeout": ".line_limits_input_timeout",
     "LineLimitsOutput": ".line_limits_output",
+    "LineLimitsOutputTimeout": ".line_limits_output_timeout",
+    "LineManagerConfig": ".line_manager_config",
     "LineManifestInput": ".line_manifest_input",
+    "LineManifestInputRequiredMachineLevel": ".line_manifest_input_required_machine_level",
     "LineManifestInputTransitionsItem": ".line_manifest_input_transitions_item",
     "LineManifestInputTransitionsItem_Agentic": ".line_manifest_input_transitions_item",
     "LineManifestInputTransitionsItem_Conditional": ".line_manifest_input_transitions_item",
     "LineManifestInputTrigger": ".line_manifest_input_trigger",
+    "LineManifestInputTrigger_Event": ".line_manifest_input_trigger",
     "LineManifestInputTrigger_IntegrationTrigger": ".line_manifest_input_trigger",
     "LineManifestInputTrigger_Manual": ".line_manifest_input_trigger",
     "LineManifestInputTrigger_Schedule": ".line_manifest_input_trigger",
     "LineManifestInputTrigger_Webhook": ".line_manifest_input_trigger",
+    "LineManifestInputTriggersItem": ".line_manifest_input_triggers_item",
+    "LineManifestInputTriggersItem_Event": ".line_manifest_input_triggers_item",
+    "LineManifestInputTriggersItem_IntegrationTrigger": ".line_manifest_input_triggers_item",
+    "LineManifestInputTriggersItem_Manual": ".line_manifest_input_triggers_item",
+    "LineManifestInputTriggersItem_Schedule": ".line_manifest_input_triggers_item",
+    "LineManifestInputTriggersItem_Webhook": ".line_manifest_input_triggers_item",
     "LineManifestOutput": ".line_manifest_output",
+    "LineManifestOutputRequiredMachineLevel": ".line_manifest_output_required_machine_level",
     "LineManifestOutputTransitionsItem": ".line_manifest_output_transitions_item",
     "LineManifestOutputTransitionsItem_Agentic": ".line_manifest_output_transitions_item",
     "LineManifestOutputTransitionsItem_Conditional": ".line_manifest_output_transitions_item",
     "LineManifestOutputTrigger": ".line_manifest_output_trigger",
+    "LineManifestOutputTrigger_Event": ".line_manifest_output_trigger",
     "LineManifestOutputTrigger_IntegrationTrigger": ".line_manifest_output_trigger",
     "LineManifestOutputTrigger_Manual": ".line_manifest_output_trigger",
     "LineManifestOutputTrigger_Schedule": ".line_manifest_output_trigger",
     "LineManifestOutputTrigger_Webhook": ".line_manifest_output_trigger",
+    "LineManifestOutputTriggersItem": ".line_manifest_output_triggers_item",
+    "LineManifestOutputTriggersItem_Event": ".line_manifest_output_triggers_item",
+    "LineManifestOutputTriggersItem_IntegrationTrigger": ".line_manifest_output_triggers_item",
+    "LineManifestOutputTriggersItem_Manual": ".line_manifest_output_triggers_item",
+    "LineManifestOutputTriggersItem_Schedule": ".line_manifest_output_triggers_item",
+    "LineManifestOutputTriggersItem_Webhook": ".line_manifest_output_triggers_item",
+    "LineQuestion": ".line_question",
+    "LineQuestionKind": ".line_question_kind",
     "LineResponse": ".line_response",
+    "LineResponseTriggersItem": ".line_response_triggers_item",
+    "LineResponseTriggersItem_Event": ".line_response_triggers_item",
+    "LineResponseTriggersItem_IntegrationTrigger": ".line_response_triggers_item",
+    "LineResponseTriggersItem_Manual": ".line_response_triggers_item",
+    "LineResponseTriggersItem_Schedule": ".line_response_triggers_item",
+    "LineResponseTriggersItem_Webhook": ".line_response_triggers_item",
+    "LineRunActor": ".line_run_actor",
+    "LineRunActorType": ".line_run_actor_type",
+    "LineRunAskRequest": ".line_run_ask_request",
+    "LineRunControlRequest": ".line_run_control_request",
+    "LineRunConversation": ".line_run_conversation",
+    "LineRunConversationComposer": ".line_run_conversation_composer",
+    "LineRunConversationComposer_AwaitingAnswer": ".line_run_conversation_composer",
+    "LineRunConversationComposer_AwaitingDecision": ".line_run_conversation_composer",
+    "LineRunConversationComposer_Closed": ".line_run_conversation_composer",
+    "LineRunConversationComposer_Idle": ".line_run_conversation_composer",
+    "LineRunConversationComposer_Working": ".line_run_conversation_composer",
+    "LineRunConversationItemsItem": ".line_run_conversation_items_item",
+    "LineRunConversationItemsItem_Control": ".line_run_conversation_items_item",
+    "LineRunConversationItemsItem_Decision": ".line_run_conversation_items_item",
+    "LineRunConversationItemsItem_ManagerMessage": ".line_run_conversation_items_item",
+    "LineRunConversationItemsItem_Question": ".line_run_conversation_items_item",
+    "LineRunConversationItemsItem_Stage": ".line_run_conversation_items_item",
+    "LineRunConversationItemsItem_Trigger": ".line_run_conversation_items_item",
+    "LineRunConversationItemsItem_UserMessage": ".line_run_conversation_items_item",
+    "LineRunCreate": ".line_run_create",
     "LineRunDebugEnvironment": ".line_run_debug_environment",
     "LineRunDebugResponse": ".line_run_debug_response",
     "LineRunDebugStage": ".line_run_debug_stage",
@@ -979,57 +1648,197 @@ _dynamic_imports: typing.Dict[str, str] = {
     "LineRunDetail": ".line_run_detail",
     "LineRunFailure": ".line_run_failure",
     "LineRunFailureSummary": ".line_run_failure_summary",
+    "LineRunMessageAccepted": ".line_run_message_accepted",
+    "LineRunMessageAcceptedRecipient": ".line_run_message_accepted_recipient",
+    "LineRunMessageAcceptedRecipient_Manager": ".line_run_message_accepted_recipient",
+    "LineRunMessageCreate": ".line_run_message_create",
+    "LineRunMessageCreateAnswersValue": ".line_run_message_create_answers_value",
+    "LineRunNameUpdate": ".line_run_name_update",
+    "LineRunOpenQuestion": ".line_run_open_question",
+    "LineRunQuestionCreate": ".line_run_question_create",
     "LineRunRetryAction": ".line_run_retry_action",
+    "LineRunRetryRequest": ".line_run_retry_request",
     "LineRunStageDetail": ".line_run_stage_detail",
+    "LineRunStageDetailKind": ".line_run_stage_detail_kind",
     "LineRunStageSummary": ".line_run_stage_summary",
+    "LineRunSteerRequest": ".line_run_steer_request",
+    "LineRunSteerRequestFanout": ".line_run_steer_request_fanout",
+    "LineRunStop": ".line_run_stop",
+    "LineRunStopActor": ".line_run_stop_actor",
+    "LineRunStopActorKind": ".line_run_stop_actor_kind",
     "LineRunSummary": ".line_run_summary",
+    "LineRunVersionResponse": ".line_run_version_response",
     "LineScheduleResponse": ".line_schedule_response",
+    "LineScheduleUpdate": ".line_schedule_update",
     "LineSection": ".line_section",
     "LineStage": ".line_stage",
+    "LineStageEffort": ".line_stage_effort",
+    "LineStageEffortZero": ".line_stage_effort_zero",
+    "LineStageFanout": ".line_stage_fanout",
+    "LineStageFanout_Failure": ".line_stage_fanout",
+    "LineStageFanout_Input": ".line_stage_fanout",
+    "LineStageFanout_Literal": ".line_stage_fanout",
+    "LineStageFanout_Output": ".line_stage_fanout",
+    "LineStageHarness": ".line_stage_harness",
+    "LineStageHarnessZero": ".line_stage_harness_zero",
+    "LineStageModelProvider": ".line_stage_model_provider",
+    "LineStageModelProviderZero": ".line_stage_model_provider_zero",
+    "LineStageSkills": ".line_stage_skills",
+    "LineSteerStage": ".line_steer_stage",
+    "LineSuggestionBatchItem": ".line_suggestion_batch_item",
+    "LineSuggestionBatchResponse": ".line_suggestion_batch_response",
+    "LineSuggestionBatchResult": ".line_suggestion_batch_result",
+    "LineSuggestionBatchResultStatus": ".line_suggestion_batch_result_status",
+    "LineSuggestionDeployRequest": ".line_suggestion_deploy_request",
+    "LineSuggestionDeployResponse": ".line_suggestion_deploy_response",
+    "LineSuggestionPreviewResponse": ".line_suggestion_preview_response",
+    "LineSuggestionResponse": ".line_suggestion_response",
+    "LineSuggestionResponseCodeHostsItem": ".line_suggestion_response_code_hosts_item",
+    "LineSuggestionResponseRequiredMachineLevel": ".line_suggestion_response_required_machine_level",
+    "LineSuggestionRunInput": ".line_suggestion_run_input",
+    "LineSuggestionRunInputKind": ".line_suggestion_run_input_kind",
+    "LineUpdate": ".line_update",
+    "LineUpdateStatus": ".line_update_status",
     "LineVersionResponse": ".line_version_response",
     "LinearExternalRef": ".linear_external_ref",
     "LinearIssueSelector": ".linear_issue_selector",
     "LinearIssueSelectorKind": ".linear_issue_selector_kind",
+    "ListPageAgentChatHistoryItem": ".list_page_agent_chat_history_item",
+    "ListPageAgentSessionEventResponse": ".list_page_agent_session_event_response",
+    "ListPageAgentSessionListItemResponse": ".list_page_agent_session_list_item_response",
+    "ListPageAgentSuggestionResponse": ".list_page_agent_suggestion_response",
+    "ListPageAnnotatedUnionPromptAgentResponseScriptAgentResponseDecisionAgentResponseFieldInfoAnnotationNoneTypeRequiredTrueDiscriminatorType": ".list_page_annotated_union_prompt_agent_response_script_agent_response_decision_agent_response_field_info_annotation_none_type_required_true_discriminator_type",
+    "ListPageAnnotatedUnionPromptAgentResponseScriptAgentResponseDecisionAgentResponseFieldInfoAnnotationNoneTypeRequiredTrueDiscriminatorTypeItemsItem": ".list_page_annotated_union_prompt_agent_response_script_agent_response_decision_agent_response_field_info_annotation_none_type_required_true_discriminator_type_items_item",
+    "ListPageAnnotatedUnionPromptAgentResponseScriptAgentResponseDecisionAgentResponseFieldInfoAnnotationNoneTypeRequiredTrueDiscriminatorTypeItemsItem_Decision": ".list_page_annotated_union_prompt_agent_response_script_agent_response_decision_agent_response_field_info_annotation_none_type_required_true_discriminator_type_items_item",
+    "ListPageAnnotatedUnionPromptAgentResponseScriptAgentResponseDecisionAgentResponseFieldInfoAnnotationNoneTypeRequiredTrueDiscriminatorTypeItemsItem_Prompt": ".list_page_annotated_union_prompt_agent_response_script_agent_response_decision_agent_response_field_info_annotation_none_type_required_true_discriminator_type_items_item",
+    "ListPageAnnotatedUnionPromptAgentResponseScriptAgentResponseDecisionAgentResponseFieldInfoAnnotationNoneTypeRequiredTrueDiscriminatorTypeItemsItem_Script": ".list_page_annotated_union_prompt_agent_response_script_agent_response_decision_agent_response_field_info_annotation_none_type_required_true_discriminator_type_items_item",
+    "ListPageAuditSummary": ".list_page_audit_summary",
+    "ListPageClaimableIdentity": ".list_page_claimable_identity",
+    "ListPageCloudRoleResponse": ".list_page_cloud_role_response",
+    "ListPageComputeRegionResponse": ".list_page_compute_region_response",
+    "ListPageContainerRegistryResponse": ".list_page_container_registry_response",
+    "ListPageConversationSummary": ".list_page_conversation_summary",
+    "ListPageCustomService": ".list_page_custom_service",
+    "ListPageEnvironmentListItem": ".list_page_environment_list_item",
+    "ListPageFactoryResponse": ".list_page_factory_response",
+    "ListPageGatewayProfileResponse": ".list_page_gateway_profile_response",
+    "ListPageGitLabProject": ".list_page_git_lab_project",
+    "ListPageIdentitySuggestionResponse": ".list_page_identity_suggestion_response",
+    "ListPageIntegrationProvider": ".list_page_integration_provider",
+    "ListPageIntegrationStatus": ".list_page_integration_status",
+    "ListPageJiraSiteResponse": ".list_page_jira_site_response",
+    "ListPageJobListItem": ".list_page_job_list_item",
+    "ListPageJobRunListItem": ".list_page_job_run_list_item",
+    "ListPageJobVersionResponse": ".list_page_job_version_response",
+    "ListPageKnowledgeItemListResponse": ".list_page_knowledge_item_list_response",
+    "ListPageKnowledgeVersionListResponse": ".list_page_knowledge_version_list_response",
+    "ListPageLatestLineRunSummary": ".list_page_latest_line_run_summary",
+    "ListPageLineEventResponse": ".list_page_line_event_response",
+    "ListPageLineResponse": ".list_page_line_response",
+    "ListPageLineRunSummary": ".list_page_line_run_summary",
+    "ListPageLineSuggestionResponse": ".list_page_line_suggestion_response",
+    "ListPageLineVersionResponse": ".list_page_line_version_response",
+    "ListPageMachineBuild": ".list_page_machine_build",
+    "ListPageMachineResponse": ".list_page_machine_response",
+    "ListPageSubscriptionView": ".list_page_subscription_view",
+    "ListPageTemplateListItem": ".list_page_template_list_item",
+    "ListPageTriggerCatalogItem": ".list_page_trigger_catalog_item",
+    "ListPageUserIdentifierResponse": ".list_page_user_identifier_response",
+    "ListPageViewResponse": ".list_page_view_response",
     "ListSessionsResponse": ".list_sessions_response",
     "LiteralBinding": ".literal_binding",
+    "MachineActivity": ".machine_activity",
+    "MachineAuthorPrompt": ".machine_author_prompt",
+    "MachineBuild": ".machine_build",
+    "MachineBuildLevel": ".machine_build_level",
+    "MachineBuildReason": ".machine_build_reason",
+    "MachineBuildRequest": ".machine_build_request",
+    "MachineBuildRequestLevel": ".machine_build_request_level",
+    "MachineBuildStatus": ".machine_build_status",
+    "MachineComponentResult": ".machine_component_result",
+    "MachineComponentResultState": ".machine_component_result_state",
+    "MachineLevelUpgrade": ".machine_level_upgrade",
+    "MachineLevelUpgradeFromLevel": ".machine_level_upgrade_from_level",
+    "MachineLevelUpgradeToLevel": ".machine_level_upgrade_to_level",
+    "MachineRepo": ".machine_repo",
+    "MachineResponse": ".machine_response",
+    "MachineResponseCapabilitiesItem": ".machine_response_capabilities_item",
+    "MachineResponseLevel": ".machine_response_level",
+    "MachineResponsePlatform": ".machine_response_platform",
+    "MachineResponseStatus": ".machine_response_status",
+    "MachineSchedule": ".machine_schedule",
+    "MachineVerificationReport": ".machine_verification_report",
+    "ManagerActor": ".manager_actor",
+    "ManagerFactoryTarget": ".manager_factory_target",
+    "ManagerMessageItem": ".manager_message_item",
+    "ManagerRecipient": ".manager_recipient",
+    "ManagerTurnSummary": ".manager_turn_summary",
+    "ManifestSourceValue": ".manifest_source_value",
     "ManualTriggerSection": ".manual_trigger_section",
     "MappingPart": ".mapping_part",
     "MappingPartLiteral": ".mapping_part_literal",
     "MappingPartSource": ".mapping_part_source",
     "MappingPart_Literal": ".mapping_part",
     "MappingPart_Source": ".mapping_part",
+    "McpEntry": ".mcp_entry",
     "NotConditionInput": ".not_condition_input",
     "NotConditionOutput": ".not_condition_output",
     "OutputBinding": ".output_binding",
-    "PaginatedKnowledgeResponse": ".paginated_knowledge_response",
-    "PaginatedKnowledgeVersionResponse": ".paginated_knowledge_version_response",
+    "OutputBindingType": ".output_binding_type",
     "PaginatedSandboxResponse": ".paginated_sandbox_response",
     "PaginatedSnapshotResponse": ".paginated_snapshot_response",
+    "ParamSchema": ".param_schema",
+    "ParamSchemaItems": ".param_schema_items",
+    "ParamSchemaType": ".param_schema_type",
     "PayloadMapping": ".payload_mapping",
     "PayloadMappingType": ".payload_mapping_type",
+    "PendingLineRun": ".pending_line_run",
     "PricingTier": ".pricing_tier",
+    "PromptAgentCreate": ".prompt_agent_create",
+    "PromptAgentCreateEffort": ".prompt_agent_create_effort",
+    "PromptAgentCreateHarness": ".prompt_agent_create_harness",
+    "PromptAgentCreateModelProvider": ".prompt_agent_create_model_provider",
+    "PromptAgentResponse": ".prompt_agent_response",
+    "PromptAgentResponseModelProvider": ".prompt_agent_response_model_provider",
     "ProviderApp": ".provider_app",
     "QueryEqualsVerifier": ".query_equals_verifier",
+    "QuestionItem": ".question_item",
+    "QuestionItemAnswersValue": ".question_item_answers_value",
+    "QuestionItemKind": ".question_item_kind",
+    "QuestionOption": ".question_option",
     "RegexContentFilter": ".regex_content_filter",
     "RegexContentFilterDirection": ".regex_content_filter_direction",
     "RegistryProvider": ".registry_provider",
     "ResolvedStage": ".resolved_stage",
     "ResolvedStageHarness": ".resolved_stage_harness",
+    "ResolvedStageHarnessZero": ".resolved_stage_harness_zero",
     "ResolvedStageKind": ".resolved_stage_kind",
     "RuleReorderItem": ".rule_reorder_item",
     "RunAgentExecStepAction": ".run_agent_exec_step_action",
     "RunAgentExecStepActionCommand": ".run_agent_exec_step_action_command",
     "RunAgentExecStepActionHarness": ".run_agent_exec_step_action_harness",
+    "RunAgentExecStepActionHarnessZero": ".run_agent_exec_step_action_harness_zero",
     "RunAgentSessionStepAction": ".run_agent_session_step_action",
     "RunAgentSessionStepActionCommand": ".run_agent_session_step_action_command",
     "RunAgentSessionStepActionHarness": ".run_agent_session_step_action_harness",
+    "RunAgentSessionStepActionHarnessZero": ".run_agent_session_step_action_harness_zero",
     "RunAgentSessionStepActionModelProvider": ".run_agent_session_step_action_model_provider",
+    "RunAgentSessionStepActionModelProviderZero": ".run_agent_session_step_action_model_provider_zero",
     "RunAgentSessionStepActionPrompt": ".run_agent_session_step_action_prompt",
     "RunAgentSessionStepActionPrompt_Knowledge": ".run_agent_session_step_action_prompt",
     "RunAgentSessionStepActionPrompt_Literal": ".run_agent_session_step_action_prompt",
     "RunAgentSessionStepActionResumePrompt": ".run_agent_session_step_action_resume_prompt",
     "RunAgentSessionStepActionResumePrompt_Knowledge": ".run_agent_session_step_action_resume_prompt",
     "RunAgentSessionStepActionResumePrompt_Literal": ".run_agent_session_step_action_resume_prompt",
+    "RunAgentSessionStepActionSkills": ".run_agent_session_step_action_skills",
+    "RunCollaborator": ".run_collaborator",
+    "RunCollaboratorRole": ".run_collaborator_role",
+    "RunDecisionStepAction": ".run_decision_step_action",
+    "RunDecisionStepActionInputKind": ".run_decision_step_action_input_kind",
+    "RunDecisionStepActionState": ".run_decision_step_action_state",
+    "RunDecisionStepActionState_Input": ".run_decision_step_action_state",
+    "RunDecisionStepActionState_Literal": ".run_decision_step_action_state",
+    "RunDecisionStepActionState_StepOutput": ".run_decision_step_action_state",
     "RunSectionInput": ".run_section_input",
     "RunSectionInputTimeout": ".run_section_input_timeout",
     "RunSectionOutput": ".run_section_output",
@@ -1052,10 +1861,16 @@ _dynamic_imports: typing.Dict[str, str] = {
     "SandboxResponse": ".sandbox_response",
     "SandboxResult": ".sandbox_result",
     "SandboxSpec": ".sandbox_spec",
+    "SandboxTemplateRef": ".sandbox_template_ref",
     "ScheduleSection": ".schedule_section",
     "ScheduleTriggerSection": ".schedule_trigger_section",
+    "ScriptAgentCreate": ".script_agent_create",
+    "ScriptAgentResponse": ".script_agent_response",
     "SelectorScope": ".selector_scope",
+    "SentryProjectSelector": ".sentry_project_selector",
+    "SentryProjectSelectorKind": ".sentry_project_selector_kind",
     "SessionInfo": ".session_info",
+    "SessionRef": ".session_ref",
     "SessionStatus": ".session_status",
     "SetupScript": ".setup_script",
     "SetupStepResult": ".setup_step_result",
@@ -1080,8 +1895,44 @@ _dynamic_imports: typing.Dict[str, str] = {
     "SnapshotResponse": ".snapshot_response",
     "SnapshotResult": ".snapshot_result",
     "SnapshotStepAction": ".snapshot_step_action",
+    "SrcLinesSchemasRunsTriggerSummary": ".src_lines_schemas_runs_trigger_summary",
+    "SrcSchemasTriggerSummaryTriggerSummary": ".src_schemas_trigger_summary_trigger_summary",
+    "StageFailureBinding": ".stage_failure_binding",
+    "StageGroup": ".stage_group",
+    "StageItem": ".stage_item",
+    "StageItemStepsItem": ".stage_item_steps_item",
+    "StageItemStepsItem_Agent": ".stage_item_steps_item",
+    "StageItemStepsItem_Decision": ".stage_item_steps_item",
+    "StageItemStepsItem_Exec": ".stage_item_steps_item",
     "StageOperand": ".stage_operand",
+    "StageRef": ".stage_ref",
+    "StageResult": ".stage_result",
+    "StepCopy": ".step_copy",
+    "StepOutputBinding": ".step_output_binding",
     "StepOutputClaim": ".step_output_claim",
+    "SubscriptionKind": ".subscription_kind",
+    "SubscriptionSessionSummary": ".subscription_session_summary",
+    "SubscriptionStatus": ".subscription_status",
+    "SubscriptionUsageSummary": ".subscription_usage_summary",
+    "SubscriptionView": ".subscription_view",
+    "SubscriptionWindowPayload": ".subscription_window_payload",
+    "SuggestedAgentConflict": ".suggested_agent_conflict",
+    "SuggestedAgentPreview": ".suggested_agent_preview",
+    "SuggestedAgentPreviewAction": ".suggested_agent_preview_action",
+    "SuggestedAgentResult": ".suggested_agent_result",
+    "SuggestedAgentResultAction": ".suggested_agent_result_action",
+    "SurfaceEventResponse": ".surface_event_response",
+    "SurfaceEventResponseEventType": ".surface_event_response_event_type",
+    "SurfaceOpenRequest": ".surface_open_request",
+    "SurfaceOpenRequestTarget": ".surface_open_request_target",
+    "SurfaceOpenRequestTarget_Knowledge": ".surface_open_request_target",
+    "SurfaceOpenRequestTarget_Terminal": ".surface_open_request_target",
+    "SurfaceOpenRequestTarget_Web": ".surface_open_request_target",
+    "SurfaceOpened": ".surface_opened",
+    "SurfaceOpenedTarget": ".surface_opened_target",
+    "SurfaceOpenedTarget_Knowledge": ".surface_opened_target",
+    "SurfaceOpenedTarget_Terminal": ".surface_opened_target",
+    "SurfaceOpenedTarget_Web": ".surface_opened_target",
     "TaskInput": ".task_input",
     "TaskOutput": ".task_output",
     "TaskStepInput": ".task_step_input",
@@ -1090,25 +1941,60 @@ _dynamic_imports: typing.Dict[str, str] = {
     "TaskStepInputRunAgent": ".task_step_input_run_agent",
     "TaskStepInputRunAgent_Exec": ".task_step_input_run_agent",
     "TaskStepInputRunAgent_Session": ".task_step_input_run_agent",
+    "TaskStepInputTimeout": ".task_step_input_timeout",
     "TaskStepOutput": ".task_step_output",
     "TaskStepOutputExec": ".task_step_output_exec",
     "TaskStepOutputOutputs": ".task_step_output_outputs",
     "TaskStepOutputRunAgent": ".task_step_output_run_agent",
     "TaskStepOutputRunAgent_Exec": ".task_step_output_run_agent",
     "TaskStepOutputRunAgent_Session": ".task_step_output_run_agent",
-    "TenantRegionsResponse": ".tenant_regions_response",
+    "TaskStepOutputTimeout": ".task_step_output_timeout",
+    "TemplateListItem": ".template_list_item",
+    "TemplateResponse": ".template_response",
+    "TemplateResponseInit": ".template_response_init",
+    "TemplateResponseInit_Custom": ".template_response_init",
+    "TemplateResponseInit_Full": ".template_response_init",
+    "TemplateResponseInit_Minimal": ".template_response_init",
+    "TemplateResponsePlatform": ".template_response_platform",
+    "TenantAgentConversationResponse": ".tenant_agent_conversation_response",
+    "TenantChatRuntime": ".tenant_chat_runtime",
+    "TenantChatRuntimeModelProvider": ".tenant_chat_runtime_model_provider",
+    "TenantChatSettings": ".tenant_chat_settings",
+    "TerminalSurfaceTarget": ".terminal_surface_target",
     "TimestampCheck": ".timestamp_check",
+    "TimestampRange": ".timestamp_range",
     "TransitionOperand": ".transition_operand",
+    "TransitionTarget": ".transition_target",
+    "TransitionTargetParamsValue": ".transition_target_params_value",
+    "TransitionTargetParamsValue_Failure": ".transition_target_params_value",
+    "TransitionTargetParamsValue_Input": ".transition_target_params_value",
+    "TransitionTargetParamsValue_Literal": ".transition_target_params_value",
+    "TransitionTargetParamsValue_Output": ".transition_target_params_value",
     "TriggerCatalogItem": ".trigger_catalog_item",
-    "TriggerCatalogListResponse": ".trigger_catalog_list_response",
+    "TriggerEventDetail": ".trigger_event_detail",
+    "TriggerEventEffect": ".trigger_event_effect",
+    "TriggerEventEffectKind": ".trigger_event_effect_kind",
+    "TriggerEventPage": ".trigger_event_page",
+    "TriggerEventSummary": ".trigger_event_summary",
+    "TriggerInfo": ".trigger_info",
+    "TriggerItem": ".trigger_item",
     "TriggerOperand": ".trigger_operand",
     "TriggerPathBinding": ".trigger_path_binding",
     "TriggerPathBindingType": ".trigger_path_binding_type",
-    "TriggerSummary": ".trigger_summary",
     "UnaryConditionInput": ".unary_condition_input",
     "UnaryConditionOutput": ".unary_condition_output",
     "UrlExternalRef": ".url_external_ref",
     "UrlExternalRefKind": ".url_external_ref_kind",
+    "UsageWindowName": ".usage_window_name",
+    "UserActor": ".user_actor",
+    "UserActorKind": ".user_actor_kind",
+    "UserIdentifierResponse": ".user_identifier_response",
+    "UserMessageItem": ".user_message_item",
+    "UserMessageItemChannel": ".user_message_item_channel",
+    "UserMessageItemKind": ".user_message_item_kind",
+    "UserMessageItemRecipient": ".user_message_item_recipient",
+    "UserMessageItemRecipient_Manager": ".user_message_item_recipient",
+    "UserRef": ".user_ref",
     "ValidationError": ".validation_error",
     "ValidationErrorLocItem": ".validation_error_loc_item",
     "ValueSource": ".value_source",
@@ -1128,10 +2014,35 @@ _dynamic_imports: typing.Dict[str, str] = {
     "ValueSource_RawBody": ".value_source",
     "VerificationGate": ".verification_gate",
     "VerificationSection": ".verification_section",
+    "ViewApiCapability": ".view_api_capability",
+    "ViewApiCapabilityMethod": ".view_api_capability_method",
+    "ViewApiConfirm": ".view_api_confirm",
+    "ViewApiConfirmMethod": ".view_api_confirm_method",
+    "ViewApiPreview": ".view_api_preview",
+    "ViewApiResult": ".view_api_result",
+    "ViewAsset": ".view_asset",
+    "ViewAssetMediaType": ".view_asset_media_type",
+    "ViewBundle": ".view_bundle",
+    "ViewConfiguration": ".view_configuration",
+    "ViewContent": ".view_content",
+    "ViewContract": ".view_contract",
+    "ViewContractContract": ".view_contract_contract",
+    "ViewReceipt": ".view_receipt",
+    "ViewResponse": ".view_response",
+    "WaitingMachine": ".waiting_machine",
+    "WaitingMachinePublishedLevel": ".waiting_machine_published_level",
+    "WaitingMachineReason": ".waiting_machine_reason",
+    "WaitingMachineRequiredLevel": ".waiting_machine_required_level",
+    "WakeRun": ".wake_run",
+    "WakeRunEvent": ".wake_run_event",
+    "WebSurfaceTarget": ".web_surface_target",
+    "WebSurfaceTargetVisibility": ".web_surface_target_visibility",
     "WebhookActionAttempt": ".webhook_action_attempt",
     "WebhookDeliveryDetail": ".webhook_delivery_detail",
     "WebhookDeliverySummary": ".webhook_delivery_summary",
     "WebhookTriggerSection": ".webhook_trigger_section",
+    "WindowLimitReset": ".window_limit_reset",
+    "Working": ".working",
 }
 
 
@@ -1157,13 +2068,25 @@ def __dir__():
 
 
 __all__ = [
+    "AgentChatHistoryItem",
+    "AgentChatInputsResponse",
+    "AgentMcp",
     "AgentResult",
+    "AgentSessionEventResponse",
+    "AgentSessionListItemResponse",
+    "AgentStep",
+    "AgentSuggestionResponse",
+    "AgentSuggestionResponseType",
+    "AgentTranscriptSummary",
+    "AgentTranscriptSummaryScope",
+    "AgentTurnRef",
     "AgenticTransitionInput",
     "AgenticTransitionInputInstructions",
     "AgenticTransitionInputInstructions_Knowledge",
     "AgenticTransitionInputInstructions_Literal",
     "AgenticTransitionOption",
     "AgenticTransitionOptionParamsValue",
+    "AgenticTransitionOptionParamsValue_Failure",
     "AgenticTransitionOptionParamsValue_Input",
     "AgenticTransitionOptionParamsValue_Literal",
     "AgenticTransitionOptionParamsValue_Output",
@@ -1176,11 +2099,26 @@ __all__ = [
     "ArtifactRef",
     "ArtifactRefExternalRef",
     "ArtifactRefExternalRef_Github",
+    "ArtifactRefExternalRef_Gitlab",
     "ArtifactRefExternalRef_Islo",
+    "ArtifactRefExternalRef_Jira",
     "ArtifactRefExternalRef_Linear",
     "ArtifactRefExternalRef_Slack",
     "ArtifactRefExternalRef_Url",
     "ArtifactSummary",
+    "AuditReport",
+    "AuditSeal",
+    "AuditSealAlgorithm",
+    "AuditSealFormat",
+    "AuditSegmentSeal",
+    "AuditSegmentSealFormat",
+    "AuditSegmentSealLinkage",
+    "AuditSegmentSealState",
+    "AuditSessionLink",
+    "AuditSummary",
+    "AuditSummarySealState",
+    "AuditVerification",
+    "AuditVerificationState",
     "AuthMethod",
     "AuthStrategySchema",
     "AuthStrategySchemaMode",
@@ -1215,20 +2153,42 @@ __all__ = [
     "AuthVerifierZero",
     "AuthVerifierZeroType",
     "AutoResumePolicy",
+    "AwaitingAnswer",
+    "AwaitingDecision",
     "BasicAuthVerifier",
     "BearerStaticVerifier",
+    "BillingBlocked",
+    "BillingBlockedReason",
     "BinaryConditionInput",
     "BinaryConditionOutput",
+    "ByoConnectionState",
+    "ByoProviderStatus",
+    "ByoSetupMode",
+    "ByoSetupResponse",
+    "ByoSourceKind",
+    "ByoStatusResponse",
+    "CanvasSandboxRef",
+    "ChatAttachment",
+    "ChatAttachmentReference",
+    "ChatLineRun",
+    "ClaimableIdentity",
+    "ClaimableIdentityProvider",
     "ClientInferenceApi",
+    "Closed",
     "CloudProvider",
     "CloudRoleRef",
     "CloudRoleResponse",
     "CloudRoleType",
+    "CodexPollRequest",
+    "CodexPollView",
+    "CodexPollViewStatus",
+    "CollaboratorMembership",
     "CompoundConditionInput",
     "CompoundConditionOutput",
     "ComputeEventDetailResponse",
     "ComputeEventDetailResponseResult",
     "ComputeEventDetailResponseResult_Agent",
+    "ComputeEventDetailResponseResult_Decision",
     "ComputeEventDetailResponseResult_Empty",
     "ComputeEventDetailResponseResult_Exec",
     "ComputeEventDetailResponseResult_Sandbox",
@@ -1240,26 +2200,71 @@ __all__ = [
     "ConditionOperand_Transition",
     "ConditionOperand_Trigger",
     "ConditionalTransitionInput",
+    "ConditionalTransitionInputFrom",
     "ConditionalTransitionInputParamsValue",
+    "ConditionalTransitionInputParamsValue_Failure",
     "ConditionalTransitionInputParamsValue_Input",
     "ConditionalTransitionInputParamsValue_Literal",
     "ConditionalTransitionInputParamsValue_Output",
+    "ConditionalTransitionInputTo",
     "ConditionalTransitionOutput",
+    "ConditionalTransitionOutputFrom",
     "ConditionalTransitionOutputParamsValue",
+    "ConditionalTransitionOutputParamsValue_Failure",
     "ConditionalTransitionOutputParamsValue_Input",
     "ConditionalTransitionOutputParamsValue_Literal",
     "ConditionalTransitionOutputParamsValue_Output",
+    "ConditionalTransitionOutputTo",
     "ConnectionStatus",
     "ContainerRegistryResponse",
     "ContentTypeContentFilter",
     "ContentTypeContentFilterDirection",
+    "ControlItem",
+    "ControlItemAction",
+    "ControlItemActor",
+    "ControlItemActor_Manager",
+    "ControlItemActor_User",
+    "ControlPlaneGitSource",
+    "ConversationReadState",
+    "ConversationRuntimeLocator",
+    "ConversationSummary",
+    "ConversationSummaryLifecycle",
     "CreateSessionResponse",
     "CreditBalance",
     "CustomIntegration",
     "CustomIntegrationsPolicy",
     "CustomService",
     "CustomServiceCreateResponse",
-    "CustomServicesResponse",
+    "DailyArtifacts",
+    "DailyBucket",
+    "DecisionAgentCreate",
+    "DecisionAgentCreateInputKind",
+    "DecisionAgentCreateQuestionsValue",
+    "DecisionAgentCreateQuestionsValue_Choice",
+    "DecisionAgentCreateQuestionsValue_Noul",
+    "DecisionAgentCreateQuestionsValue_Score",
+    "DecisionAgentResponse",
+    "DecisionAgentResponseInputKind",
+    "DecisionAgentResponseQuestionsValue",
+    "DecisionAgentResponseQuestionsValue_Choice",
+    "DecisionAgentResponseQuestionsValue_Noul",
+    "DecisionAgentResponseQuestionsValue_Score",
+    "DecisionChoiceQuestion",
+    "DecisionInputBinding",
+    "DecisionItem",
+    "DecisionNoulQuestion",
+    "DecisionOption",
+    "DecisionResult",
+    "DecisionScoreQuestion",
+    "DecisionStep",
+    "DecisionStepOutputsValue",
+    "DeviceCodeView",
+    "DisplayHint",
+    "EffortAlias",
+    "EffortAliasHarness",
+    "EffortCatalog",
+    "EffortLevelRule",
+    "EffortLevelRuleHarness",
     "EmptyResult",
     "EnvironmentEntryKind",
     "EnvironmentEntryPlacement",
@@ -1274,12 +2279,25 @@ __all__ = [
     "EnvironmentVariableInputPlacement",
     "ErrorCode",
     "ErrorResponse",
+    "EventTriggerSectionInput",
+    "EventTriggerSectionInputEvent",
+    "EventTriggerSectionOutput",
+    "EventTriggerSectionOutputEvent",
     "ExecRequest",
     "ExecResponse",
     "ExecResult",
     "ExecResultResponse",
+    "ExecStep",
+    "FacetsResponse",
+    "FactoryAgentTurnResponse",
     "FactoryFailureCode",
     "FactoryFailureDomain",
+    "FactoryMetricsResponse",
+    "FactoryOverview",
+    "FactoryOverviewItem",
+    "FactoryResponse",
+    "FactoryStatus",
+    "FailedStage",
     "FileUploadStatusResponse",
     "GatewayAction",
     "GatewayProfileDetailResponse",
@@ -1291,9 +2309,15 @@ __all__ = [
     "GatewayProfileResponseIntegrationPolicy_All",
     "GatewayProfileResponseIntegrationPolicy_Custom",
     "GatewayRuleResponse",
+    "GatewayRuleResponseTlsMode",
     "GitHubExternalRef",
     "GitHubRepositorySelector",
     "GitHubRepositorySelectorKind",
+    "GitLabExternalRef",
+    "GitLabExternalRefId",
+    "GitLabProject",
+    "GitLabProjectSelector",
+    "GitLabProjectSelectorKind",
     "GitSource",
     "HeaderEqualsVerifier",
     "HmacAlgorithm",
@@ -1308,6 +2332,11 @@ __all__ = [
     "IdempotencyConfig_Header",
     "IdempotencyConfig_HeaderParam",
     "IdempotencyConfig_JsonPath",
+    "IdentityPreview",
+    "IdentityPreviewProvider",
+    "IdentityRun",
+    "IdentitySuggestionResponse",
+    "Idle",
     "IncomingWebhook",
     "IncomingWebhookAction",
     "IncomingWebhookActionDeleteSandbox",
@@ -1389,24 +2418,38 @@ __all__ = [
     "InputBinding",
     "IntegrationDetailResponse",
     "IntegrationLevel",
-    "IntegrationListResponse",
     "IntegrationProvider",
-    "IntegrationProvidersResponse",
     "IntegrationStatus",
     "IntegrationTriggerSectionInput",
     "IntegrationTriggerSectionInputSelector",
     "IntegrationTriggerSectionInputSelector_Github",
+    "IntegrationTriggerSectionInputSelector_Gitlab",
+    "IntegrationTriggerSectionInputSelector_Jira",
     "IntegrationTriggerSectionInputSelector_Linear",
+    "IntegrationTriggerSectionInputSelector_Sentry",
     "IntegrationTriggerSectionInputSelector_Slack",
     "IntegrationTriggerSectionOutput",
     "IntegrationTriggerSectionOutputSelector",
     "IntegrationTriggerSectionOutputSelector_Github",
+    "IntegrationTriggerSectionOutputSelector_Gitlab",
+    "IntegrationTriggerSectionOutputSelector_Jira",
     "IntegrationTriggerSectionOutputSelector_Linear",
+    "IntegrationTriggerSectionOutputSelector_Sentry",
     "IntegrationTriggerSectionOutputSelector_Slack",
     "IpAllowlistVerifier",
     "IsloErrorCode",
     "IsloKnowledgeItemExternalRef",
     "IsloKnowledgeItemExternalRefKind",
+    "JiraExternalRef",
+    "JiraForgeConnectResponse",
+    "JiraInstallationState",
+    "JiraPairCodeRequest",
+    "JiraPairCodeState",
+    "JiraPairPreviewResponse",
+    "JiraSiteDisconnectResponse",
+    "JiraSiteResponse",
+    "JiraSiteSelector",
+    "JiraSiteSelectorKind",
     "JobDeployRequest",
     "JobListItem",
     "JobManifestInput",
@@ -1427,10 +2470,11 @@ __all__ = [
     "JobParamSpecTypeOne",
     "JobParamSpecTypeZero",
     "JobResponse",
+    "JobRunCreate",
     "JobRunListItem",
     "JobRunResponse",
-    "JobRunStatus",
     "JobRunStepTimelineEntry",
+    "JobRunStopRequest",
     "JobScheduleResponse",
     "JobSection",
     "JobVersionResponse",
@@ -1469,21 +2513,28 @@ __all__ = [
     "JwtVerifier",
     "KnowledgeBinding",
     "KnowledgeBindingType",
+    "KnowledgeItemCreate",
     "KnowledgeItemListResponse",
     "KnowledgeItemResponse",
+    "KnowledgeItemUpdate",
     "KnowledgeLevel",
     "KnowledgeLinkInput",
     "KnowledgeLinkResponse",
     "KnowledgeLinkType",
+    "KnowledgeRestoreRequest",
     "KnowledgeStatus",
+    "KnowledgeSurfaceTarget",
     "KnowledgeVersionListResponse",
     "KnowledgeVersionResponse",
+    "LatestLineRunSummary",
     "LegacyInitCapability",
     "LifecyclePolicy",
     "LineAgentConfig",
     "LineAgentConfigInstructions",
     "LineAgentConfigInstructions_Knowledge",
     "LineAgentConfigInstructions_Literal",
+    "LineChoiceQuestion",
+    "LineChoiceQuestionKind",
     "LineConditionInput",
     "LineConditionInput_All",
     "LineConditionInput_Always",
@@ -1492,6 +2543,10 @@ __all__ = [
     "LineConditionInput_Eq",
     "LineConditionInput_Exists",
     "LineConditionInput_Falsy",
+    "LineConditionInput_Gt",
+    "LineConditionInput_Gte",
+    "LineConditionInput_Lt",
+    "LineConditionInput_Lte",
     "LineConditionInput_Missing",
     "LineConditionInput_Ne",
     "LineConditionInput_Not",
@@ -1505,34 +2560,88 @@ __all__ = [
     "LineConditionOutput_Eq",
     "LineConditionOutput_Exists",
     "LineConditionOutput_Falsy",
+    "LineConditionOutput_Gt",
+    "LineConditionOutput_Gte",
+    "LineConditionOutput_Lt",
+    "LineConditionOutput_Lte",
     "LineConditionOutput_Missing",
     "LineConditionOutput_Ne",
     "LineConditionOutput_Not",
     "LineConditionOutput_NotContains",
     "LineConditionOutput_Truthy",
     "LineDeployRequest",
+    "LineEventDeliveryResult",
+    "LineEventDeliveryResultStatus",
+    "LineEventResponse",
     "LineLimitsInput",
     "LineLimitsInputBudgetUsd",
+    "LineLimitsInputTimeout",
     "LineLimitsOutput",
+    "LineLimitsOutputTimeout",
+    "LineManagerConfig",
     "LineManifestInput",
+    "LineManifestInputRequiredMachineLevel",
     "LineManifestInputTransitionsItem",
     "LineManifestInputTransitionsItem_Agentic",
     "LineManifestInputTransitionsItem_Conditional",
     "LineManifestInputTrigger",
+    "LineManifestInputTrigger_Event",
     "LineManifestInputTrigger_IntegrationTrigger",
     "LineManifestInputTrigger_Manual",
     "LineManifestInputTrigger_Schedule",
     "LineManifestInputTrigger_Webhook",
+    "LineManifestInputTriggersItem",
+    "LineManifestInputTriggersItem_Event",
+    "LineManifestInputTriggersItem_IntegrationTrigger",
+    "LineManifestInputTriggersItem_Manual",
+    "LineManifestInputTriggersItem_Schedule",
+    "LineManifestInputTriggersItem_Webhook",
     "LineManifestOutput",
+    "LineManifestOutputRequiredMachineLevel",
     "LineManifestOutputTransitionsItem",
     "LineManifestOutputTransitionsItem_Agentic",
     "LineManifestOutputTransitionsItem_Conditional",
     "LineManifestOutputTrigger",
+    "LineManifestOutputTrigger_Event",
     "LineManifestOutputTrigger_IntegrationTrigger",
     "LineManifestOutputTrigger_Manual",
     "LineManifestOutputTrigger_Schedule",
     "LineManifestOutputTrigger_Webhook",
+    "LineManifestOutputTriggersItem",
+    "LineManifestOutputTriggersItem_Event",
+    "LineManifestOutputTriggersItem_IntegrationTrigger",
+    "LineManifestOutputTriggersItem_Manual",
+    "LineManifestOutputTriggersItem_Schedule",
+    "LineManifestOutputTriggersItem_Webhook",
+    "LineQuestion",
+    "LineQuestionKind",
     "LineResponse",
+    "LineResponseTriggersItem",
+    "LineResponseTriggersItem_Event",
+    "LineResponseTriggersItem_IntegrationTrigger",
+    "LineResponseTriggersItem_Manual",
+    "LineResponseTriggersItem_Schedule",
+    "LineResponseTriggersItem_Webhook",
+    "LineRunActor",
+    "LineRunActorType",
+    "LineRunAskRequest",
+    "LineRunControlRequest",
+    "LineRunConversation",
+    "LineRunConversationComposer",
+    "LineRunConversationComposer_AwaitingAnswer",
+    "LineRunConversationComposer_AwaitingDecision",
+    "LineRunConversationComposer_Closed",
+    "LineRunConversationComposer_Idle",
+    "LineRunConversationComposer_Working",
+    "LineRunConversationItemsItem",
+    "LineRunConversationItemsItem_Control",
+    "LineRunConversationItemsItem_Decision",
+    "LineRunConversationItemsItem_ManagerMessage",
+    "LineRunConversationItemsItem_Question",
+    "LineRunConversationItemsItem_Stage",
+    "LineRunConversationItemsItem_Trigger",
+    "LineRunConversationItemsItem_UserMessage",
+    "LineRunCreate",
     "LineRunDebugEnvironment",
     "LineRunDebugResponse",
     "LineRunDebugStage",
@@ -1540,57 +2649,197 @@ __all__ = [
     "LineRunDetail",
     "LineRunFailure",
     "LineRunFailureSummary",
+    "LineRunMessageAccepted",
+    "LineRunMessageAcceptedRecipient",
+    "LineRunMessageAcceptedRecipient_Manager",
+    "LineRunMessageCreate",
+    "LineRunMessageCreateAnswersValue",
+    "LineRunNameUpdate",
+    "LineRunOpenQuestion",
+    "LineRunQuestionCreate",
     "LineRunRetryAction",
+    "LineRunRetryRequest",
     "LineRunStageDetail",
+    "LineRunStageDetailKind",
     "LineRunStageSummary",
+    "LineRunSteerRequest",
+    "LineRunSteerRequestFanout",
+    "LineRunStop",
+    "LineRunStopActor",
+    "LineRunStopActorKind",
     "LineRunSummary",
+    "LineRunVersionResponse",
     "LineScheduleResponse",
+    "LineScheduleUpdate",
     "LineSection",
     "LineStage",
+    "LineStageEffort",
+    "LineStageEffortZero",
+    "LineStageFanout",
+    "LineStageFanout_Failure",
+    "LineStageFanout_Input",
+    "LineStageFanout_Literal",
+    "LineStageFanout_Output",
+    "LineStageHarness",
+    "LineStageHarnessZero",
+    "LineStageModelProvider",
+    "LineStageModelProviderZero",
+    "LineStageSkills",
+    "LineSteerStage",
+    "LineSuggestionBatchItem",
+    "LineSuggestionBatchResponse",
+    "LineSuggestionBatchResult",
+    "LineSuggestionBatchResultStatus",
+    "LineSuggestionDeployRequest",
+    "LineSuggestionDeployResponse",
+    "LineSuggestionPreviewResponse",
+    "LineSuggestionResponse",
+    "LineSuggestionResponseCodeHostsItem",
+    "LineSuggestionResponseRequiredMachineLevel",
+    "LineSuggestionRunInput",
+    "LineSuggestionRunInputKind",
+    "LineUpdate",
+    "LineUpdateStatus",
     "LineVersionResponse",
     "LinearExternalRef",
     "LinearIssueSelector",
     "LinearIssueSelectorKind",
+    "ListPageAgentChatHistoryItem",
+    "ListPageAgentSessionEventResponse",
+    "ListPageAgentSessionListItemResponse",
+    "ListPageAgentSuggestionResponse",
+    "ListPageAnnotatedUnionPromptAgentResponseScriptAgentResponseDecisionAgentResponseFieldInfoAnnotationNoneTypeRequiredTrueDiscriminatorType",
+    "ListPageAnnotatedUnionPromptAgentResponseScriptAgentResponseDecisionAgentResponseFieldInfoAnnotationNoneTypeRequiredTrueDiscriminatorTypeItemsItem",
+    "ListPageAnnotatedUnionPromptAgentResponseScriptAgentResponseDecisionAgentResponseFieldInfoAnnotationNoneTypeRequiredTrueDiscriminatorTypeItemsItem_Decision",
+    "ListPageAnnotatedUnionPromptAgentResponseScriptAgentResponseDecisionAgentResponseFieldInfoAnnotationNoneTypeRequiredTrueDiscriminatorTypeItemsItem_Prompt",
+    "ListPageAnnotatedUnionPromptAgentResponseScriptAgentResponseDecisionAgentResponseFieldInfoAnnotationNoneTypeRequiredTrueDiscriminatorTypeItemsItem_Script",
+    "ListPageAuditSummary",
+    "ListPageClaimableIdentity",
+    "ListPageCloudRoleResponse",
+    "ListPageComputeRegionResponse",
+    "ListPageContainerRegistryResponse",
+    "ListPageConversationSummary",
+    "ListPageCustomService",
+    "ListPageEnvironmentListItem",
+    "ListPageFactoryResponse",
+    "ListPageGatewayProfileResponse",
+    "ListPageGitLabProject",
+    "ListPageIdentitySuggestionResponse",
+    "ListPageIntegrationProvider",
+    "ListPageIntegrationStatus",
+    "ListPageJiraSiteResponse",
+    "ListPageJobListItem",
+    "ListPageJobRunListItem",
+    "ListPageJobVersionResponse",
+    "ListPageKnowledgeItemListResponse",
+    "ListPageKnowledgeVersionListResponse",
+    "ListPageLatestLineRunSummary",
+    "ListPageLineEventResponse",
+    "ListPageLineResponse",
+    "ListPageLineRunSummary",
+    "ListPageLineSuggestionResponse",
+    "ListPageLineVersionResponse",
+    "ListPageMachineBuild",
+    "ListPageMachineResponse",
+    "ListPageSubscriptionView",
+    "ListPageTemplateListItem",
+    "ListPageTriggerCatalogItem",
+    "ListPageUserIdentifierResponse",
+    "ListPageViewResponse",
     "ListSessionsResponse",
     "LiteralBinding",
+    "MachineActivity",
+    "MachineAuthorPrompt",
+    "MachineBuild",
+    "MachineBuildLevel",
+    "MachineBuildReason",
+    "MachineBuildRequest",
+    "MachineBuildRequestLevel",
+    "MachineBuildStatus",
+    "MachineComponentResult",
+    "MachineComponentResultState",
+    "MachineLevelUpgrade",
+    "MachineLevelUpgradeFromLevel",
+    "MachineLevelUpgradeToLevel",
+    "MachineRepo",
+    "MachineResponse",
+    "MachineResponseCapabilitiesItem",
+    "MachineResponseLevel",
+    "MachineResponsePlatform",
+    "MachineResponseStatus",
+    "MachineSchedule",
+    "MachineVerificationReport",
+    "ManagerActor",
+    "ManagerFactoryTarget",
+    "ManagerMessageItem",
+    "ManagerRecipient",
+    "ManagerTurnSummary",
+    "ManifestSourceValue",
     "ManualTriggerSection",
     "MappingPart",
     "MappingPartLiteral",
     "MappingPartSource",
     "MappingPart_Literal",
     "MappingPart_Source",
+    "McpEntry",
     "NotConditionInput",
     "NotConditionOutput",
     "OutputBinding",
-    "PaginatedKnowledgeResponse",
-    "PaginatedKnowledgeVersionResponse",
+    "OutputBindingType",
     "PaginatedSandboxResponse",
     "PaginatedSnapshotResponse",
+    "ParamSchema",
+    "ParamSchemaItems",
+    "ParamSchemaType",
     "PayloadMapping",
     "PayloadMappingType",
+    "PendingLineRun",
     "PricingTier",
+    "PromptAgentCreate",
+    "PromptAgentCreateEffort",
+    "PromptAgentCreateHarness",
+    "PromptAgentCreateModelProvider",
+    "PromptAgentResponse",
+    "PromptAgentResponseModelProvider",
     "ProviderApp",
     "QueryEqualsVerifier",
+    "QuestionItem",
+    "QuestionItemAnswersValue",
+    "QuestionItemKind",
+    "QuestionOption",
     "RegexContentFilter",
     "RegexContentFilterDirection",
     "RegistryProvider",
     "ResolvedStage",
     "ResolvedStageHarness",
+    "ResolvedStageHarnessZero",
     "ResolvedStageKind",
     "RuleReorderItem",
     "RunAgentExecStepAction",
     "RunAgentExecStepActionCommand",
     "RunAgentExecStepActionHarness",
+    "RunAgentExecStepActionHarnessZero",
     "RunAgentSessionStepAction",
     "RunAgentSessionStepActionCommand",
     "RunAgentSessionStepActionHarness",
+    "RunAgentSessionStepActionHarnessZero",
     "RunAgentSessionStepActionModelProvider",
+    "RunAgentSessionStepActionModelProviderZero",
     "RunAgentSessionStepActionPrompt",
     "RunAgentSessionStepActionPrompt_Knowledge",
     "RunAgentSessionStepActionPrompt_Literal",
     "RunAgentSessionStepActionResumePrompt",
     "RunAgentSessionStepActionResumePrompt_Knowledge",
     "RunAgentSessionStepActionResumePrompt_Literal",
+    "RunAgentSessionStepActionSkills",
+    "RunCollaborator",
+    "RunCollaboratorRole",
+    "RunDecisionStepAction",
+    "RunDecisionStepActionInputKind",
+    "RunDecisionStepActionState",
+    "RunDecisionStepActionState_Input",
+    "RunDecisionStepActionState_Literal",
+    "RunDecisionStepActionState_StepOutput",
     "RunSectionInput",
     "RunSectionInputTimeout",
     "RunSectionOutput",
@@ -1613,10 +2862,16 @@ __all__ = [
     "SandboxResponse",
     "SandboxResult",
     "SandboxSpec",
+    "SandboxTemplateRef",
     "ScheduleSection",
     "ScheduleTriggerSection",
+    "ScriptAgentCreate",
+    "ScriptAgentResponse",
     "SelectorScope",
+    "SentryProjectSelector",
+    "SentryProjectSelectorKind",
     "SessionInfo",
+    "SessionRef",
     "SessionStatus",
     "SetupScript",
     "SetupStepResult",
@@ -1641,8 +2896,44 @@ __all__ = [
     "SnapshotResponse",
     "SnapshotResult",
     "SnapshotStepAction",
+    "SrcLinesSchemasRunsTriggerSummary",
+    "SrcSchemasTriggerSummaryTriggerSummary",
+    "StageFailureBinding",
+    "StageGroup",
+    "StageItem",
+    "StageItemStepsItem",
+    "StageItemStepsItem_Agent",
+    "StageItemStepsItem_Decision",
+    "StageItemStepsItem_Exec",
     "StageOperand",
+    "StageRef",
+    "StageResult",
+    "StepCopy",
+    "StepOutputBinding",
     "StepOutputClaim",
+    "SubscriptionKind",
+    "SubscriptionSessionSummary",
+    "SubscriptionStatus",
+    "SubscriptionUsageSummary",
+    "SubscriptionView",
+    "SubscriptionWindowPayload",
+    "SuggestedAgentConflict",
+    "SuggestedAgentPreview",
+    "SuggestedAgentPreviewAction",
+    "SuggestedAgentResult",
+    "SuggestedAgentResultAction",
+    "SurfaceEventResponse",
+    "SurfaceEventResponseEventType",
+    "SurfaceOpenRequest",
+    "SurfaceOpenRequestTarget",
+    "SurfaceOpenRequestTarget_Knowledge",
+    "SurfaceOpenRequestTarget_Terminal",
+    "SurfaceOpenRequestTarget_Web",
+    "SurfaceOpened",
+    "SurfaceOpenedTarget",
+    "SurfaceOpenedTarget_Knowledge",
+    "SurfaceOpenedTarget_Terminal",
+    "SurfaceOpenedTarget_Web",
     "TaskInput",
     "TaskOutput",
     "TaskStepInput",
@@ -1651,25 +2942,60 @@ __all__ = [
     "TaskStepInputRunAgent",
     "TaskStepInputRunAgent_Exec",
     "TaskStepInputRunAgent_Session",
+    "TaskStepInputTimeout",
     "TaskStepOutput",
     "TaskStepOutputExec",
     "TaskStepOutputOutputs",
     "TaskStepOutputRunAgent",
     "TaskStepOutputRunAgent_Exec",
     "TaskStepOutputRunAgent_Session",
-    "TenantRegionsResponse",
+    "TaskStepOutputTimeout",
+    "TemplateListItem",
+    "TemplateResponse",
+    "TemplateResponseInit",
+    "TemplateResponseInit_Custom",
+    "TemplateResponseInit_Full",
+    "TemplateResponseInit_Minimal",
+    "TemplateResponsePlatform",
+    "TenantAgentConversationResponse",
+    "TenantChatRuntime",
+    "TenantChatRuntimeModelProvider",
+    "TenantChatSettings",
+    "TerminalSurfaceTarget",
     "TimestampCheck",
+    "TimestampRange",
     "TransitionOperand",
+    "TransitionTarget",
+    "TransitionTargetParamsValue",
+    "TransitionTargetParamsValue_Failure",
+    "TransitionTargetParamsValue_Input",
+    "TransitionTargetParamsValue_Literal",
+    "TransitionTargetParamsValue_Output",
     "TriggerCatalogItem",
-    "TriggerCatalogListResponse",
+    "TriggerEventDetail",
+    "TriggerEventEffect",
+    "TriggerEventEffectKind",
+    "TriggerEventPage",
+    "TriggerEventSummary",
+    "TriggerInfo",
+    "TriggerItem",
     "TriggerOperand",
     "TriggerPathBinding",
     "TriggerPathBindingType",
-    "TriggerSummary",
     "UnaryConditionInput",
     "UnaryConditionOutput",
     "UrlExternalRef",
     "UrlExternalRefKind",
+    "UsageWindowName",
+    "UserActor",
+    "UserActorKind",
+    "UserIdentifierResponse",
+    "UserMessageItem",
+    "UserMessageItemChannel",
+    "UserMessageItemKind",
+    "UserMessageItemRecipient",
+    "UserMessageItemRecipient_Manager",
+    "UserRef",
     "ValidationError",
     "ValidationErrorLocItem",
     "ValueSource",
@@ -1689,8 +3015,33 @@ __all__ = [
     "ValueSource_RawBody",
     "VerificationGate",
     "VerificationSection",
+    "ViewApiCapability",
+    "ViewApiCapabilityMethod",
+    "ViewApiConfirm",
+    "ViewApiConfirmMethod",
+    "ViewApiPreview",
+    "ViewApiResult",
+    "ViewAsset",
+    "ViewAssetMediaType",
+    "ViewBundle",
+    "ViewConfiguration",
+    "ViewContent",
+    "ViewContract",
+    "ViewContractContract",
+    "ViewReceipt",
+    "ViewResponse",
+    "WaitingMachine",
+    "WaitingMachinePublishedLevel",
+    "WaitingMachineReason",
+    "WaitingMachineRequiredLevel",
+    "WakeRun",
+    "WakeRunEvent",
+    "WebSurfaceTarget",
+    "WebSurfaceTargetVisibility",
     "WebhookActionAttempt",
     "WebhookDeliveryDetail",
     "WebhookDeliverySummary",
     "WebhookTriggerSection",
+    "WindowLimitReset",
+    "Working",
 ]

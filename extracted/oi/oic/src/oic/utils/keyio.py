@@ -5,29 +5,16 @@ import logging
 import os
 import sys
 import time
-from typing import Any
-from typing import Dict
-from typing import List
-from typing import Optional
-from typing import Union
+from typing import Any, TypeAlias
 from urllib.parse import urlsplit
 
 import requests
 from Cryptodome.PublicKey import RSA
-from jwkest import as_bytes
-from jwkest import as_unicode
-from jwkest import b64e
-from jwkest import jwe
-from jwkest import jws
+from jwkest import as_bytes, as_unicode, b64e, jwe, jws
 from jwkest.ecc import NISTEllipticCurve
-from jwkest.jwk import ECKey
-from jwkest.jwk import JWKException
-from jwkest.jwk import RSAKey
-from jwkest.jwk import SYMKey
-from jwkest.jwk import rsa_load
+from jwkest.jwk import ECKey, JWKException, RSAKey, SYMKey, rsa_load
 
-from oic.exception import MessageException
-from oic.exception import PyoidcError
+from oic.exception import MessageException, PyoidcError
 
 __author__ = "rohe0002"
 
@@ -60,10 +47,10 @@ class JWKSError(KeyIOError):
 
 
 K2C = {"RSA": RSAKey, "EC": ECKey, "oct": SYMKey}
-KEYS = Union[RSAKey, SYMKey, ECKey]
+KEYS: TypeAlias = RSAKey | SYMKey | ECKey
 
 
-class KeyBundle(object):
+class KeyBundle:
     def __init__(
         self,
         keys=None,
@@ -75,8 +62,7 @@ class KeyBundle(object):
         keyusage=None,
         timeout=5,
     ):
-        """
-        Initialize the KeyBundle.
+        """Initialize the KeyBundle.
 
         :param keys: A list of dictionaries
             with the keys ["kty", "key", "alg", "use", "kid"]
@@ -88,17 +74,17 @@ class KeyBundle(object):
             a single integer or as a tuple of integers. For more details, refer to
             ``requests`` documentation.
         """
-        self._keys: List[KEYS] = []
+        self._keys: list[KEYS] = []
         self.remote = False
         self.verify_ssl = verify_ssl
         self.cache_time = cache_time
         self.time_out = 0
         self.etag = ""
-        self.source: Optional[str] = None
+        self.source: str | None = None
         self.fileformat = fileformat.lower()
         self.keytype = keytype
         self.keyusage = keyusage
-        self.imp_jwks: Dict[str, Any] = {}
+        self.imp_jwks: dict[str, Any] = {}
         self.last_updated: float = 0
         self.timeout = timeout
 
@@ -117,7 +103,7 @@ class KeyBundle(object):
             elif source == "":
                 return
             else:
-                raise KeyIOError("Unsupported source type: %s" % source)
+                raise KeyIOError("Unsupported source type: {}".format(source))
 
             if not self.remote:  # local file
                 if self.fileformat == "jwk":
@@ -126,8 +112,7 @@ class KeyBundle(object):
                     self.do_local_der(self.source, self.keytype, self.keyusage)
 
     def do_keys(self, keys):
-        """
-        Go from JWK description to binary keys.
+        """Go from JWK description to binary keys.
 
         :param keys:
         :return:
@@ -144,7 +129,7 @@ class KeyBundle(object):
                 except KeyError:
                     continue
                 except TypeError:
-                    raise JWKSError("Inappropriate JWKS argument type")
+                    raise JWKSError("Inappropriate JWKS argument type") from None
                 except JWKException as err:
                     logger.warning("Loading a key failed: %s", err)
                 else:
@@ -161,9 +146,7 @@ class KeyBundle(object):
                 self.do_keys(json.loads(f.read())["keys"])
         except KeyError:
             logger.error("Now 'keys' keyword in JWKS")
-            raise_exception(
-                UpdateFailed, "Local key update from '{}' failed.".format(filename)
-            )
+            raise_exception(UpdateFailed, "Local key update from '{}' failed.".format(filename))
         else:
             self.last_updated = time.time()
 
@@ -213,7 +196,7 @@ class KeyBundle(object):
             if not isinstance(self.imp_jwks, dict) or "keys" not in self.imp_jwks:
                 raise_exception(UpdateFailed, MALFORMED.format(self.source))
 
-            logger.debug("Loaded JWKS: %s from %s" % (r.text, self.source))
+            logger.debug("Loaded JWKS: %s from %s", r.text, self.source)
             try:
                 self.do_keys(self.imp_jwks["keys"])
             except KeyError:
@@ -225,15 +208,12 @@ class KeyBundle(object):
             except KeyError:
                 pass
         else:
-            raise_exception(
-                UpdateFailed, REMOTE_FAILED.format(self.source, r.status_code)
-            )
+            raise_exception(UpdateFailed, REMOTE_FAILED.format(self.source, r.status_code))
         self.last_updated = time.time()
         return True
 
     def _parse_remote_response(self, response):
-        """
-        Parse JWKS from the HTTP response.
+        """Parse JWKS from the HTTP response.
 
         Should be overridden by subclasses for adding support of e.g. signed
         JWKS.
@@ -242,16 +222,12 @@ class KeyBundle(object):
         """
         # Check if the content type is the right one.
         try:
-            if (
-                not response.headers["Content-Type"]
-                .lower()
-                .startswith("application/json")
-            ):
+            if not response.headers["Content-Type"].lower().startswith("application/json"):
                 logger.warning("Wrong Content_type")
         except KeyError:
             pass
 
-        logger.debug("Loaded JWKS: %s from %s" % (response.text, self.source))
+        logger.debug("Loaded JWKS: %s from %s", response.text, self.source)
         try:
             return json.loads(response.text)
         except ValueError:
@@ -259,7 +235,7 @@ class KeyBundle(object):
 
     def _uptodate(self):
         res = False
-        if self._keys is not []:
+        if self._keys != []:
             if self.remote:  # verify that it's not to old
                 if time.time() > self.time_out:
                     if self.update():
@@ -270,8 +246,7 @@ class KeyBundle(object):
         return res
 
     def update(self):
-        """
-        Reload the key if necessary.
+        """Reload the key if necessary.
 
         This is a forced update, will happen even if cache time has not elapsed.
         """
@@ -290,8 +265,7 @@ class KeyBundle(object):
         return res
 
     def get(self, typ=""):
-        """
-        Return keys matching the typ.
+        """Return keys matching the typ.
 
         :param typ: Type of key (rsa, ec, oct, ..)
         :return: If typ is undefined all the keys as a dictionary otherwise the appropriate keys in a list
@@ -313,16 +287,13 @@ class KeyBundle(object):
         return self._keys
 
     def remove_key(self, typ, val=None):
-        """
-        Delete key given the type ot type and value.
+        """Delete key given the type ot type and value.
 
         :param typ: Type of key (rsa, ec, oct, ..)
         :param val: The key itself
         """
         if val:
-            self._keys = [
-                k for k in self._keys if not (k.kty == typ and k.key == val.key)
-            ]
+            self._keys = [k for k in self._keys if not (k.kty == typ and k.key == val.key)]
         else:
             self._keys = [k for k in self._keys if not k.kty == typ]
 
@@ -331,7 +302,7 @@ class KeyBundle(object):
 
     def jwks(self, private=False):
         self._uptodate()
-        keys = list()
+        keys = []
         for k in self._keys:
             if private:
                 key = k.serialize(private)
@@ -370,8 +341,7 @@ class KeyBundle(object):
         return [key.kid for key in self._keys if key.kid != ""]
 
     def remove_outdated(self, after):
-        """
-        Remove keys that should not be available any more.
+        """Remove keys that should not be available any more.
 
         Outdated means that the key was marked as inactive at a time that was longer ago then what is given in 'after'.
 
@@ -415,8 +385,7 @@ def keybundle_from_local_file(filename, typ, usage):
 
 
 def dump_jwks(kbl, target, private=False):
-    """
-    Write a JWK to a file.
+    """Write a JWK to a file.
 
     :param kbl: List of KeyBundles
     :param target: Name of the file to which everything should be written
@@ -424,18 +393,12 @@ def dump_jwks(kbl, target, private=False):
     """
     keys = []
     for kb in kbl:
-        keys.extend(
-            [
-                k.serialize(private)
-                for k in kb.keys()
-                if k.kty != "oct" and not k.inactive_since
-            ]
-        )
+        keys.extend([k.serialize(private) for k in kb.keys() if k.kty != "oct" and not k.inactive_since])
     res = {"keys": keys}
 
     try:
         f = open(target, "w")
-    except IOError:
+    except OSError:
         (head, tail) = os.path.split(target)
         os.makedirs(head)
         f = open(target, "w")
@@ -445,14 +408,11 @@ def dump_jwks(kbl, target, private=False):
     f.close()
 
 
-class KeyJar(object):
+class KeyJar:
     """A keyjar contains a number of KeyBundles."""
 
-    def __init__(
-        self, verify_ssl=True, keybundle_cls=KeyBundle, remove_after=3600, timeout=5
-    ):
-        """
-        Initialize the class.
+    def __init__(self, verify_ssl=True, keybundle_cls=KeyBundle, remove_after=3600, timeout=5):
+        """Initialize the class.
 
         :param verify_ssl: Do SSL certificate verification
         :param timeout: Timeout for requests library. Can be specified either as
@@ -460,7 +420,7 @@ class KeyJar(object):
             ``requests`` documentation.
         :return:
         """
-        self.issuer_keys: Dict[str, List[KeyBundle]] = {}
+        self.issuer_keys: dict[str, list[KeyBundle]] = {}
         self.verify_ssl = verify_ssl
         self.timeout = timeout
         self.keybundle_cls = keybundle_cls
@@ -484,8 +444,7 @@ class KeyJar(object):
             self.issuer_keys[issuer][use] = keys
 
     def add(self, issuer, url, **kwargs):
-        """
-        Add keys for issuer.
+        """Add keys for issuer.
 
         :param issuer: Who issued the keys
         :param url: Where can the key/-s be found
@@ -495,13 +454,9 @@ class KeyJar(object):
             raise KeyError("No jwks_uri")
 
         if "/localhost:" in url or "/localhost/" in url:
-            kc = self.keybundle_cls(
-                source=url, verify_ssl=False, timeout=self.timeout, **kwargs
-            )
+            kc = self.keybundle_cls(source=url, verify_ssl=False, timeout=self.timeout, **kwargs)
         else:
-            kc = self.keybundle_cls(
-                source=url, verify_ssl=self.verify_ssl, timeout=self.timeout, **kwargs
-            )
+            kc = self.keybundle_cls(source=url, verify_ssl=self.verify_ssl, timeout=self.timeout, **kwargs)
 
         try:
             self.issuer_keys[issuer].append(kc)
@@ -516,14 +471,10 @@ class KeyJar(object):
 
         _key = b64e(as_bytes(key))
         if usage is None:
-            self.issuer_keys[issuer].append(
-                self.keybundle_cls([{"kty": "oct", "k": _key}])
-            )
+            self.issuer_keys[issuer].append(self.keybundle_cls([{"kty": "oct", "k": _key}]))
         else:
             for use in usage:
-                self.issuer_keys[issuer].append(
-                    self.keybundle_cls([{"kty": "oct", "k": _key, "use": use}])
-                )
+                self.issuer_keys[issuer].append(self.keybundle_cls([{"kty": "oct", "k": _key, "use": use}]))
 
     def add_kb(self, issuer, kb):
         try:
@@ -542,9 +493,8 @@ class KeyJar(object):
     def items(self):
         return self.issuer_keys.items()
 
-    def get(self, key_use, key_type="", issuer="", kid=None, **kwargs):
-        """
-        Return keys matching the args.
+    def get(self, key_use, key_type="", issuer="", kid=None, **kwargs):  # noqa: C901  # Was 24
+        """Return keys matching the args.
 
         :param key_use: A key useful for this usage (enc, dec, sig, ver)
         :param key_type: Type of key (rsa, ec, symmetric, ..)
@@ -577,7 +527,7 @@ class KeyJar(object):
             except KeyError:
                 _keys = []
 
-        lst: List[KEYS] = []
+        lst: list[KEYS] = []
         if _keys:
             for bundle in _keys:
                 if key_type:
@@ -631,8 +581,7 @@ class KeyJar(object):
         return self.get("dec", key_type, owner, kid, **kwargs)
 
     def get_key_by_kid(self, kid, owner=""):
-        """
-        Return the key from a specific owner that has a specific kid.
+        """Return the key from a specific owner that has a specific kid.
 
         :param kid: The key identifier
         :param owner: The owner of the key
@@ -651,15 +600,14 @@ class KeyJar(object):
             return False
 
     def x_keys(self, var, part):
-        _func = getattr(self, "get_%s_key" % var)
+        _func = getattr(self, "get_{}_key".format(var))
 
         keys = _func(key_type="", owner=part)
         keys.extend(_func(key_type="", owner=""))
         return keys
 
     def verify_keys(self, part):
-        """
-        Keys for me and someone else.
+        """Keys for me and someone else.
 
         :param part: The other part
         :return: dictionary of keys
@@ -667,8 +615,7 @@ class KeyJar(object):
         return self.x_keys("verify", part)
 
     def decrypt_keys(self, part):
-        """
-        Keys for me and someone else.
+        """Keys for me and someone else.
 
         :param part: The other part
         :return: dictionary of keys
@@ -679,11 +626,7 @@ class KeyJar(object):
         try:
             return self.issuer_keys[issuer]
         except KeyError:
-            logger.debug(
-                "Issuer '{}' not found, available key issuers: {}".format(
-                    issuer, list(self.issuer_keys.keys())
-                )
-            )
+            logger.debug("Issuer '%s' not found, available key issuers: %s", issuer, list(self.issuer_keys.keys()))
             raise
 
     def remove_key(self, issuer, key_type, key):
@@ -714,23 +657,22 @@ class KeyJar(object):
             if url.startswith(owner):
                 return owner
 
-        raise KeyIOError("No keys for '%s'" % url)
+        raise KeyIOError("No keys for '{}'".format(url))
 
     def __str__(self):
         _res = {}
         for _id, kbs in self.issuer_keys.items():
-            _l: List[Dict[str, str]] = []
+            _l: list[dict[str, str]] = []
             for kb in kbs:
                 _l.extend(json.loads(kb.jwks())["keys"])
             _res[_id] = {"keys": _l}
-        return "%s" % (_res,)
+        return "{}".format(_res)
 
     def keys(self):
         return self.issuer_keys.keys()
 
     def load_keys(self, pcr, issuer, replace=False):
-        """
-        Fetch keys from another server.
+        """Fetch keys from another server.
 
         :param pcr: The provider information
         :param issuer: The provider URL
@@ -738,9 +680,9 @@ class KeyJar(object):
             should be replace.
         :return: Dictionary with usage as key and keys as values
         """
-        logger.debug("loading keys for issuer: %s" % issuer)
+        logger.debug("loading keys for issuer: %s", issuer)
         try:
-            logger.debug("pcr: %s" % pcr)
+            logger.debug("pcr: %s", pcr)
         except MessageException:
             pass
 
@@ -754,16 +696,13 @@ class KeyJar(object):
             try:
                 _keys = pcr["jwks"]["keys"]
                 self.issuer_keys[issuer].append(
-                    self.keybundle_cls(
-                        _keys, verify_ssl=self.verify_ssl, timeout=self.timeout
-                    )
+                    self.keybundle_cls(_keys, verify_ssl=self.verify_ssl, timeout=self.timeout)
                 )
             except KeyError:
                 pass
 
     def find(self, source, issuer):
-        """
-        Find a key bundle.
+        """Find a key bundle.
 
         :param source: A url
         :param issuer: The issuer of keys
@@ -788,35 +727,26 @@ class KeyJar(object):
     def export_jwks(self, private=False, issuer=""):
         keys = []
         for kb in self.issuer_keys[issuer]:
-            keys.extend(
-                [k.serialize(private) for k in kb.keys() if k.inactive_since == 0]
-            )
+            keys.extend([k.serialize(private) for k in kb.keys() if k.inactive_since == 0])
         return {"keys": keys}
 
     def import_jwks(self, jwks, issuer):
-        """
-        Import key from JWKS.
+        """Import key from JWKS.
 
         :param jwks: Dictionary representation of a JWKS
         :param issuer: Who 'owns' the JWKS
         """
         try:
             _keys = jwks["keys"]
-        except KeyError:
-            raise ValueError("Not a proper JWKS")
+        except KeyError as err:
+            raise ValueError("Not a proper JWKS") from err
         else:
             try:
                 self.issuer_keys[issuer].append(
-                    self.keybundle_cls(
-                        _keys, verify_ssl=self.verify_ssl, timeout=self.timeout
-                    )
+                    self.keybundle_cls(_keys, verify_ssl=self.verify_ssl, timeout=self.timeout)
                 )
             except KeyError:
-                self.issuer_keys[issuer] = [
-                    self.keybundle_cls(
-                        _keys, verify_ssl=self.verify_ssl, timeout=self.timeout
-                    )
-                ]
+                self.issuer_keys[issuer] = [self.keybundle_cls(_keys, verify_ssl=self.verify_ssl, timeout=self.timeout)]
 
     def add_keyjar(self, keyjar):
         for iss, kblist in keyjar.items():
@@ -833,11 +763,7 @@ class KeyJar(object):
 
     def restore(self, info):
         for issuer, keys in info.items():
-            self.issuer_keys[issuer] = [
-                self.keybundle_cls(
-                    keys, verify_ssl=self.verify_ssl, timeout=self.timeout
-                )
-            ]
+            self.issuer_keys[issuer] = [self.keybundle_cls(keys, verify_ssl=self.verify_ssl, timeout=self.timeout)]
 
     def copy(self):
         copy_keyjar = KeyJar(verify_ssl=self.verify_ssl, timeout=self.timeout)
@@ -859,7 +785,7 @@ class KeyJar(object):
         return self.get(usage, ktype, issuer)
 
     def get_issuer_keys(self, issuer):
-        res: List[KEYS] = []
+        res: list[KEYS] = []
         for kbl in self.issuer_keys[issuer]:
             res.extend(kbl.keys())
         return res
@@ -885,8 +811,7 @@ class KeyJar(object):
         return True
 
     def remove_outdated(self):
-        """
-        Goes through the complete list of issuers and for each of them removes outdated keys.
+        """Goes through the complete list of issuers and for each of them removes outdated keys.
 
         Outdated keys are keys that has been marked as inactive at a time that
         is longer ago then some set number of seconds.
@@ -907,7 +832,7 @@ class KeyJar(object):
 # =============================================================================
 
 
-class RedirectStdStreams(object):
+class RedirectStdStreams:
     def __init__(self, stdout=None, stderr=None):
         self._stdout = stdout or sys.stdout
         self._stderr = stderr or sys.stderr
@@ -926,8 +851,7 @@ class RedirectStdStreams(object):
 
 
 def key_setup(vault, **kwargs):
-    """
-    Create a KeyBundle from file.
+    """Create a KeyBundle from file.
 
     :param vault: Where the keys are kept
     :return: 2-tuple: result of urlsplit and a dictionary with parameter name as key and url and value
@@ -946,7 +870,7 @@ def key_setup(vault, **kwargs):
             _args = kwargs[usage]
             if _args["alg"].upper() == "RSA":
                 try:
-                    _key = rsa_load("%s%s" % (vault_path, "pyoidc"))
+                    _key = rsa_load("{}{}".format(vault_path, "pyoidc"))
                 except Exception:
                     with open(os.devnull, "w") as devnull:
                         with RedirectStdStreams(stdout=devnull, stderr=devnull):
@@ -959,8 +883,7 @@ def key_setup(vault, **kwargs):
 
 
 def key_export(baseurl, local_path, vault, keyjar, **kwargs):
-    """
-    Export keys.
+    """Export keys.
 
     :param baseurl: The base URL to which the key file names are added
     :param local_path: Where on the machine the export files are kept
@@ -977,7 +900,7 @@ def key_export(baseurl, local_path, vault, keyjar, **kwargs):
     else:
         _path = part.path[:]
 
-    local_path = proper_path("%s/%s" % (_path, local_path))
+    local_path = proper_path("{}/{}".format(_path, local_path))
 
     if not os.path.exists(local_path):
         os.makedirs(local_path)
@@ -995,7 +918,7 @@ def key_export(baseurl, local_path, vault, keyjar, **kwargs):
     with open(_export_filename, "w") as f:
         f.write(str(kb))
 
-    _url = "%s://%s%s" % (part.scheme, part.netloc, _export_filename[1:])
+    _url = "{}://{}{}".format(part.scheme, part.netloc, _export_filename[1:])
 
     return _url
 
@@ -1004,8 +927,7 @@ def key_export(baseurl, local_path, vault, keyjar, **kwargs):
 
 
 def create_and_store_rsa_key_pair(name="pyoidc", path=".", size=2048):
-    """
-    Create RSA keypair.
+    """Create RSA keypair.
 
     :param name: Name of the key file
     :param path: Path to where the key files are stored
@@ -1028,22 +950,21 @@ def create_and_store_rsa_key_pair(name="pyoidc", path=".", size=2048):
 
 
 def proper_path(path):
-    """
-    Clean up the path specification so it looks like something I could use.
+    """Clean up the path specification so it looks like something I could use.
 
     "./" <path> "/"
     """
     if path.startswith("./"):
         pass
     elif path.startswith("/"):
-        path = ".%s" % path
+        path = ".{}".format(path)
     elif path.startswith("."):
         while path.startswith("."):
             path = path[1:]
         if path.startswith("/"):
-            path = ".%s" % path
+            path = ".{}".format(path)
     else:
-        path = "./%s" % path
+        path = "./{}".format(path)
 
     if not path.endswith("/"):
         path += "/"
@@ -1052,8 +973,7 @@ def proper_path(path):
 
 
 def ec_init(spec):
-    """
-    Initialize EC encryption.
+    """Initialize EC encryption.
 
     :param spec: Key specifics of the form
     {"type": "EC", "crv": "P-256", "use": ["sig"]},
@@ -1071,8 +991,7 @@ def ec_init(spec):
 
 
 def rsa_init(spec):
-    """
-    Initialize RSA encryption.
+    """Initialize RSA encryption.
 
     :param spec:
     :return: KeyBundle
@@ -1092,8 +1011,7 @@ def rsa_init(spec):
 
 
 def keyjar_init(instance, key_conf, kid_template=""):
-    """
-    Initialize KeyJar.
+    """Initialize KeyJar.
 
     Configuration of the type:
     keys = [
@@ -1107,9 +1025,7 @@ def keyjar_init(instance, key_conf, kid_template=""):
     :param kid_template: A template by which to build the kids
     :return: a JWKS
     """
-    jwks, keyjar, kdd = build_keyjar(
-        key_conf, kid_template, instance.keyjar, instance.kid
-    )
+    jwks, keyjar, kdd = build_keyjar(key_conf, kid_template, instance.keyjar, instance.kid)
 
     instance.keyjar = keyjar
     instance.kid = kdd
@@ -1128,8 +1044,7 @@ def _new_rsa_key(spec):
 
 
 def build_keyjar(key_conf, kid_template="", keyjar=None, kidd=None):
-    """
-    Create a KeyJar from keys.
+    """Create a KeyJar from keys.
 
     Configuration of the type:
     keys = [
@@ -1151,19 +1066,17 @@ def build_keyjar(key_conf, kid_template="", keyjar=None, kidd=None):
         kidd = {"sig": {}, "enc": {}}
 
     kid = 0
-    jwks: Dict[str, List[Dict[str, str]]] = {"keys": []}
+    jwks: dict[str, list[dict[str, str]]] = {"keys": []}
 
     for spec in key_conf:
         typ = spec["type"].upper()
 
         if typ == "RSA":
             if "key" in spec:
-                error_to_catch = getattr(
-                    builtins, "FileNotFoundError", getattr(builtins, "IOError")
-                )
+                error_to_catch = getattr(builtins, "FileNotFoundError", builtins.IOError)
                 try:
                     kb = KeyBundle(
-                        source="file://%s" % spec["key"],
+                        source="file://{}".format(spec["key"]),
                         fileformat="der",
                         keytype=typ,
                         keyusage=spec["use"],
@@ -1193,7 +1106,7 @@ def build_keyjar(key_conf, kid_template="", keyjar=None, kidd=None):
 
 
 def update_keyjar(keyjar):
-    for iss, kbl in keyjar.items():
+    for _iss, kbl in keyjar.items():
         for kb in kbl:
             kb.update()
 
@@ -1215,8 +1128,7 @@ def key_summary(keyjar, issuer):
 
 
 def check_key_availability(inst, jwt):
-    """
-    Try to refresh keys.
+    """Try to refresh keys.
 
     If the server is restarted it will NOT load keys from jwks_uris for
     all the clients that has been registered. So this function is there

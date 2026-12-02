@@ -6,7 +6,12 @@ import re
 from pathlib import PurePosixPath
 from typing import Optional, Tuple
 
-from ..parser.imports import specifier_stem, wildcard_edge_filter
+from ..parser.imports import (
+    java_static_imports,
+    python_star_modules,
+    specifier_stem,
+    wildcard_edge_filter,
+)
 from ..retrieval.verdict import symbol_not_found
 from ..storage import IndexStore
 
@@ -1117,26 +1122,71 @@ def _compute_new_import(old_import_line, old_file, new_file, sym_name, language)
     return old_import_line, f"Unsupported language '{language}' for import rewrite"
 
 
+# (L-373) The writer's JavaScript-family branch, and with Python and Rust the
+# languages whose import line is a `{...}` list written by `_bound_names`.
+# `_merge_renamed_records` reads the same set, so a language added to the
+# list-form writer reaches the merge too.
+_JS_IMPORT_LANGUAGES = ("typescript", "javascript", "tsx", "jsx", "vue", "svelte")
+_LIST_IMPORT_LANGUAGES = frozenset({"python", "rust", *_JS_IMPORT_LANGUAGES})
+
+
+def _bound_names(names, aliases, sep=" as "):
+    """(L-373) The entries of a `{...}` list that bind what the import bound.
+
+    `names` holds one entry per binding, by IMPORTED name: `a, a as b` is
+    `['a', 'a']` with `{'b': 'a'}`. So a name is written plain when it appears
+    more often than its aliases, and every alias is written as
+    `imported as local`, including one whose imported name is missing from
+    `names` (the Python extractor merges a later same-module line's aliases
+    but not its names). `sep` is the language's rename word (Scala's
+    is ` => `, L-377).
+    """
+    aliases = aliases or {}
+    locals_of: dict[str, list[str]] = {}
+    for local, imported in aliases.items():
+        locals_of.setdefault(imported, []).append(local)
+    parts: list[str] = []
+    seen: set[str] = set()
+    for n in names:
+        if n in seen:
+            continue
+        seen.add(n)
+        if names.count(n) > len(locals_of.get(n, [])):
+            parts.append(n)
+        parts.extend(f"{n}{sep}{local}" for local in locals_of.get(n, []))
+    for imported, locals_ in locals_of.items():
+        if imported not in seen:
+            parts.extend(f"{imported}{sep}{local}" for local in locals_)
+    return parts
+
+
 def _format_import_line(imp_dict, language):
     """Reconstruct an import line from a parsed import dict."""
     spec = imp_dict["specifier"]
     names = imp_dict.get("names", [])
+    # (L-362, L-373) `aliases` maps local name -> imported name. A moved body
+    # calls the local name, so every language that records one writes it back.
+    aliases = imp_dict.get("aliases") or {}
+    local_of = {imported: local for local, imported in aliases.items()}
     if language == "python":
-        if names:
-            return f"from {spec} import {', '.join(names)}"
+        if imp_dict.get("star"):
+            # (L-380) `from m import *` and `import m` share one stored
+            # record; the matcher marks the star on a copy.
+            return f"from {spec} import *"
+        if names or aliases:
+            return f"from {spec} import {', '.join(_bound_names(names, aliases))}"
         return f"import {spec}"
-    elif language in ("typescript", "javascript", "tsx", "jsx", "vue", "svelte"):
+    elif language in _JS_IMPORT_LANGUAGES:
         if names:
-            return f"import {{ {', '.join(names)} }} from '{spec}';"
+            return f"import {{ {', '.join(_bound_names(names, aliases))} }} from '{spec}';"
         return f"import '{spec}';"
     elif language == "rust":
         rust_spec = spec.replace("/", "::")
         # (L-362) The extractor keeps ` as c` and `::*` out of the specifier
         # and records them as `rename`, `aliases` and `glob`; write them back.
-        local_of = {imported: local for local, imported in (imp_dict.get("aliases") or {}).items()}
+        # A full-path `use a::b as c;` has no `names` and is written by `rename`.
         if names:
-            parts = [f"{n} as {local_of[n]}" if n in local_of else n for n in names]
-            return f"use {rust_spec}::{{{', '.join(parts)}}};"
+            return f"use {rust_spec}::{{{', '.join(_bound_names(names, aliases))}}};"
         if imp_dict.get("glob"):
             return f"use {rust_spec}::*;"
         if imp_dict.get("rename"):
@@ -1146,10 +1196,27 @@ def _format_import_line(imp_dict, language):
         return f'import "{spec}"'
     elif language in ("java", "kotlin", "groovy"):
         suffix = ";" if language in ("java", "groovy") else ""
-        if names:
-            return f"import {spec}.{names[0]}{suffix}"
-        return f"import {spec}{suffix}"
+        if imp_dict.get("static"):
+            # (L-379) A static import names a member, or with no names every
+            # member: `import java.lang.Math.max;` does not compile.
+            if not names:
+                return f"import static {spec}.*{suffix}"
+            member = spec if spec.endswith(f".{names[0]}") else f"{spec}.{names[0]}"
+            return f"import static {member}{suffix}"
+        # (L-373) The extractor's JVM specifier already ends in the imported
+        # type (`java.util.List`, names `["List"]`), so appending the name
+        # unconditionally wrote `import java.util.List.List;`. A package-only
+        # specifier still gets it. Kotlin's `as` name is written back.
+        target = spec
+        if names and not spec.endswith(f".{names[0]}"):
+            target = f"{spec}.{names[0]}"
+        alias = f" as {local_of[names[0]]}" if names and names[0] in local_of and language == "kotlin" else ""
+        return f"import {target}{alias}{suffix}"
     elif language == "scala":
+        if aliases:
+            # (L-377) A rename is written back in the brace form, which
+            # Scala 2 and 3 both read: `import a.b.{C => D}`.
+            return f"import {spec}.{{{', '.join(_bound_names(names, aliases, ' => '))}}}"
         if names and len(names) > 1:
             return f"import {spec}.{{{', '.join(names)}}}"
         elif names:
@@ -1612,6 +1679,45 @@ def _check_collision(index, new_name, sym_file, store, owner, name, depth):
 # Move
 # ---------------------------------------------------------------------------
 
+def _merge_renamed_records(imports):
+    """(L-373 review 3) One record per specifier for the records that carry renames.
+
+    `_extract_symbol_with_deps` narrows a record with `aliases` to the
+    bindings ONE body calls, so an extract of two symbols can return two
+    narrowed copies of one import (`base as x` for one, `base as y` for the
+    other). Deduplicating them by `(specifier, names)` kept the first and
+    left the second symbol's call unbound. Their plain names and aliases are
+    unioned here, in the shape `_bound_names` writes. A body that calls only
+    the plain name gets a narrowed copy with NO aliases, so every record of a
+    specifier that has a renamed record anywhere is merged; records of other
+    specifiers pass through unchanged.
+    """
+    # A record with no `names` (a Rust full-path `use a::b as c;`) is written
+    # from `rename`, never as a list, so it is never merged.
+    renamed_specs = {imp["specifier"] for imp in imports if imp.get("aliases") and imp.get("names")}
+    merged: dict[str, dict] = {}
+    out: list = []
+    for imp in imports:
+        aliases = imp.get("aliases") or {}
+        if imp["specifier"] not in renamed_specs or not imp.get("names"):
+            out.append(imp)
+            continue
+        names = imp.get("names", [])
+        renamed = list(aliases.values())
+        plain = [n for n in dict.fromkeys(names) if names.count(n) > renamed.count(n)]
+        spec = imp["specifier"]
+        if spec not in merged:
+            merged[spec] = {**imp, "names": [], "aliases": {}, "_plain": []}
+            out.append(merged[spec])
+        rec = merged[spec]
+        rec["_plain"].extend(n for n in plain if n not in rec["_plain"])
+        rec["aliases"].update(aliases)
+    for rec in merged.values():
+        plain = rec.pop("_plain")
+        rec["names"] = [*plain, *rec["aliases"].values()]
+    return out
+
+
 def _extract_symbol_with_deps(store, owner, name, index, sym):
     """Get symbol source + determine which imports from its file it needs."""
     content, read_error = _get_file_content_safe(store, owner, name, sym["file"])
@@ -1626,11 +1732,50 @@ def _extract_symbol_with_deps(store, owner, name, index, sym):
     file_imports = index.imports.get(sym["file"], [])
     needed_imports = []
     dead_wildcard = wildcard_edge_filter(index)
+    languages = getattr(index, "file_languages", None) or {}
+    # (L-380) `from m import *` is stored as `import m` is, so the file
+    # says which Python modules are star-imported.
+    py_star: frozenset[str] = frozenset()
+    if languages.get(sym["file"]) == "python" or sym["file"].endswith(".py"):
+        py_star = python_star_modules(content)
+    # (L-379) The stored record has no `static` flag, so the source line says
+    # which Java imports are `import static`, read with the extractor's regexes.
+    static_named: frozenset[str] = frozenset()
+    static_wild: frozenset[str] = frozenset()
+    if languages.get(sym["file"]) == "java" or sym["file"].endswith(".java"):
+        static_named, static_wild = java_static_imports(content)
     for imp in file_imports:
         if dead_wildcard(imp, sym["file"]):
             continue
         specifier = imp.get("specifier", "")
         imp_names = imp.get("names", [])
+        if specifier in py_star:
+            # (L-380) A star brings in names it does not list, so the body
+            # cannot be checked against it: it moves with the body, as a
+            # Rust glob does (L-368). The file's other lines from the same
+            # module merged into this ONE record, in either order: a listed
+            # name or a rename moves when the body calls it (the L-373
+            # narrowing), and `import m` when the body uses `m.x`.
+            needed_imports.append({"specifier": specifier, "names": [], "star": True})
+            aliases = imp.get("aliases") or {}
+            plain = [n for n in dict.fromkeys(imp_names) if re.search(word_pattern(n), body)]
+            kept = {loc: name for loc, name in aliases.items() if re.search(word_pattern(loc), body)}
+            if plain or kept:
+                needed_imports.append({**imp, "names": [*plain, *kept.values()], "aliases": kept})
+            # Only when the file has that `import m` line: a parameter named
+            # `m`, or `m` in a string, is no reason to write one, and a
+            # relative module has no `import .m` form at all.
+            if _check_qualified_import_used(body, specifier) and re.search(
+                r"^[ \t]*import[ \t]+" + re.escape(specifier) + word_right(specifier), content, re.MULTILINE
+            ):
+                needed_imports.append({"specifier": specifier, "names": []})
+            continue
+        if specifier in static_wild and not imp_names:
+            # (L-379) `import static a.b.C.*` brings in members it does not
+            # name, so the body cannot be checked against it: it moves with
+            # the body, as a Rust glob does (L-368).
+            needed_imports.append({**imp, "static": True})
+            continue
         if "::" in specifier and (imp.get("glob") or imp.get("rename") == "_"):
             # (L-368) `use a::b::*` brings in items it does not name, and
             # `use a::Trait as _` binds no name at all: the body cannot be
@@ -1638,8 +1783,27 @@ def _extract_symbol_with_deps(store, owner, name, index, sym):
             # `use` is a warning; a missing one does not compile.
             needed_imports.append(imp)
             continue
-        # Fix B: Check if any imported name appears in the symbol body
+        # Fix B: Check if any imported name appears in the symbol body.
+        # (L-373) An `as` name is what the body calls (`round as rnd` binds
+        # `rnd`), so each alias's local name is checked too; `aliases` maps
+        # local name -> imported name in every extractor that records it.
         if imp_names:
+            aliases = imp.get("aliases") or {}
+            if aliases:
+                # (L-373 review) `from h import a` and `from h import a as b`
+                # merge into ONE record with the same shape as a lone
+                # `a as b`, so the record cannot say whether `a` is bound
+                # plain. The body can: keep the plain name only if the body
+                # calls it, and each alias only if the body calls its local
+                # name. `names` gets one entry per kept binding, the shape
+                # `_bound_names` writes.
+                plain = [n for n in dict.fromkeys(imp_names) if re.search(word_pattern(n), body)]
+                kept = {loc: imp_ for loc, imp_ in aliases.items() if re.search(word_pattern(loc), body)}
+                if plain or kept:
+                    needed_imports.append(
+                        {**imp, "names": [*plain, *kept.values()], "aliases": kept}
+                    )
+                continue
             for n in imp_names:
                 if re.search(word_pattern(n), body):
                     needed_imports.append(imp)
@@ -1655,6 +1819,13 @@ def _extract_symbol_with_deps(store, owner, name, index, sym):
             if _check_qualified_import_used(body, specifier):
                 needed_imports.append(imp)
 
+    if static_named:
+        # (L-379) Mark a kept `import static a.b.C.m;` on a COPY, so the
+        # writer keeps `static` and the stored index is never changed.
+        needed_imports = [
+            {**imp, "static": True} if imp.get("specifier") in static_named and not imp.get("static") else imp
+            for imp in needed_imports
+        ]
     return body, needed_imports
 
 
@@ -1876,7 +2047,7 @@ def _plan_extract(index, store, owner, name, syms, new_file, depth):
     # Deduplicate imports
     seen_specs = set()
     unique_imports = []
-    for imp in all_imports:
+    for imp in _merge_renamed_records(all_imports) if lang in _LIST_IMPORT_LANGUAGES else all_imports:
         key = (imp["specifier"], tuple(imp.get("names", [])))
         if key not in seen_specs:
             seen_specs.add(key)

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: cmcrameri
-Version: 1.10
+Version: 2.0.2
 Summary: Perceptually uniform colormaps by Fabio Crameri
 Author-email: Callum Rollo <c.rollo@outlook.com>
 License: MIT License
@@ -33,7 +33,6 @@ Project-URL: documentation, https://github.com/callumrollo/cmcrameri
 Project-URL: homepage, https://pypi.org/project/cmcrameri/
 Project-URL: repository, https://github.com/callumrollo/cmcrameri
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.7
 Classifier: Programming Language :: Python :: 3.8
 Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
@@ -41,7 +40,8 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
-Requires-Python: >=3.7
+Classifier: Programming Language :: Python :: 3.15
+Requires-Python: >=3.8
 Description-Content-Type: text/markdown
 License-File: LICENSE.txt
 Requires-Dist: matplotlib
@@ -68,7 +68,7 @@ This is a Python wrapper around Fabio Crameri's perceptually uniform colormaps.
 All credit for creating the colormaps to Fabio.
 Any errors in the Python implementation of colormaps are my own.
 
-This version is based on _Scientific colour maps_ [version 8.0](https://doi.org/10.5281/zenodo.8035877) (2023-06-14).
+This version is based on _Scientific colour maps_ [version 9.0](https://doi.org/10.5281/zenodo.1243862) (2026-11-18).
 
 ## Install
 
@@ -141,11 +141,11 @@ from cmcrameri.cm import paths
 paths
 ```
 
+
+## Previous releases
+
+Versions 1.x of this package were based on _Scientific colour maps_ [version 8.0](https://doi.org/10.5281/zenodo.8035877) (2023-06-14).
+
 ## License
 
 This work is licensed under an [MIT license](https://mit-license.org/).
-
-## Usage
-
-
-[![Stargazers over time](https://starchart.cc/callumrollo/cmcrameri.svg?variant=adaptive)](https://starchart.cc/callumrollo/cmcrameri)

@@ -15,14 +15,25 @@ from ....values.tags import canonical_tags
 
 
 class ProjectRelation(StrEnum):
-    """What a project -> project link says (0401; research-os
-    `ReferenceRelation`). Written out rather than generated: the SDK models
-    are not regenerated for one enum."""
+    """What a project -> project link says (research-os `ReferenceRelation`).
+    Written out rather than generated: the SDK models are not regenerated for one enum."""
 
     #: "this drew on that" (0153's lateral reference).
     REFERENCES = "references"
-    #: "this is a part of that": a phase of a bigger effort.
-    PART_OF = "part_of"
+
+
+#: Why a project -> project `part_of` is refused before any request; the CLI prints it too.
+PART_OF_RETIRED_HINT = (
+    "projects are flat now. A phase of a bigger effort is an experiment in that project "
+    "(`probe experiment create SLUG --project BIG --question \"...\"`); separate work that drew on another "
+    "project is its own project, linked with `probe project reference add SLUG --to OTHER --reason \"...\"`."
+)
+
+
+def refuse_part_of(relation: object) -> None:
+    """Raise ``ValueError`` with the hint for a ``part_of`` relation, so nothing is sent."""
+    if getattr(relation, "value", relation) == "part_of":
+        raise ValueError(f"'part_of' between projects was removed: {PART_OF_RETIRED_HINT}")
 
 
 def _citation_direction(value: object) -> str:
@@ -45,15 +56,12 @@ class PapersMixin:
     # honest ok/stale/unavailable states) — these methods proxy the read; no
     # history is mirrored anywhere.
 
-    # -- project links (0153, 0401) ------------------------------------------
+    # -- project links (0153) ------------------------------------------------
     #
-    # Projects are flat; these edges are how they relate. Two relations:
-    # `references` says "this drew on that" (a review feeding a training run),
-    # `part_of` says "this is a part of that" (a phase of a bigger effort).
-    # One edge per ordered pair. Cycles are legal, depth is unbounded, and
-    # neither moves a project, shares access or deletes anything with it. A
-    # project's detail read serves them apart: `references` and
-    # `part_of_links` (outgoing = this is part of the other).
+    # Projects are flat; a `references` edge says "this drew on that" (a review
+    # feeding a training run). One edge per ordered pair. Cycles are legal, and
+    # it never moves a project, shares access or deletes anything with it. A
+    # project's detail read serves them as `references`.
 
     def add_project_reference(
         self,
@@ -63,18 +71,18 @@ class PapersMixin:
         relation: str | None = None,
         reason: str | None = None,
     ) -> None:
-        """Record that ``project_id`` references ``to_project_id``, or, with
-        ``relation="part_of"``, that it is a part of it.
+        """Record that ``project_id`` references ``to_project_id``.
 
         Idempotent, and DIRECTED: A->B and B->A are different statements, and
-        adding one does not add the other. ``relation`` omitted sends what
-        every older client sent (the server's default, ``references``).
-        ``reason`` (1-2 sentences, in the writer's own words) says why the two
-        are linked; a re-add with a reason replaces the stored one, a re-add
-        without one keeps it. The same link is a lineage edge: ``add_edge``
-        with ``project`` ends and relation ``references``/``part_of`` writes it
-        too.
+        adding one does not add the other. ``relation`` omitted sends the
+        server's default, ``references``; ``part_of`` was removed and raises
+        ``ValueError`` before any request. ``reason`` (1-2 sentences, in the
+        writer's own words) says why the two are linked; a re-add with a reason
+        replaces the stored one, a re-add without one keeps it. The same link
+        is a lineage edge: ``add_edge`` with ``project`` ends and relation
+        ``references`` writes it too.
         """
+        refuse_part_of(relation)
         body = {"to_project_id": to_project_id}
         if relation is not None:
             body["relation"] = relation
@@ -83,8 +91,7 @@ class PapersMixin:
         self.transport.post(f"/v1/projects/{project_id}/references", body)
 
     def remove_project_reference(self, project_id: str, to_project_id: str) -> None:
-        """Drop one directed edge, of either relation; the opposite direction
-        is untouched."""
+        """Drop one directed reference; the opposite direction is untouched."""
         self.transport.delete(f"/v1/projects/{project_id}/references/{to_project_id}")
 
     # -- papers (0152) -------------------------------------------------------

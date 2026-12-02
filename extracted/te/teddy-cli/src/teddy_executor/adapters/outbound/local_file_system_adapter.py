@@ -158,9 +158,9 @@ class LocalFileSystemAdapter(IFileSystemManager):
         target = self._resolve_path(path)
         return target.stat().st_mtime
 
-    def move_directory(self, old_path: str, new_path: str) -> None:
+    def move_path(self, old_path: str, new_path: str) -> None:
         """
-        Moves or renames a directory.
+        Moves or renames a file or directory, creating missing destination parents.
         """
         import shutil
 
@@ -168,10 +168,11 @@ class LocalFileSystemAdapter(IFileSystemManager):
         destination = self._resolve_path(new_path)
 
         if not source.exists():
-            raise FileNotFoundError(f"Source directory not found: {old_path}")
+            raise FileNotFoundError(f"Source path not found: {old_path}")
         if destination.exists():
-            raise FileExistsError(f"Destination directory already exists: {new_path}")
+            raise FileExistsError(f"Destination path already exists: {new_path}")
 
+        destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(source), str(destination))
 
     def open_file_for_append(self, path: str) -> TextIO:
@@ -309,17 +310,41 @@ class LocalFileSystemAdapter(IFileSystemManager):
         except IOError as e:
             raise IOError(f"Failed to read raw file at {path}: {e}") from e
 
-    def remove_file(self, path: str) -> None:
+    def read_file_bytes(self, path: str) -> bytes:
         """
-        Deletes a file from the file system.
+        Reads the raw bytes of a file, bypassing text decoding and truncation.
         """
-        file_path = self._resolve_path(path)
         try:
-            file_path.unlink()
+            return self._resolve_path(path).read_bytes()
         except FileNotFoundError:
             raise
-        except OSError as e:
-            raise OSError(f"Failed to remove file at {path}: {e}") from e
+        except IOError as e:
+            raise IOError(f"Failed to read bytes from file at {path}: {e}") from e
+
+    def remove_path(self, path: str, recursive: bool = False) -> None:
+        """
+        Removes a file, or a directory that is empty or explicitly recursive.
+
+        Deletion walks the raw file system rather than
+        ``list_directory_recursive``: ignore rules describe what context
+        assembly skips, never what an explicit removal must spare, so filtering
+        through them would leave ignored files behind and report success.
+        """
+        import shutil
+
+        target = self._resolve_path(path)
+        if not target.exists():
+            raise FileNotFoundError(f"Path not found: {path}")
+
+        if not target.is_dir():
+            target.unlink()
+            return
+
+        if recursive:
+            shutil.rmtree(target)
+            return
+
+        target.rmdir()
 
     def edit_file(
         self,

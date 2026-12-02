@@ -1,0 +1,36 @@
+# This file is materialized and managed by Flywheel; do not edit it by hand or
+# by a dependency bot — a bot's bump to this file is reverted by the next
+# materialize run; close it and let the bump arrive with the next release.
+name: Flywheel wrapper version guard
+
+on:
+  workflow_call:
+    inputs:
+      wrapper_file:
+        description: "Repo-relative Flywheel wrapper workflow file to validate"
+        required: true
+        type: string
+
+jobs:
+  guard:
+    runs-on: ${{ vars.RUNNER_DEFAULT || vars.FLYWHEEL_RUNS_ON || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Flywheel checker
+        run: |
+          VERSION="$(tr -d '[:space:]' < .flywheel/version)"
+          PACKAGE_VERSION="${VERSION#v}"
+          python -m pip install "FlywheelIC==${PACKAGE_VERSION}"
+
+      - name: Check Flywheel wrapper refs and freshness policy
+        env:
+          WRAPPER_FILE: ${{ inputs.wrapper_file }}
+        run: |
+          python -m methodology_framework.check_flywheel_workflow_refs \
+            --repo-root . \
+            --wrapper-file "$WRAPPER_FILE"

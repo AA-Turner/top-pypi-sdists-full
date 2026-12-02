@@ -1,0 +1,99 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "taskuary"
+version = "0.4.6.31"
+description = "Your AI work partner. Mail, chats and tickets become one list in the right order; your agents do the work, and nothing goes out until you approve. Free, open source, runs on your computer."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+keywords = ["ai", "agents", "automation", "claude", "coding-agent", "email", "local-first", "task-management"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Office/Business :: Scheduling",
+    "Topic :: Software Development :: Build Tools",
+]
+dependencies = [
+    "fastapi>=0.115",
+    # ...the web server's own floor: 0.49.1 closes the Range-header DoS (CVE-2025-62727), 0.47.2 the multipart one (CVE-2025-54121)
+    "starlette>=0.49.1",
+    "uvicorn>=0.23",
+    "pydantic>=2",
+    "requests>=2.28",
+    "loguru>=0.7",
+    "segno>=1.6",               # WhatsApp pairing QR drawn ON the card - pure Python, no Pillow
+    "anthropic>=0.69",
+    "tomli>=2; python_version<'3.11'",
+    "websockets>=12",                            # uvicorn's ws transport - the terminal streams over it
+    "pywinpty>=2; sys_platform=='win32'",        # ConPTY: the interactive agent terminal
+    "tzdata; sys_platform=='win32'",             # Windows ships no IANA tz database: ZoneInfo(TZID) on an invite needs it
+    "pyte>=0.8",                                 # a real VT emulator: how a session transcript is read
+    "imageio-ffmpeg>=0.4",                       # an ffmpeg with no install: a post's video made the MP4 its network takes (linkedin.as_mp4)
+]
+
+[project.optional-dependencies]
+mssql = ["pyodbc>=4"]
+sftp = ["paramiko>=2.11"]      # the SFTP card; the share needs nothing (a UNC path is a path)
+db = ["sqlalchemy>=2"]      # 'any database' URLs; add the engine driver too (psycopg2-binary, pymysql, ...)
+aws = ["boto3>=1.28"]       # azure needs no extra: tokens ride plain requests; Amazon Transcribe rides this one too
+mongodb = ["pymongo>=4"]    # the MongoDB, Redis and Neo4j cards (nosql.py) - each its own driver, imported when the card is used
+redis = ["redis>=5"]
+neo4j = ["neo4j>=5"]
+gcp = ["google-auth>=2"]   # the Google Cloud card: a service-account key swapped for a read-only token
+fhir = ["PyJWT[crypto]>=2"]   # Epic and Cerner: the SMART backend-services JWT, signed RS384
+voice = ["faster-whisper>=1.0"]   # Local Whisper: speech to text on this machine, no key, audio never leaves the box
+desktop = ["pywebview>=5"]  # create_window(maximized=)
+build = ["pyinstaller>=6"]
+# what the DESKTOP EXE ships (taskuary.spec reads deps.BUNDLE and collects each one). A packaged
+# build has no Python to install into afterwards, so the cards that need these must simply work
+# on arrival - `pip install .[desktop,build,bundle]` before pyinstaller, or they ship dead.
+bundle = ["boto3>=1.28", "pyodbc>=4", "sqlalchemy>=2", "psycopg2-binary", "pymysql", "openpyxl>=3", "pypdf", "paramiko>=2.11"]
+docs = ["pypdf"]            # reading .pdf into the knowledge base
+semantic = ["numpy>=1.24"]  # optional: a faster scan for semantic knowledge search (it works without; the embedder is a plain HTTP call)
+dev = ["pytest>=7", "httpx>=0.24", "openpyxl>=3", "paramiko>=2.11", "pypdf"]   # openpyxl READS xlsx in tests; the writer is ours. pypdf: attachments are read
+# paramiko is optional for USERS and required to TEST the SFTP card: its host-key pinning is the
+# security of that connector, and skipping those tests where the library is absent would mean CI
+# never checks the one thing worth checking (tests/test_files.py, red on every runner 2026-09-08).
+
+[project.urls]
+Homepage = "https://github.com/ldbumble/taskuary"
+Repository = "https://github.com/ldbumble/taskuary"
+Issues = "https://github.com/ldbumble/taskuary/issues"
+Changelog = "https://github.com/ldbumble/taskuary/releases"
+
+[project.scripts]
+taskuary = "taskuary.cli:main"
+taskuary-desktop = "taskuary.desktop:main"
+
+[tool.setuptools.packages.find]
+include = ["taskuary*"]
+
+# templates/ ships too: the operator documents (SOUL.md / CODING.md / DIGEST.md) seed the
+# database on first run, so a wheel without them starts every install with empty docs.
+[tool.setuptools.package-data]
+# whatsapp/ too: the bridge error tells you to run `node bridge.mjs` out of the package, and
+# a pip install without it is an instruction pointing at a directory that does not exist.
+# *.json: every data file at the package root is read at runtime - lanes.json is the ONE lane
+# vocabulary, and triage_kind_rules.json, settings_schema.json and connectorcatalog.json were all
+# missing from the wheel once (the container died on the first; 2026-09-23). Name them by glob.
+# A GLOB HERE DOES NOT CROSS A DIRECTORY SEPARATOR: `web/*` matches nothing inside `web/assets/`,
+# which is why that line exists - and `web/walk/*` had to be added after the setup walk's nine
+# screenshots shipped broken. Every new subdirectory under web/ needs its own line, or its files
+# are simply absent from the wheel while the repo tree looks right.
+# help/*.md: the help pages docs.search reads (lookups.SITE_DOCS), copied from docs/site by publish.yml before the build (2026-11-02)
+taskuary = ["*.json", "demo_assets/*", "web/*", "web/assets/*", "web/walk/*", "templates/*.md", "templates/history/*.md", "skills/*/*.md", "starter_skills/*/*.md", "whatsapp/*", "help/*.md"]
+
+# ...but not the bridge's own tests: `whatsapp/*` shipped them in every wheel, and they are fixtures, not
+# something an install runs (2026-09-24: one carried real chat ids for weeks before it was scrubbed)
+[tool.setuptools.exclude-package-data]
+taskuary = ["whatsapp/*.test.mjs", "whatsapp/*.log"]
+# the folder is a package of its own to setuptools (a namespace package), so it is named here as well
+"taskuary.whatsapp" = ["*.test.mjs", "*.log"]

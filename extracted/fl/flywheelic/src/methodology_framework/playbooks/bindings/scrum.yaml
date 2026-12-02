@@ -1,0 +1,12 @@
+# Bindings for the SCRUM project (centralized-pipeline-ui).
+# Canonical adopter copy lives at .flywheel/playbook-bindings.yml.
+# This file mirrors those bindings so the reusable workflow can build for SCRUM
+# from methodology-framework context as well.
+
+playbook_bindings:
+  PROJECT_KEY: "SCRUM"
+  REPO: "whiteout59/centralized-pipeline-ui"
+  REQ_DOC_PATH: "docs/use-cases.md"
+  CONFIG_DOC_PATH: ".flywheel/playbook-bindings.yml"
+  STORY_PATH_PATTERN: "docs/stories/{phase1,phase2}/**/*.md"
+  PLAYBOOK_ID: "scrum-router"

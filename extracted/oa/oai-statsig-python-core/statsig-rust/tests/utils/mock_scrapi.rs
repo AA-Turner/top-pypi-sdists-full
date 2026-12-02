@@ -217,8 +217,7 @@ impl MockScrapi {
 }
 
 fn assert_valid_event_batch(body: &[u8]) {
-    let uncompressed_body = decompress_body(body);
-    let body_json: Value = serde_json::from_slice(&uncompressed_body).unwrap();
+    let body_json = decode_event_batch(body);
 
     for event in body_json["events"]
         .as_array()
@@ -228,20 +227,13 @@ fn assert_valid_event_batch(body: &[u8]) {
     }
 }
 
-#[cfg(not(any(feature = "with_zstd", feature = "pyo3_event_zstd")))]
-fn decompress_body(body: &[u8]) -> Vec<u8> {
-    let mut decoder = flate2::read::GzDecoder::new(std::io::Cursor::new(body));
+pub fn decode_event_batch(body: &[u8]) -> Value {
+    #[cfg(not(any(feature = "with_zstd", feature = "pyo3_event_zstd")))]
+    let mut decoder = flate2::read::GzDecoder::new(body);
+    #[cfg(any(feature = "with_zstd", feature = "pyo3_event_zstd"))]
+    let mut decoder = zstd::Decoder::new(body).unwrap();
+
     let mut unzipped = Vec::new();
     decoder.read_to_end(&mut unzipped).unwrap();
-
-    unzipped
-}
-
-#[cfg(any(feature = "with_zstd", feature = "pyo3_event_zstd"))]
-fn decompress_body(body: &[u8]) -> Vec<u8> {
-    let mut decoder = zstd::Decoder::new(std::io::Cursor::new(body)).unwrap();
-    let mut unzipped = Vec::new();
-    decoder.read_to_end(&mut unzipped).unwrap();
-
-    unzipped
+    serde_json::from_slice(&unzipped).unwrap()
 }

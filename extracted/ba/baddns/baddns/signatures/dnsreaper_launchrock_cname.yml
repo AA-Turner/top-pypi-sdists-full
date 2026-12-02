@@ -1,0 +1,20 @@
+identifiers:
+  cnames:
+  - type: word
+    value: host.launchrock.com
+  ips: []
+  nameservers: []
+  not_cnames: []
+matcher_rule:
+  matchers:
+  - condition: or
+    part: body
+    type: word
+    words:
+    - It looks like you may have taken a wrong turn somewhere
+  - status: 404
+    type: status
+  matchers-condition: and
+mode: http
+service_name: Launchrock
+source: dnsreaper

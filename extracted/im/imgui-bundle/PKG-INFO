@@ -1,6 +1,6 @@
 Metadata-Version: 2.2
 Name: imgui-bundle
-Version: 1.93.0
+Version: 1.93.101
 Summary: Dear ImGui for Python and C++, batteries included: real-time GUIs, plots and live data, on the desktop and in the browser, with no server.
 Keywords: imgui,dear-imgui,gui,immediate-mode,real-time,live-data,visualization,plotting,scientific,dashboard,creative-coding,generative-art,pyodide,webassembly,jupyter,node-editor,markdown
 Author-Email: Pascal Thomet <pthomet@gmail.com>
@@ -34,7 +34,7 @@ Project-URL: Changelog, https://github.com/pthom/imgui_bundle/blob/main/CHANGELO
 Project-URL: Playground, https://imgui-bundle.pages.dev/playground/
 Project-URL: Guide for AI assistants, https://imgui-bundle.pages.dev/llms.txt
 Project-URL: FAQ, https://github.com/pthom/imgui_bundle/issues?q=is%3Aissue+label%3AFAQ
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Provides-Extra: matplotlib
 Requires-Dist: matplotlib; extra == "matplotlib"
 Requires-Dist: numpy; extra == "matplotlib"
@@ -47,26 +47,37 @@ Provides-Extra: terminal
 Requires-Dist: pyte; extra == "terminal"
 Provides-Extra: opengl
 Requires-Dist: PyOpenGL; extra == "opengl"
+Requires-Dist: numpy; extra == "opengl"
 Provides-Extra: glfw
 Requires-Dist: glfw; extra == "glfw"
+Requires-Dist: PyOpenGL; extra == "glfw"
+Requires-Dist: numpy; extra == "glfw"
 Provides-Extra: sdl2
 Requires-Dist: PySDL2; extra == "sdl2"
+Requires-Dist: PyOpenGL; extra == "sdl2"
+Requires-Dist: numpy; extra == "sdl2"
 Provides-Extra: sdl3
 Requires-Dist: PySDL3; extra == "sdl3"
+Requires-Dist: PyOpenGL; extra == "sdl3"
+Requires-Dist: numpy; extra == "sdl3"
 Provides-Extra: wgpu
 Requires-Dist: wgpu; extra == "wgpu"
 Requires-Dist: rendercanvas; extra == "wgpu"
 Provides-Extra: pyglet
 Requires-Dist: pyglet>=2.0.10; extra == "pyglet"
+Requires-Dist: PyOpenGL; extra == "pyglet"
+Requires-Dist: numpy; extra == "pyglet"
 Provides-Extra: all-backends
 Requires-Dist: PyOpenGL; extra == "all-backends"
+Requires-Dist: numpy; extra == "all-backends"
 Requires-Dist: glfw; extra == "all-backends"
 Requires-Dist: PySDL2; extra == "all-backends"
 Requires-Dist: PySDL3; extra == "all-backends"
 Requires-Dist: wgpu; extra == "all-backends"
 Requires-Dist: rendercanvas; extra == "all-backends"
 Requires-Dist: pyglet>=2.0.10; extra == "all-backends"
-Requires-Dist: pygame; extra == "all-backends"
+Requires-Dist: pygame; python_version < "3.14" and extra == "all-backends"
+Requires-Dist: pygame-ce; python_version >= "3.14" and extra == "all-backends"
 Provides-Extra: full
 Requires-Dist: numpy; extra == "full"
 Requires-Dist: pydantic>=2.0.0; extra == "full"
@@ -85,7 +96,8 @@ Requires-Dist: PySDL3; extra == "full"
 Requires-Dist: wgpu; extra == "full"
 Requires-Dist: rendercanvas; extra == "full"
 Requires-Dist: pyglet>=2.0.10; extra == "full"
-Requires-Dist: pygame; extra == "full"
+Requires-Dist: pygame; python_version < "3.14" and extra == "full"
+Requires-Dist: pygame-ce; python_version >= "3.14" and extra == "full"
 Provides-Extra: test
 Requires-Dist: pytest; extra == "test"
 Requires-Dist: pytest-asyncio; extra == "test"

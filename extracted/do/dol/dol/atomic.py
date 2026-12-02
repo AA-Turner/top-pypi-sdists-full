@@ -31,6 +31,7 @@ import hashlib
 import json
 import os
 import pathlib
+import pickle
 import re
 import stat
 import threading
@@ -570,6 +571,35 @@ def _is_same_file(fd: int, path: str) -> bool:
     return (st.st_ino, st.st_dev) == (fst.st_ino, fst.st_dev)
 
 
+def _lock_path_still_valid(target: str, lock_path: str) -> bool:
+    """Whether ``lock_path``, the lock file resolved for ``target`` earlier, still
+    names the lock file a fresh resolution would (#214): ``target`` is not itself a
+    symlink and its folder is the folder ``lock_path`` sits in (same device and inode),
+    so both name the same entry of that folder. (The strings may differ across a bind
+    mount; the file they name does not.)
+    Three ``stat`` calls instead of ``realpath``'s one per component. ``False`` (so
+    resolve again) whenever that cannot be told: a link, a folder gone, no inode
+    numbers."""
+    if os.path.basename(target) in (os.curdir, os.pardir):
+        return False
+    try:
+        if stat.S_ISLNK(os.lstat(target).st_mode):
+            return False
+    except FileNotFoundError:
+        pass  # a missing file is not a link; its folder is checked below
+    except OSError:
+        return False
+    try:
+        here = os.stat(os.path.dirname(target) or os.curdir)
+        there = os.stat(os.path.dirname(lock_path))
+    except OSError:
+        return False
+    return bool(here.st_ino) and (here.st_dev, here.st_ino) == (
+        there.st_dev,
+        there.st_ino,
+    )
+
+
 class FileLock:
     """A reusable, exclusive, advisory lock on a sidecar file ``<path><sidecar>``
     (a shortened hidden name instead, for names near the 255-byte limit).
@@ -593,8 +623,11 @@ class FileLock:
     The lock file is a separate sidecar, not ``path`` itself, so that
     :func:`atomic_write` replacing ``path`` does not swap the file being locked. It sits
     next to the real file (symlinks resolved, as :func:`atomic_write` resolves them), so
-    every link to one file shares one lock. The path is resolved each time the lock is
-    entered (a link retargeted *while* it is held is not followed).
+    every link to one file shares one lock. The path is resolved again on every entry
+    where a cheap check fails (#214): the target is not itself a symlink and its folder
+    is still the lock file's folder (``stat`` of both). So a retargeted link, a moved
+    folder or a changed working directory are followed, as before; a link retargeted
+    *while* the lock is held is not.
 
     >>> import tempfile
     >>> lock = FileLock(os.path.join(tempfile.mkdtemp(), "data.json"))
@@ -639,10 +672,17 @@ class FileLock:
         _live_locks.add(self)
 
     def _resolve_lock_path(self) -> str:
-        """The lock file of the real file ``_target`` names *now*: resolved on every
-        entry, as :func:`atomic_write` resolves on every write, so a long-lived lock
-        follows a retargeted link or a changed working directory (#188)."""
+        """The lock file of the real file ``_target`` names *now*, as
+        :func:`atomic_write` resolves it on every write, so a long-lived lock follows a
+        retargeted link or a changed working directory (#188)."""
         return _lock_path(_physical_path(self._target), self._sidecar)
+
+    def _current_lock_path(self) -> str:
+        """``self.path`` while it is still right, else resolved again (#214:
+        ``realpath`` costs a syscall per path component)."""
+        if _lock_path_still_valid(self._target, self.path):
+            return self.path
+        return self._resolve_lock_path()
 
     def _drop_handle(self) -> None:
         closer, self._closer, self._fh = self._closer, None, None
@@ -653,7 +693,7 @@ class FileLock:
         if self._pid != os.getpid():
             self._fh = self._closer = None  # inherited over a fork: leave it be
             self._pid = os.getpid()
-        lock_path = self._resolve_lock_path()
+        lock_path = self._current_lock_path()
         if self._fh is not None and lock_path != self.path:
             self._drop_handle()  # the link was retargeted, or the cwd changed
         self.path = lock_path
@@ -997,8 +1037,7 @@ def update_json(
         lock = FileLock(path)
     try:
         with lock as entered:
-            held = getattr(entered, "held", entered is None or bool(entered))
-            if not held and warn_unlocked:
+            if not _is_held(entered) and warn_unlocked:
                 warnings.warn(
                     f"update_json: could not lock {path!r}; "
                     "concurrent updates may be lost",
@@ -1043,3 +1082,112 @@ def _read_json_strictly(path: str, default: "Callable | None", loads: Callable):
             f"{type(obj).__name__} document ({path!r})"
         )
     return obj
+
+
+def _is_held(entered) -> bool:
+    """Whether a lock is held, from what its ``with`` yielded: its ``held`` (a
+    :class:`FileLock`), else its truth (:func:`file_lock`'s bool); ``None`` (e.g.
+    ``nullcontext()``, a ``threading.Lock``) counts as held."""
+    return getattr(entered, "held", entered is None or bool(entered))
+
+
+# ---------------------------------------------------------------------------
+# locked_update: update_json's locked read-modify-write, for any read-write store
+
+#: Values ``change`` cannot mutate in place, so :func:`locked_update` refuses them.
+_IMMUTABLE = (str, bytes, int, float, complex, tuple, frozenset, type(None))
+
+
+def locked_update(
+    store,
+    key,
+    change: Callable,
+    *,
+    lock,
+    default: "Callable | None" = dict,
+    snapshot: Callable = pickle.dumps,
+    warn_unlocked: bool = True,
+):
+    """Apply ``change`` to ``store[key]`` while holding ``lock``; return what ``change``
+    returned. :func:`update_json` is the same step for one JSON file (#186).
+
+    Holding ``lock``: read ``store[key]``, call ``change(value)``, which mutates the
+    value in place (and may raise, to write nothing), then write it back with
+    ``store[key] = value``, only if ``snapshot`` of it changed. So a no-op neither
+    creates the key nor rewrites it. What ``change`` returns is handed back, never
+    written. The value must be mutable (a dict, a list...): an immutable one
+    (``str``, ``bytes``, a number, a tuple) raises ``TypeError``, as nothing done to
+    it could be written. A store that hands back its own object (a ``dict``, a
+    cache) keeps what a failing ``change`` did to it before raising; a store that
+    reads a fresh copy (files) keeps nothing.
+
+    The read is strict: a ``KeyError`` starts from ``default()`` only when ``key in
+    store`` is false too (a decoder's ``KeyError`` on a stored value propagates); any
+    other error propagates. So use a store whose ``KeyError`` means "missing" and
+    nothing else: ``Files(rootdir, atomic=True)`` (atomic writes and
+    ``strict_key_errors=True``) rather than a plain ``Files``, which reports a
+    permission error as a ``KeyError`` too, and "default plus this change" would then
+    overwrite what could not be read.
+
+    :param store: A read-write mapping. For readers in other processes never to see a
+        half-written value, its writes must be atomic (``Files(..., atomic=True)``).
+    :param key: The key updated.
+    :param lock: The context manager every writer of ``key`` holds, e.g.
+        ``file_lock(path_of_key)`` across processes, or a ``threading.Lock`` within
+        one. Required: no lock fits every store, and a lock only this process sees
+        would lose updates silently. Whether it is held is the ``held`` of what it
+        yields, else its truth (``None`` counts as held).
+    :param default: Factory for the value when ``key`` is missing. ``None`` means
+        the key must exist: a missing key raises ``KeyError`` (and ``change`` is not
+        called).
+    :param snapshot: What is compared before and after ``change`` to decide whether
+        to write: deterministic, and different whenever the stored value would be.
+        Default ``pickle.dumps`` (``1`` and ``True`` differ, unlike ``==``); pass the
+        store's own encoder (e.g. ``json.dumps``) to compare what is written, and for
+        values pickle refuses (functions, open files). A set or shared references
+        may pickle differently with no real change: one needless write, no loss.
+    :param warn_unlocked: Warn when the lock is not held (read-only folder,
+        filesystem without locks), so the loss of the guarantee is not silent.
+
+    >>> import threading
+    >>> store, lock = {}, threading.Lock()
+    >>> locked_update(store, "clips", lambda m: m.setdefault("a", []).append(1), lock=lock)
+    >>> locked_update(store, "clips", lambda m: len(m["a"]), lock=lock)
+    1
+    >>> store
+    {'clips': {'a': [1]}}
+    >>> locked_update(store, "none", lambda m: None, lock=lock)  # a no-op writes nothing
+    >>> "none" in store
+    False
+    >>> locked_update(store, "gone", lambda m: None, lock=lock, default=None)
+    Traceback (most recent call last):
+    ...
+    KeyError: "locked_update: the key must exist (default=None): 'gone'"
+    """
+    with lock as entered:
+        if not _is_held(entered) and warn_unlocked:
+            warnings.warn(
+                f"locked_update: could not hold the lock of {key!r}; "
+                "concurrent updates may be lost",
+                stacklevel=2,  # the caller of locked_update
+            )
+        try:
+            value = store[key]
+        except KeyError as e:
+            if key in store:
+                raise  # stored, but could not be read: never overwrite it
+            if default is None:
+                raise KeyError(
+                    f"locked_update: the key must exist (default=None): {key!r}"
+                ) from e
+            value = default()
+        if isinstance(value, _IMMUTABLE):
+            raise TypeError(
+                f"locked_update changes the value in place, so it cannot update a "
+                f"{type(value).__name__} ({key!r})"
+            )
+        before = snapshot(value)
+        result = change(value)
+        if snapshot(value) != before:
+            store[key] = value
+        return result

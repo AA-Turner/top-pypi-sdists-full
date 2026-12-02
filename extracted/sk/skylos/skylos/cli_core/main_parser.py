@@ -235,6 +235,16 @@ def build_main_parser(*, version: str) -> argparse.ArgumentParser:
     )
     parser.add_argument("--output", "-o", type=str, help="Write output to file")
     parser.add_argument(
+        "--progress",
+        choices=("auto", "plain", "off"),
+        default="auto",
+        help=(
+            "Show live scan stages in a terminal and periodic stderr updates for "
+            "redirected human reports. Use plain for stderr updates with any "
+            "format, or off to disable progress."
+        ),
+    )
+    parser.add_argument(
         "--verbose",
         "-v",
         action="store_true",
@@ -303,7 +313,21 @@ def build_main_parser(*, version: str) -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "--secrets", action="store_true", help="Scan for API keys. Off by default."
+        "--secrets", action="store_true", help="Scan for credentials. Off by default."
+    )
+    aws_id_display = parser.add_mutually_exclusive_group()
+    aws_id_display.add_argument(
+        "--secrets-include-aws-key-ids",
+        action="store_true",
+        help=(
+            "Include standalone AWS access-key IDs in local secrets reports."
+        ),
+    )
+    aws_id_display.add_argument(
+        "--secrets-credential-material-only",
+        dest="secrets_include_aws_key_ids",
+        action="store_false",
+        help=argparse.SUPPRESS,
     )
     parser.add_argument(
         "--danger",

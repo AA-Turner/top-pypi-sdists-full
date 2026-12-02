@@ -1,4 +1,5 @@
-use super::retry::{INITIALIZATION_DEADLINE, RetryExecutor, RetryPolicy};
+use super::read_throttle::{self, ReadCooldowns, ReadKind};
+use super::retry::{INITIALIZATION_DEADLINE, RetryDecision, RetryExecutor, RetryPolicy};
 use tokio::sync::Notify;
 
 use super::http_types::NetworkRequest;
@@ -17,7 +18,7 @@ use crate::observability::ops_stats::{OPS_STATS, OpsStatsForInstance};
 use crate::sdk_diagnostics::marker::{ActionType, KeyType, Marker, StepType};
 use crate::statsig_metadata::StatsigMetadata;
 use crate::utils::get_loggable_sdk_key;
-use crate::{StatsigOptions, log_d, log_i, log_w};
+use crate::{StatsigErr, StatsigOptions, log_d, log_i, log_w};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
@@ -53,6 +54,16 @@ enum RequestTransport {
 }
 
 impl RequestTransport {
+    fn does_not_follow_redirects(&self) -> bool {
+        match self {
+            Self::Provider(provider) => provider
+                .upgrade()
+                .is_some_and(|p| p.does_not_follow_redirects()),
+            #[cfg(not(feature = "custom_network_provider"))]
+            _ => false,
+        }
+    }
+
     async fn send(&self, request: NetworkRequest<'_>) -> Option<(Response, bool, bool)> {
         let provider = match self {
             Self::Provider(provider) => provider.upgrade()?,
@@ -107,6 +118,7 @@ impl RequestTransport {
 }
 
 pub struct NetworkClient {
+    pub(super) read_cooldowns: Option<Box<ReadCooldowns>>,
     output_policy: crate::output_policy::OutputPolicy,
     headers: HashMap<String, String>,
     is_shutdown: Arc<AtomicBool>,
@@ -223,6 +235,9 @@ impl NetworkClient {
             .unwrap_or(sdk_key);
 
         NetworkClient {
+            read_cooldowns: options
+                .is_some_and(StatsigOptions::state_read_429_retry_enabled)
+                .then(Box::default),
             output_policy,
             headers: headers.unwrap_or_default(),
             is_shutdown: Arc::new(AtomicBool::new(false)),
@@ -290,6 +305,43 @@ impl NetworkClient {
             .await
     }
 
+    pub(crate) fn read_retry_decision(
+        &self,
+        error: &StatsigErr,
+        body_attempts: u32,
+    ) -> RetryDecision {
+        match error {
+            StatsigErr::NetworkError(error) => self.network_retry_decision(error, body_attempts),
+            StatsigErr::SerializationError(_) => RetryDecision::RetryUpTo(body_attempts),
+            _ => RetryDecision::Stop,
+        }
+    }
+
+    pub(crate) fn network_retry_decision(
+        &self,
+        error: &NetworkError,
+        body_attempts: u32,
+    ) -> RetryDecision {
+        match error {
+            // The send returns RequestFailed for a 429 only after recording its cooldown.
+            NetworkError::RequestFailed(_, Some(429), _)
+                if self.read_cooldowns.is_some()
+                    && read_throttle::SINGLE_THROTTLE_ATTEMPT
+                        .try_with(|_| ())
+                        .is_err() =>
+            {
+                RetryDecision::RetryAfterCooldown
+            }
+            NetworkError::RequestFailed(_, status, _)
+            | NetworkError::RetriesExhausted(_, status, ..) => match status {
+                Some(code) if *code == 401 || NON_RETRY_CODES.contains(code) => RetryDecision::Stop,
+                Some(200..=299) => RetryDecision::RetryUpTo(body_attempts),
+                _ => RetryDecision::RetryUpTo(u32::MAX),
+            },
+            _ => RetryDecision::Stop,
+        }
+    }
+
     pub(crate) fn retry_executor(&self, policy: RetryPolicy) -> RetryExecutor<'_> {
         RetryExecutor {
             policy,
@@ -342,7 +394,10 @@ impl NetworkClient {
                         false,
                     )
                 },
-                |error| matches!(error, NetworkError::RetriesExhausted(..)).then_some(u32::MAX),
+                |error| match error {
+                    NetworkError::RetriesExhausted(..) => RetryDecision::RetryUpTo(u32::MAX),
+                    _ => RetryDecision::Stop,
+                },
                 |_| false,
                 || NetworkError::ShutdownError(request_args.url.clone()),
             )
@@ -355,48 +410,25 @@ impl NetworkClient {
         mut request_args: RequestArgs,
         max_response_bytes: Option<u64>,
         disable_redirects: bool,
-        state_read: bool,
+        kind: ReadKind,
         attempt: u32,
     ) -> Result<Response, NetworkError> {
         let retries = request_args.retries;
-        if state_read {
-            request_args.retries = 0;
-        }
+        request_args.retries = 0;
         self.prepare_request_args(&mut request_args);
-        self.send_request_once(
+        // A membership response can echo sensitive input in an error.
+        let redact = matches!(kind, ReadKind::Membership);
+        let send = self.send_request_once(
             method,
             &request_args,
             max_response_bytes,
-            disable_redirects,
-            state_read,
+            disable_redirects || redact,
+            !redact,
             attempt,
             retries,
-            false,
-        )
-        .await
-    }
-
-    /// A bounded request without redirects or response content in diagnostics.
-    /// The origin or an intermediary can echo sensitive request data in an error.
-    pub(crate) async fn request_once_with_redacted_response(
-        &self,
-        method: HttpMethod,
-        mut request_args: RequestArgs,
-        max_response_bytes: u64,
-    ) -> Result<Response, NetworkError> {
-        request_args.retries = 0;
-        self.prepare_request_args(&mut request_args);
-        self.send_request_once(
-            method,
-            &request_args,
-            Some(max_response_bytes),
-            true,
-            false,
-            0,
-            0,
-            true,
-        )
-        .await
+            redact,
+        );
+        self.send_read(kind, &request_args, attempt, send).await
     }
 
     fn prepare_request_args(&self, request_args: &mut RequestArgs) {
@@ -573,6 +605,18 @@ impl NetworkClient {
                 scopeguard::ScopeGuard::into_inner(pending_marker);
                 if success {
                     return Ok(response);
+                }
+
+                if !response_limit_unsupported
+                    && read_throttle::verified_throttle(&response, || {
+                        disable_redirects || self.transport.does_not_follow_redirects()
+                    })
+                {
+                    return Err(NetworkError::RequestFailed(
+                        request_args.url.clone(),
+                        status,
+                        error_message,
+                    ));
                 }
 
                 // A non-2xx response can have an error body larger than the expected blob.

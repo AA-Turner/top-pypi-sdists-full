@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: mcp-proxy
-Version: 0.15.1
+Version: 0.15.2
 Summary: A MCP server which proxies requests to a remote MCP server over streamable HTTP or SSE.
 Author-email: Sergey Parfenyuk <sergey.parfenyuk@gmail.com>
 License-Expression: MIT

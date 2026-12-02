@@ -1,0 +1,32 @@
+id: setup-positional-termination
+language: python
+severity: error
+message: setup takes the termination by keyword since pymoo 0.6.0. A second positional argument raises TypeError up to 0.6.1.5. Since 0.6.1.6 it is read as verbose, so the run prints every generation and stops by the default termination. A run asked for 7 generations was still going after 30. Write termination=$T.
+rule:
+  pattern: $A.setup($P, $T, $$$REST)
+  all:
+    - has: { field: arguments, has: { nthChild: { position: 2, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, any: [{ kind: tuple, has: { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, kind: string } }, { kind: call, has: { field: function, regex: '(^|\.)get_termination$' } }] } }
+    - inside:
+        kind: module
+        stopBy: end
+        has:
+          stopBy: end
+          kind: assignment
+          all:
+            - has: { field: left, pattern: $A }
+            - has: { field: right, regex: '^(AGEMOEA|AGEMOEA2|BGA|BIPOPCMAES|BRKGA|CMAES|CMOPSO|CTAEA|DE|DIRECT|DNSGA2|EPPSO|ES|G3PCX|GA|GDE3|GDE32NN|GDE3MNN|GDE3PCD|ISRES|KGB|MOEAD|MOPSO_CD|MixedVariableGA|NRBO|NSDE|NSDER|NSGA2|NSGA3|NelderMead|NicheGA|OmniOptimizer|PINSGA2|PSO|ParallelMOEAD|PatternSearch|RNSGA2|RNSGA3|RVEA|RandomSearch|SMSEMOA|SPEA2|SRES|SimpleCMAES|UNSGA3)\(' }
+    - not:
+        inside:
+          kind: module
+          stopBy: end
+          has:
+            stopBy: end
+            kind: assignment
+            all:
+              - has: { field: left, pattern: $A }
+              - not: { has: { field: right, regex: '^(AGEMOEA|AGEMOEA2|BGA|BIPOPCMAES|BRKGA|CMAES|CMOPSO|CTAEA|DE|DIRECT|DNSGA2|EPPSO|ES|G3PCX|GA|GDE3|GDE32NN|GDE3MNN|GDE3PCD|ISRES|KGB|MOEAD|MOPSO_CD|MixedVariableGA|NRBO|NSDE|NSDER|NSGA2|NSGA3|NelderMead|NicheGA|OmniOptimizer|PINSGA2|PSO|ParallelMOEAD|PatternSearch|RNSGA2|RNSGA3|RVEA|RandomSearch|SMSEMOA|SPEA2|SRES|SimpleCMAES|UNSGA3)\(' } }
+constraints:
+  P: { not: { kind: keyword_argument } }
+  A: { kind: identifier }
+fix: $A.setup($P, termination=$T, $$$REST)
+metadata: { fix: unsafe, since: "0.6" }

@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional, Tuple
 
-from imgui_bundle import imgui, immapp, hello_imgui, rich_md, im_anim, icons_fontawesome_4 as fa
+from imgui_bundle import imgui, imgui_kit, immapp, hello_imgui, rich_md, im_anim, icons_fontawesome_4 as fa
 from imgui_bundle import ImVec2, ImVec4, IM_COL32, em_size
 from imgui_bundle.demos_python.demo_utils.api_demos import (
     main_python_package_folder, demos_python_folder, demos_cpp_folder, read_code, can_run_subprocess, spawn_demo_file,
@@ -264,6 +264,15 @@ def open_url(url: str) -> None:
         js.window.open(url, "_blank")
 
 
+def open_url_on_item_click(clicked: bool, url: str) -> None:
+    """For an item (a button) that opens a url: call it right after the item, each frame, with the item's own click.
+    In a browser, the page opens the url from the click's own handler, in a new tab (a click seen by Dear ImGui comes
+    too late for Safari to allow one); elsewhere, the click opens it."""
+    page_opens = hello_imgui.set_tap_opens_url(imgui.get_item_rect_min(), imgui.get_item_rect_max(), url)
+    if clicked and not page_opens:
+        open_url(url)
+
+
 def playground_url(demo: Demo) -> str:
     return f"{SITE}/playground/?demo={demo.filename}"
 
@@ -323,17 +332,6 @@ def big_text(text: str, scale: float, color: Optional[ImVec4] = None) -> None:
     imgui.pop_font()
 
 
-def fit(text: str, width: float, lines: int) -> str:
-    """The text, cut at a word and ended with an ellipsis, so that it takes at most these lines once wrapped"""
-    max_height = lines * imgui.get_text_line_height() + 1
-    if imgui.calc_text_size(text, wrap_width=width).y <= max_height:
-        return text
-    words = text.split()
-    while words and imgui.calc_text_size(" ".join(words) + "…", wrap_width=width).y > max_height:
-        words.pop()
-    return " ".join(words) + "…"
-
-
 def draw_tags(tags: list[str], bottom_right: ImVec2, width: float, draw_list: Optional[imgui.ImDrawList] = None,
               scale: float = 1.0) -> None:
     """Small pills, right-aligned from this corner (a picture's bottom right: usually its emptiest part); wider than
@@ -356,59 +354,14 @@ def draw_tags(tags: list[str], bottom_right: ImVec2, width: float, draw_list: Op
     imgui.pop_font()
 
 
-def sign_button(str_id: str, plus: bool) -> bool:
-    """A small button with a minus or a plus drawn at its center (an icon font's glyph sits a little high)"""
-    height = imgui.get_font_size()
-    imgui.push_style_var(imgui.StyleVar_.frame_padding, ImVec2(imgui.get_style().frame_padding.x, 0))  # as small_button
-    clicked = imgui.button(f"##{str_id}", ImVec2(height * 1.6, height))
-    imgui.pop_style_var()
-    a, b = imgui.get_item_rect_min(), imgui.get_item_rect_max()
-    cx, cy = round((a.x + b.x) / 2), round((a.y + b.y) / 2)
-    half, thickness = round(height * 0.25), max(1.0, round(height * 0.12))
-    draw_list, color = imgui.get_window_draw_list(), imgui.get_color_u32(imgui.Col_.text)
-    draw_list.add_rect_filled(ImVec2(cx - half, cy - thickness / 2), ImVec2(cx + half, cy + thickness / 2), color)
-    if plus:
-        draw_list.add_rect_filled(ImVec2(cx - thickness / 2, cy - half), ImVec2(cx + thickness / 2, cy + half), color)
-    return clicked
-
-
-_switch_press_x: dict[str, float] = {}  # where the last press on each segmented switch was
-
-
 def segmented_switch(str_id: str, labels: list[str], current: int) -> int:
-    """A segmented control, as the ImGui Explorer's "Demo | Code": one rounded frame, the selected part filled.
-    Returns the part selected"""
-    em = em_size()
-    widths = [imgui.calc_text_size(label).x + em * 1.6 for label in labels]
-    p0 = imgui.get_cursor_screen_pos()
-    p1 = ImVec2(p0.x + sum(widths), p0.y + em * 1.5)
-    clicked = imgui.invisible_button(f"##{str_id}", p1 - p0)
-    if imgui.is_item_activated():  # the press, rather than the release: a touch screen may not report the latter
-        _switch_press_x[str_id] = imgui.get_mouse_pos().x
-    lefts = [p0.x + sum(widths[:i]) for i in range(len(labels))]
-
-    def part_at(x: float) -> int:
-        return max((i for i, left in enumerate(lefts) if x >= left), default=0)
-
-    if clicked and str_id in _switch_press_x:
-        current = part_at(_switch_press_x[str_id])
-    draw_list, rounding = imgui.get_window_draw_list(), (p1.y - p0.y) * 0.5
-
-    def fill(i: int, color: int) -> None:
-        corners = ((imgui.ImDrawFlags_.round_left if i == 0 else 0)
-                   | (imgui.ImDrawFlags_.round_right if i == len(labels) - 1 else 0))
-        draw_list.add_rect_filled(ImVec2(lefts[i], p0.y), ImVec2(lefts[i] + widths[i], p1.y), color,
-                                  rounding if corners else 0.0, corners or imgui.ImDrawFlags_.round_none)
-
-    draw_list.add_rect_filled(p0, p1, imgui.get_color_u32(imgui.Col_.frame_bg), rounding)
-    if imgui.is_item_hovered() and part_at(imgui.get_mouse_pos().x) != current:
-        fill(part_at(imgui.get_mouse_pos().x), imgui.get_color_u32(imgui.Col_.frame_bg_hovered))
-    fill(current, imgui.get_color_u32(imgui.Col_.button_active))
-    draw_list.add_rect(p0, p1, imgui.get_color_u32(imgui.Col_.border), rounding)
-    for i, label in enumerate(labels):
-        size = imgui.calc_text_size(label)
-        draw_list.add_text(ImVec2(lefts[i] + (widths[i] - size.x) / 2, p0.y + (p1.y - p0.y - size.y) / 2),
-                           imgui.get_color_u32(imgui.Col_.text), label)
+    """imgui_kit's segmented switch, as a pill 1.5 em high. Returns the part selected"""
+    height = em_size(1.5)
+    imgui.push_style_var(imgui.StyleVar_.frame_padding,
+                         ImVec2(imgui.get_style().frame_padding.x, (height - imgui.get_font_size()) / 2))
+    imgui.push_style_var(imgui.StyleVar_.frame_rounding, height / 2)
+    _, current = imgui_kit.segmented_switch(f"##{str_id}", current, labels)
+    imgui.pop_style_var(2)
     return current
 
 
@@ -432,7 +385,7 @@ def theme_switch() -> None:
         apply_theme(DARK_THEME)
     elif picked == 1 and current != 1:
         apply_theme(LIGHT_THEME)
-    elif picked == 2 and imgui.is_item_deactivated() and imgui.is_item_hovered():  # "...", pressed again or not
+    elif picked == 2 and imgui.is_item_activated():  # "...", at its press (the switch changes at the press)
         imgui.open_popup("##themes")
     imgui.set_item_tooltip("The theme: dark, light, or one of all the themes")
     if imgui.begin_popup("##themes"):
@@ -629,7 +582,9 @@ class Launcher:
         for direction, tooltip in [(-1, "Smaller thumbnails"), (1, "Larger thumbnails")]:
             target = self.next_card_width(direction)
             imgui.begin_disabled(target is None)
-            if sign_button(f"thumbnails {direction}", direction > 0) and target is not None:
+            icon = imgui_kit.Icon_.plus if direction > 0 else imgui_kit.Icon_.minus
+            size = ImVec2(imgui.get_font_size() * 1.6, imgui.get_font_size())
+            if imgui_kit.icon_button(f"##thumbnails {direction}", icon, size) and target is not None:
                 self.scroll_anchor = self.top_card()  # it stays where it is, while the rows change
                 self.card_width = target
             imgui.end_disabled()
@@ -708,12 +663,12 @@ class Launcher:
                   width - em_size(0.8), scale=text_scale)
         imgui.set_cursor_pos(ImVec2(padding, imgui.get_cursor_pos_y() + em_size(0.4)))
         imgui.push_font(None, imgui.get_style().font_size_base * title_scale * text_scale)
-        imgui.text(fit(demo.label, width - 2 * padding, 1))
+        imgui.text(imgui_kit.fit_text(demo.label, width - 2 * padding, 1))
         imgui.pop_font()
         imgui.set_cursor_pos_x(padding)
         imgui.push_text_wrap_pos(width - padding)
         imgui.push_font(None, imgui.get_style().font_size_base * text_scale)
-        shown = fit(plain_text(demo.summary), width - 2 * padding, 2)
+        shown = imgui_kit.fit_text(plain_text(demo.summary), width - 2 * padding, 2)
         imgui.text_disabled(shown)
         summary_hovered = imgui.is_item_hovered(imgui.HoveredFlags_.for_tooltip
                                                 | imgui.HoveredFlags_.allow_when_overlapped_by_item)
@@ -808,10 +763,10 @@ class Launcher:
                   width - em_size(0.8), draw_list, text_scale)
         font, font_size = imgui.get_font(), imgui.get_font_size() * text_scale
         imgui.push_font(None, imgui.get_style().font_size_base * title_scale * text_scale)
-        title = fit(demo.label, width - 2 * padding, 1)
+        title = imgui_kit.fit_text(demo.label, width - 2 * padding, 1)
         imgui.pop_font()
         imgui.push_font(None, imgui.get_style().font_size_base * text_scale)
-        summary = fit(plain_text(demo.summary), width - 2 * padding, 2)
+        summary = imgui_kit.fit_text(plain_text(demo.summary), width - 2 * padding, 2)
         imgui.pop_font()
         y = picture_bottom + em_size(0.4)
         draw_list.add_text(font, font_size * title_scale, ImVec2(top_left.x + padding, y),
@@ -843,9 +798,11 @@ class Launcher:
             if self.category_y[category.name] <= imgui.get_scroll_y() + em_size(3) or at_the_end:
                 self.category_in_view = category.name
             big_text(category.name, 1.45, themed(CATEGORY_TITLE))
+            imgui.push_text_wrap_pos(0.0)  # a phone's width wraps them
             imgui.text_disabled(category.about)
             if category.tip:
                 imgui.text_disabled(category.tip)
+            imgui.pop_text_wrap_pos()
             imgui.dummy(ImVec2(0, em_size(0.3)))
             for i, demo in enumerate(self.shown(category)):
                 if i % columns:
@@ -859,6 +816,10 @@ class Launcher:
         clicked = imgui.button(label, ImVec2(-1, 0))
         imgui.set_item_tooltip(tooltip)
         return clicked
+
+    def link_action(self, label: str, tooltip: str, url: str) -> None:
+        """An action that opens a url"""
+        open_url_on_item_click(self.action(label, tooltip), url)
 
     def detail(self) -> None:
         """The selected demo: its picture, its description, and what to do with it"""
@@ -878,10 +839,9 @@ class Launcher:
         imgui.dummy(ImVec2(0, em_size(0.6)))
 
         if demo.page:  # a page entry: its page and its video, nothing to run
-            if self.action(fa.ICON_FA_BOOK + "  Read the page", "Opens the page in your browser"):
-                open_url(demo.page)
-            if demo.video and self.action(fa.ICON_FA_FILM + "  Watch the video", "Opens the video in your browser"):
-                open_url(demo.video)
+            self.link_action(fa.ICON_FA_BOOK + "  Read the page", "Opens the page in your browser", demo.page)
+            if demo.video:
+                self.link_action(fa.ICON_FA_FILM + "  Watch the video", "Opens the video in your browser", demo.video)
             imgui.pop_style_var()
             return
         path = demo.path
@@ -901,13 +861,12 @@ class Launcher:
                 files.append(code_file(demo.cpp_path, "C++"))
             self.code_view = (demo, files)
         if demo.where != "desktop":
-            if self.action(fa.ICON_FA_GLOBE + "  Open in the Python playground",
-                           "Opens it in your browser, in the Python playground: edit its code, and run it again"):
-                open_url(playground_url(demo))
+            self.link_action(fa.ICON_FA_GLOBE + "  Open in the Python playground",
+                             "Opens it in your browser, in the Python playground: edit its code, and run it again",
+                             playground_url(demo))
         if demo.cpp_path is not None and demo.cpp_url:
-            if self.action(fa.ICON_FA_GLOBE + "  Run the C++ version online",
-                           "Opens its C++ version in your browser, compiled to WebAssembly"):
-                open_url(demo.cpp_url)
+            self.link_action(fa.ICON_FA_GLOBE + "  Run the C++ version online",
+                             "Opens its C++ version in your browser, compiled to WebAssembly", demo.cpp_url)
         imgui.pop_style_var()
 
     def show_code(self) -> None:
@@ -951,8 +910,8 @@ class Launcher:
             if file.github_url is not None:
                 if not (small and first_button):
                     imgui.same_line()
-                if imgui.small_button(fa.ICON_FA_GLOBE + "  GitHub"):
-                    open_url(file.github_url)
+                clicked = imgui.small_button(fa.ICON_FA_GLOBE + "  GitHub")
+                open_url_on_item_click(clicked, file.github_url)
             imgui.pop_id()
         shown = files
         if len(files) == 2:  # one language, or both side by side

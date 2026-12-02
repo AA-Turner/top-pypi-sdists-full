@@ -2406,7 +2406,11 @@ class ui:
                 frame = cast(types.FrameType, frame)
             # Best effort attempt at detecting a wrapped function, no robust
             # way of doing it in the general case
-            if 'contextlib.py' in fname and 'func' in frame.f_locals:
+            #
+            # By module rather than by file name: a pyoxidized hg loads
+            # contextlib from memory, and the file name is the module name.
+            is_contextlib = frame.f_globals.get('__name__') == 'contextlib'
+            if is_contextlib and 'func' in frame.f_locals:
                 # Need to go one level up in the stack
                 fname, lineno, fmsg = calframe[stacklevel + 1][1:4]
             fname, fmsg = pycompat.sysbytes(fname), pycompat.sysbytes(fmsg)
@@ -2451,7 +2455,15 @@ class ui:
     def configoverride(self, overrides: _ConfigItems, source: bytes = b""):
         """Context manager for temporary config overrides
         `overrides` must be a dict of the following structure:
-        {(section, name) : value}"""
+        {(section, name) : value}
+
+        >>> u = ui()
+        >>> with u.configoverride({(b'ui', b'verbose'): True}):
+        ...     u.verbose
+        True
+        >>> u.verbose
+        False
+        """
         backups = {}
         try:
             for (section, name), value in overrides.items():
@@ -2461,9 +2473,9 @@ class ui:
         finally:
             for __, backup in backups.items():
                 self.restoreconfig(backup)
-            # just restoring ui.quiet config to the previous value is not enough
-            # as it does not update ui.quiet class member
-            if (b'ui', b'quiet') in overrides:
+            # restoring the config values does not update the attributes
+            # derived from the `ui` section (ui.quiet, ui.verbose, ...)
+            if any(section == b'ui' for section, __ in overrides):
                 self.fixconfig(section=b'ui')
 
     def estimatememory(self) -> int | None:

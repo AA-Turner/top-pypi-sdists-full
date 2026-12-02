@@ -1,0 +1,75 @@
+id: all-caps-title
+language: python
+severity: info
+message: The title $T is set in capitals only. Drawn at 20 pixels, "SALES BY REGION" was 1.31 times as wide as "Sales by region", and words in capitals all have the same rectangular outline, so they are slower to read. Tufte lists upper and lower case type as friendly and all capitals as unfriendly. Write the title in sentence case, and keep capitals for abbreviations.
+rule:
+  kind: string
+  pattern: $T
+  all:
+    - regex: '^[a-zA-Z]{0,2}["'']+(?:[^\p{Ll}<{\\]|<[^>]*>|\\.)*["'']+$'
+    - regex: '\p{Lu}{4,}\P{L}(?:.*\P{L})?\p{Lu}{4,}'
+  any:
+    - inside:
+        kind: keyword_argument
+        field: value
+        all:
+          - has: { field: name, regex: '^([a-z0-9]+_)*title(_text)?$' }
+          - inside: { stopBy: end, matches: plotly-call }
+    - inside:
+        kind: pair
+        field: value
+        all:
+          - has: { field: key, regex: '^["'']title["'']$' }
+          - inside: { stopBy: end, matches: plotly-call }
+    - inside:
+        any: [{ kind: keyword_argument, has: { field: name, regex: '^text$' } }, { kind: pair, has: { field: key, regex: '^["'']text["'']$' } }]
+        field: value
+        inside:
+          any:
+            - kind: argument_list
+              inside: { kind: call, has: { field: function, regex: '^dict$' }, matches: title-setting }
+            - { kind: dictionary, matches: title-setting }
+    - inside:
+        kind: pair
+        field: value
+        inside:
+          kind: dictionary
+          inside:
+            kind: keyword_argument
+            all:
+              - has: { field: name, regex: '^labels$' }
+              - inside: { kind: argument_list, inside: { kind: call, has: { field: function, kind: attribute, has: { field: object, matches: { px: { ALIAS: { pattern: $PX } } } } } } }
+    - inside:
+        any: [{ kind: list }, { kind: tuple }]
+        inside:
+          kind: keyword_argument
+          all:
+            - has: { field: name, regex: '^subplot_titles$' }
+            - inside: { stopBy: end, matches: plotly-call }
+utils:
+  figure-type:
+    kind: type
+    has: { kind: attribute, all: [{ has: { field: attribute, regex: '^Figure(Widget)?$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+  figure-expr:
+    any:
+      - matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } }
+      - kind: call
+        all:
+          - has: { field: function, kind: attribute, has: { field: attribute, regex: '^(update_|add_|for_each_)' } }
+          - has: { stopBy: { not: { any: [{ kind: call }, { kind: attribute }] } }, matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } } }
+  figure:
+    any:
+      - matches: figure-expr
+      - { kind: identifier, pattern: $FIG }
+  plotly-call:
+    kind: call
+    any:
+      - matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } }
+      - has: { field: function, kind: attribute, has: { field: object, any: [{ matches: { go: { ALIAS: { pattern: $GO } } } }, { kind: attribute, has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] } }
+      - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(update_|add_|for_each_)' } }, { has: { field: object, matches: figure } }] }
+  title-setting:
+    inside:
+      any: [{ kind: keyword_argument, has: { field: name, regex: '^([a-z0-9]+_)*title$' } }, { kind: pair, has: { field: key, regex: '^["'']title["'']$' } }]
+      field: value
+      inside: { stopBy: end, matches: plotly-call }
+metadata: { style: house, holds: { FIG: { any: [{ matches: figure-expr }, { matches: figure-type }] } } }

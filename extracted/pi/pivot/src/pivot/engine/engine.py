@@ -30,7 +30,6 @@ from pivot import (
     ignore,
     incremental_checks,
     parameters,
-    path_policy,
     project,
     registry,
     types,
@@ -51,6 +50,7 @@ from pivot.engine.types import (
     EventSink,
     EventSource,
     InputEvent,
+    InstancesRemoved,
     LogLine,
     OutputChangeSummary,
     OutputEvent,
@@ -85,7 +85,7 @@ from pivot.types import (
 
 if TYPE_CHECKING:
     import multiprocessing as mp
-    from collections.abc import AsyncIterator, Callable, Iterable, Iterator
+    from collections.abc import AsyncIterator, Callable, Collection, Iterator, Mapping
 
     import networkx as nx
     from anyio.abc import TaskGroup
@@ -409,128 +409,78 @@ def _read_map_keys(source: types.ArtifactIdentity, map_run: _MapRun) -> list[tup
         )
 
 
-_OUTPUT_ROOTS = ("data", "metrics", "plots")
-"""The directories ``store.relative_output_path`` places every output under."""
-
-
-def _orphan_outputs(
+def _remove_orphan(
+    info: RegistryStageInfo,
     instance: str,
-    lock_data: LockData | None,
-    records: Iterable[types.NoCommitRecord],
-) -> dict[types.ArtifactIdentity, set[str]]:
-    """Every recorded path of each output of ``instance``, a mapped-stage instance whose key
-    left the plan, relative to the project root. A lock and a later `nocommit:` record may
-    record different paths for the same output; both belong to the instance.
-
-    An older `nocommit:` record has no output paths. It proves a run wrote outputs but cannot
-    prove which paths current code owns, so this refuses its removal rather than infer a current
-    template path and delete a user's file.
-
-    Raises:
-        ValidationError: A record lacks a path, or records a path not under ``data``, ``metrics``
-            or ``plots`` named by ``instance``.
-    """
-    identities = set[types.ArtifactIdentity]()
-    paths = dict[types.ArtifactIdentity, set[str]]()
-    if lock_data is not None:
-        identities.update(lock_data["output_hashes"])
-        if "output_paths" not in lock_data:
-            raise exceptions.ValidationError("its lock records outputs without their paths")
-        for identity, path in lock_data["output_paths"].items():
-            paths.setdefault(identity, set[str]()).add(path)
-    for record in records:
-        if "output_hashes" not in record:
-            continue
-        if "output_paths" not in record:
-            raise exceptions.ValidationError("its --no-commit record records outputs without paths")
-        identities.update(types.identity_from_key(key) for key in record["output_hashes"])
-        for identity, path in record["output_paths"].items():
-            paths.setdefault(types.identity_from_key(identity), set[str]()).add(path)
-    outputs = dict[types.ArtifactIdentity, set[str]]()
-    for identity in identities:
-        recorded = paths.get(identity)
-        if identity.producer != instance:
-            continue
-        if not recorded:
-            raise exceptions.ValidationError(
-                f"its record has no path for '{types.identity_key(identity)}'"
-            )
-        for path in recorded:
-            root, _, rest = path.partition("/")
-            if (
-                path_policy.recorded_path_error(path) is not None
-                or root not in _OUTPUT_ROOTS
-                or not (rest == instance or rest.startswith((f"{instance}.", f"{instance}/")))
-            ):
-                raise exceptions.ValidationError(
-                    f"its record has the output path '{path}', which no output of it can have"
-                )
-        outputs[identity] = recorded
-    return outputs
-
-
-def _remove_orphan(template: registry.MapTemplate, instance: str, map_run: _MapRun) -> bool:
-    """Remove ``instance``, an instance of ``template`` whose key left the plan: its outputs at
-    the paths its lock and `nocommit:` record prove it wrote (``_orphan_outputs``), every
-    `nocommit:` record, then its listings, restart proof and lock, the lock last
+    why: str,
+    *,
+    store: store_mod.WorkspaceStore,
+    project_root: pathlib.Path,
+    files_dir: pathlib.Path,
+    default_state_dir: pathlib.Path,
+) -> bool:
+    """Remove ``instance``, an instance of ``info``'s stage, that no plan holds: one whose key
+    left the plan of a mapped stage (``info`` the template's), or one a stage that is no longer
+    mapped keeps from when it was (``why`` says which, for the warning). Its outputs go at the
+    paths its lock and `nocommit:` record prove it wrote (``expansion.orphan_outputs``), then
+    every `nocommit:` record, then its listings, restart proof and lock, the lock last
     (``lock.remove_stage_files``), so a removal cut short leaves what names the instance to the
     next run. The cache keeps every object.
 
-    It holds WRITE on the instance's outputs, the lock a run writing them holds, and reads its
-    records again under it, so a run of an older plan still writing the instance finishes first
-    and what it wrote goes too. An output holding a user's file
+    It holds WRITE on the instance's outputs, the lock a run writing them holds, so a run of an
+    older plan still writing the instance finishes first and the outputs it wrote go too. Under
+    that lock it reads the lock and the records of every state directory again, and keeps the
+    instance when they no longer name ``info``'s stage (``expansion.recorded_instance_of``): a
+    ``--no-commit`` run of a variant of the same name, between the scan and the lock, makes
+    these files that variant's. It lists the instance's files under the lock too, so a lock or
+    listing written since the scan goes with them. An output holding a user's file
     (``WorkspaceStore.remove_outputs`` refuses before it removes anything), a legacy record with
     no paths, or a file that cannot be removed keeps the instance, with a warning; returns
     whether it went.
     """
-    default_state_dir = map_run.default_state_dir
-    state_dir = registry.get_stage_state_dir(template["info"], default_state_dir)
-    files_dir = map_run.cache_dir / "files"
+    of = info["name"]
+    state_dir = registry.get_stage_state_dir(info, default_state_dir)
     stage_lock = lock.StageLock(instance, lock.get_stages_dir(state_dir))
-
-    def read_records() -> tuple[LockData | None, dict[pathlib.Path, types.NoCommitRecord]]:
-        lock_data = stage_lock.read(cache_dir=files_dir, warn_old_format=False)
-        records = dict[pathlib.Path, types.NoCommitRecord]()
-        for directory in expansion.no_commit_record_dirs(
-            template, default_state_dir=default_state_dir
-        ).get(instance, []):
-            with state_mod.open_readonly(directory, create=False) as state_db:
-                if state_db is not None:
-                    record = state_db.get_no_commit_record(instance)
-                    if record is not None:
-                        records[directory] = record
-        return lock_data, records
+    record_dirs = state_dir_mod.readable_state_dirs(state_dir)
 
     try:
-        before_lock, before_records = read_records()
-        before = _orphan_outputs(instance, before_lock, before_records.values())
+        before = expansion.instance_records(stage_lock, record_dirs, cache_dir=files_dir)
+        outputs = expansion.orphan_outputs(instance, before.lock_data, before.records.values())
         requests = [
             artifact_lock.LockRequest(
                 key=types.identity_key(identity), mode=artifact_lock.LockMode.WRITE
             )
-            for identity in before
+            for identity in outputs
         ]
         service = artifact_lock.LocalFlockLockService(state_dir / "locks")
         with service.acquire_many(requests):
-            lock_data, records = read_records()
-            outputs = _orphan_outputs(instance, lock_data, records.values())
-            paths = [
-                map_run.project_root / path for recorded in outputs.values() for path in recorded
-            ]
+            found = expansion.instance_records(stage_lock, record_dirs, cache_dir=files_dir)
+            lock_data, records = found.lock_data, found.records
+            if found.membership != of:
+                _logger.info(
+                    "Keeping '%s', %s: what it records now names no instance of '%s'",
+                    instance,
+                    why,
+                    of,
+                )
+                return False
+            outputs = expansion.orphan_outputs(instance, lock_data, records.values())
+            paths = [project_root / path for recorded in outputs.values() for path in recorded]
             committed_paths = dict[types.ArtifactIdentity, pathlib.Path]()
             if lock_data is not None and "output_paths" in lock_data:
                 for identity, path in lock_data["output_paths"].items():
                     if identity in outputs:
-                        committed_paths[identity] = map_run.project_root / path
+                        committed_paths[identity] = project_root / path
             combined = types.NoCommitRecord(
                 pvt_members={
                     path: hash_
                     for record in records.values()
-                    for path, hash_ in record.get("pvt_members", {}).items()
+                    if "pvt_members" in record
+                    for path, hash_ in record["pvt_members"].items()
                 }
             )
             claims = ownership.stage_claims(
-                map_run.project_root,
+                project_root,
                 {
                     path: lock_data["output_hashes"][identity]
                     for identity, path in committed_paths.items()
@@ -542,16 +492,19 @@ def _remove_orphan(template: registry.MapTemplate, instance: str, map_run: _MapR
                     stage_lock, lock_data, committed_paths, files_dir
                 ),
             )
-            map_run.store.remove_outputs(instance, paths, claims, state_dir=state_dir)
+            store.remove_outputs(instance, paths, claims, state_dir=state_dir)
             for directory in records:
                 with state_mod.StateDB(directory) as state_db:
                     state_db.apply_deferred_writes(
                         instance, [], types.DeferredWrites(clear_no_commit_record=True)
                     )
-            files = expansion.instance_files(template, default_state_dir=default_state_dir)
-            lock.remove_stage_files(files.get(instance, []))
+            lock.remove_stage_files(
+                expansion.instance_files([info], default_state_dir=default_state_dir).get(
+                    instance, []
+                )
+            )
     except (exceptions.PivotError, state_mod.StateDBError, OSError) as exc:
-        _logger.warning("Cannot remove '%s', whose key left the plan: %s", instance, exc)
+        _logger.warning("Cannot remove '%s', %s: %s", instance, why, exc)
         return False
     return True
 
@@ -570,8 +523,11 @@ def _remove_orphans(
     """
     name = template["info"]["name"]
     default_state_dir = map_run.default_state_dir
+    files_dir = map_run.cache_dir / "files"
     planned = {f"{name}@{key}" for key, _ in keys}
-    if not expansion.orphaned_instances(template, planned, default_state_dir=default_state_dir):
+    if not expansion.orphaned_instances(
+        template, planned, default_state_dir=default_state_dir, cache_dir=files_dir
+    ):
         return []
     source = template["source"]
     producer = map_run.all_stages[source.producer]
@@ -585,11 +541,9 @@ def _remove_orphans(
             current = expansion.read_keys(
                 source,
                 producer,
-                expansion.stage_lock(producer, default_state_dir).read(
-                    cache_dir=map_run.cache_dir / "files"
-                ),
+                expansion.stage_lock(producer, default_state_dir).read(cache_dir=files_dir),
                 default_state_dir=default_state_dir,
-                cache_dir=map_run.cache_dir / "files",
+                cache_dir=files_dir,
             )
         except exceptions.PivotError as exc:
             _logger.warning(
@@ -602,10 +556,48 @@ def _remove_orphans(
         return [
             instance
             for instance in expansion.orphaned_instances(
-                template, keep, default_state_dir=default_state_dir
+                template, keep, default_state_dir=default_state_dir, cache_dir=files_dir
             )
-            if _remove_orphan(template, instance, map_run)
+            if _remove_orphan(
+                template["info"],
+                instance,
+                "whose key left the plan",
+                store=map_run.store,
+                project_root=map_run.project_root,
+                files_dir=files_dir,
+                default_state_dir=default_state_dir,
+            )
         ]
+
+
+def _remove_old_instances(
+    stages: Mapping[str, RegistryStageInfo],
+    registered: Collection[str],
+    *,
+    store: store_mod.WorkspaceStore,
+    project_root: pathlib.Path,
+    files_dir: pathlib.Path,
+    default_state_dir: pathlib.Path,
+) -> dict[str, list[str]]:
+    """Remove each instance a stage of ``stages``, a run's own, keeps from when it was mapped
+    (``expansion.old_instances`` over ``registered``, the pipeline's stages and templates;
+    ``_remove_orphan``); return those removed by stage, each sorted."""
+    removed = dict[str, list[str]]()
+    old = expansion.old_instances(
+        stages, registered, default_state_dir=default_state_dir, cache_dir=files_dir
+    )
+    for instance, stage in old.items():
+        if _remove_orphan(
+            stages[stage],
+            instance,
+            f"an instance of '{stage}', which is no longer mapped",
+            store=store,
+            project_root=project_root,
+            files_dir=files_dir,
+            default_state_dir=default_state_dir,
+        ):
+            removed.setdefault(stage, []).append(instance)
+    return removed
 
 
 def _first_failed(results: dict[str, executor_core.ExecutionSummary]) -> str:
@@ -732,11 +724,17 @@ class Engine:
     _registry_readers: int
     _registry_unread: anyio.Event
 
+    _pipeline_files: list[pathlib.Path]
+    _session_targets: list[str] | None
+    _pipeline_file_stages: set[str]
+
     def __init__(
         self,
         *,
         pipeline: registry.PipelineLike | None = None,
         all_pipelines: bool = False,
+        pipeline_files: list[pathlib.Path] | None = None,
+        targets: list[str] | None = None,
         parallel: bool = True,
         max_workers: int | None = None,
         resource_capacity: dict[str, int] | None = None,
@@ -744,6 +742,13 @@ class Engine:
         on_error: OnError = OnError.FAIL,
     ) -> None:
         """Initialize the async engine in IDLE state.
+
+        ``pipeline_files`` are the pipeline.py files a command named as targets beside the
+        discovered pipeline (``pivot repro extra/pipeline.py``). A watch session loads them
+        again beside every reload, so its targets stay in the pipeline it re-runs.
+
+        ``targets`` are the stages the command named, resolved (None: every stage). A watch
+        reload re-runs them, and each named file's stages as the file holds them then.
 
         ``parallel``, ``max_workers``, ``resource_capacity``, ``no_commit`` and ``on_error`` are
         the session's run options: its startup run, its RPC runs and the runs the engine starts
@@ -753,6 +758,9 @@ class Engine:
         """
         self._pipeline = pipeline
         self._all_pipelines = all_pipelines
+        self._pipeline_files = list(pipeline_files or [])
+        self._session_targets = list(targets) if targets else None
+        self._pipeline_file_stages = set[str]()
         self._state = EngineState.IDLE
         self._sources = list[EventSource]()
         self._sinks = list[EventSink]()
@@ -1498,23 +1506,29 @@ class Engine:
             if (kept := self._drop_removed_stages(request)) is not None
         ]
 
-    def _drop_removed_stages(self, request: RunRequested) -> RunRequested | None:
-        """``request`` without stages a reload removed since it was made; None if none remain.
+    def _current_targets(self, names: list[str]) -> list[str]:
+        """The names of ``names`` the loaded pipeline still holds, in their order.
 
-        A template (``Pipeline.map``) the reloaded pipeline holds stays, and so does an instance
-        of one, which the run reaches through its template. An empty stage list would mean every
-        stage, so a request left with none is dropped.
+        A stage stays, and so does a template (``Pipeline.map``) the pipeline holds and an
+        instance of one, which the run reaches through its template.
         """
-        if request["stages"] is None:
-            return request
         pipeline = self._require_pipeline()
         templates = pipeline.list_templates()
         current = {*pipeline.list_stages(), *templates}
-        stages = [
-            stage
-            for stage in request["stages"]
-            if stage in current or registry.template_of(stage, templates) is not None
+        return [
+            name
+            for name in names
+            if name in current or registry.template_of(name, templates) is not None
         ]
+
+    def _drop_removed_stages(self, request: RunRequested) -> RunRequested | None:
+        """``request`` without stages a reload removed since it was made; None if none remain
+        (``_current_targets``). An empty stage list would mean every stage, so a request left
+        with none is dropped.
+        """
+        if request["stages"] is None:
+            return request
+        stages = self._current_targets(request["stages"])
         if not stages:
             return None
         kept = request.copy()
@@ -1671,17 +1685,27 @@ class Engine:
         # it names, changed would write locks naming objects no collection keeps. A watch or
         # serve session reloads when `.pivot/config.yaml` changes (`_reload_and_rerun`); a move
         # no edit announced (a re-pointed link) makes it refuse every run until a reload (L3w).
-        # Any other run raises.
+        # Any other run raises. Every run also refuses a pipeline whose workspace paths a cache in
+        # the project would hide (`discovery.refuse_cache_overlaps`): a pipeline a library caller
+        # built reaches the engine without discovery, which checks the pipelines it loads.
         if self._watches_filesystem():
             try:
                 discovery.require_current_state_dirs(
                     self._require_pipeline(), remedy=_RELOAD_THE_SESSION
+                )
+                discovery.require_current_source_files(
+                    self._require_pipeline(), remedy=_RELOAD_THE_SESSION
+                )
+                discovery.refuse_cache_overlaps(
+                    self._require_pipeline(), project.get_project_root()
                 )
             except pivot_exceptions.PipelineConfigError as exc:
                 await self._invalidate_pipeline([str(exc)])
                 return {}
         else:
             discovery.require_current_state_dirs(self._require_pipeline())
+            discovery.require_current_source_files(self._require_pipeline())
+            discovery.refuse_cache_overlaps(self._require_pipeline(), project.get_project_root())
 
         # Record start time for run history
         started_at = datetime.datetime.now(datetime.UTC).isoformat()
@@ -1702,9 +1726,9 @@ class Engine:
         naming.register_use(cache_dir, project_root, state_dir_mod.locate_state_dir(project_root))
 
         # Verify tracked files before building DAG: a stage's own .pvt member of its output is
-        # none, the loaded pipeline's by the registry and any other's by its lock. A tracked
-        # file it restores comes from the configured cache, and it registers there first: a
-        # library caller can run the engine with another `cache_dir`.
+        # none, the loaded pipeline's by the registry and any other's by its lock or its
+        # --no-commit record. A tracked file it restores comes from the configured cache, and it
+        # registers there first: a library caller can run the engine with another `cache_dir`.
         pipeline = self._pipeline
         if pipeline is None:
             raise pivot_exceptions.PipelineNotFoundError("No active pipeline registered.")
@@ -1986,6 +2010,25 @@ class Engine:
         try:
             # Ensure default StateDB exists before skip checks
             _get_state_db(default_state_dir)
+
+            # The instances a stage of the run keeps from when it was mapped go before any stage
+            # starts, unless the run commits nothing: a --no-commit run commits no lock, so it
+            # removes none, as it removes no orphan of a mapped stage
+            if not no_commit:
+                removed = await anyio.to_thread.run_sync(
+                    lambda: _remove_old_instances(
+                        {name: all_stages[name] for name in stage_order},
+                        {*pipeline.list_stages(), *templates},
+                        store=store,
+                        project_root=project_root,
+                        files_dir=cache_dir / "files",
+                        default_state_dir=default_state_dir,
+                    )
+                )
+                for stage, instances in removed.items():
+                    await self.emit(
+                        InstancesRemoved(type="instances_removed", stage=stage, removed=instances)
+                    )
 
             # Start initial ready stages (may skip all in coordinator, or lazily create pool)
             await self._start_ready_stages(
@@ -2506,6 +2549,7 @@ class Engine:
                         results,
                         run_id,
                         skip_state_dbs=skip_state_dbs,
+                        no_commit=no_commit,
                     )
                 except Exception:
                     _logger.debug(
@@ -2740,16 +2784,24 @@ class Engine:
         results: dict[str, executor_core.ExecutionSummary],
         run_id: str,
         skip_state_dbs: dict[pathlib.Path, state_mod.StateDB] | None = None,
+        *,
+        no_commit: bool,
     ) -> bool:
+        """Skip the stage here, without a worker, when its lock shows it current (generations,
+        then the lock comparison, ``_try_skip_with_locks``); return whether it skipped. As it
+        skips, its lock and its `nocommit:` records get the membership the pipeline gives the
+        stage now where they record another (``worker.record_membership``): the mapped stage of
+        an instance whose lock was written before locks recorded it, and none for a stage that
+        is not an instance, such as a variant that skips on the lock an instance of its name
+        left. A run that commits nothing (``no_commit``) writes neither."""
         if force:
             return False
 
         stage_state_dir = registry.get_stage_state_dir(stage_info, state_dir)
         store = store_mod.store_from_spec(store_spec, ignore_filter=self._get_ignore_filter())
+        stage_lock = lock.StageLock(stage_name, lock.get_stages_dir(stage_state_dir))
 
         def _read_lock() -> LockData | None:
-            stages_dir = lock.get_stages_dir(stage_state_dir)
-            stage_lock = lock.StageLock(stage_name, stages_dir)
             return stage_lock.read(cache_dir=worker.store_cache_dir(store))
 
         lock_data = await anyio.to_thread.run_sync(_read_lock)
@@ -2803,6 +2855,7 @@ class Engine:
                     run_id,
                     skip_state_dbs,
                     restore=outs_mode is artifact_lock.LockMode.WRITE,
+                    membership_lock=None if no_commit else stage_lock,
                 )
             finally:
                 lock_handle.release()
@@ -2835,12 +2888,19 @@ class Engine:
         skip_state_dbs: dict[pathlib.Path, state_mod.StateDB] | None,
         *,
         restore: bool,
+        membership_lock: lock.StageLock | None,
     ) -> _SkipOutcome:
         """Perform skip detection while artifact locks are held.
 
         With ``restore``, outputs that differ from the lock are written from the cache, which
         needs WRITE on them. Without it, nothing is written: a cached stage whose outputs
         need restoring returns ``NEEDS_RESTORE``, for the caller to decide again under WRITE.
+
+        ``membership_lock``, the stage's lock as it was read to give ``lock_data``, records the
+        membership the pipeline gives the stage in that lock and the stage's records as it skips
+        (``worker.record_membership``): in the thread call that decided the skip, under the
+        artifact locks it was decided under, so a skip takes no thread hop more than it did
+        before. None, for a run that commits nothing, writes neither.
         """
         from pivot import reads, run_history
         from pivot import skip as skip_mod
@@ -2853,6 +2913,18 @@ class Engine:
             state_mod.save_file_hashes(stage_state_dir, entries, create=False)
 
         def _use_outputs(state_db: state_mod.StateDB) -> _SkipOutcome:
+            outcome = _check_or_restore_outputs(state_db)
+            if outcome is _SkipOutcome.SKIPPED and membership_lock is not None:
+                worker.record_membership(
+                    membership_lock,
+                    lock_data,
+                    stage_state_dir,
+                    stage_info["instance_of"] if "instance_of" in stage_info else None,
+                    reader=state_db,
+                )
+            return outcome
+
+        def _check_or_restore_outputs(state_db: state_mod.StateDB) -> _SkipOutcome:
             file_hash_entries = list[types.FileHashEntry]()
             if not restore:
                 checked = worker.restore_outputs_to_hashes(
@@ -3608,10 +3680,12 @@ class Engine:
 
         If a run is active, defers the reload until the current run completes, and handles the
         data files the same watch batch changed as a data change. Otherwise the reload runs
-        first: when it starts a re-run, that re-run checks those files, so they start nothing
-        of their own; when it starts none, they are handled as a data change once it ends, as
-        a separate data event would be. Reloads run one at a time: an edit that arrives while a
-        reload deferred to the end of a run is still in flight waits for it, then reloads again.
+        first: when it starts a re-run of every stage, that re-run checks those files, so they
+        start nothing of their own; in a session started with targets the re-run covers only
+        them, so the files are handled as a data change once it has started; when it starts
+        none, they are handled as a data change once it ends, as a separate data event would
+        be. Reloads run one at a time: an edit that arrives while a reload deferred to the end
+        of a run is still in flight waits for it, then reloads again.
         """
         while True:
             if self._run_state in (_RunState.RUNNING, _RunState.CANCELLING):
@@ -3637,7 +3711,7 @@ class Engine:
         await self._replay_restarts()
         if not event["data_paths"]:
             return
-        if reran:
+        if reran and self._session_targets is None:
             _logger.debug("Data changed with the code - the reload's re-run covers the change")
             return
         await self._handle_data_artifact_changed(
@@ -3645,10 +3719,12 @@ class Engine:
         )
 
     async def _reload_and_rerun(self, event: CodeOrConfigChanged) -> bool:
-        """Reload the edited pipeline off the event loop, then re-run every stage.
+        """Reload the edited pipeline off the event loop, then re-run every stage, or the
+        targets the session was started with (``targets``).
 
-        Returns whether a re-run started: none does when the edit leaves the pipeline invalid
-        or it has no stages.
+        Returns whether a re-run started: none does when the edit leaves the pipeline invalid,
+        when it has no stages, or when a session started with targets has none of them left
+        (logged with each target's reason).
         """
         _logger.info("Code/config changed - reloading pipeline")
 
@@ -3706,10 +3782,13 @@ class Engine:
                 if isinstance(source, FilesystemSource):
                     source.set_watch_paths(watch_paths)
 
-        # Re-run every stage. Across all pipelines with keep-going, leave out the stages a
-        # missing dependency breaks, unless none is left; any other run checks dependencies
-        # when it starts.
+        # Re-run every stage, or the session's targets where it has them: a targeted session
+        # keeps its targets across a reload, an instance of a mapped stage as given and a named
+        # pipeline.py as what the file holds now. Across all pipelines with keep-going, leave
+        # out the stages a missing dependency breaks, unless none is left; any other run checks
+        # dependencies when it starts.
         stages = list(all_stages)
+        left_out = dict[str, exceptions.DependencyNotFoundError]()
         if engine_graph.skips_missing_dependencies(
             all_pipelines=self._all_pipelines, on_error=self._session_on_error
         ):
@@ -3721,8 +3800,30 @@ class Engine:
             )
             runnable = engine_graph.get_runnable_stages(
                 all_stages, store, all_pipelines=True, on_error=self._session_on_error
-            ).stages
-            stages = list(runnable or all_stages)
+            )
+            left_out = runnable.left_out
+            stages = list(runnable.stages or all_stages)
+        templates = self._require_pipeline().list_templates()
+        if self._session_targets is not None:
+            schedulable = set(stages)
+            targets = list(
+                dict.fromkeys([*self._session_targets, *sorted(self._pipeline_file_stages)])
+            )
+            stages = [
+                name
+                for name in self._current_targets(targets)
+                if registry.run_target(name, templates) in schedulable
+            ]
+            if not stages:
+                reasons = list[str]()
+                for name in targets:
+                    cause = left_out.get(registry.run_target(name, templates))
+                    reason = cause.format_user_message() if cause else "no longer in the pipeline"
+                    reasons.append(f"{name}: {reason}")
+                _logger.info(
+                    "No target of this watch session is left after the reload (%s)",
+                    "; ".join(reasons),
+                )
 
         if stages:
             # Restart the worker pool with the re-run's width of fresh workers so the next run
@@ -3736,7 +3837,7 @@ class Engine:
             ):
                 width = engine_graph.get_width(
                     engine_graph.get_stage_dag(self._graph),
-                    stages,
+                    [registry.run_target(name, templates) for name in stages],
                     limit=executor_core.configured_worker_count(self._session_max_workers),
                 )
                 if self._worker_pool is None:
@@ -3888,18 +3989,26 @@ class Engine:
         """
         old_pipeline = self._pipeline
         old_stages = old_pipeline.snapshot() if old_pipeline else {}
-        # A good reload re-runs every stage with the session's options, and a rejected one waits
-        # for its own fix, so neither replays the run a missing input stopped; a run with other
-        # options waits to replay after the re-run instead, which does not cover it
+        # A good reload re-runs every stage with the session's options, or in a session started
+        # with targets only those targets, and a rejected one waits for its own fix. A re-run of
+        # every stage covers the run a missing input stopped when their options match, so only a
+        # run with other options waits to replay after it. A targeted re-run covers none of a
+        # stopped run's other stages, so that run waits too: with the session's options it
+        # joins the re-run's request (``_take_queued``), with others it replays after it.
         missing = self._missing_dependency_run
-        if missing is not None and not _same_options(
-            missing.request, self.session_request(None, force=False, reason="reload")
+        if missing is not None and (
+            self._session_targets is not None
+            or not _same_options(
+                missing.request, self.session_request(None, force=False, reason="reload")
+            )
         ):
             self._queue_restart(missing.request)
         self._missing_dependency_run = None
         root = project.get_project_root()
         try:
-            new_pipeline, errors = await _run_in_daemon_thread(lambda: self._load_pipeline(root))
+            new_pipeline, errors, file_stages = await _run_in_daemon_thread(
+                lambda: self._load_pipeline(root)
+            )
         except Exception as e:
             return self._reject_reload(old_pipeline, [str(e)])
         if new_pipeline is None:
@@ -3909,22 +4018,44 @@ class Engine:
 
         self._pipeline = new_pipeline
         self._pipeline_error = None
+        self._pipeline_file_stages = file_stages
         return old_stages
 
-    def _load_pipeline(self, root: pathlib.Path) -> tuple[registry.PipelineLike | None, list[str]]:
+    def _load_pipeline(
+        self, root: pathlib.Path
+    ) -> tuple[registry.PipelineLike | None, list[str], set[str]]:
         """Re-import the project's pipeline, fingerprint every stage and check ``params.yaml``.
 
         Runs in a daemon thread. All of a reload's ``sys.modules`` changes happen in this one
         call, on one thread: discovery's import session drops the project modules the previous
-        load imported, then imports the edited ones. Returns the new pipeline, or None if the
-        project defines none, and the errors that make it invalid.
+        load imported, then imports the edited ones. A pipeline.py the command named as a
+        target (``_pipeline_files``) is loaded again beside the discovered one and included, so
+        the session keeps the stages it was given to run. Returns the new pipeline, or None if
+        the project defines none, the errors that make it invalid, and the stages and mapped
+        stages the named files hold now.
         """
         from pivot import discovery
 
+        file_stages = set[str]()
         new_pipeline = discovery.discover_pipeline(root, all_pipelines=self._all_pipelines)
         if new_pipeline is None:
-            return None, list[str]()
+            return None, list[str](), file_stages
         errors = list[str]()
+        for path in self._pipeline_files:
+            try:
+                named = discovery.load_pipeline_from_path(path, beside_discovered=True, strict=True)
+            except (discovery.DiscoveryError, exceptions.PivotError) as exc:
+                errors.append(f"{path}: {exc}")
+                continue
+            if named is None:
+                continue
+            file_stages.update(named.list_stages())
+            file_stages.update(named.list_templates())
+            if named is not new_pipeline:
+                try:
+                    new_pipeline.include(named)
+                except exceptions.PivotError as exc:
+                    errors.append(f"{path}: {exc}")
         with fingerprint.fingerprint_pass():
             for stage_name in new_pipeline.list_stages():
                 try:
@@ -3935,7 +4066,7 @@ class Engine:
             _ = parameters.load_params_yaml(new_pipeline)
         except (exceptions.ParamsError, exceptions.PipelineConfigError) as exc:
             errors.append(str(exc))
-        return new_pipeline, errors
+        return new_pipeline, errors, file_stages
 
     def _reject_reload(self, old_pipeline: registry.PipelineLike | None, errors: list[str]) -> str:
         """Keep the last loaded pipeline but mark it invalid; return the error message."""

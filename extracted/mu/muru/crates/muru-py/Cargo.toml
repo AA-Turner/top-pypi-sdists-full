@@ -1,0 +1,31 @@
+[package]
+name = "muru-py"
+description = "The muru._native extension: the worker side of the edge-to-worker link, WSGI and ASGI bridges, the application thread pool and the native watchdog."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+bytes = { workspace = true }
+libc = { workspace = true }
+muru-common = { path = "../muru-common", default-features = false }
+muru-proto = { workspace = true }
+prost = { workspace = true }
+pyo3 = { workspace = true }
+signal-hook-registry = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

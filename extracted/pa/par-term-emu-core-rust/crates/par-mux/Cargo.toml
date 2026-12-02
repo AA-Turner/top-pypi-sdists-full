@@ -1,0 +1,145 @@
+[package]
+name = "par-mux"
+# Lockstep with the root crate and par-term-emu-core (par-term-emu-core
+# DESIGN.md "Version train"): `mux::build_stamp()` embeds this crate's
+# CARGO_PKG_VERSION, which a daemon and its clients compare. `make
+# core-version-check` fails when it drifts from the root version or the
+# root's exact pin on it.
+version = "0.95.0"
+edition = "2021"
+rust-version = "1.100"
+authors = ["Paul Robello <probello@gmail.com>"]
+description = "par-mux terminal multiplexer: tmux control-mode daemon, session tree, persistence, and attach client for par-term-emu-core"
+license = "MIT"
+repository = "https://github.com/paulrobello/par-term-emu-core-rust"
+documentation = "https://github.com/paulrobello/par-term-emu-core-rust/blob/main/docs/MUX.md"
+keywords = ["terminal", "multiplexer", "tmux", "pty"]
+categories = ["command-line-utilities", "development-tools"]
+
+[lib]
+name = "par_mux"
+
+# The par-mux daemon: owns PTYs and serves control mode over a local socket;
+# panes outlive every client (par-mux.md D5). `mux-bin` (not `mux`) so the
+# library feature stays free of the binary-only CLI parser (ARC-106).
+[[bin]]
+name = "par-mux"
+path = "src/bin/par_mux/main.rs"
+required-features = ["mux-bin"]
+
+[dependencies]
+unicode-width = { workspace = true }
+# The terminal core. Exact pin + lockstep version (`make core-version-check`).
+par-term-emu-core = { path = "../par-term-emu-core", version = "=0.95.0", features = ["mux", "pty_session", "serde"] }
+log = { workspace = true }
+base64 = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+parking_lot = { workspace = true }
+# Cross-platform local socket (Unix domain sockets / Windows named pipes) for
+# the control socket (par-mux.md D4).
+interprocess = { workspace = true, optional = true }
+# Multi-source pump wait (card 01a19d78): the render attach wait selects
+# over the daemon-push channel and the stdin reader channel, so a host
+# click wakes the tick instead of riding out the 16 ms poll remainder.
+crossbeam-channel = { version = "0.5", optional = true }
+# Agent scrape patterns (bundled + local override) — comments in the
+# override files are the point, so the format is TOML not JSON.
+toml = { version = "1.0", optional = true }
+# Platform state-dir resolution for the persistence path (par-mux.md D3.4).
+dirs = { version = "7.0", optional = true }
+# Agent-integration config merging (claude settings.json keeps the user comments and formatting).
+# `mux-bin` only: the installers back the binary's one-shot flags (ARC-143).
+jsonc-parser = { version = "0.34", default-features = false, features = ["serde"], optional = true }
+tempfile = { workspace = true, optional = true }
+# Daemon CLI parser (`mux-bin` only, ARC-106).
+clap = { workspace = true, optional = true }
+# Shell-completion scripts generated from that CLI (`mux-bin` only).
+clap_complete = { version = "4.6", optional = true }
+# Attach client (feature `attach`): raw-mode terminal handling, size/keypress
+# reads, SIGWINCH-driven resize reports (crossterm) and Phase B's pane
+# renderer (ratatui's crossterm backend).
+crossterm = { version = "0.29", optional = true, default-features = false, features = ["events", "windows"] }
+ratatui = { version = "0.30", optional = true, default-features = false, features = ["crossterm"] }
+# The attach settings dialog's config writes: one key edited in place, the
+# user's comments and layout preserved.
+toml_edit = { version = "0.25", optional = true }
+# Pane process-group CPU for pane-info (`process_cpu`); already a workspace
+# dependency of the root's `streaming` feature, so the lockfile resolves the
+# same version.
+sysinfo = { workspace = true, optional = true }
+# Opt-in OTLP metrics (kanban 01a18d2606): the shared OTLP layer (protocol
+# grammar, provider lifecycle, reporting exporter) lives in the core member's
+# `otel` feature (ARC-001), which this crate's `otel` feature forwards to;
+# only the instrument facade below names the plain `opentelemetry` crate
+# directly, so the workspace keeps a single dedup'd opentelemetry tree
+# (`cargo tree -d` must stay empty).
+opentelemetry = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# logind inhibitor for the `shutdown-inhibit` feature (MUX_DECISIONS.md D9).
+# zbus 6 dropped the blocking API: the watcher runs on zbus::block_on over the
+# default zruntime backend, and futures-lite drives the signal stream.
+zbus = { version = "6", default-features = false, features = ["default-rt", "proxy"], optional = true }
+futures-lite = { version = "2", default-features = false, optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+nix = { version = "0.32", features = ["process", "term", "signal", "poll"], optional = true }
+
+# Windows-only: UTF-16 SDDL input for the named-pipe security descriptor
+# (par-mux.md D4), and the Win32 process/token/SID calls behind the client's
+# named-pipe server-identity check (SEC-112), and the `LockFileEx` state-file
+# claim (SEC-005).
+[target.'cfg(windows)'.dependencies]
+widestring = { version = "1.2", optional = true }
+windows-sys = { version = "0.61", optional = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+# The metrics module's in-memory-exporter test (feature `otel`) — the
+# exporter lives behind the SDK's test-only `testing` feature, mirroring the
+# root crate's dev-dependency.
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
+# tests/mux_attach.rs drives the attach client through a real PTY.
+portable-pty = { workspace = true }
+# pane/ unit test: a PNG round-trip through the kitty retention path.
+image = { workspace = true }
+
+[features]
+default = []
+# The multiplexer library: PTYs, session tree, control-mode socket, on-disk
+# persistence. `serde` and `dirs` are intrinsic — a mux build that cannot
+# save is not a configuration the daemon supports (par-mux.md D3).
+mux = ["dep:interprocess", "dep:crossbeam-channel", "dep:toml", "dep:dirs", "dep:nix", "dep:widestring", "dep:windows-sys", "dep:sysinfo", "serde"]
+# Serde derives on the mux ids/layout/persist types (the on-disk format).
+serde = ["par-term-emu-core/serde"]
+# The `par-mux` daemon binary: `mux` plus its CLI parser and the
+# agent-integration / skill installers its one-shot flags run (ARC-143).
+mux-bin = ["par-term-emu-core/self-update", "mux", "dep:clap", "dep:clap_complete", "dep:jsonc-parser", "dep:toml_edit", "dep:tempfile"]
+# The `par-mux attach` client TUI; rides the daemon binary's clap surface.
+attach = ["mux-bin", "dep:crossterm", "dep:ratatui", "dep:toml_edit"]
+# Linux only: hold a logind delay lock and save the session tree when the
+# host announces shutdown (MUX_DECISIONS.md D9). Off by default — zbus is a heavy
+# tree and the Linux CI budget is tight (D9 in MUX_DECISIONS.md records the trade); a build
+# that wants host-shutdown safety enables it explicitly.
+shutdown-inhibit = ["dep:zbus", "dep:futures-lite"]
+# Opt-in OpenTelemetry OTLP metrics for the daemon (kanban 01a18d2606,
+# patterned on the streamer's kanban-01a18331 feature): default off — no
+# other feature enables it, so default builds carry no OpenTelemetry code or
+# deps. A feature-built binary still makes zero OTLP calls unless the
+# operator opts in at runtime (`--otel-enabled` / PAR_MUX_OTEL_ENABLED). The
+# runtime gate and instrument list live in `mux/metrics.rs`; gate:
+# `make mux-otel-check`.
+otel = ["par-term-emu-core/otel", "dep:opentelemetry"]
+
+# cargo-fuzz builds with `--cfg fuzzing` (the ENH-046 attach_input entry point).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }

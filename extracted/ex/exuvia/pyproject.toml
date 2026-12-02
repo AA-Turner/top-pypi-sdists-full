@@ -1,0 +1,75 @@
+[project]
+name = "exuvia"
+# The version is the latest `v*` git tag (hatch-vcs); release.yml picks the
+# next one when a change reaches main. Nobody edits it by hand.
+dynamic = ["version"]
+description = "An AI-first, file-backed DAG workbench for analysts: Python/SQL nodes, per-node schedules, a live graph UI, and a Claude agent that builds pipelines with you."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "starlette>=0.39",  # FileResponse answers Range requests (GET /api/artifacts/...)
+    "uvicorn[standard]>=0.30",
+    "pandas>=2.2",
+    "pyarrow>=17",
+    "duckdb>=2.0.1",
+    "croniter>=3.0",
+    "watchfiles>=0.24",
+    "anthropic>=1.0",
+    "openai>=1.40",
+    "httpx>=0.27",
+    "truststore>=0.9",  # TLS against the system trust store, where a corporate proxy's CA lives (exuvia/nethttp.py)
+    "mcp>=2.3,<3",  # `exuvia mcp`: the 2.x server API (exuvia/mcp_server.py)
+    "uv>=0.9.10",  # installs the packages a project lists in its pyproject.toml (exuvia/packages.py)
+    "xlsxwriter>=3.1",
+    "cryptography>=42",  # encrypts the projects' secrets (exuvia/envvars.py)
+    "orjson>=3.10",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+# EXUVIA_DB=postgresql://... (see exuvia/db.py)
+postgres = ["psycopg[binary]>=3.2"]
+# The MCP SDK is a core dependency now; the extra stays so that
+# `exuvia[mcp]` in existing install commands and MCP configs still resolves.
+mcp = []
+
+[project.scripts]
+exuvia = "exuvia.cli:main"
+
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+source = "vcs"
+# Without git metadata (the Docker build context, a copied tree) and without
+# SETUPTOOLS_SCM_PRETEND_VERSION, the build still works.
+fallback-version = "0.0.0"
+
+[tool.uv]
+# Rebuild the editable install when a commit or tag changes the version.
+cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
+
+[tool.hatch.build.targets.wheel]
+packages = ["exuvia"]
+# The built UI is gitignored; `artifacts` ships it anyway. The sdist needs it
+# too because `uv build` builds the wheel from the sdist.
+artifacts = ["exuvia/static/**"]
+
+[tool.hatch.build.targets.sdist]
+artifacts = ["exuvia/static/**"]
+# The website is not part of the package.
+exclude = ["/site"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff.lint]
+# Default rules plus flake8-bugbear, blind `except Exception` (BLE001: narrow
+# it, or say why with `# noqa: BLE001 - why`) and stale noqa comments
+# (RUF100). B008 (a call in a default argument) is how FastAPI declares
+# Depends/Query/Body parameters.
+extend-select = ["B", "BLE001", "RUF100"]
+ignore = ["B008"]

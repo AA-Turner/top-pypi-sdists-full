@@ -38,6 +38,8 @@ _ZARR_META_SUFFIX_RE = re.compile(r'(?:^|/)(?:\.zarray|zarr\.json)$')
 _ZARR2_CHUNK_SUFFIX_RE = re.compile(_SHARDING_SUFFIX_RE)
 _CHUNK_SUFFIX_RE = re.compile(r'\d+(?:\.\d+)*')
 _ZARR3_CHUNK_SUFFIX_RE = re.compile(r'(?:^|/)c(?:/\d+)*$')
+_ZARR2_REL_CHUNK_RE = re.compile(r'\d+(?:[./]\d+)*')
+_ZARR3_REL_CHUNK_RE = re.compile(r'c(?:/\d+)*')
 
 
 async def _validate_params(
@@ -153,6 +155,9 @@ async def merge_ocdbt_per_process_files(
     enable_validation: bool = True,
     *,
     store_ocdbt_metadata_and_values_separately: bool = False,
+    temporary_metadata_context: (
+        ts_utils.OcdbtTemporaryMetadataContext | None
+    ) = None,
 ):
   """Merges OCDBT files written to per-process subdirectories.
 
@@ -160,8 +165,10 @@ async def merge_ocdbt_per_process_files(
   subdirectories, depending on which host is doing the writing. This function
   can be called to merge the per-process files into a global key-value store.
 
-  The original per-process subdirectories are not and should not be deleted -
-  the global kvstore continues to reference them.
+  The persistent per-process subdirectories under `directory` are not and
+  should not be deleted - the global kvstore continues to reference value files
+  in them (whereas `temporary_metadata_context.path`, if used, may be deleted
+  once merging completes).
 
   NOTE: If no suitable subdirs with OCDBT checkpoints are found, this function
   does not raise any error and no merged checkpoint is created.
@@ -175,12 +182,34 @@ async def merge_ocdbt_per_process_files(
       performance impact.
     store_ocdbt_metadata_and_values_separately: Whether to store OCDBT metadata
       and values separately.
+    temporary_metadata_context: If `None` (default), merges per-process OCDBT
+      metadata already committed to persistent subdirectories under `directory`
+      (written without `OcdbtTemporaryMetadataContext` or committed via
+      `commit_temporary_ocdbt_metadata` with `process_spec=None`). If provided,
+      merges directly from a consolidated temporary directory; the context
+      passed here must have `process_spec=None`, and the per-process writes
+      must have set `OcdbtTemporaryMetadataContext.process_spec` (do not set
+      `process_spec` during writes unless using this direct-merge route).
   """
+  if (
+      temporary_metadata_context is not None
+      and temporary_metadata_context.process_spec is not None
+  ):
+    raise ValueError(
+        'OCDBT merge mode does not support per-process temporary metadata'
+        ' context; pass an OcdbtTemporaryMetadataContext without process_spec'
+        ' to merge_ocdbt_per_process_files.'
+    )
   start_time = time.time()
+  process_dirs_root = (
+      temporary_metadata_context.path
+      if temporary_metadata_context is not None
+      else directory
+  )
   process_specs = [
       ocdbt_process_spec.OcdbtProcessSpec.parse(process_dir.name)
       for process_dir in sorted(
-          directory.glob(f'{ocdbt_process_spec.PROCESS_PREFIX}*')
+          process_dirs_root.glob(f'{ocdbt_process_spec.PROCESS_PREFIX}*')
       )
   ]
   if not process_specs:  # No per-process OCDBT checkpoint found!
@@ -189,7 +218,7 @@ async def merge_ocdbt_per_process_files(
         ' per-process OCDBT checkpoint subdirs found in %s, ',
         multihost.process_index(),
         threading.current_thread().name,
-        directory,
+        process_dirs_root,
     )
     return
 
@@ -208,6 +237,7 @@ async def merge_ocdbt_per_process_files(
         use_ocdbt=True,
         ocdbt_process_spec=process_spec,
         ocdbt_write_options=merge_write_options,
+        ocdbt_temporary_metadata_context=temporary_metadata_context,
     )
     logging.vlog(
         1,
@@ -252,7 +282,20 @@ async def commit_temporary_ocdbt_metadata(
     *,
     store_ocdbt_metadata_and_values_separately: bool = False,
 ) -> None:
-  """Commits temporary OCDBT metadata to the persistent metadata directory."""
+  """Commits temporary OCDBT metadata to the persistent metadata directory.
+
+  Only supported when `temporary_metadata_context.process_spec` is `None` (the
+  commit-via-persistent-storage route). When `process_spec` was set during
+  writes for direct merging, use `merge_ocdbt_per_process_files` instead.
+
+  Args:
+    persistent_path: Target persistent directory (e.g., per-process directory).
+    temporary_metadata_context: Context with `process_spec=None` pointing to the
+      temporary metadata directory used during writes.
+    ts_context: Tensorstore context.
+    store_ocdbt_metadata_and_values_separately: Whether to store OCDBT metadata
+      and values separately.
+  """
   target_kvstore_tspec = ts_utils.build_kvstore_tspec(
       persistent_path.as_posix(),
       use_ocdbt=True,
@@ -332,6 +375,27 @@ async def _collect_ocdbt_node_entries(
   return list(itertools.chain.from_iterable(child_lists))
 
 
+def _resolve_ocdbt_tensor_name(
+    key: str,
+    meta_names: set[str],
+    rel_chunk_re: re.Pattern[str],
+    fallback_chunk_re: re.Pattern[str],
+) -> str | None:
+  """Maps an OCDBT B-tree key to its owning tensor name, or None."""
+  if _ZARR_META_SUFFIX_RE.search(key):
+    return _ZARR_META_SUFFIX_RE.sub('', key)
+  sep_idx = len(key)
+  while (sep_idx := key.rfind('/', 0, sep_idx)) != -1:
+    candidate = key[:sep_idx]
+    if candidate in meta_names and rel_chunk_re.fullmatch(key[sep_idx + 1 :]):
+      return candidate
+  if '' in meta_names and rel_chunk_re.fullmatch(key):
+    return ''
+  if fallback_chunk_re.search(key):
+    return fallback_chunk_re.sub('', key)
+  return None
+
+
 async def get_tensor_raw_bytes(directory: epath.Path) -> dict[str, int]:
   """Sums on-disk bytes per tensor from the OCDBT B-tree.
 
@@ -365,13 +429,17 @@ async def get_tensor_raw_bytes(directory: epath.Path) -> dict[str, int]:
   # Determine if it's using zarr2 or zarr3.
   is_zarr3 = any(key.rsplit('/', 1)[-1] == 'zarr.json' for key, _ in entries)
   chunk_re = _ZARR3_CHUNK_SUFFIX_RE if is_zarr3 else _ZARR2_CHUNK_SUFFIX_RE
+  rel_chunk_re = _ZARR3_REL_CHUNK_RE if is_zarr3 else _ZARR2_REL_CHUNK_RE
+  meta_names = {
+      _ZARR_META_SUFFIX_RE.sub('', key)
+      for key, _ in entries
+      if _ZARR_META_SUFFIX_RE.search(key)
+  }
   result: dict[str, int] = {}
 
   # Iterate over all entries in the OCDBT B-tree to determine ondisk size.
   for key, entry in entries:
-    for suffix_re in (_ZARR_META_SUFFIX_RE, chunk_re):
-      if suffix_re.search(key):
-        name = suffix_re.sub('', key)
-        result[name] = result.get(name, 0) + _entry_byte_size(entry)
-        break
+    name = _resolve_ocdbt_tensor_name(key, meta_names, rel_chunk_re, chunk_re)
+    if name is not None:
+      result[name] = result.get(name, 0) + _entry_byte_size(entry)
   return result

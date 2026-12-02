@@ -202,6 +202,53 @@ def get_redactor() -> PIIRedactor:
     return _redactor
 
 
+# The text patterns only match credentials written as "name: value". In a dict
+# or JSON object the name is the key, so its value is masked by key name. A
+# prefix such as X-Api-Key or db_password still names a credential.
+_CREDENTIAL_KEY_PATTERN = re.compile(
+    r'(^|[_\-.\s])(api[_-]?key|token|bearer|authorization|auth[_-]?token|access[_-]?token'
+    r'|secret[_-]?key|password|passphrase|secret|pwd|passwd)$',
+    re.IGNORECASE,
+)
+
+
+def _is_credential(key: Any, value: Any) -> bool:
+    return (
+        isinstance(key, str)
+        and bool(_CREDENTIAL_KEY_PATTERN.search(key))
+        and isinstance(value, str)
+    )
+
+
+def _redact_value(redactor: PIIRedactor, value: Any) -> Any:
+    if isinstance(value, str):
+        return _redact_text(redactor, value)
+    if isinstance(value, dict):
+        return {
+            key: '<REDACTED_CREDENTIALS>' if _is_credential(key, item) else _redact_value(redactor, item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact_value(redactor, item) for item in value]
+    return value
+
+
+def _redact_text(redactor: PIIRedactor, text: str) -> str:
+    # Tool arguments often arrive as JSON text (OpenAI function calls), so its
+    # credential keys are masked too; it is re-encoded only when one was found.
+    # The text pass still runs over the whole string.
+    if text.lstrip().startswith(('{', '[')):
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, (dict, list)):
+            redacted = _redact_value(redactor, parsed)
+            if redacted != parsed:
+                text = json.dumps(redacted)
+    return redactor.redact(text)
+
+
 def perform_pii_redaction(event_data: Dict[str, Any]) -> Dict[str, Any]:
     """
     Redact PII from event data, specifically targeting ai_data input and output fields.
@@ -226,6 +273,23 @@ def perform_pii_redaction(event_data: Dict[str, Any]) -> Dict[str, Any]:
         
         if 'output' in ai_data and ai_data['output']:
             ai_data['output'] = redactor.redact(ai_data['output'])
+
+        # Tool arguments, results and errors carry the same user content as
+        # input and output, so they are redacted too.
+        if isinstance(ai_data.get('tool_calls'), list):
+            ai_data['tool_calls'] = [
+                {
+                    **call,
+                    **{
+                        key: _redact_value(redactor, call[key])
+                        for key in ('arguments', 'result', 'error')
+                        if key in call
+                    },
+                }
+                if isinstance(call, dict)
+                else call
+                for call in ai_data['tool_calls']
+            ]
         
         event_copy['ai_data'] = ai_data
     

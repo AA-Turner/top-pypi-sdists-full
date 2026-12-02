@@ -7,6 +7,7 @@ import math
 import struct
 import sys
 import threading
+import types
 import typing
 from typing import TYPE_CHECKING
 from typing import NamedTuple
@@ -26,6 +27,7 @@ from .ast_extension import expr_from_string
 from .ast_extension import statement_from_string
 from .compile_environment import CompileEnvironment
 from .output_header import SOURCE_MODULE
+from .output_header import library_import_value
 from .type_printer import print_ast
 from .variable_origin import AttributeOrigin
 from .variable_origin import GlobalOrigin
@@ -33,8 +35,8 @@ from .variable_origin import NameOrigin
 from .variable_origin import Origin
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     import inspect
-    import types
 
     from ..runtime.config import Config
     from .device_ir import DeviceIR
@@ -176,6 +178,16 @@ class CompilerState:
     peer_views: dict[torch.UntypedStorage, tuple[torch.UntypedStorage, int] | None] = (
         dataclasses.field(default_factory=dict)
     )
+    # get_remote_tensors views with a fixed layout: contiguous views of
+    # local.size() whose trailing sizes are specialized.
+    static_peer_layouts: set[torch.UntypedStorage] = dataclasses.field(
+        default_factory=set
+    )
+    # Mapped local storage -> its guarded owner's storage offset: the symmetric
+    # allocation base, where the peer views start.
+    symmetric_bases: dict[torch.UntypedStorage, object] = dataclasses.field(
+        default_factory=dict
+    )
 
     def ssa_source(self, tensor: torch.Tensor) -> torch.Tensor | None:
         """The tensor an SSA fake copies, or None if a join makes it ambiguous."""
@@ -281,6 +293,19 @@ class HostFunction:
     def device_ir(self, value: DeviceIR) -> None:
         self._device_ir = value
 
+    @contextlib.contextmanager
+    def lent_device_ir(self, device_ir: DeviceIR) -> Iterator[None]:
+        """Read ``device_ir`` as this function's IR inside the block only, and
+        restore the one it had, possibly none, however the block exits: a
+        backend's trial on an IR ``lower_to_device_ir`` hasn't returned yet
+        (``Backend.register_search_surface``)."""
+        previous = self._device_ir
+        self._device_ir = device_ir
+        try:
+            yield
+        finally:
+            self._device_ir = previous
+
     @property
     def expr_to_origin(self) -> dict[sympy.Basic, SymbolOrigin]:
         return self.compiler_state.expr_to_origin
@@ -325,7 +350,18 @@ class HostFunction:
 
     def import_from_module(
         self, module_scope: dict[str, object], name: str
-    ) -> AttributeOrigin:
+    ) -> AttributeOrigin | GlobalOrigin:
+        # A library module referenced from a traced callable (a score/mask mod)
+        # resolves like a kernel-body global, not through the source module,
+        # when it is the module the backend's generated code imports under
+        # that name.
+        imports = CompileEnvironment.current().backend.library_imports
+        if (
+            name in imports
+            and isinstance(value := module_scope.get(name), types.ModuleType)
+            and value is library_import_value(name, imports)
+        ):
+            return GlobalOrigin(name=name, function=self)
         # pyrefly: ignore [missing-attribute]
         if module_scope is self.fn.__globals__:
             return self.global_scope_origin(name)
@@ -549,6 +585,26 @@ class HostFunction:
         if self._device_ir is not None:
             result.append(self._device_ir.debug_str())
         return "\n\n".join(result)
+
+    def first_tensor_param(self) -> str | None:
+        """The first tensor parameter, whose device code generation gives a
+        host factory call that names none (``device=x.device``)."""
+        return next(
+            (
+                name
+                for name, value in self.params.arguments.items()
+                if isinstance(value, torch.Tensor)
+            ),
+            None,
+        )
+
+    def first_tensor_origin(self, device: torch.device) -> Origin | None:
+        """The first host tensor on ``device``, whose device host-side helpers
+        read (``get_num_sm(x.device)`` for a persistent kernel)."""
+        return next(
+            (o for t, o in self.tensor_to_origin.items() if t.device == device),
+            None,
+        )
 
     def codegen_function_def(
         self,

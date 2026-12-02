@@ -565,7 +565,7 @@ async fn id_list_range_retries_changed_etag_with_mixed_case_headers() {
     adapter.set_listener(listener.clone());
 
     let error = adapter.sync_id_lists().await.unwrap_err();
-    assert!(retryable_state_error(&error));
+    assert!(adapter.transport.retry_decision(&error).allows_fallback());
     assert_eq!(
         *provider.ranges.lock(),
         ["bytes=0-", "bytes=3-", "bytes=0-", "bytes=3-"]

@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import inspect
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 import actions_minutes_report as amr
 import pytest
 
-UTC = timezone.utc
+UTC = UTC
 
 
 def _run(
@@ -152,7 +152,7 @@ def test_day_windows_are_inclusive_utc_days():
 
 
 def test_day_windows_rejects_inverted_range():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="is before --since"):
         amr.day_windows(date(2026, 9, 29), date(2026, 9, 28))
 
 

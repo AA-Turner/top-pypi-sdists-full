@@ -28,6 +28,7 @@ from ...agent_session import AGENT_SESSION_HEADER
 from .notices import NOTICE_WATCHER
 from .team_key import warn_if_team_default
 from ...settings.settings import Settings
+from ... import routes
 from ...values import unstorable
 from .protocols import observer
 from .relay import FILE_BODY_EXTENSION, pick_http_transport  # noqa: F401 -- blobs.py reads the extension name here
@@ -256,6 +257,7 @@ class Transport(_TransportParts):
         if content is not None and json_body is not None:
             raise ValueError("pass json_body or content, not both")
         need_api_path(path)
+        _refuse_foreign_run(self.settings, method, path)
         json_body = self._prepare_json_body(method, path, json_body, params)
         # Serialize ourselves so the HMAC signs the exact sanitized bytes.
         if content is not None:
@@ -642,3 +644,18 @@ def need_api_path(path: str) -> None:
     ValidationError: a queued op holding one is dead-lettered, never retried."""
     if not isinstance(path, str) or not path.startswith("/") or path.startswith("//") or "\\" in path:
         raise errors.ValidationError(f"refused API path {str(path)[:80]!r}: not one path on the configured server")
+
+
+def _refuse_foreign_run(settings: Settings, method: str, path: str) -> None:
+    """A3, the one send-time check: a per-run token's process never sends a write (any method but
+    a read) for another run. Ops queued before `Journal._base_op` refused them, and direct sends
+    (heartbeats, stall reports), dead-letter here as the server's 404 would, unsent. The run is
+    the one of the credential sent (a team key outranking a run token restricts nothing)."""
+    if (method or "").upper() in ("GET", "HEAD"):
+        return
+    own_run = settings.get_bearer_run_id()
+    if not own_run:
+        return  # a login or a team key: every send pays only this check
+    target = routes.classify(method, path).run
+    if routes.is_foreign_run(own_run, target):
+        raise errors.ForeignRunWrite(str(own_run), str(target), route=routes.get_route_template(method, path))

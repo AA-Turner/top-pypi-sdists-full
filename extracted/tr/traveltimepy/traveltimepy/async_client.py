@@ -23,6 +23,7 @@ from traveltimepy.requests.distance_map import (
 from traveltimepy.requests.geocoding import (
     GeocodingRequest,
     ReverseGeocodingRequest,
+    language_header,
 )
 from traveltimepy.requests.geohash import (
     GeoHashDepartureSearch,
@@ -87,6 +88,10 @@ from traveltimepy.requests.geohash_fast_proto import (
     GeohashFastProtoTransportation,
     ProtoCellProperty,
 )
+from traveltimepy.requests.h3_fast_proto import (
+    H3FastProtoRequest,
+    H3FastProtoTransportation,
+)
 from traveltimepy.requests.time_map import (
     TimeMapDepartureSearch,
     TimeMapArrivalSearch,
@@ -116,6 +121,7 @@ from traveltimepy.responses.time_filter_fast import (
 )
 from traveltimepy.responses.time_filter_proto import TimeFilterProtoResponse
 from traveltimepy.responses.geohash_fast_proto import GeohashFastProtoResponse
+from traveltimepy.responses.h3_fast_proto import H3FastProtoResponse
 from traveltimepy.responses.time_map import TimeMapResponse
 from traveltimepy.responses.time_map_wkt import TimeMapWKTResponse
 from traveltimepy.responses.zones import (
@@ -196,6 +202,7 @@ class AsyncClient(AsyncBaseClient):
         request_type: RequestType,
         country: ProtoCountry,
         with_distance: bool,
+        with_fares: bool = False,
     ) -> TimeFilterProtoResponse:
         """Calculate ultra-high-performance distance matrix using Protocol Buffers.
 
@@ -211,6 +218,7 @@ class AsyncClient(AsyncBaseClient):
             request_type: Type of request calculation
             country: Specific country for the calculation
             with_distance: Whether to include distance data in response
+            with_fares: Whether to include monthly public transport fares in response
 
         Returns:
             TimeFilterProtoResponse: Response with travel times and optionally distances for reachable destinations.
@@ -224,6 +232,7 @@ class AsyncClient(AsyncBaseClient):
                 request_type,
                 country,
                 with_distance,
+                with_fares,
             )
         )
 
@@ -236,6 +245,7 @@ class AsyncClient(AsyncBaseClient):
         country: ProtoCountry,
         resolution: int,
         properties: List[ProtoCellProperty],
+        remove_water_bodies: Optional[bool] = None,
     ) -> GeohashFastProtoResponse:
         """Calculate travel times to geohash cells using Protocol Buffers.
 
@@ -250,6 +260,8 @@ class AsyncClient(AsyncBaseClient):
             country: Specific country for the calculation
             resolution: Geohash resolution level
             properties: Statistical properties to calculate (min, max, mean)
+            remove_water_bodies: Whether to exclude cells covering large water bodies.
+                                When omitted, the API default applies.
 
         Returns:
             GeohashFastProtoResponse: Response with geohash cell IDs and travel time statistics.
@@ -263,6 +275,50 @@ class AsyncClient(AsyncBaseClient):
                 country,
                 resolution,
                 properties,
+                remove_water_bodies,
+            )
+        )
+
+    async def h3_fast_proto(
+        self,
+        origin_coordinate: Coordinates,
+        transportation: H3FastProtoTransportation,
+        travel_time: int,
+        request_type: RequestType,
+        country: ProtoCountry,
+        resolution: int,
+        properties: List[ProtoCellProperty],
+        remove_water_bodies: Optional[bool] = None,
+    ) -> H3FastProtoResponse:
+        """Calculate travel times to H3 cells using Protocol Buffers.
+
+        High-performance endpoint using protobuf format for H3-based
+        travel time calculations.
+
+        Args:
+            origin_coordinate: Single origin coordinate (lat/lng)
+            transportation: Transportation mode
+            travel_time: Maximum journey time in seconds
+            request_type: Type of request calculation
+            country: Specific country for the calculation
+            resolution: H3 resolution level (4-12). Caps the travel time a search may use.
+            properties: Statistical properties to calculate (min, max, mean)
+            remove_water_bodies: Whether to exclude cells covering large water bodies.
+                                When omitted, the API default applies.
+
+        Returns:
+            H3FastProtoResponse: Response with H3 cell indices (lowercase hex) and travel time statistics.
+        """
+        return await self._api_call_h3_proto(
+            H3FastProtoRequest(
+                origin_coordinate,
+                transportation,
+                travel_time,
+                request_type,
+                country,
+                resolution,
+                properties,
+                remove_water_bodies,
             )
         )
 
@@ -280,6 +336,7 @@ class AsyncClient(AsyncBaseClient):
         format_name: Optional[bool] = None,
         format_exclude_country: Optional[bool] = None,
         bounds: Optional[Rectangle] = None,
+        accept_language: Optional[str] = None,
     ) -> FeatureCollection:
         """Match a query string to geographic coordinates using geocoding search.
 
@@ -306,6 +363,9 @@ class AsyncClient(AsyncBaseClient):
             bounds: Geographic bounding box to limit search results.
                    Results will only include locations within this rectangle.
 
+            accept_language: BCP47 language tag (e.g. "de", "fr-CA") requesting results
+                            in that language where available. Defaults to English.
+
         Returns:
             FeatureCollection containing geocoding results with coordinates,
             addresses, confidence scores, and location metadata.
@@ -322,12 +382,14 @@ class AsyncClient(AsyncBaseClient):
                 format_exclude_country=format_exclude_country,
                 bounds=bounds,
             ).get_params(),
+            language_header(accept_language),
         )
 
     async def reverse_geocoding(
         self,
         lat: float,
         lng: float,
+        accept_language: Optional[str] = None,
     ) -> FeatureCollection:
         """Convert geographic coordinates to an address using reverse geocoding.
 
@@ -340,6 +402,9 @@ class AsyncClient(AsyncBaseClient):
 
             lng: Longitude coordinate in decimal degrees.
                  Valid range: -180.0 to +180.0
+
+            accept_language: BCP47 language tag (e.g. "de", "fr-CA") requesting results
+                            in that language where available. Defaults to English.
 
         Returns:
             FeatureCollection containing address information, confidence scores,
@@ -354,6 +419,7 @@ class AsyncClient(AsyncBaseClient):
             "geocoding/reverse",
             AcceptType.JSON,
             ReverseGeocodingRequest(lat=lat, lng=lng).get_params(),
+            language_header(accept_language),
         )
 
     async def supported_locations(

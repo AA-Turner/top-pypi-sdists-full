@@ -117,7 +117,7 @@ class MetadataMixin:
         return self._data.get("run_type") or RunType.GENERAL.value
 
     def set_run_type(self, run_type: str | RunType, *, is_automatic: bool = False):
-        """Say what the run is: ``sft`` (supervised fine-tuning), ``rl`` (shows its RL tabs and Trials) or
+        """Say what the run is: ``sft`` (supervised fine-tuning), ``rl`` (shows its RL tabs) or
         ``general``.
 
         A plain call is a choice and overwrites. ``is_automatic=True`` (sent as ``composed``) is a

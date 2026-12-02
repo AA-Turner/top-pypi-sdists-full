@@ -1,0 +1,302 @@
+from __future__ import annotations
+
+import datetime
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, TypeVar, cast
+from uuid import UUID
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+
+from ..models.uptime_monitor_down_reason import UptimeMonitorDownReason
+from ..models.uptime_monitor_state import UptimeMonitorState
+from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.uptime_summary import UptimeSummary
+
+
+T = TypeVar("T", bound="UptimeMonitor")
+
+
+@_attrs_define
+class UptimeMonitor:
+    """
+    Attributes:
+        id (UUID):
+        url (str):
+        state (UptimeMonitorState): ⛔ `unknown` is a real state and is not a synonym for `up` — it means "not checked
+            yet" and is excluded from every uptime percentage.
+        enabled (bool):
+        created_at (datetime.datetime):
+        name (str | Unset):
+        expect_text (str | Unset):
+        check_from (None | str | Unset): Upper-case ISO alpha-2 country the second-opinion check runs from; null = any
+            of our locations.
+        site_id (None | Unset | UUID): Set only when the address happens to be one of this organisation's own sites.
+            Navigation only — the monitor works identically without it, and must, because the product exists to watch
+            addresses we do not host.
+        last_result_at (datetime.datetime | None | Unset):
+        last_up_at (datetime.datetime | None | Unset):
+        last_down_at (datetime.datetime | None | Unset):
+        down_reason (UptimeMonitorDownReason | Unset): The open incident's enumerated cause; null when the monitor has
+            no open incident. A code, never a sentence: the screen renders it. `tls` or `connection` on an https:// address
+            is how an http-only site typed without a scheme fails, and the dashboard offers to watch the http:// address
+            instead.
+        summary (UptimeSummary | Unset):
+    """
+
+    id: UUID
+    url: str
+    state: UptimeMonitorState
+    enabled: bool
+    created_at: datetime.datetime
+    name: str | Unset = UNSET
+    expect_text: str | Unset = UNSET
+    check_from: None | str | Unset = UNSET
+    site_id: None | Unset | UUID = UNSET
+    last_result_at: datetime.datetime | None | Unset = UNSET
+    last_up_at: datetime.datetime | None | Unset = UNSET
+    last_down_at: datetime.datetime | None | Unset = UNSET
+    down_reason: UptimeMonitorDownReason | Unset = UNSET
+    summary: UptimeSummary | Unset = UNSET
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        id = str(self.id)
+
+        url = self.url
+
+        state = self.state.value
+
+        enabled = self.enabled
+
+        created_at = self.created_at.isoformat()
+
+        name = self.name
+
+        expect_text = self.expect_text
+
+        check_from: None | str | Unset
+        if isinstance(self.check_from, Unset):
+            check_from = UNSET
+        else:
+            check_from = self.check_from
+
+        site_id: None | str | Unset
+        if isinstance(self.site_id, Unset):
+            site_id = UNSET
+        elif isinstance(self.site_id, UUID):
+            site_id = str(self.site_id)
+        else:
+            site_id = self.site_id
+
+        last_result_at: None | str | Unset
+        if isinstance(self.last_result_at, Unset):
+            last_result_at = UNSET
+        elif isinstance(self.last_result_at, datetime.datetime):
+            last_result_at = self.last_result_at.isoformat()
+        else:
+            last_result_at = self.last_result_at
+
+        last_up_at: None | str | Unset
+        if isinstance(self.last_up_at, Unset):
+            last_up_at = UNSET
+        elif isinstance(self.last_up_at, datetime.datetime):
+            last_up_at = self.last_up_at.isoformat()
+        else:
+            last_up_at = self.last_up_at
+
+        last_down_at: None | str | Unset
+        if isinstance(self.last_down_at, Unset):
+            last_down_at = UNSET
+        elif isinstance(self.last_down_at, datetime.datetime):
+            last_down_at = self.last_down_at.isoformat()
+        else:
+            last_down_at = self.last_down_at
+
+        down_reason: str | Unset = UNSET
+        if not isinstance(self.down_reason, Unset):
+            down_reason = self.down_reason.value
+
+        summary: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.summary, Unset):
+            summary = self.summary.to_dict()
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update(
+            {
+                "id": id,
+                "url": url,
+                "state": state,
+                "enabled": enabled,
+                "created_at": created_at,
+            }
+        )
+        if name is not UNSET:
+            field_dict["name"] = name
+        if expect_text is not UNSET:
+            field_dict["expect_text"] = expect_text
+        if check_from is not UNSET:
+            field_dict["check_from"] = check_from
+        if site_id is not UNSET:
+            field_dict["site_id"] = site_id
+        if last_result_at is not UNSET:
+            field_dict["last_result_at"] = last_result_at
+        if last_up_at is not UNSET:
+            field_dict["last_up_at"] = last_up_at
+        if last_down_at is not UNSET:
+            field_dict["last_down_at"] = last_down_at
+        if down_reason is not UNSET:
+            field_dict["down_reason"] = down_reason
+        if summary is not UNSET:
+            field_dict["summary"] = summary
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.uptime_summary import UptimeSummary  # noqa: PLC0415
+
+        d = dict(src_dict)
+        id = UUID(d.pop("id"))
+
+        url = d.pop("url")
+
+        state = UptimeMonitorState(d.pop("state"))
+
+        enabled = d.pop("enabled")
+
+        created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
+
+        name = d.pop("name", UNSET)
+
+        expect_text = d.pop("expect_text", UNSET)
+
+        def _parse_check_from(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        check_from = _parse_check_from(d.pop("check_from", UNSET))
+
+        def _parse_site_id(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                site_id_type_0 = UUID(data)
+
+                return site_id_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        site_id = _parse_site_id(d.pop("site_id", UNSET))
+
+        def _parse_last_result_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                last_result_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return last_result_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        last_result_at = _parse_last_result_at(d.pop("last_result_at", UNSET))
+
+        def _parse_last_up_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                last_up_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return last_up_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        last_up_at = _parse_last_up_at(d.pop("last_up_at", UNSET))
+
+        def _parse_last_down_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                last_down_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return last_down_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        last_down_at = _parse_last_down_at(d.pop("last_down_at", UNSET))
+
+        _down_reason = d.pop("down_reason", UNSET)
+        down_reason: UptimeMonitorDownReason | Unset
+        if isinstance(_down_reason, Unset):
+            down_reason = UNSET
+        else:
+            down_reason = UptimeMonitorDownReason(_down_reason)
+
+        _summary = d.pop("summary", UNSET)
+        summary: UptimeSummary | Unset
+        if isinstance(_summary, Unset):
+            summary = UNSET
+        else:
+            summary = UptimeSummary.from_dict(_summary)
+
+        uptime_monitor = cls(
+            id=id,
+            url=url,
+            state=state,
+            enabled=enabled,
+            created_at=created_at,
+            name=name,
+            expect_text=expect_text,
+            check_from=check_from,
+            site_id=site_id,
+            last_result_at=last_result_at,
+            last_up_at=last_up_at,
+            last_down_at=last_down_at,
+            down_reason=down_reason,
+            summary=summary,
+        )
+
+        uptime_monitor.additional_properties = d
+        return uptime_monitor
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

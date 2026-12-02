@@ -1,8 +1,10 @@
 use std::io::Write;
 
 use crate::{
+    StatsigErr,
     networking::ResponseData,
     specs_response::proto_stream_reader::{self, ProtoStreamReader},
+    specs_response::statsig_config_specs::{SpecsEnvelope, SpecsEnvelopeKind},
 };
 use brotli::enc::BrotliEncoderParams;
 use prost::Message;
@@ -30,52 +32,29 @@ fn test_reading_json_data() {
 
 const PROTO_SPECS_BYTES: &[u8] = include_bytes!("../../../tests/data/eval_proj_dcs.pb.br");
 
-#[test]
-fn test_reading_proto_data() {
-    let mut data = ResponseData::from_bytes(PROTO_SPECS_BYTES.to_vec());
+fn read_through_done(bytes: &[u8]) -> Result<(), StatsigErr> {
+    let mut data = ResponseData::from_bytes(bytes.to_vec());
     let mut reader = ProtoStreamReader::new(&mut data);
-
-    let result = reader.read_next_delimited_proto();
-    assert!(result.is_ok_and(|r| !r.is_empty()));
+    loop {
+        let frame = reader.read_next_delimited_proto()?;
+        let envelope = SpecsEnvelope::decode_length_delimited(frame).unwrap();
+        if envelope.kind() == SpecsEnvelopeKind::Done {
+            assert!(reader.read_next_delimited_proto().is_err());
+            return Ok(());
+        }
+    }
 }
 
 #[test]
 fn test_proto_data_reads_until_done() {
-    let mut data = ResponseData::from_bytes(PROTO_SPECS_BYTES.to_vec());
-    let mut reader = ProtoStreamReader::new(&mut data);
-
-    let mut last_result = None;
-    while let Ok(result) = reader.read_next_delimited_proto() {
-        last_result = Some(result);
-    }
-
-    let last_result = match last_result {
-        Some(result) => String::from_utf8(result.to_vec()).unwrap(),
-        None => panic!("No result was read"),
-    };
-
-    assert!(last_result.contains("DONE"));
+    read_through_done(PROTO_SPECS_BYTES).unwrap();
 }
 
 #[test]
 fn test_proto_missing_data() {
-    let mut bytes = PROTO_SPECS_BYTES.to_vec();
-    bytes.truncate(bytes.len() - 100);
-
-    let mut data = ResponseData::from_bytes(bytes);
-    let mut reader = ProtoStreamReader::new(&mut data);
-
-    let mut error_result = None;
-
-    for _ in 0..9999 {
-        let result = reader.read_next_delimited_proto();
-        if result.is_err() {
-            error_result = Some(result);
-            break;
-        }
-    }
-
-    assert!(error_result.is_some_and(|r| r.is_err()));
+    let truncated = &PROTO_SPECS_BYTES[..PROTO_SPECS_BYTES.len() - 100];
+    let err = read_through_done(truncated).unwrap_err();
+    assert!(matches!(err, StatsigErr::ProtobufParseError(..)), "{err:?}");
 }
 
 // ------------------------------------------------------------ [ Dummy Protos ]

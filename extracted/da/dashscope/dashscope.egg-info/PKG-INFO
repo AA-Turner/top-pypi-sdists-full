@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: dashscope
-Version: 2.1.2
+Version: 2.1.3
 Summary: dashscope client sdk library
 Home-page: https://dashscope.aliyun.com/
 Author: Alibaba Cloud
@@ -41,9 +41,6 @@ Requires-Dist: tiktoken
 Requires-Dist: pydantic>=2.0
 Requires-Dist: tenacity
 Requires-Dist: PyYAML>=6.0
-Requires-Dist: fastapi>=0.100
-Requires-Dist: uvicorn>=0.20
-Requires-Dist: opentelemetry-sdk>=1.20
 Provides-Extra: expert
 Requires-Dist: dashscope-agenticx[tui]<2,>=1.0.0; extra == "expert"
 Provides-Extra: expert-anthropic
@@ -80,6 +77,10 @@ Requires-Dist: openai<4,>=1.30; extra == "acli-all"
 Requires-Dist: sounddevice>=0.4; extra == "acli-all"
 Requires-Dist: numpy>=1.20; extra == "acli-all"
 Requires-Dist: opencv-python-headless>=4.5; extra == "acli-all"
+Provides-Extra: agentic-rl
+Requires-Dist: fastapi>=0.100; extra == "agentic-rl"
+Requires-Dist: uvicorn>=0.20; extra == "agentic-rl"
+Requires-Dist: opentelemetry-sdk>=1.20; extra == "agentic-rl"
 Dynamic: author
 Dynamic: author-email
 Dynamic: classifier
@@ -125,10 +126,11 @@ The DashScope Python SDK is the official client for [Alibaba Cloud Model Studio 
 pip install -U dashscope
 ```
 
-The base install covers SDK API calls, the `dashscope` CLI command, Agentic RL fine-tuning and the local tokenizer. Python 3.9+ is required. Optional feature groups configure the AI assistant provided by `dashscope-agenticx`; the assistant requires Python 3.10+:
+The base install covers SDK API calls, the `dashscope` CLI command, Agentic RL job submission and reward/rollout authoring, and the local tokenizer. Python 3.9+ is required. Optional feature groups configure the AI assistant provided by `dashscope-agenticx`; the assistant requires Python 3.10+:
 
 | Extra | Provides | Install |
 |-------|----------|---------|
+| `agentic-rl` | Agentic RL reward/rollout function server and OpenTelemetry tracing | `pip install "dashscope[agentic-rl]"` |
 | `expert` | Interactive AI assistant (DashScope SDK Expert) | `pip install "dashscope[expert]"` |
 | `expert-openai` | Run the assistant on an OpenAI-compatible model provider | `pip install "dashscope[expert-openai]"` |
 | `expert-anthropic` | Run the assistant on an Anthropic model provider | `pip install "dashscope[expert-anthropic]"` |

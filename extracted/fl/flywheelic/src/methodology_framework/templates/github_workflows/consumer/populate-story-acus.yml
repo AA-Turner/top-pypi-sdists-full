@@ -1,0 +1,33 @@
+# Adopter-side consumer workflow for agent_acus population.
+#
+# This file is materialized and managed by Flywheel; do not edit it by hand.
+# Binding values are rendered from .flywheel/playbook-bindings.yml at
+# materialization time.
+#
+# This workflow fires after a PR that touches story files is merged, or on
+# manual dispatch (the backfill path after a credential rotation), delegating
+# to the local Flywheel populate-story-acus wrapper at
+# .github/workflows/flywheel-populate-story-acus.yml.
+
+name: Populate story ACUs (caller)
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  populate:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
+    permissions:
+      contents: write
+      pull-requests: write
+      # Sidecar flow outcomes (METH-105): the populator reads each retiring story's
+      # implementation PR check runs. A caller job's permissions cap the nested
+      # chain's, and an explicit request the caller does not grant is a hard
+      # startup failure ("requesting 'checks: read', but is only allowed
+      # 'checks: none'"), so the wrapper's request has to be granted here too.
+      checks: read
+    uses: ./.github/workflows/flywheel-populate-story-acus.yml
+    secrets: inherit

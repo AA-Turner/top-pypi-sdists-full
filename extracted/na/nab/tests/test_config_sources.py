@@ -1065,6 +1065,7 @@ class TestReproducibilityNotice:
                 "project_metadata_policy": "prefer-wheel",
                 "project_assume_universal_deps": None,
                 "project_assume_consistent_metadata": None,
+                "project_cache_built_metadata": None,
                 "project_allow_zip_sdists": None,
                 "project_build_policy": None,
                 "project_build_requires_depth": None,
@@ -1564,6 +1565,7 @@ class TestParserFoldHelpers:
                 "metadata-policy",
                 "assume-universal-deps",
                 "assume-consistent-metadata",
+                "cache-built-metadata",
                 "allow-zip-sdists",
                 "build-policy",
                 "build-requires-depth",
@@ -1571,6 +1573,8 @@ class TestParserFoldHelpers:
                 "marker-environment",
                 "vcs",
                 "workspace",
+                "uv-packages",
+                "import-uv-packages",
                 "indexes",
                 "local-sources",
                 "vcs-sources",
@@ -2096,7 +2100,7 @@ class TestTableProjectOptions:
     def test_vcs_default_render(self, tmp_path: Path) -> None:
         _project(tmp_path)
         eff = _resolve(SourceRoots(project_dir=tmp_path))
-        assert eff["vcs"].spec.render(VcsConfig()) == "policy=block"
+        assert eff["vcs"].spec.render(VcsConfig()) == "policy=declared"
 
     def test_vcs_render_full(self) -> None:
         spec = next(s for s in OPTIONS if s.key == "vcs")

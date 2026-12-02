@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: salt
-Version: 3008.5
+Version: 3008.6
 Summary: Portable, distributed, remote execution and configuration management system
 Author-email: Thomas S Hatch <thatch45@gmail.com>
 License: Apache Software License 2.0

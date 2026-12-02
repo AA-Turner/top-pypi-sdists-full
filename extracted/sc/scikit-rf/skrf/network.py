@@ -1,7 +1,7 @@
 """
 .. module:: skrf.network
 ========================================
-network (:mod:`skrf.network`)
+:mod:`network <skrf.network>`
 ========================================
 
 Provide an n-port network class and associated functions.
@@ -183,10 +183,11 @@ Network utilities
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, TextIO, get_args
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence, Sized
+    from collections.abc import Callable, Sized
 
     from .plotting import Axes
 
@@ -209,6 +210,7 @@ from numpy import gradient, ndarray, shape
 from numpy.linalg import inv as npy_inv
 
 from . import __version__
+from . import constants as _constants
 from . import mathFunctions as mf
 from . import plotting as rfplt
 from .constants import (
@@ -375,8 +377,8 @@ class Network:
     """
 
     # CONSTRUCTOR
-    def __init__(self, file: str = None, name: str = None, params: dict = None,
-                 comments: str = None, f_unit: FrequencyUnitT | None = None,
+    def __init__(self, file: str | None = None, name: str | None = None, params: dict | None = None,
+                 comments: str | None = None, f_unit: FrequencyUnitT | None = None,
                  s_def: SdefT | None = None, **kwargs) -> None:
         r"""
         Network constructor.
@@ -399,6 +401,11 @@ class Network:
             Dictionary of parameters associated with the Network
         comments : str, optional
             Comments associated with the Network
+        f_unit : str, optional
+            Frequency unit for the resulting network, overriding
+            :data:`~skrf.constants.FREQ_UNIT_DEFAULT`. For raw frequency
+            values passed as `f`, this also specifies the input unit
+            (Hz if omitted). File values are always read using their file unit.
         s_def : str -> s_def :  can be: 'power', 'pseudo' or 'traveling'
             Scattering parameter definition : 'power' for power-waves definition,
             'pseudo' for pseudo-waves definition.
@@ -536,13 +543,19 @@ class Network:
 
 
         if "f" in kwargs.keys():
-            if f_unit is None:
-                f_unit = "hz"
-            kwargs["frequency"] = Frequency.from_f(kwargs.pop("f"), unit=f_unit)
+            input_unit = "Hz" if f_unit is None else f_unit
+            kwargs["frequency"] = Frequency.from_f(kwargs.pop("f"), unit=input_unit)
 
         for attr in list(PRIMARY_PROPERTIES) + ['frequency', 'noise', 'noise_freq']:
             if attr in kwargs:
                 self.__setattr__(attr, kwargs[attr])
+
+        display_unit = f_unit if f_unit is not None else _constants.FREQ_UNIT_DEFAULT
+        if display_unit is not None:
+            self.frequency.unit = display_unit
+            if self.noise_freq is not None:
+                self.noise_freq = self.noise_freq.copy()
+                self.noise_freq.unit = display_unit
 
         # Assign port_names after S-parameters so that the number of ports can
         # be checked.
@@ -1197,11 +1210,11 @@ class Network:
         ----------
         .. [#] https://en.wikipedia.org/wiki/Two-port_network#Inverse_hybrid_parameters_(g-parameters)
         """
-        return s2g(self.s, self.z0)
+        return s2g(self.s, self.z0, s_def=self.s_def)
 
     @g.setter
     def g(self, value: np.ndarray) -> None:
-        self._s = g2s(fix_param_shape(value), self.z0)
+        self._s = g2s(fix_param_shape(value), self.z0, s_def=self.s_def)
 
     @property
     def h(self) -> np.ndarray:
@@ -1232,11 +1245,11 @@ class Network:
         ----------
         .. [#] http://en.wikipedia.org/wiki/Two-port_network#Hybrid_parameters_(h-parameters)
         """
-        return s2h(self.s, self.z0)
+        return s2h(self.s, self.z0, s_def=self.s_def)
 
     @h.setter
     def h(self, value: np.ndarray) -> None:
-        self._s = h2s(fix_param_shape(value), self.z0)
+        self._s = h2s(fix_param_shape(value), self.z0, s_def=self.s_def)
 
     @property
     def y(self) -> np.ndarray:
@@ -1404,11 +1417,11 @@ class Network:
         ----------
         .. [#] http://en.wikipedia.org/wiki/impedance_parameters
         """
-        return s2a(self.s, self.z0)
+        return s2a(self.s, self.z0, s_def=self.s_def)
 
     @a.setter
     def a(self, value: np.ndarray) -> None:
-        self._s = a2s(fix_param_shape(value), self.z0)
+        self._s = a2s(fix_param_shape(value), self.z0, s_def=self.s_def)
 
     @property
     def z0(self) -> np.ndarray:
@@ -2319,8 +2332,9 @@ class Network:
             ntwk.name = self.name
 
         if self.noise is not None and self.noise_freq is not None:
-            ntwk.noise = np.copy(self.noise[key,:])
-            ntwk.noise_freq = copy(self.noise_freq[key])
+            # the noise data has its own frequency axis, `key` indexes the s-parameters only
+            ntwk.noise = np.copy(self.noise)
+            ntwk.noise_freq = copy(self.noise_freq)
 
         try:
             ntwk.port_names = copy(self.port_names)
@@ -2518,7 +2532,7 @@ class Network:
         # able to check that there is a name for every port
         self.port_names = touchstoneFile.port_names
         self.frequency = Frequency.from_f(f, unit='hz')
-        self.frequency.unit = touchstoneFile.frequency_unit
+        self.frequency.unit = _constants.FREQ_UNIT_DEFAULT or touchstoneFile.frequency_unit
 
         self.gamma = touchstoneFile.gamma
         self.z0 = touchstoneFile.z0
@@ -2539,11 +2553,15 @@ class Network:
                 rn = touchstoneFile.noise[:, 4]
 
             gamma_opt = gamma_opt_mag * np.exp(1j * gamma_opt_angle)
+            if touchstoneFile.reference is not None:
+                # Noise Gammaopt uses option-line R, not the [Reference] impedances.
+                z_opt = touchstoneFile.resistance * (1 + gamma_opt) / (1 - gamma_opt)
+                gamma_opt = (z_opt - self.z0[0, 0]) / (z_opt + self.z0[0, 0])
 
             # use the voltage/current correlation matrix; this works nicely with
             # cascading networks
             self.noise_freq = Frequency.from_f(noise_freq, unit='hz')
-            self.noise_freq.unit = touchstoneFile.frequency_unit
+            self.noise_freq.unit = _constants.FREQ_UNIT_DEFAULT or touchstoneFile.frequency_unit
             self.set_noise_a(self.noise_freq, nfmin_db, gamma_opt, rn)
 
         if self.name is None:
@@ -2602,11 +2620,11 @@ class Network:
         ntwk = Network(fileobj)
         return ntwk
 
-    def write_touchstone(self, filename: str | Path = None, dir: str | Path = None,
+    def write_touchstone(self, filename: str | Path | None = None, dir: str | Path | None = None,
                          write_z0: bool = False, skrf_comment: bool = True,
-                         return_string: bool = False, to_archive: bool = None,
+                         return_string: bool = False, to_archive: bool | None = None,
                          form: SparamFormatT = 'ri', format_spec_A: str = '{}', format_spec_B: str = '{}',
-                         format_spec_freq: str = '{}', r_ref: float = None,
+                         format_spec_freq: str = '{}', r_ref: float | None = None,
                          format_spec_nf_freq: str = '{}', format_spec_nf_min: str = '{}',
                          format_spec_g_opt_mag: str = '{}', format_spec_g_opt_phase: str = '{}',
                          format_spec_rn: str = '{}', write_noise: bool = True,
@@ -3066,7 +3084,7 @@ class Network:
         from .io.general import network_2_spreadsheet
         network_2_spreadsheet(self, *args, **kwargs)
 
-    def to_dataframe(self, attrs: list[str] =None,
+    def to_dataframe(self, attrs: list[str] | None = None,
             ports: list[tuple[int, int]] = None, port_sep: str | None = None):
         """
         Convert attributes of a Network to a pandas DataFrame.
@@ -3899,7 +3917,7 @@ class Network:
         return connect(self, port, l, 0)
 
     def windowed(self, window: str | float | tuple[str, float] | Callable =('kaiser', 6),
-            normalize: bool = True, center_to_dc: bool = None) -> Network:
+            normalize: bool = True, center_to_dc: bool | None = None) -> Network:
         """
         Return a windowed version of s-matrix. Used in time-domain analysis.
 
@@ -4172,7 +4190,7 @@ class Network:
         return s_error(ntwkA=self, ntwkB=ntwk, error_function=error_function)
 
     # generalized mixed mode transformations
-    def se2gmm(self, p: int, z0_mm: np.ndarray = None, s_def : str = None) -> None:
+    def se2gmm(self, p: int, z0_mm: np.ndarray = None, s_def : str | None = None) -> None:
         """
         Transform network from single ended parameters to generalized mixed mode parameters [#]_.
 
@@ -4330,7 +4348,7 @@ class Network:
         self.s = mf.rsolve(B, A)
         self.z0 = z0_mm
 
-    def gmm2se(self, p: int, z0_se: NumberLike = None, s_def : str = None) -> None:
+    def gmm2se(self, p: int, z0_se: NumberLike = None, s_def : str | None = None) -> None:
         """
         Transform network from generalized mixed mode parameters [#]_ to single ended parameters.
 
@@ -6138,8 +6156,56 @@ def cascade_list(l: Sequence[Network]) -> Network:
     out : 2-port Network
         the results of cascading all networks in the list `l`
 
+    See Also
+    --------
+    cascade : cascade two Networks
+    cascade_2port_s : direct 2-port cascading fast path (Redheffer star product)
     """
+    if not isinstance(l, Sequence):
+        l = list(l)
+
+    if len(l) <= 1:
+        return reduce(cascade, l)
+
+    first = l[0]
+    if (
+        all(ntwk.nports == 2 for ntwk in l)
+        and not any(ntwk.noisy for ntwk in l)
+        and all(ntwk.frequency == first.frequency for ntwk in l[1:])
+        and all(ntwk.s_def == first.s_def for ntwk in l[1:])
+        and not any((ntwk.z0.imag != 0).any() for ntwk in l)
+    ):
+        z0_matches = True
+        for i in range(len(l) - 1):
+            if not np.array_equal(l[i].z0[:, 1], l[i + 1].z0[:, 0]):
+                z0_matches = False
+                break
+
+        if z0_matches:
+            S = first.s.copy()
+            singular = False
+            for ntwk in l[1:]:
+                det = 1.0 - S[..., 1, 1] * ntwk.s[..., 0, 0]
+                if np.allclose(det, 0.0):
+                    singular = True
+                    break
+                S = cascade_2port_s(S, ntwk.s)
+
+            if not singular:
+                out = first.copy(shallow_copy=True)
+                out.s = S
+                out.z0 = np.hstack((first.z0[:, [0]], l[-1].z0[:, [1]]))
+                if any(ntwk.port_names is not None for ntwk in l):
+                    pn_first = first.port_names[0] if first.port_names is not None else '0'
+                    pn_last = l[-1].port_names[1] if l[-1].port_names is not None else '1'
+                    out.port_names = [pn_first, pn_last]
+                else:
+                    out.port_names = None
+                out._ext_attrs = {}
+                return out
+
     return reduce(cascade, l)
+
 
 
 def de_embed(ntwkA: Network, ntwkB: Network) -> Network:
@@ -6874,6 +6940,49 @@ def four_oneports_2_twoport(s11: Network, s12: Network, s21: Network, s22: Netwo
 
 
 ## Functions operating on s-parameter matrices
+def cascade_2port_s(A: np.ndarray, B: np.ndarray) -> np.ndarray:
+    """
+    Cascade two 2-port s-matrices directly.
+
+    Computes the scattering parameters of cascading port 1 of 2-port network `A`
+    to port 0 of 2-port network `B`.
+
+    This is the Redheffer star product for 2-port scattering parameter matrices [1]_ [2]_.
+
+    Parameters
+    ----------
+    A : np.ndarray
+        S-parameter matrix of shape (..., 2, 2)
+    B : np.ndarray
+        S-parameter matrix of shape (..., 2, 2)
+
+    Returns
+    -------
+    C : np.ndarray
+        Cascaded S-parameter matrix of shape (..., 2, 2)
+
+    See Also
+    --------
+    connect_s : general n-port S-parameter connection
+    cascade_list : cascade a sequence of Networks
+
+    References
+    ----------
+    .. [1] R. M. Redheffer, "Inequalities for a matrix Riccati equation,"
+       Journal of Mathematics and Mechanics, vol. 8, no. 3, pp. 349-377, 1959.
+    .. [2] https://en.wikipedia.org/wiki/Redheffer_star_product
+    """
+    a11, a12, a21, a22 = A[..., 0, 0], A[..., 0, 1], A[..., 1, 0], A[..., 1, 1]
+    b11, b12, b21, b22 = B[..., 0, 0], B[..., 0, 1], B[..., 1, 0], B[..., 1, 1]
+    d = 1.0 / (1.0 - a22 * b11)
+    C = np.empty_like(A, dtype=np.result_type(A, B))
+    C[..., 0, 0] = a11 + a12 * b11 * a21 * d
+    C[..., 0, 1] = a12 * b12 * d
+    C[..., 1, 0] = b21 * a21 * d
+    C[..., 1, 1] = b22 + b21 * a22 * b12 * d
+    return C
+
+
 def connect_s(A: np.ndarray, k: int, B: np.ndarray, l: int, num: int = 1) -> np.ndarray:
     """
     Connect two n-port networks' s-matrices together.
@@ -6911,6 +7020,7 @@ def connect_s(A: np.ndarray, k: int, B: np.ndarray, l: int, num: int = 1) -> np.
 
     See Also
     --------
+    cascade_2port_s : direct 2-port cascading fast path (Redheffer star product).
     connect : operates on :class:`Network` types
     innerconnect_s : function which implements the connection algorithm
     innerconnect_s_lstsq : actual S-parameter connection algorithm using lstsq.
@@ -6925,6 +7035,11 @@ def connect_s(A: np.ndarray, k: int, B: np.ndarray, l: int, num: int = 1) -> np.
     nA = A.shape[1]  # num ports on A
     nB = B.shape[1]  # num ports on B
     nC = nA + nB  # num ports on C
+
+    if num == 1 and nA == 2 and nB == 2 and k == 1 and l == 0:
+        det = 1.0 - A[..., 1, 1] * B[..., 0, 0]
+        if not np.allclose(det, 0.0):
+            return cascade_2port_s(A, B)
 
     # create composite matrix, appending each sub-matrix diagonally
     C = np.zeros((nf, nC, nC), dtype='complex', order='F')
@@ -7439,6 +7554,8 @@ def s2s(s: NumberLike, z0: NumberLike, s_def_new: SdefT, s_def_old: SdefT):
         # definition (power or travelling) does not make a difference.
         return s
 
+    s = np.asarray(s, dtype=complex)
+
     # Calculate port voltages and currents using the old s_def.
     F, G = np.zeros_like(s), np.zeros_like(s)
     if s_def_old == 'power':
@@ -7677,7 +7794,7 @@ def z2t(z: np.ndarray) -> NoReturn:
     raise (NotImplementedError)
 
 
-def a2s(a: np.ndarray, z0: NumberLike = 50) -> np.ndarray:
+def a2s(a: np.ndarray, z0: NumberLike = 50, s_def: SdefT = S_DEF_DEFAULT) -> np.ndarray:
     """
     Convert abcd parameters to s parameters.
 
@@ -7687,11 +7804,16 @@ def a2s(a: np.ndarray, z0: NumberLike = 50) -> np.ndarray:
         abcd parameters
     z0 : complex array-like or number
         port impedances
+    s_def : str -> s_def :  can be: 'power', 'pseudo' or 'traveling'
+        Scattering parameter definition of the output: 'power' for power-waves definition,
+        'pseudo' for pseudo-waves definition.
+        'traveling' corresponds to the initial implementation.
+        The definition matters only if `z0` has complex values.
 
     Returns
     -------
     s : complex array-like
-        abcd parameters
+        scattering parameters
 
     """
     nfreqs, nports, nports = a.shape
@@ -7708,6 +7830,7 @@ def a2s(a: np.ndarray, z0: NumberLike = 50) -> np.ndarray:
     D = a[:,1,1]
     denom = A*z02 + B + C*z01*z02 + D*z01
 
+    # The closed-form expressions below give power-waves.
     s = np.array([
         [
             (A*z02 + B - C*z01.conj()*z02 - D*z01.conj() ) / denom,
@@ -7718,9 +7841,7 @@ def a2s(a: np.ndarray, z0: NumberLike = 50) -> np.ndarray:
             (-A*z02.conj() + B - C*z01*z02.conj() + D*z01) / denom,
         ],
     ]).transpose()
-    return s
-
-    #return z2s(a2z(a), z0)
+    return s2s(s, z0, s_def_new=s_def, s_def_old='power')
 
 
 
@@ -7817,7 +7938,7 @@ def z2a(z: np.ndarray) -> np.ndarray:
     return abcd
 
 
-def s2a(s: np.ndarray, z0: NumberLike = 50) -> np.ndarray:
+def s2a(s: np.ndarray, z0: NumberLike = 50, s_def: SdefT = S_DEF_DEFAULT) -> np.ndarray:
     """
     Convert scattering parameters to abcd parameters [#]_.
 
@@ -7828,6 +7949,12 @@ def s2a(s: np.ndarray, z0: NumberLike = 50) -> np.ndarray:
 
     z0: number or, :class:`numpy.ndarray` (shape `fx2`)
         port impedance
+
+    s_def : str -> s_def :  can be: 'power', 'pseudo' or 'traveling'
+        Scattering parameter definition of `s`: 'power' for power-waves definition,
+        'pseudo' for pseudo-waves definition.
+        'traveling' corresponds to the initial implementation.
+        The definition matters only if `z0` has complex values.
 
     Returns
     -------
@@ -7845,6 +7972,9 @@ def s2a(s: np.ndarray, z0: NumberLike = 50) -> np.ndarray:
         raise IndexError('abcd parameters are defined for 2-ports networks only')
 
     z0 = fix_z0_shape(z0, nfreqs, nports)
+    # The closed-form expressions below are for power-waves. Going through
+    # power-waves instead of Z keeps ideal through (singular Z) supported.
+    s = s2s(s, z0, s_def_new='power', s_def_old=s_def)
     z01 = z0[:,0]
     z02 = z0[:,1]
     denom = (2*s[:,1,0]*np.sqrt(z01.real * z02.real))
@@ -8274,7 +8404,7 @@ def h2z(h: np.ndarray) -> np.ndarray:
     return z2h(h)
 
 
-def h2s(h: np.ndarray, z0: NumberLike = 50) -> np.ndarray:
+def h2s(h: np.ndarray, z0: NumberLike = 50, s_def: SdefT = S_DEF_DEFAULT) -> np.ndarray:
     """
     Convert hybrid parameters to s parameters.
 
@@ -8284,6 +8414,11 @@ def h2s(h: np.ndarray, z0: NumberLike = 50) -> np.ndarray:
         hybrid parameters
     z0 : complex array-like or number
         port impedances
+    s_def : str -> s_def :  can be: 'power', 'pseudo' or 'traveling'
+        Scattering parameter definition of the output: 'power' for power-waves definition,
+        'pseudo' for pseudo-waves definition.
+        'traveling' corresponds to the initial implementation.
+        The definition matters only if `z0` has complex values.
 
     Returns
     -------
@@ -8292,10 +8427,10 @@ def h2s(h: np.ndarray, z0: NumberLike = 50) -> np.ndarray:
 
     """
 
-    return z2s(h2z(h), z0)
+    return z2s(h2z(h), z0, s_def)
 
 
-def s2h(s: np.ndarray, z0: NumberLike = 50) -> np.ndarray:
+def s2h(s: np.ndarray, z0: NumberLike = 50, s_def: SdefT = S_DEF_DEFAULT) -> np.ndarray:
     """
     Convert scattering parameters [#]_ to hybrid parameters [#]_.
 
@@ -8306,6 +8441,11 @@ def s2h(s: np.ndarray, z0: NumberLike = 50) -> np.ndarray:
         scattering parameters
     z0 : complex array-like or number
         port impedances.
+    s_def : str -> s_def :  can be: 'power', 'pseudo' or 'traveling'
+        Scattering parameter definition of `s`: 'power' for power-waves definition,
+        'pseudo' for pseudo-waves definition.
+        'traveling' corresponds to the initial implementation.
+        The definition matters only if `z0` has complex values.
 
     Returns
     -------
@@ -8320,7 +8460,7 @@ def s2h(s: np.ndarray, z0: NumberLike = 50) -> np.ndarray:
     .. [#] http://en.wikipedia.org/wiki/Two-port_network#Hybrid_parameters_(h-parameters)
 
     """
-    return z2h(s2z(s, z0))
+    return z2h(s2z(s, z0, s_def))
 
 
 def z2h(z: np.ndarray) -> np.ndarray:
@@ -8371,7 +8511,7 @@ def z2h(z: np.ndarray) -> np.ndarray:
     ]).transpose()
     return h
 
-def g2s(g: np.ndarray, z0: NumberLike = 50) -> np.ndarray:
+def g2s(g: np.ndarray, z0: NumberLike = 50, s_def: SdefT = S_DEF_DEFAULT) -> np.ndarray:
     """
     Convert inverse hybrid parameters to s parameters.
 
@@ -8381,6 +8521,11 @@ def g2s(g: np.ndarray, z0: NumberLike = 50) -> np.ndarray:
         inverse hybrid parameters
     z0 : complex array-like or number
         port impedances
+    s_def : str -> s_def :  can be: 'power', 'pseudo' or 'traveling'
+        Scattering parameter definition of the output: 'power' for power-waves definition,
+        'pseudo' for pseudo-waves definition.
+        'traveling' corresponds to the initial implementation.
+        The definition matters only if `z0` has complex values.
 
     Returns
     -------
@@ -8388,11 +8533,11 @@ def g2s(g: np.ndarray, z0: NumberLike = 50) -> np.ndarray:
         scattering parameters
 
     """
-    return h2s(np.linalg.inv(g), z0)
+    return h2s(np.linalg.inv(g), z0, s_def)
 
-def s2g(s: np.ndarray, z0: NumberLike = 50) -> np.ndarray:
+def s2g(s: np.ndarray, z0: NumberLike = 50, s_def: SdefT = S_DEF_DEFAULT) -> np.ndarray:
     """
-    Convert inverse hybrid parameters to s parameters.
+    Convert scattering parameters to inverse hybrid parameters.
 
     Parameters
     ----------
@@ -8400,6 +8545,11 @@ def s2g(s: np.ndarray, z0: NumberLike = 50) -> np.ndarray:
         scattering parameters
     z0 : complex array-like or number
         port impedances
+    s_def : str -> s_def :  can be: 'power', 'pseudo' or 'traveling'
+        Scattering parameter definition of `s`: 'power' for power-waves definition,
+        'pseudo' for pseudo-waves definition.
+        'traveling' corresponds to the initial implementation.
+        The definition matters only if `z0` has complex values.
 
     Returns
     -------
@@ -8407,7 +8557,7 @@ def s2g(s: np.ndarray, z0: NumberLike = 50) -> np.ndarray:
         inverse hybrid parameters
 
     """
-    return z2h(s2y(s, z0))
+    return z2h(s2y(s, z0, s_def))
 
 
 ## these methods are used in the secondary properties

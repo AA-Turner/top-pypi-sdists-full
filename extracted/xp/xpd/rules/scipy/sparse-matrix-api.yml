@@ -1,0 +1,146 @@
+id: sparse-matrix-api
+language: python
+severity: info
+message: $N builds a sparse matrix, and SciPy's docstring for it says the sparse matrix interface is expected to be deprecated. Write $ARR in new code, and check the code that uses it, because * and ** work elementwise on a sparse array and a row slice of one is 1-D.
+rule:
+  pattern: $M.$N
+  matches: sparse-module
+  inside:
+    kind: call
+    field: function
+    not: { matches: chose-matrix }
+constraints:
+  N: { regex: '^(csr|csc|coo|lil|dok|bsr|dia)_matrix$' }
+transform:
+  ARR: { replace: { source: $N, replace: '_matrix$', by: _array } }
+fix: $M.$ARR
+metadata: { since: "1.8", fix: unsafe }
+utils:
+  chose-matrix:
+    any:
+      - inside:
+          stopBy: end
+          any: [{ kind: function_definition }, { kind: list }, { kind: tuple }, { kind: dictionary }]
+          has: { stopBy: end, kind: identifier, regex: '^((csr|csc|coo|lil|dok|bsr|dia)_array|sparray|eye_array|diags_array|random_array|block_array)$' }
+      - inside:
+          stopBy: end
+          any: [{ kind: if_statement }, { kind: elif_clause }]
+          has: { field: condition, regex: 'matrix' }
+  sparse-module:
+    any:
+      - has: { field: object, regex: '^scipy\.sparse$' }
+      - all:
+          - has: { field: object, pattern: $S.sparse }
+          - inside: { stopBy: end, kind: module, has: { kind: import_statement, has: { kind: aliased_import, all: [{ has: { field: name, regex: '^scipy$' } }, { has: { field: alias, pattern: $S } }] } } }
+      - inside:
+          stopBy: end
+          kind: module
+          has:
+            any:
+              - kind: import_statement
+                has: { kind: aliased_import, all: [{ has: { field: name, regex: '^scipy\.sparse$' } }, { has: { field: alias, pattern: $M } }] }
+              - kind: import_from_statement
+                all:
+                  - has: { field: module_name, regex: '^scipy$' }
+                  - any:
+                      - has: { kind: dotted_name, pattern: $M, regex: '^sparse$' }
+                      - has: { kind: aliased_import, all: [{ has: { field: name, regex: '^sparse$' } }, { has: { field: alias, pattern: $M } }] }
+---
+id: sparse-matrix-api
+language: python
+severity: info
+message: $N builds a sparse matrix, and SciPy's docstring for it says the sparse matrix interface is expected to be deprecated. Write $ARR in new code, and check the code that uses it, because * and ** work elementwise on a sparse array and a row slice of one is 1-D.
+rule:
+  kind: call
+  has:
+    field: function
+    kind: identifier
+    pattern: $N
+    matches: from-sparse
+  not: { matches: chose-matrix }
+constraints:
+  N: { regex: '^(csr|csc|coo|lil|dok|bsr|dia)_matrix$' }
+transform:
+  ARR: { replace: { source: $N, replace: '_matrix$', by: _array } }
+metadata: { since: "1.8" }
+utils:
+  chose-matrix:
+    any:
+      - inside:
+          stopBy: end
+          any: [{ kind: function_definition }, { kind: list }, { kind: tuple }, { kind: dictionary }]
+          has: { stopBy: end, kind: identifier, regex: '^((csr|csc|coo|lil|dok|bsr|dia)_array|sparray|eye_array|diags_array|random_array|block_array)$' }
+      - inside:
+          stopBy: end
+          any: [{ kind: if_statement }, { kind: elif_clause }]
+          has: { field: condition, regex: 'matrix' }
+  from-sparse:
+    inside:
+      stopBy: end
+      kind: module
+      has:
+        kind: import_from_statement
+        all:
+          - has: { field: module_name, regex: '^scipy\.sparse$' }
+          - has: { kind: dotted_name, pattern: $N }
+---
+id: sparse-matrix-api
+language: python
+severity: info
+message: $N returns a sparse matrix, and its SciPy docstring encourages $NEW, which returns a sparse array. Write $NEW, whose arguments differ, and check the code that uses the result.
+rule:
+  kind: call
+  has:
+    field: function
+    any:
+      - { pattern: $M.$N, matches: sparse-module }
+      - { kind: identifier, pattern: $N, matches: from-sparse }
+  not: { matches: chose-matrix }
+constraints:
+  N: { regex: '^(eye|identity|diags|spdiags|rand|random|bmat)$' }
+transform:
+  T1: { replace: { source: $N, replace: '^(eye|identity)$', by: eye_array } }
+  T2: { replace: { source: $T1, replace: '^diags$', by: diags_array } }
+  T3: { replace: { source: $T2, replace: '^spdiags$', by: dia_array } }
+  T4: { replace: { source: $T3, replace: '^(rand|random)$', by: random_array } }
+  NEW: { replace: { source: $T4, replace: '^bmat$', by: block_array } }
+metadata: { since: "1.12" }
+utils:
+  chose-matrix:
+    any:
+      - inside:
+          stopBy: end
+          any: [{ kind: function_definition }, { kind: list }, { kind: tuple }, { kind: dictionary }]
+          has: { stopBy: end, kind: identifier, regex: '^((csr|csc|coo|lil|dok|bsr|dia)_array|sparray|eye_array|diags_array|random_array|block_array)$' }
+      - inside:
+          stopBy: end
+          any: [{ kind: if_statement }, { kind: elif_clause }]
+          has: { field: condition, regex: 'matrix' }
+  sparse-module:
+    any:
+      - has: { field: object, regex: '^scipy\.sparse$' }
+      - all:
+          - has: { field: object, pattern: $S.sparse }
+          - inside: { stopBy: end, kind: module, has: { kind: import_statement, has: { kind: aliased_import, all: [{ has: { field: name, regex: '^scipy$' } }, { has: { field: alias, pattern: $S } }] } } }
+      - inside:
+          stopBy: end
+          kind: module
+          has:
+            any:
+              - kind: import_statement
+                has: { kind: aliased_import, all: [{ has: { field: name, regex: '^scipy\.sparse$' } }, { has: { field: alias, pattern: $M } }] }
+              - kind: import_from_statement
+                all:
+                  - has: { field: module_name, regex: '^scipy$' }
+                  - any:
+                      - has: { kind: dotted_name, pattern: $M, regex: '^sparse$' }
+                      - has: { kind: aliased_import, all: [{ has: { field: name, regex: '^sparse$' } }, { has: { field: alias, pattern: $M } }] }
+  from-sparse:
+    inside:
+      stopBy: end
+      kind: module
+      has:
+        kind: import_from_statement
+        all:
+          - has: { field: module_name, regex: '^scipy\.sparse$' }
+          - has: { kind: dotted_name, pattern: $N }

@@ -1,0 +1,27 @@
+id: test-skip
+language: python
+severity: warning
+message: This test never runs. Fix what makes it fail, or delete the test and write down why.
+files: ["**/tests/**", "**/test_*.py", "**/*_test.py", "**/conftest.py"]
+rule:
+  any:
+    - pattern: pytest.mark.skip
+    - pattern: mark.skip
+    - pattern: unittest.skip
+---
+id: test-skip
+language: python
+severity: warning
+message: This test may fail and the run still passes. Fix what makes it fail, or delete the test and write down why.
+files: ["**/tests/**", "**/test_*.py", "**/*_test.py", "**/conftest.py"]
+rule:
+  kind: call
+  all:
+    - has: { field: function, regex: (^|\.)xfail$ }
+    - has:
+        field: arguments
+        has:
+          kind: keyword_argument
+          all:
+            - has: { field: name, regex: ^strict$ }
+            - has: { field: value, regex: ^False$ }

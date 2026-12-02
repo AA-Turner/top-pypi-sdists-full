@@ -1,0 +1,2454 @@
+#!/usr/bin/env python3
+
+import argparse
+import functools
+import json
+import os
+import re
+import shlex
+import signal
+import socket
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import warnings
+from collections import OrderedDict, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from operator import itemgetter
+
+import psutil
+from mrun.util.cmdlinetool import BaseCmdLineTool
+from mrun.util.print_table import print_table
+from mrun.util.version import __version__
+
+if os.name == 'nt':
+    import mslex
+
+try:
+    import Queue
+except ImportError:
+    import queue as Queue
+
+try:
+    from pymongo import MongoClient as Connection
+    from pymongo import version_tuple as pymongo_version
+    from bson import SON
+    from io import BytesIO
+    from packaging import version
+
+    from pymongo.errors import ConnectionFailure, AutoReconnect
+    from pymongo.errors import OperationFailure, ConfigurationError
+except ImportError as e:
+    raise ImportError(f"Can't import pymongo: {str(e)}\n\n"
+                       "For instructions on how to install pymongo, see:\n"
+                       "   https://www.mongodb.com/docs/drivers/pymongo/#installation")
+
+
+class MongoConnection(Connection):
+    """
+    MongoConnection class.
+
+    Wrapper around Connection (itself conditionally a MongoClient or
+    pymongo.Connection) to specify timeout and directConnection.
+    """
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault('serverSelectionTimeoutMS', 1)
+
+        # Set client application name for MongoDB 3.4+ servers
+        kwargs['appName'] = f'''mrun v{__version__}'''
+
+        Connection.__init__(self, *args, **kwargs)
+
+
+def wait_for_host(port, interval=0.1, timeout=30, to_start=True, queue=None,
+                  ssl_pymongo_options=None, tls_pymongo_options=None):
+    """
+    Ping server and wait for response.
+
+    Ping a mongod or mongos every `interval` seconds until it responds, or
+    `timeout` seconds have passed. If `to_start` is set to False, will wait for
+    the node to shut down instead. This function can be called as a separate
+    thread.
+
+    If queue is provided, it will place the results in the message queue and
+    return, otherwise it will just return the result directly.
+    """
+    host = 'localhost:%i' % port
+    start_time = time.time()
+    while True:
+        if (time.time() - start_time) > timeout:
+            if queue:
+                queue.put_nowait((port, False))
+            return False
+        try:
+            # make connection and ping host
+            con = MongoConnection(host, directConnection=True,
+                                  **(ssl_pymongo_options or {}),
+                                  **(tls_pymongo_options or {}))
+            con.admin.command('ping')
+
+            if to_start:
+                if queue:
+                    queue.put_nowait((port, True))
+                return True
+            else:
+                time.sleep(interval)
+        except Exception:
+            if to_start:
+                time.sleep(interval)
+            else:
+                if queue:
+                    queue.put_nowait((port, True))
+                return True
+
+
+def shutdown_host(port, username=None, password=None, authdb=None):
+    """
+    Send the shutdown command to a mongod or mongos on given port.
+
+    This function can be called as a separate thread.
+    """
+    host = 'localhost:%i' % port
+    try:
+        if username and password and authdb:
+            if authdb != "admin":
+                raise RuntimeError("given username/password is not for "
+                                    "admin database")
+            mc = MongoConnection(host, username=username, password=password,
+                                 directConnection=True)
+        else:
+            mc = MongoConnection(host, directConnection=True)
+
+        try:
+            mc.admin.command('shutdown', force=True)
+        except AutoReconnect:
+            pass
+        except OperationFailure:
+            print("Error: cannot authenticate to shut down %s." % host)
+            return
+
+    except ConnectionFailure:
+        pass
+    else:
+        mc.close()
+
+
+@functools.lru_cache()
+def check_mongo_server_output(binary, argument, fatal = True):
+    """Call mongo[d|s] with arguments such as --help or --version.
+
+    This is used only to check the server's output. We expect the server to
+    exit immediately.
+    """
+    try:
+        proc = subprocess.Popen(['%s' % binary, argument],
+                                stderr=subprocess.STDOUT,
+                                stdout=subprocess.PIPE, shell=False)
+    except OSError as exc:
+        if fatal:
+            print(f"Fatal error: failed to launch [{binary}].\n"
+                "Please ensure this binary is found in your $PATH "
+                "or specified with --binarypath.\n")
+            raise SystemExit(exc)
+
+    out, err = proc.communicate()
+    if proc.returncode:
+        raise OSError(out or err)
+
+    return out
+
+
+class MRunTool(BaseCmdLineTool):
+    UNDOCUMENTED_MONGOD_ARGS = ['--nopreallocj', '--wiredTigerEngineConfigString']
+    UNSUPPORTED_MONGOS_ARGS = ['--wiredTigerCacheSizeGB', '--storageEngine']
+    UNSUPPORTED_CONFIG_ARGS = ['--oplogSize', '--storageEngine', '--smallfiles', '--nojournal']
+
+    def __init__(self, test=False):
+        BaseCmdLineTool.__init__(self)
+
+        # arguments
+        self.args = None
+
+        # startup parameters for each port
+        self.startup_info = {}
+
+        # data structures for the discovery feature
+        self.cluster_tree = {}
+        self.cluster_tags = defaultdict(list)
+        self.cluster_running = {}
+
+        # memoize ignored arguments passed to different binaries
+        self.ignored_arguments = {}
+
+        # config docs for replica sets (key is replica set name)
+        self.config_docs = {}
+
+        # shard connection strings
+        self.shard_connection_str = []
+
+        # ssl configuration to start mongod or mongos, or create a MongoClient
+        self.ssl_server_args = ''
+        self.ssl_pymongo_options = {}
+
+        # tls configuration to start mongod or mongos, or create a MongoClient
+        self.tls_server_args = ''
+        self.tls_pymongo_options = {}
+
+        # indicate if running in testing mode
+        self.test = test
+
+        # find mongod version to determine avail options for arg parser in run()
+        # consider --binarypath if set
+        for i in range(1,len(sys.argv)):
+            if (sys.argv[i] == "--binarypath") and (i+1 < len(sys.argv)):
+                self.args = dict()
+                self.args['binarypath'] = sys.argv[i+1]
+                break
+        self.current_version = self.getMongoDVersion(False)
+
+    def run(self, arguments=None):
+        """
+        Main run method.
+
+        Called for all sub-commands and parameters. It sets up argument
+        parsing, then calls the sub-command method with the same name.
+        """
+        # set up argument parsing in run, so that subsequent calls
+        # to run can call different sub-commands
+        self.argparser = argparse.ArgumentParser()
+        self.argparser.add_argument('--version', action='version',
+                                    version=f'''mrun version {__version__} || Python {sys.version}''')
+        self.argparser.add_argument('--no-progressbar', action='store_true',
+                                    default=False,
+                                    help='disables progress bar')
+
+        self.argparser.description = ('script to launch MongoDB stand-alone '
+                                      'servers, replica sets and shards.')
+
+        # make sure init is default command even when specifying
+        # arguments directly
+        if arguments and arguments.startswith('-'):
+            arguments = 'init ' + arguments
+
+        # default sub-command is `init` if none provided
+        elif (len(sys.argv) > 1 and sys.argv[1].startswith('-') and
+                sys.argv[1] not in ['-h', '--help', '--version']):
+            sys.argv = sys.argv[0:1] + ['init'] + sys.argv[1:]
+
+        # create command sub-parsers
+        subparsers = self.argparser.add_subparsers(dest='command')
+        self.argparser._action_groups[0].title = 'commands'
+        self.argparser._action_groups[0].description = \
+            ('init is the default command and can be omitted. To get help on '
+             'individual commands, run mrun <command> --help. Command line '
+             'arguments which are not handled by mrun will be passed '
+             'through to mongod/mongos if those options are listed in the '
+             '--help output for the current binary. For example: '
+             '--storageEngine, --logappend, or --config.')
+
+        # init command
+        helptext = ('initialize a new MongoDB environment and start '
+                    'stand-alone instances, replica sets, or sharded '
+                    'clusters.')
+        desc = ('Initialize a new MongoDB environment and start stand-alone '
+                'instances, replica sets, or sharded clusters. Command line '
+                'arguments which are not handled by mrun will be passed '
+                'through to mongod/mongos if those options are listed in the '
+                '--help output for the current binary. For example: '
+                '--storageEngine, --logappend, or --config.')
+        init_parser = subparsers.add_parser('init', help=helptext,
+                                            description=desc)
+
+        # either single or replica set
+        me_group = init_parser.add_mutually_exclusive_group(required=True)
+        me_group.add_argument('--single', action='store_true',
+                              help=('creates a single stand-alone mongod '
+                                    'instance'))
+        me_group.add_argument('--replicaset', action='store_true',
+                              help=('creates replica set with several mongod '
+                                    'instances'))
+
+        # replica set arguments
+        init_parser.add_argument('--nodes', action='store', metavar='NUM',
+                                 type=int, default=3,
+                                 help=('adds NUM data nodes to replica set '
+                                       '(requires --replicaset, default=3)'))
+        init_parser.add_argument('--arbiter', action='store_true',
+                                 default=False,
+                                 help=('adds arbiter to replica set '
+                                       '(requires --replicaset)'))
+        init_parser.add_argument('--name', action='store', metavar='NAME',
+                                 default='replset',
+                                 help='name for replica set (default=replset)')
+        init_parser.add_argument('--priority', action='store_true',
+                                 default=False,
+                                 help='make lowest-port member primary')
+
+        # sharded clusters
+        init_parser.add_argument('--sharded', '--shards', action='store',
+                                 nargs='+', metavar='N',
+                                 help=('creates a sharded setup consisting of '
+                                       'several singles or replica sets. '
+                                       'Provide either list of shard names or '
+                                       'number of shards.'))
+        init_parser.add_argument('--config', action='store', default=-1,
+                                 type=int, metavar='NUM',
+                                 help=('adds NUM config servers to sharded '
+                                       'setup (requires --sharded, default=1)'))
+
+        init_parser.add_argument('--embeddedcsrs', default=False, action='store_true',
+                                 help=('use embedded CSRS (only for MongoDB 8.0.0+), default=False'))
+
+        # As of MongoDB 3.6, all config servers must be CSRS
+        init_parser.add_argument('--csrs', default=True, action='store_true',
+                                 help=argparse.SUPPRESS)
+
+        init_parser.add_argument('--mongos', action='store', default=1,
+                                 type=int, metavar='NUM',
+                                 help=('starts NUM mongos processes (requires '
+                                       '--sharded, default=1)'))
+
+        # verbose, port, binary path
+        init_parser.add_argument('--verbose', action='store_true',
+                                 default=False,
+                                 help='outputs more verbose information.')
+        init_parser.add_argument('--port', action='store', type=int,
+                                 default=27017,
+                                 help=('port for mongod, start of port range '
+                                       'in case of replica set or shards '
+                                       '(default=27017)'))
+        init_parser.add_argument('--binarypath', action='store', default=None,
+                                 metavar='PATH',
+                                 help=('search for mongod/s binaries in the '
+                                       'specified PATH.'))
+        init_parser.add_argument('--dir', action='store', default='./data',
+                                 help=('base directory to create db and log '
+                                       'paths (default=./data/)'))
+        init_parser.add_argument('--hostname', action='store',
+                                 default='localhost',
+                                 help=('override hostname for replica set '
+                                       'configuration'))
+
+        # authentication, users, roles
+        self._default_auth_roles = ['dbAdminAnyDatabase',
+                                    'readWriteAnyDatabase',
+                                    'userAdminAnyDatabase',
+                                    'clusterAdmin']
+        init_parser.add_argument('--auth', action='store_true', default=False,
+                                 help=('enable authentication and create a '
+                                       'key file and admin user '
+                                       '(default=user/password)'))
+        init_parser.add_argument('--username', action='store', type=str,
+                                 default='user',
+                                 help=('username to add (requires --auth, '
+                                       'default=user)'))
+        init_parser.add_argument('--password', action='store', type=str,
+                                 default='password',
+                                 help=('password for given username (requires '
+                                       '--auth, default=password)'))
+        init_parser.add_argument('--auth-db', action='store', type=str,
+                                 default='admin', metavar='DB',
+                                 help=('database where user will be added '
+                                       '(requires --auth, default=admin)'))
+        init_parser.add_argument('--auth-roles', action='store',
+                                 default=self._default_auth_roles,
+                                 metavar='ROLE', nargs='*',
+                                 help=('admin user''s privilege roles; note'
+                                       'that the clusterAdmin role is '
+                                       'required to run the stop command '
+                                       '(requires --auth, default="%s")'
+                                       % ' '.join(self._default_auth_roles)))
+        init_parser.add_argument('--auth-role-docs', action='store_true',
+                                 default=False,
+                                 help='auth-roles are JSON documents')
+        init_parser.add_argument('--no-initial-user', action='store_false',
+                                 default=True, dest='initial-user',
+                                 help=('Do not create an initial user if auth '
+                                       'is enabled'))
+
+        def is_file(arg):
+            if not os.path.exists(os.path.expanduser(arg)):
+                init_parser.error("The file [%s] does not exist" % arg)
+            return arg
+
+        # MongoDB 4.2 adds TLS options to replace the corresponding SSL options
+        # https://docs.mongodb.com/manual/release-notes/4.2/#new-tls-options
+        if (version.parse(self.current_version) >= version.parse("4.2.0")):
+            # tls
+            tls_args = init_parser.add_argument_group('TLS options')
+            tls_args.add_argument('--tlsCAFile',
+                                  help='Certificate Authority file for TLS',
+                                  type=is_file)
+            tls_args.add_argument('--tlsCRLFile',
+                                  help='Certificate Revocation List file for TLS',
+                                  type=is_file)
+            tls_args.add_argument('--tlsAllowInvalidHostnames',
+                                  action='store_true',
+                                  help=('allow client and server certificates to '
+                                        'provide non-matching hostnames'))
+            tls_args.add_argument('--tlsAllowInvalidCertificates',
+                                  action='store_true',
+                                  help=('allow client or server connections with '
+                                        'invalid certificates'))
+
+            tls_server_args = init_parser.add_argument_group('Server TLS options')
+            tls_server_args.add_argument('--tlsMode',
+                                         help='set the TLS operation mode',
+                                         choices=('disabled allowTLS preferTLS '
+                                                  'requireTLS'.split()))
+            tls_server_args.add_argument('--tlsCertificateKeyFile',
+                                         help='PEM file for TLS', type=is_file)
+            tls_server_args.add_argument('--tlsCertificateKeyFilePassword',
+                                         help='PEM file password')
+            tls_server_args.add_argument('--tlsClusterFile',
+                                         help=('key file for internal TLS '
+                                               'authentication'), type=is_file)
+            tls_server_args.add_argument('--tlsClusterPassword',
+                                         help=('internal authentication key '
+                                               'file password'))
+            tls_server_args.add_argument('--tlsDisabledProtocols',
+                                         help=('comma separated list of TLS '
+                                               'protocols to disable '
+                                               '[TLS1_0,TLS1_1,TLS1_2]'))
+            tls_server_args.add_argument('--tlsAllowConnectionsWithoutCertificates',
+                                         action='store_true',
+                                         help=('allow client to connect without '
+                                               'presenting a certificate'))
+            tls_server_args.add_argument('--tlsFIPSMode', action='store_true',
+                                         help='activate FIPS 140-2 mode')
+
+            tls_client_args = init_parser.add_argument_group('Client TLS options')
+            tls_client_args.add_argument('--tlsClientCertificateKeyFile',
+                                         help='client certificate cert and key file for TLS',
+                                         type=is_file)
+            tls_client_args.add_argument('--tlsClientCertificateKeyFilePassword',
+                                         help='client certificate key file password')
+
+            self.tls_args = tls_args
+            self.tls_client_args = tls_client_args
+            self.tls_server_args = tls_server_args
+
+        # ssl options were aliased to tls, but are still available in
+        # server versions through MongoDB 6.0
+        ssl_args = init_parser.add_argument_group('TLS/SSL options')
+        ssl_args.add_argument('--sslCAFile',
+                                help='Certificate Authority file for TLS/SSL',
+                                type=is_file)
+        ssl_args.add_argument('--sslCRLFile',
+                                help='Certificate Revocation List file for TLS/SSL',
+                                type=is_file)
+        ssl_args.add_argument('--sslAllowInvalidHostnames',
+                                action='store_true',
+                                help=('allow client and server certificates to '
+                                    'provide non-matching hostnames'))
+        ssl_args.add_argument('--sslAllowInvalidCertificates',
+                                action='store_true',
+                                help=('allow client or server connections with '
+                                    'invalid certificates'))
+
+        ssl_server_args = init_parser.add_argument_group('Server TLS/SSL options')
+        ssl_server_args.add_argument('--sslMode',
+                                        help='set the TLS/SSL operation mode',
+                                        choices=('disabled allowSSL preferSSL '
+                                                'requireSSL'.split()))
+        ssl_server_args.add_argument('--sslPEMKeyFile',
+                                        help='PEM file for TLS/SSL', type=is_file)
+        ssl_server_args.add_argument('--sslPEMKeyPassword',
+                                        help='PEM file password')
+        ssl_server_args.add_argument('--sslClusterFile',
+                                        help=('key file for internal TLS/SSL '
+                                            'authentication'), type=is_file)
+        ssl_server_args.add_argument('--sslClusterPassword',
+                                        help=('internal authentication key '
+                                            'file password'))
+        ssl_server_args.add_argument('--sslDisabledProtocols',
+                                        help=('comma separated list of TLS '
+                                            'protocols to disable '
+                                            '[TLS1_0,TLS1_1,TLS1_2]'))
+        ssl_server_args.add_argument('--sslAllowConnectionsWithoutCertificates',
+                                        action='store_true',
+                                        help=('allow client to connect without '
+                                            'presenting a certificate'))
+        ssl_server_args.add_argument('--sslFIPSMode', action='store_true',
+                                        help='activate FIPS 140-2 mode')
+
+        ssl_client_args = init_parser.add_argument_group('Client TLS/SSL options')
+        ssl_client_args.add_argument('--sslClientCertificate',
+                                        help='client certificate file for TLS/SSL',
+                                        type=is_file)
+        ssl_client_args.add_argument('--sslClientPEMKeyFile',
+                                        help='client PEM file for TLS/SSL',
+                                        type=is_file)
+        ssl_client_args.add_argument('--sslClientPEMKeyPassword',
+                                        help='client PEM file password')
+
+        self.ssl_args = ssl_args
+        self.ssl_client_args = ssl_client_args
+        self.ssl_server_args = ssl_server_args
+
+        # start command
+        start_parser = subparsers.add_parser('start',
+                                             help=('starts existing MongoDB '
+                                                   'instances. Example: '
+                                                   '"mrun start config" '
+                                                   'will start all config '
+                                                   'servers.'),
+                                             description=('starts existing '
+                                                          'MongoDB instances. '
+                                                          'Example: "mrun '
+                                                          'start config" will '
+                                                          'start all config '
+                                                          'servers.'))
+        start_parser.add_argument('tags', metavar='TAG', action='store',
+                                  nargs='*', default=[],
+                                  help=('without tags, all non-running nodes '
+                                        'will be restarted. Provide '
+                                        'additional tags to narrow down the '
+                                        'set of nodes to start.'))
+        start_parser.add_argument('--verbose', action='store_true',
+                                  default=False,
+                                  help='outputs more verbose information.')
+        start_parser.add_argument('--dir', action='store', default='./data',
+                                  help=('base directory to start nodes '
+                                        '(default=./data/)'))
+        start_parser.add_argument('--binarypath', action='store',
+                                  default=None, metavar='PATH',
+                                  help=('search for mongod/s binaries in the '
+                                        'specified PATH.'))
+
+        # stop command
+        helptext = ('stops running MongoDB instances. Example: "mrun stop '
+                    'shard 2 secondary" will stop all secondary nodes '
+                    'of shard 2.')
+        desc = ('stops running MongoDB instances with the shutdown command. '
+                'Example: "mrun stop shard 2 secondary" will stop all '
+                'secondary nodes of shard 2.')
+        stop_parser = subparsers.add_parser('stop',
+                                            help=helptext,
+                                            description=desc)
+        helptext = ('without tags, all running nodes will be stopped. '
+                    'Provide additional tags to narrow down the set of '
+                    'nodes to stop.')
+        stop_parser.add_argument('tags', metavar='TAG', action='store',
+                                 nargs='*', default=[], help=helptext)
+        stop_parser.add_argument('--verbose', action='store_true',
+                                 default=False,
+                                 help='outputs more verbose information.')
+        stop_parser.add_argument('--dir', action='store', default='./data',
+                                 help=('base directory to stop nodes '
+                                       '(default=./data/)'))
+
+        # restart command
+        desc = ('stops running MongoDB instances with the shutdown command. '
+                'Then restarts the stopped instances.')
+        restart_parser = subparsers.add_parser('restart',
+                                               help=('stops, then restarts '
+                                                     'MongoDB instances.'),
+                                               description=desc)
+        restart_parser.add_argument('tags', metavar='TAG', action='store',
+                                    nargs='*', default=[],
+                                    help=('without tags, all non-running '
+                                          'nodes will be restarted. Provide '
+                                          'additional tags to narrow down the '
+                                          'set of nodes to start.'))
+        restart_parser.add_argument('--verbose', action='store_true',
+                                    default=False,
+                                    help='outputs more verbose information.')
+        restart_parser.add_argument('--dir', action='store', default='./data',
+                                    help=('base directory to restart nodes '
+                                          '(default=./data/)'))
+        restart_parser.add_argument('--binarypath', action='store',
+                                    default=None, metavar='PATH',
+                                    help=('search for mongod/s binaries in '
+                                          'the specified PATH.'))
+
+        for parser in (init_parser, start_parser, restart_parser):
+            for binary in ('mongod', 'mongos'):
+                parser.add_argument(
+                    '--%s-arg' % binary, action='append', type=shlex.split,
+                    default=None, metavar='ARGS',
+                    help=('passes a shell-quoted bundle of arguments only to %s. '
+                          'May be repeated; for example: --%s-arg '
+                          "'--setParameter logLevel=2'." % (binary, binary)))
+
+        # list command
+        list_parser = subparsers.add_parser('list',
+                                            help=('list MongoDB instances of '
+                                                  'this environment.'),
+                                            description=('list MongoDB '
+                                                         'instances of this '
+                                                         'environment.'))
+        list_parser.add_argument('--dir', action='store', default='./data',
+                                 help=('base directory to list nodes '
+                                       '(default=./data/)'))
+        list_parser.add_argument('--json', action='store_true', default=False,
+                                 help=('output in JSON format '))
+        list_parser.add_argument('--tags', action='store_true', default=False,
+                                 help=('outputs the tags for each instance. '
+                                       'Tags can be used to target instances '
+                                       'for start/stop/kill.'))
+        list_parser.add_argument('--startup', action='store_true',
+                                 default=False,
+                                 help=('outputs the startup command lines for '
+                                       'each instance.'))
+        list_parser.add_argument('--verbose', action='store_true',
+                                 default=False, help='alias for --tags.')
+
+        # list command
+        helptext = ('kills (or sends another signal to) MongoDB instances '
+                    'of this environment.')
+        desc = ('kills (or sends another signal to) MongoDB instances '
+                'of this environment.')
+        kill_parser = subparsers.add_parser('kill', help=helptext,
+                                            description=desc)
+        kill_parser.add_argument('tags', metavar='TAG', action='store',
+                                 nargs='*', default=[],
+                                 help=('without tags, all running nodes will '
+                                       'be killed. Provide additional tags to '
+                                       'narrow down the set of nodes to '
+                                       'kill.'))
+        kill_parser.add_argument('--dir', action='store', default='./data',
+                                 help=('base directory to kill nodes '
+                                       '(default=./data/)'))
+        kill_parser.add_argument('--signal', action='store', default=15,
+                                 help=('signal to send to processes, '
+                                       'default=15 (SIGTERM)'))
+        kill_parser.add_argument('--verbose', action='store_true',
+                                 default=False,
+                                 help='outputs more verbose information.')
+        if not arguments:
+            #if not any(args in arguments for args in ['--help', '-h']):
+            print("Detected mongod version: %s" % self.current_version)
+
+        # argparser is set up, now call base class run()
+        BaseCmdLineTool.run(self, arguments, get_unknowns=True)
+
+        # conditions on argument combinations
+        if (self.args['command'] == 'init' and
+                'single' in self.args and self.args['single']):
+            if self.args['arbiter']:
+                self.argparser.error("can't specify --arbiter for "
+                                     "single nodes.")
+
+        # replace path with absolute path, but store relative path as well
+        if ('dir' in self.args and self.args['dir']):
+            self.relative_dir = self.args['dir']
+            self.dir = os.path.abspath(self.args['dir'])
+            self.args['dir'] = self.dir
+
+        if (self.args['command'] is None):
+            self.argparser.print_help()
+            self.argparser.exit()
+        else:
+            # branch out in sub-commands
+            getattr(self, self.args['command'])()
+
+    # -- below are the main commands: init, start, stop, list, kill
+    def init(self):
+        """
+        Sub-command init.
+
+        Branches out to sharded, replicaset or single node methods.
+        """
+        # check for existing environment. Only allow subsequent
+        # 'mrun init' if they are identical.
+        if self._load_parameters():
+            if self.loaded_args != self.args:
+                raise SystemExit('A different environment already exists '
+                                 'at %s.' % self.dir)
+            first_init = False
+        else:
+            first_init = True
+
+        self.ssl_pymongo_options = self._get_ssl_pymongo_options(self.args)
+        self.tls_pymongo_options = self._get_tls_pymongo_options(self.args)
+
+        if (self._get_ssl_server_args() and not
+                self.args['sslAllowConnectionsWithoutCertificates'] and not
+                self.args['sslClientCertificate'] and not
+                self.args['sslClientPEMKeyFile']):
+            sys.stderr.write('warning: server requires certificates but no'
+                             ' --sslClientCertificate provided\n')
+
+        if (self._get_tls_server_args() and not
+                self.args['tlsAllowConnectionsWithoutCertificates'] and not
+                self.args['tlsClientCertificateKeyFile']):
+            sys.stderr.write('warning: server requires certificates but no'
+                             ' --tlsClientCertificateKeyFile provided\n')
+        # number of default config servers
+        if self.args['config'] == -1 and self.args["sharded"]:
+            if self.args['embeddedcsrs']:
+                print("Config members set to: " + str(self.args['nodes']))
+                self.args['config'] = self.args['nodes']
+            else:
+                print("Config members set to: 1")
+                self.args['config'] = 1
+
+        # add the 'csrs' parameter as default for MongoDB >= 3.3.0
+        if (version.parse(self.current_version) >= version.parse("3.3.0") or
+                version.parse(self.current_version) == version.parse("0.0.0")):
+            self.args['csrs'] = True
+
+        if self.args['embeddedcsrs'] and version.parse(self.current_version) < version.parse("8.0.0"):
+            print("--embeddedcsrs can only be used with MongoDB 8.0.0+")
+            sys.exit(1)
+
+        # Check if embedded is used, if it's the case the number of shards should be decremented by 1
+        if self.args['embeddedcsrs'] and 'sharded' in self.args and self.args['sharded']:
+            if len(self.args['sharded']) == 1:
+                self.args['sharded'][0] = str(int(self.args['sharded'][0]) - 1)
+
+        # construct startup strings
+        self._construct_cmdlines()
+
+        # write out parameters
+        if self.args['verbose']:
+            print("writing .mrun_startup file.")
+        self._store_parameters()
+
+        # exit if running in testing mode
+        if self.test:
+            return
+
+        # check if authentication is enabled, make key file
+        if self.args['auth'] and first_init:
+            if not os.path.exists(self.dir):
+                os.makedirs(self.dir)
+
+            keyfile_path = self._get_key_file_from_args()
+            if keyfile_path is not None:
+                try:
+                    self._read_key_file(keyfile_path)
+                except Exception:
+                    print(f'\n WARNING: Specified keyFile does not appear readable: {keyfile_path}\n')
+            else:
+                keyfile = os.path.join(self.dir, "keyfile")
+                print(f'Generating keyfile: {keyfile}')
+                os.system('openssl rand -base64 753 > "%s"' % keyfile)
+                if os.name != 'nt':
+                    os.system(f'chmod 600 "{keyfile}"')
+
+        # if not all ports are free, complain and suggest alternatives.
+        all_ports = self.get_tagged(['all'])
+        ports_avail = self.wait_for(all_ports, 0.1, 1, to_start=False)
+
+        if not all(map(itemgetter(1), ports_avail)):
+            dir_addon = (' --dir %s' % self.relative_dir
+                         if self.relative_dir != './data' else '')
+            errmsg = ('\nThe following ports are not available: %s\n\n'
+                      % ', '.join([str(p[0])
+                                   for p in ports_avail if not p[1]]))
+            errmsg += (" * If you want to restart nodes from this "
+                       "environment, use 'mrun start%s' instead.\n"
+                       % dir_addon)
+            errmsg += (" * If the ports are used by a different mrun "
+                       "environment, stop those first with 'mrun stop "
+                       "--dir <env>'.\n")
+            errmsg += (" * You can also specify a different port range with "
+                       "an additional '--port <startport>'\n")
+            raise SystemExit(errmsg)
+
+        requires_restart_for_auth = self._requires_restart_for_auth(first_init)
+        cluster_user_created = False
+
+        if self.args['sharded']:
+
+            shard_names = self._get_shard_names(self.args)
+            override_auth = requires_restart_for_auth
+
+            # start mongod (shard and config) nodes and wait
+            nodes = self.get_tagged(['mongod', 'down'])
+            self._start_on_ports(sorted(nodes), wait=True,
+                                 override_auth=override_auth)
+
+            # initiate replica sets if init is called for the first time
+            if first_init:
+                self._initiate_sharded_replsets(shard_names)
+
+            # add mongos
+            mongos = sorted(self.get_tagged(['mongos', 'down']))
+            self._start_on_ports(mongos, wait=True, override_auth=override_auth)
+
+            if first_init:
+                # add shards
+                mongos = sorted(self.get_tagged(['mongos']))
+                if (self.args['auth'] and self.args['initial-user'] and
+                        not requires_restart_for_auth):
+                    roles, _ = self._get_auth_roles()
+                    self._add_user(mongos[0], name=self.args['username'],
+                                   password=self.args['password'],
+                                   database=self.args['auth_db'],
+                                   roles=roles)
+                    cluster_user_created = True
+                    con = self.auth_client('localhost:%i' % mongos[0])
+                else:
+                    con = self.client('localhost:%i' % mongos[0])
+
+                shards_to_add = len(self.shard_connection_str)
+                nshards = con['config']['shards'].count_documents({})
+                if nshards < shards_to_add:
+                    if self.args['replicaset']:
+                        print("adding shards. can take up to 30 seconds...")
+                    else:
+                        print("adding shards.")
+
+                shard_conns_and_names = list(zip(self.shard_connection_str,
+                                                 shard_names))
+                while True:
+                    try:
+                        nshards = con['config']['shards'].count_documents({})
+                    except Exception:
+                        nshards = 0
+                    if nshards >= shards_to_add:
+                        break
+
+                    for conn_str, name in shard_conns_and_names:
+                        try:
+                            res = con['admin'].command(SON([('addShard',
+                                                             conn_str),
+                                                       ('name', name)]))
+                        except Exception as e:
+                            if self.args['verbose']:
+                                print('Shard addition failed: %s; will retry in a moment.' % e)
+                            continue
+
+                        if res['ok']:
+                            if self.args['verbose']:
+                                print("shard %s added successfully" % conn_str)
+                                shard_conns_and_names.remove((conn_str, name))
+                                break
+                        else:
+                            if self.args['verbose']:
+                                print('Shard addition failed: ' + res + ' - will retry')
+
+                    time.sleep(1)
+
+            if self.args['embeddedcsrs']:
+                print("Configuring embedded config servers")
+                mongos = sorted(self.get_tagged(['mongos']))
+                if (first_init and self.args['auth'] and
+                        self.args['initial-user'] and
+                        not requires_restart_for_auth):
+                    con = self.auth_client('localhost:%i' % mongos[0])
+                else:
+                    con = self.client('localhost:%i' % mongos[0])
+                con.admin.command({'transitionFromDedicatedConfigServer': 1})
+
+        elif self.args['single']:
+            # just start node
+            nodes = self.get_tagged(['single', 'down'])
+            self._start_on_ports(nodes, wait=False)
+
+        elif self.args['replicaset']:
+            # start nodes and wait
+            nodes = sorted(self.get_tagged(['mongod', 'down']))
+            self._start_on_ports(nodes, wait=True)
+
+            # initiate replica set
+            if first_init:
+                self._initiate_replset(nodes[0], self.args['name'])
+
+        # wait for all nodes to be running
+        nodes = self.get_tagged(['all'])
+        self.wait_for(nodes)
+
+        # now that nodes are running, add admin user if authentication enabled
+        if self.args['auth'] and self.args['initial-user'] and first_init:
+            self.discover()
+            nodes = []
+
+            if self.args['sharded']:
+                nodes = self.get_tagged(['mongos', 'running'])
+            elif self.args['single']:
+                nodes = self.get_tagged(['single', 'running'])
+            elif self.args['replicaset']:
+                print("waiting for primary to add a user.")
+                if self._wait_for_primary():
+                    nodes = self.get_tagged(['primary', 'running'])
+                else:
+                    raise RuntimeError("failed to find a primary, so adding "
+                                       "admin user isn't possible")
+
+            if not nodes:
+                raise RuntimeError("can't connect to server, so adding admin "
+                                   "user isn't possible")
+
+            roles, found_cluster_admin = self._get_auth_roles()
+
+            if not found_cluster_admin:
+                warnings.warn("the stop command will not work with auth "
+                              "because the user does not have the "
+                              "clusterAdmin role")
+
+            if not self.args['sharded'] or not cluster_user_created:
+                self._add_user(sorted(nodes)[0], name=self.args['username'],
+                               password=self.args['password'],
+                               database=self.args['auth_db'],
+                               roles=roles)
+
+            if self.args['sharded']:
+                for shard in shard_names:
+                    members = sorted(self.get_tagged([shard]))
+                    if self.args['verbose']:
+                        print("adding users to %s" % shard)
+                    self._add_user(members[0],
+                                   name=self.args['username'],
+                                   password=self.args['password'],
+                                   database=self.args['auth_db'],
+                                   roles=roles)
+
+            if self.args['verbose']:
+                print("added user %s on %s database" % (self.args['username'],
+                                                        self.args['auth_db']))
+
+        # in sharded env, if --mongos 0, kill the dummy mongos
+        if self.args['sharded'] and self.args['mongos'] == 0:
+            port = self.args['port']
+            print("shutting down temporary mongos on localhost:%s" % port)
+            username = self.args['username'] if self.args['auth'] else None
+            password = self.args['password'] if self.args['auth'] else None
+            authdb = self.args['auth_db'] if self.args['auth'] else None
+            shutdown_host(port, username, password, authdb)
+
+        # discover again, to get up-to-date info
+        self.discover()
+
+        # for sharded authenticated clusters, restart after first_init
+        # to enable auth if the cluster could not be set up with auth
+        if requires_restart_for_auth:
+            if self.args['verbose']:
+                print("restarting cluster to enable auth...")
+            self.restart()
+
+        if self.args['auth'] and self.args['initial-user']:
+            print('Username "%s", password "%s"'
+                  % (self.args['username'], self.args['password']))
+
+        if self.args['verbose']:
+            print("done.")
+
+    # Get the "mongod" version, useful for checking for support or
+    # non-support of features.
+    # Normally we expect to get back something like "db version v3.4.0",
+    # but with release candidates we get abck something like
+    # "db version v3.4.0-rc2". This code exact the "major.minor.revision"
+    # part of the string
+    def getMongoDVersion(self, fatal = True):
+        binary = "mongod"
+        if self.args and self.args.get('binarypath'):
+            binary = os.path.join(self.args['binarypath'], binary)
+
+        try:
+            out = check_mongo_server_output(binary, '--version', fatal)
+        except Exception:
+            return "0.0.0"
+
+        buf = BytesIO(out)
+        current_version = buf.readline().strip().decode('utf-8')
+        # remove prefix "db version v"
+        if current_version.rindex('v') > 0:
+            current_version = current_version.rpartition('v')[2]
+
+        # remove suffix making assumption that all release candidates
+        # equal revision 0
+        try:
+            if current_version.rindex('-') > 0:  # release candidate?
+                current_version = current_version.rpartition('-')[0]
+        except Exception:
+            pass
+
+        return current_version
+
+    def client(self, host_and_port, **kwargs):
+        kwargs.update(self.ssl_pymongo_options)
+        kwargs.update(self.tls_pymongo_options)
+        return MongoConnection(host_and_port, **kwargs)
+
+    def auth_client(self, host_and_port, **kwargs):
+        """Create a client, adding credentials when authentication is enabled."""
+        if self.args and self.args.get('auth'):
+            kwargs.update(username=self.args['username'],
+                          password=self.args['password'],
+                          authSource=self.args['auth_db'])
+        return self.client(host_and_port, **kwargs)
+
+    def stop(self):
+        """
+        Sub-command stop.
+
+        Parse the list of tags and stop the matching nodes. Each tag has a set
+        of nodes associated with it, and only the nodes matching all tags
+        (intersection) will be shut down.
+
+        Currently this is an alias for kill()
+        """
+        self.kill()
+
+    def start(self):
+        """Sub-command start."""
+        self.discover()
+
+        # startup_info only gets loaded from protocol version 2 on,
+        # check if it's loaded
+        if not self.startup_info:
+            # hack to make environment startable with older protocol
+            # versions < 2: try to start nodes via init if all nodes are down
+            if len(self.get_tagged(['down'])) == len(self.get_tagged(['all'])):
+                self.args = self.loaded_args
+                print("upgrading mrun environment meta-data.")
+                return self.init()
+            else:
+                raise SystemExit("These nodes were created with an older "
+                                 "version of mrun (v1.1.1 or below). To "
+                                 "upgrade this environment and make use of "
+                                 "the start/stop/list commands, stop all "
+                                 "nodes manually, then run 'mrun start' "
+                                 "again. You only have to do this once.")
+
+        # if new unknown_args are present, compare them with loaded ones
+        # (here we can be certain of protocol v2+)
+        if (self.args['binarypath'] is not None or
+                any(self.args.get('%s_arg' % binary) is not None
+                    for binary in ('mongod', 'mongos')) or
+                (self.unknown_args and
+                 set(self.unknown_args) != set(self.loaded_unknown_args))):
+
+            # store current args, use self.args from file (self.loaded_args)
+            start_args = self.args
+            start_unknown_args = self.unknown_args
+            self.args, self.unknown_args = self._get_start_cmd_args()
+            # construct new startup strings with updated unknown args.
+            # They are for this start only and will not be persisted in
+            # the .mrun_startup file
+            try:
+                self._construct_cmdlines()
+            finally:
+                # reset to original args for this start command
+                self.args = start_args
+                self.unknown_args = start_unknown_args
+        else:
+            self._get_key_file_from_args(self.loaded_args, self.loaded_unknown_args)
+
+        matches = self._get_ports_from_args(self.args, 'down')
+        if len(matches) == 0:
+            raise SystemExit('no nodes started.')
+
+        # start config servers first
+        config_matches = self.get_tagged(['config']).intersection(matches)
+        self._start_on_ports(config_matches, wait=True)
+
+        # start shards next
+        mongod_matches = (self.get_tagged(['mongod']) -
+                          self.get_tagged(['config']))
+        mongod_matches = mongod_matches.intersection(matches)
+        self._start_on_ports(mongod_matches, wait=True)
+
+        # now start mongos
+        mongos_matches = self.get_tagged(['mongos']).intersection(matches)
+        self._start_on_ports(mongos_matches)
+
+        # wait for all matched nodes to be running
+        self.wait_for(matches)
+
+        # refresh discover
+        self.discover()
+
+    def list(self):
+        """
+        Sub-command list.
+
+        Takes no further parameters. Will discover the current configuration
+        and print a table of all the nodes with status and port.
+        """
+        self.discover()
+        print_docs = []
+
+        # mongos
+        for node in sorted(self.get_tagged(['mongos'])):
+            doc = OrderedDict([('process', 'mongos'), ('port', node),
+                              ('status', 'running'
+                               if self.cluster_running[node] else 'down')])
+            print_docs.append(doc)
+
+        if len(self.get_tagged(['mongos'])) > 0:
+            print_docs.append(None)
+
+        # configs
+        # configs
+        # temporary list used to find the list of running nodes
+        tmp_config_list = []
+        string_config = "config server"
+        for node in sorted(self.get_tagged(['config'])):
+            if self.cluster_running[node]:
+                status = 'running'
+                if self._check_if_embeddedcsrs():
+                    string_config = "config shard"
+            else:
+                status = 'down'
+
+            doc = OrderedDict([('process', string_config),
+                              ('port', node),
+                              ('status', status)])
+            tmp_config_list.append(doc)
+
+        # construct the final list with the right config type
+        for item in tmp_config_list:
+            item['process'] = string_config
+            print_docs.append(item)
+
+        if len(self.get_tagged(['config'])) > 0:
+            print_docs.append(None)
+
+        # mongod
+        for shard in self._get_shard_names(self.loaded_args):
+            tags = []
+            replicaset = ('replicaset' in self.loaded_args and
+                          self.loaded_args['replicaset'])
+            padding = ''
+
+            if shard:
+                print_docs.append(shard)
+                tags.append(shard)
+                padding = '    '
+
+            if replicaset:
+                # primary
+                primary = self.get_tagged(tags + ['primary', 'running'])
+                if len(primary) > 0:
+                    node = list(primary)[0]
+                    print_docs.append(OrderedDict
+                                      ([('process', padding + 'primary'),
+                                        ('port', node),
+                                        ('status', 'running'
+                                         if self.cluster_running[node]
+                                         else 'down')]))
+
+                # secondaries
+                secondaries = self.get_tagged(tags + ['secondary', 'running'])
+                for node in sorted(secondaries):
+                    print_docs.append(OrderedDict
+                                      ([('process', padding + 'secondary'),
+                                        ('port', node),
+                                        ('status', 'running'
+                                         if self.cluster_running[node]
+                                         else 'down')]))
+
+                # data-bearing nodes that are down or not in the
+                # replica set yet
+                mongods = self.get_tagged(tags + ['mongod'])
+                arbiters = self.get_tagged(tags + ['arbiter'])
+
+                nodes = sorted(mongods - primary - secondaries - arbiters)
+                for node in nodes:
+                    print_docs.append(OrderedDict
+                                      ([('process', padding + 'mongod'),
+                                        ('port', node),
+                                        ('status', 'running'
+                                         if self.cluster_running[node]
+                                         else 'down')]))
+
+                # arbiters
+                for node in arbiters:
+                    print_docs.append(OrderedDict
+                                      ([('process', padding + 'arbiter'),
+                                        ('port', node),
+                                        ('status', 'running'
+                                         if self.cluster_running[node]
+                                         else 'down')]))
+
+            else:
+                nodes = self.get_tagged(tags + ['mongod'])
+                if len(nodes) > 0:
+                    node = nodes.pop()
+                    print_docs.append(OrderedDict
+                                      ([('process', padding + 'single'),
+                                        ('port', node),
+                                        ('status', 'running'
+                                         if self.cluster_running[node]
+                                         else 'down')]))
+            if shard:
+                print_docs.append(None)
+
+        processes = self._get_processes()
+        startup = self.startup_info
+
+        # print tags as well
+        for doc in [x for x in print_docs if type(x) == OrderedDict]:
+            try:
+                doc['pid'] = processes[doc['port']].pid
+            except KeyError:
+                doc['pid'] = '-'
+
+            if self.args['verbose'] or self.args['tags']:
+                tags = self.get_tags_of_port(doc['port'])
+                doc['tags'] = ', '.join(tags)
+
+            if self.args['startup']:
+                try:
+                    # first try running process (startup may be modified
+                    # via start command)
+                    doc['startup command'] = ' '.join(processes[doc['port']]
+                                                      .cmdline())
+                except KeyError:
+                    # if not running, use stored startup_info
+                    doc['startup command'] = startup[str(doc['port'])]
+
+        if (self.args['json']):
+            print(json.dumps(print_docs))
+        else:
+            print()
+            print_docs.append(None)
+            print_table(print_docs)
+            if self.loaded_args.get('auth'):
+                print('\tauth: "%s:%s"' % (self.loaded_args.get('username'),
+                                        self.loaded_args.get('password')))
+
+    def kill(self):
+        self.discover()
+
+        # get matching tags, can only send signals to running nodes
+        matches = self._get_ports_from_args(self.args, 'running')
+        processes = self._get_processes()
+
+        # convert signal to int, default is SIGTERM for graceful shutdown
+        sig = self.args.get('signal') or 'SIGTERM'
+        if os.name == 'nt':
+            sig = signal.CTRL_BREAK_EVENT
+        if type(sig) == int:
+            pass
+        elif isinstance(sig, str):
+            try:
+                sig = int(sig)
+            except ValueError:
+                try:
+                    sig = getattr(signal, sig)
+                except AttributeError:
+                    raise SystemExit("can't parse signal '%s', use integer or "
+                                     "signal name (SIGxxx)." % sig)
+        for port in processes:
+            # only send signal to matching processes
+            if port in matches:
+                p = processes[port]
+                p.send_signal(sig)
+                if self.args['verbose']:
+                    print(" %s on port %i, pid=%i" % (p.name, port, p.pid))
+
+        print("sent signal %s to %i process%s."
+              % (sig, len(matches), '' if len(matches) == 1 else 'es'))
+
+        # there is a very brief period in which nodes are not reachable
+        # anymore, but the port is not torn down fully yet and an immediate
+        # start command would fail. This very short sleep prevents that case,
+        # and it is practically not noticable by users.
+        time.sleep(0.1)
+
+        # refresh discover
+        self.discover()
+
+    def restart(self):
+
+        # Reject invalid overrides before stopping any running processes.
+        if self._load_parameters() and self.startup_info:
+            args, unknown_args = self._get_start_cmd_args()
+            self._get_key_file_from_args(args, unknown_args)
+
+        # get all running processes
+        processes = self._get_processes()
+        procs = [processes[k] for k in list(processes.keys())]
+
+        # stop nodes via stop command
+        self.stop()
+
+        # wait until all processes terminate
+        psutil.wait_procs(procs)
+
+        # start nodes again via start command
+        self.start()
+
+    def _get_auth_roles(self):
+        roles = []
+        found_cluster_admin = False
+        if self.args['auth_role_docs']:
+            for role_str in self.args['auth_roles']:
+                role_doc = json.loads(role_str)
+                roles.append(role_doc)
+                if (role_doc['role'] == "clusterAdmin" and
+                        role_doc.get('db', 'admin') == 'admin'):
+                    found_cluster_admin = True
+        else:
+            roles = self.args['auth_roles']
+            found_cluster_admin = "clusterAdmin" in roles
+        return roles, found_cluster_admin
+
+    def _localhost_auth_bypass_disabled(self):
+        arguments = (self._get_args_for_binary('mongod') +
+                     self._get_args_for_binary('mongos'))
+        params = ' '.join(arguments)
+        return re.search(r'enableLocalhostAuthBypass\s*[=:]\s*(?:0|false)\b',
+                         params, re.IGNORECASE) is not None
+
+    def _has_config_file_argument(self):
+        return any(arg.split('=', 1)[0] in ('-f', '--config')
+                   for binary in ('mongod', 'mongos')
+                   for arg in self._get_args_for_binary(binary))
+
+    def _requires_restart_for_auth(self, first_init):
+        if not self.args['sharded']:
+            return False
+        if not (self.args['auth'] and first_init):
+            return False
+        if not self.args['initial-user']:
+            return True
+        if self.args['auth_db'] != 'admin':
+            return True
+        _, found_cluster_admin = self._get_auth_roles()
+        # A config file may disable localhost auth bypass, so use the fallback
+        # without attempting to interpret the contents of the file.
+        return (not found_cluster_admin or
+                self._localhost_auth_bypass_disabled() or
+                self._has_config_file_argument())
+
+    # --- below are api helper methods, can be called after creating an
+    # MRunTool() object
+
+    def discover(self):
+        """
+        Fetch state for each processes.
+
+        Build the self.cluster_tree, self.cluster_tags, self.cluster_running
+        data structures, needed for sub-commands start, stop, list.
+        """
+        # need self.args['command'] so fail if it's not available
+        if (not self.args or 'command' not in self.args or not
+                self.args['command']):
+            return
+
+        # load .mrun_startup file for start, stop, list, use current
+        # parameters for init
+        if self.args['command'] == 'init':
+            self.loaded_args = self.args
+            self.loaded_unknown_args = self.unknown_args
+        else:
+            if not self._load_parameters():
+                startup_file = os.path.join(self.dir, ".mrun_startup")
+                raise SystemExit("Can't read %s, use 'mrun init ...' first."
+                                 % startup_file)
+
+        self.ssl_pymongo_options = self._get_ssl_pymongo_options(self.loaded_args)
+        self.tls_pymongo_options = self._get_tls_pymongo_options(self.loaded_args)
+
+        # reset cluster_* variables
+        self.cluster_tree = {}
+        self.cluster_tags = defaultdict(list)
+        self.cluster_running = {}
+
+        # get shard names
+        shard_names = self._get_shard_names(self.loaded_args)
+
+        # some shortcut variables
+        is_sharded = ('sharded' in self.loaded_args and
+                      self.loaded_args['sharded'] is not None)
+        is_replicaset = ('replicaset' in self.loaded_args and
+                         self.loaded_args['replicaset'])
+        is_single = 'single' in self.loaded_args and self.loaded_args['single']
+        has_arbiter = ('arbiter' in self.loaded_args and
+                       self.loaded_args['arbiter'])
+
+        # determine number of nodes to inspect
+        if is_sharded:
+            num_config = self.loaded_args['config']
+            # at least one temp. mongos for adding shards, will be
+            # killed later on
+            num_mongos = max(1, self.loaded_args['mongos'])
+            num_shards = len(shard_names)
+        else:
+            num_shards = 1
+            num_config = 0
+            num_mongos = 0
+
+        num_nodes_per_shard = self.loaded_args['nodes'] if is_replicaset else 1
+        if has_arbiter:
+            num_nodes_per_shard += 1
+
+        num_nodes = num_shards * num_nodes_per_shard + num_config + num_mongos
+
+        current_port = self.loaded_args['port']
+
+        # tag all nodes with 'all'
+        self.cluster_tags['all'].extend(list(range(current_port,
+                                                   current_port + num_nodes)))
+
+        # tag all nodes with their port number (as string) and whether
+        # they are running
+        ports = range(current_port, current_port + num_nodes)
+        # Probe concurrently, but update the shared topology in port order.
+        with ThreadPoolExecutor(max_workers=min(32, max(1, num_nodes))) as executor:
+            running_states = list(executor.map(self.is_running, ports))
+
+        for port, running in zip(ports, running_states):
+            self.cluster_tags[str(port)].append(port)
+            self.cluster_running[port] = running
+            self.cluster_tags['running' if running else 'down'].append(port)
+
+        # find all mongos
+        for i in range(num_mongos):
+            port = i + current_port
+
+            # add mongos to cluster tree
+            self.cluster_tree.setdefault('mongos', []).append(port)
+            # add mongos to tags
+            self.cluster_tags['mongos'].append(port)
+
+        current_port += num_mongos
+
+        # find all mongods (sharded, replicaset or single)
+        if shard_names is None:
+            shard_names = [None]
+
+        for shard in shard_names:
+            port_range = list(range(current_port,
+                                    current_port + num_nodes_per_shard))
+
+            # all of these are mongod nodes
+            self.cluster_tags['mongod'].extend(port_range)
+
+            if shard:
+                # if this is a shard, store in cluster_tree and tag shard name
+                self.cluster_tree.setdefault('shard', []).append(port_range)
+                self.cluster_tags[shard].extend(port_range)
+
+            if is_replicaset:
+                # get replica set states
+                rs_name = shard if shard else self.loaded_args['name']
+
+                try:
+                    mrsc = self.client(
+                        ','.join('localhost:%i' % i for i in port_range),
+                        replicaSet=rs_name)
+
+                    # primary, secondaries, arbiters
+                    # @todo: this is no longer working because MongoClient
+                    # is now non-blocking
+                    if mrsc.primary:
+                        self.cluster_tags['primary'].append(mrsc.primary[1])
+                    self.cluster_tags['secondary'].extend(list(map
+                                                          (itemgetter(1),
+                                                           mrsc.secondaries)))
+                    self.cluster_tags['arbiter'].extend(list(map(itemgetter(1),
+                                                             mrsc.arbiters)))
+
+                    # secondaries in cluster_tree (order is now important)
+                    self.cluster_tree.setdefault('secondary', [])
+                    for i, secondary in enumerate(sorted(map
+                                                         (itemgetter(1),
+                                                          mrsc.secondaries))):
+                        if len(self.cluster_tree['secondary']) <= i:
+                            self.cluster_tree['secondary'].append([])
+                        self.cluster_tree['secondary'][i].append(secondary)
+
+                except (ConnectionFailure, ConfigurationError):
+                    pass
+
+            elif is_single:
+                self.cluster_tags['single'].append(current_port)
+
+            # increase current_port
+            current_port += num_nodes_per_shard
+
+        # add config server to cluster tree
+        self.cluster_tree.setdefault('config', []).append(port)
+
+        for i in range(num_config):
+            port = i + current_port
+
+            try:
+                mc = self.client('localhost:%i' % port, directConnection=True)
+                mc.admin.command('ping')
+                running = True
+
+            except ConnectionFailure:
+                # node not reachable
+                running = False
+
+            # add config server to cluster tree
+            self.cluster_tree.setdefault('config', []).append(port)
+            # add config server to tags
+            self.cluster_tags['config'].append(port)
+            self.cluster_tags['mongod'].append(port)
+
+        current_port += num_mongos
+
+    def is_running(self, port):
+        """Return True if a host on a specific port is running."""
+        try:
+            con = self.client('localhost:%s' % port, directConnection=True)
+            con.admin.command('ping')
+            return True
+        except (AutoReconnect, ConnectionFailure, OperationFailure):
+            # Catch OperationFailure to work around SERVER-31916.
+            return False
+
+    def get_tagged(self, tags):
+        """
+        Tag format.
+
+        The format for the tags list is tuples for tags: mongos, config, shard,
+        secondary tags of the form (tag, number), e.g. ('mongos', 2) which
+        references the second mongos in the list. For all other tags, it is
+        simply the string, e.g. 'primary'.
+        """
+        # if tags is a simple string, make it a list (note: tuples like
+        # ('mongos', 2) must be in a surrounding list)
+        if not hasattr(tags, '__iter__') and type(tags) == str:
+            tags = [tags]
+
+        nodes = set(self.cluster_tags['all'])
+
+        for tag in tags:
+            if re.match(r"\w+ \d{1,2}", tag):
+                # special case for tuple tags: mongos, config, shard,
+                # secondary. These can contain a number
+                tag, number = tag.split()
+
+                try:
+                    branch = self.cluster_tree[tag][int(number) - 1]
+                except (IndexError, KeyError):
+                    continue
+
+                if hasattr(branch, '__iter__'):
+                    subset = set(branch)
+                else:
+                    subset = set([branch])
+            else:
+                # otherwise use tags dict to get the subset
+                subset = set(self.cluster_tags[tag])
+
+            nodes = nodes.intersection(subset)
+
+        return nodes
+
+    def get_tags_of_port(self, port):
+        """
+        Get all tags related to a given port.
+
+        This is the inverse of what is stored in self.cluster_tags).
+        """
+        return(sorted([tag for tag in self.cluster_tags
+                       if port in self.cluster_tags[tag]]))
+
+    def wait_for(self, ports, interval=0.1, timeout=30, to_start=True):
+        """
+        Spawn threads to ping host using a list of ports.
+
+        Returns when all hosts are running (if to_start=True) / shut down (if
+        to_start=False).
+        """
+        threads = []
+        queue = Queue.Queue()
+
+        for port in ports:
+            threads.append(threading.Thread(target=wait_for_host, args=(
+                port, interval, timeout, to_start, queue,
+                self.ssl_pymongo_options, self.tls_pymongo_options)))
+
+        if self.args and 'verbose' in self.args and self.args['verbose']:
+            print("waiting for nodes %s..."
+                  % ('to start' if to_start else 'to shutdown'))
+
+        for thread in threads:
+            thread.start()
+
+        for thread in threads:
+            thread.join()
+
+        # get all results back and return tuple
+        return tuple(queue.get_nowait() for _ in ports)
+
+    # --- below here are internal helper methods, do not call externally ---
+
+    def _load_parameters(self):
+        """
+        Load the .mrun_startup file that exists in each datadir.
+
+        Handles different protocol versions.
+        """
+        datapath = self.dir
+
+        startup_file = os.path.join(datapath, '.mrun_startup')
+        if not os.path.exists(startup_file):
+            return False
+
+        in_dict = json.load(open(startup_file, 'rb'))
+
+        # handle legacy version without versioned protocol
+        if 'protocol_version' not in in_dict:
+            in_dict['protocol_version'] = 1
+            self.loaded_args = in_dict
+            self.startup_info = {}
+            # hostname was added recently
+            self.loaded_args['hostname'] = socket.gethostname()
+
+        elif in_dict['protocol_version'] == 2:
+            self.startup_info = in_dict['startup_info']
+            self.loaded_unknown_args = in_dict['unknown_args']
+            self.loaded_args = in_dict['parsed_args']
+
+        # changed 'authentication' to 'auth', if present (from old env) rename
+        if 'authentication' in self.loaded_args:
+            self.loaded_args['auth'] = self.loaded_args['authentication']
+            del self.loaded_args['authentication']
+
+        # In versions <= 1.8.0, mongod_arg and mongos_arg did not exist, so set
+        # missing values to None.
+        for binary in ('mongod', 'mongos'):
+            self.loaded_args.setdefault('%s_arg' % binary, None)
+
+        return True
+
+    def _store_parameters(self):
+        """Store startup params and config in datadir/.mrun_startup."""
+        datapath = self.dir
+
+        out_dict = {
+            'protocol_version': 2,
+            'mrun_version': __version__,
+            'parsed_args': self.args,
+            'unknown_args': self.unknown_args,
+            'startup_info': self.startup_info
+        }
+
+        if not os.path.exists(datapath):
+            os.makedirs(datapath)
+        try:
+            json.dump(out_dict,
+                      open(os.path.join(datapath,
+                                        '.mrun_startup'), 'w'), indent=-1)
+        except Exception as ex:
+            print("ERROR STORING Parameters:", ex)
+
+    def _create_paths(self, basedir, name=None):
+        """Create datadir and subdir paths."""
+        if name:
+            datapath = os.path.join(basedir, name)
+        else:
+            datapath = basedir
+
+        dbpath = os.path.join(datapath, 'db')
+        if not os.path.exists(dbpath):
+            os.makedirs(dbpath)
+        if self.args['verbose']:
+            print('creating directory: %s' % dbpath)
+
+        return datapath
+
+    def _get_ports_from_args(self, args, extra_tag):
+        tags = []
+        if 'tags' not in args:
+            args['tags'] = []
+
+        for tag1, tag2 in zip(args['tags'][:-1], args['tags'][1:]):
+            if re.match(r'^\d{1,2}$', tag1):
+                print("warning: ignoring numeric value '%s'" % tag1)
+                continue
+
+            if re.match(r'^\d{1,2}$', tag2):
+                if tag1 in ['mongos', 'shard', 'secondary', 'config']:
+                    # combine tag with number, separate by string
+                    tags.append('%s %s' % (tag1, tag2))
+                    continue
+                else:
+                    print("warning: ignoring numeric value '%s' after '%s'"
+                          % (tag2, tag1))
+
+            tags.append(tag1)
+
+        if len(args['tags']) > 0:
+            tag = args['tags'][-1]
+            if not re.match(r'^\d{1,2}$', tag):
+                tags.append(tag)
+
+        tags.append(extra_tag)
+
+        matches = self.get_tagged(tags)
+        return matches
+
+    def _get_args_for_binary(self, binary):
+        """Return shared passthrough arguments followed by arguments for binary.
+
+        Each scoped option supplies a bundle of arguments. Flatten the bundles
+        in their original order and append them to the shared unknown arguments.
+        """
+        binary_scoped_args = (self.args or {}).get('%s_arg' % binary) or []
+        return self.unknown_args + [arg for bundle in binary_scoped_args for arg in bundle]
+
+    def _get_start_cmd_args(self):
+        """Combine saved arguments with temporary start/restart overrides."""
+        args = self.loaded_args.copy()
+        if self.args['binarypath'] is not None:
+            args['binarypath'] = self.args['binarypath']
+        for binary in ('mongod', 'mongos'):
+            name = '%s_arg' % binary
+            if self.args.get(name) is not None:
+                args[name] = self.args[name]
+        return args, self.unknown_args or self.loaded_unknown_args
+
+    def _get_key_file_from_args(self, args=None, unknown_args=None):
+        """Return the keyFile path if both binaries resolve to the same value."""
+        if args is None:
+            args = self.args or {}
+        if unknown_args is None:
+            unknown_args = self.unknown_args
+
+        paths = {}
+        for binary in ('mongod', 'mongos'):
+            binary_scoped_args = args.get('%s_arg' % binary) or []
+            arguments = unknown_args + [arg for bundle in binary_scoped_args for arg in bundle]
+            path = None
+            for i, arg in enumerate(arguments):
+                if arg.startswith('--keyFile='):
+                    path = arg.split('=', 1)[1]
+                elif arg == '--keyFile':
+                    if i + 1 == len(arguments) or arguments[i + 1].startswith('-'):
+                        raise SystemExit('--keyFile requires a path')
+                    path = arguments[i + 1]
+                else:
+                    continue
+                if not path:
+                    raise SystemExit('--keyFile requires a path')
+            paths[binary] = path
+
+        if paths['mongod'] != paths['mongos']:
+            raise SystemExit('mongod and mongos must use the same --keyFile path; '
+                             'specify it in shared arguments or for both binaries')
+        return paths['mongod']
+
+    def _filter_valid_arguments(self, arguments, binary="mongod",
+                                config=False):
+        """
+        Return a list of accepted arguments.
+
+        Check which arguments in list are accepted by the specified binary
+        (mongod, mongos). If an argument does not start with '-' but its
+        preceding argument was accepted, then it is accepted as well. Example
+        ['--slowms', '1000'] both arguments would be accepted for a mongod.
+        """
+        # get the help list of the binary
+        if self.args and self.args['binarypath']:
+            binary = os.path.join(self.args['binarypath'], binary)
+
+        try:
+            out = check_mongo_server_output(binary, '--help')
+        except Exception as exc:
+            raise SystemExit("Fatal error trying get output from `%s`: %s. "
+                "Is the binary in your path?" % (exc, binary))
+
+        accepted_arguments = []
+        # extract all arguments starting with a '-'
+        for line in [option for option in out.decode('utf-8').split('\n')]:
+            line = line.lstrip()
+            if line.startswith('-'):
+                argument = line.split()[0]
+                accepted_arguments.append(argument)
+
+        # add undocumented options
+        accepted_arguments.append('--setParameter')
+        if binary.endswith('mongod'):
+            accepted_arguments.append('--wiredTigerEngineConfigString')
+
+        # filter valid arguments
+        result = []
+        accept_value = False
+        for arg in arguments:
+            if arg.startswith('-'):
+                accept_value = False
+                # check if the binary accepts this argument
+                # or special case -vvv for any number of v
+                argname = arg.split('=', 1)[0]
+                if (binary.endswith('mongod') and config and
+                        argname in self.UNSUPPORTED_CONFIG_ARGS):
+                    if self.args['verbose']:
+                        print(f"Unsupported config arg: {argname}")
+                    continue
+                elif argname in accepted_arguments or re.match(r'-v+', arg):
+                    result.append(arg)
+                    accept_value = '=' not in arg
+                elif (binary.endswith('mongod') and
+                        argname in self.UNDOCUMENTED_MONGOD_ARGS):
+                    result.append(arg)
+                    accept_value = '=' not in arg
+                elif self.ignored_arguments.get(binary + argname) is None:
+                    # warn once for each combination of binary and unknown arg
+                    self.ignored_arguments[binary + argname] = True
+                    if not (binary.endswith("mongos") and
+                            arg in self.UNSUPPORTED_MONGOS_ARGS):
+                        print("warning: ignoring unknown argument %s for %s" %
+                              (arg, binary))
+            elif accept_value:
+                # if it doesn't start with a '-', it could be the value of
+                # the last argument, e.g. `--slowms 1000`
+                result.append(arg)
+                accept_value = False
+
+        # return valid arguments as joined string
+        if os.name == 'nt':
+            return mslex.join(result)
+        return shlex.join(result)
+
+    def _get_ssl_server_args(self):
+        s = ''
+        if not self.ssl_server_args:
+            return s
+
+        for parser in self.ssl_args, self.ssl_server_args:
+            for action in parser._group_actions:
+                name = action.dest
+                value = self.args.get(name)
+                if value:
+                    if value is True:
+                        s += ' --%s' % (name,)
+                    else:
+                        s += ' --%s "%s"' % (name, value)
+
+        return s
+
+    def _get_ssl_pymongo_options(self, args):
+        opts = {}
+        if not self.ssl_server_args:
+            return opts
+
+        # Map SSL parameters to TLS equivalents for PyMongo 4.0+
+        # https://pymongo.readthedocs.io/en/stable/migrate-to-pymongo4.html#renamed-uri-options
+        for parser in [self.ssl_server_args]:
+            for action in parser._group_actions:
+                name = action.dest
+                value = args.get(name)
+                if value:
+                    opts['tls'] = True
+                    opts['tlsAllowInvalidCertificates'] = True
+        for parser in self.ssl_args, self.ssl_client_args:
+            for action in parser._group_actions:
+                name = action.dest
+                value = args.get(name)
+                if value:
+                    opts['tls'] = True
+
+                    if name == 'sslClientCertificate':
+                        opts['tlsCertificateKeyFile'] = value
+                    elif name == 'sslClientPEMKeyPassword':
+                        opts['tlsCertificateKeyFilePassword'] = value
+                    elif name == 'sslAllowInvalidCertificates':
+                        opts['tlsAllowInvalidCertificates'] = True
+                    elif name == 'sslAllowInvalidHostnames':
+                        opts['tlsAllowInvalidHostnames'] = True
+                    elif name == 'sslCAFile':
+                        opts['tlsCAFile'] = value
+                    elif name == 'sslCRLFile':
+                        opts['tlsCRLFile'] = value
+
+        return opts
+
+    def _get_tls_server_args(self):
+        s = ''
+        if not self.tls_server_args:
+            return s
+
+        for parser in self.tls_args, self.tls_server_args:
+            for action in parser._group_actions:
+                name = action.dest
+                value = self.args.get(name)
+                if value:
+                    if value is True:
+                        s += ' --%s' % (name,)
+                    else:
+                        s += ' --%s "%s"' % (name, value)
+
+        return s
+
+    def _get_tls_pymongo_options(self, args):
+        opts = {}
+        if not self.tls_server_args:
+            return opts
+
+        for parser in [self.tls_server_args]:
+            for action in parser._group_actions:
+                name = action.dest
+                value = args.get(name)
+                if value:
+                    opts['tls'] = True
+        for parser in self.tls_args, self.tls_client_args:
+            for action in parser._group_actions:
+                name = action.dest
+                value = args.get(name)
+                if value:
+                    opts['tls'] = True
+
+                    # TLS parameters require PyMongo 3.9.0+
+                    # https://api.mongodb.com/python/3.9.0/changelog.html
+                    if name == 'tlsClientCertificateKeyFile':
+                        opts['tlsCertificateKeyFile'] = value
+                    elif name == 'tlsClientCertificateKeyFilePassword':
+                        opts['tlsCertificateKeyFilePassword'] = value
+                    elif name == 'tlsAllowInvalidCertificates':
+                        opts['tlsAllowInvalidCertificates'] = True
+                    elif name == 'tlsAllowInvalidHostnames':
+                        opts['tlsAllowInvalidHostnames'] = True
+                    elif name == 'tlsCAFile':
+                        opts['tlsCAFile'] = value
+                    elif name == 'tlsCRLFile':
+                        opts['tlsCRLFile'] = value
+
+        return opts
+
+    def _get_shard_names(self, args):
+        """
+        Get the shard names based on the self.args['sharded'] parameter.
+
+        If it's a number, create shard names of type shard##, where ## is a
+        2-digit number. Returns a list [None] if no shards are present.
+        """
+        if 'sharded' in args and args['sharded']:
+            if len(args['sharded']) == 1:
+                try:
+                    # --sharded was a number, name shards shard01, shard02,
+                    # ... (only works with replica sets)
+                    n_shards = int(args['sharded'][0])
+                    shard_names = ['shard%.2i'
+                                   % (i + 1) for i in range(n_shards)]
+                except ValueError:
+                    # --sharded was a string, use it as name for the one shard
+                    shard_names = args['sharded']
+            else:
+                shard_names = args['sharded']
+        else:
+            shard_names = [None]
+        return shard_names
+
+    def _get_log_path(self, command_str):
+        match = re.search(r'--logpath ([^\s]+)', command_str)
+        return match.group(1)
+
+    def _get_last_error_log(self, command_str):
+        log_path = self._get_log_path(command_str)
+        loglines = ''
+        try:
+            with open(log_path, 'rb') as logfile:
+                for line in logfile:
+                    if not line.startswith('----- BEGIN BACKTRACE -----'):
+                        loglines += line
+                    else:
+                        break
+        except IOError:
+            pass
+        return loglines
+
+    def _without_keyfile(self, command_str):
+        """Remove keyfile options and their values from a startup command."""
+        quoting = mslex if os.name == 'nt' else shlex
+        if os.name == 'nt':
+            # MongoDB uses a modern Windows C runtime. mslex also handles the
+            # cmd.exe caret escapes used to protect shell metacharacters.
+            arguments = iter(quoting.split(command_str, ucrt=True))
+        else:
+            arguments = iter(quoting.split(command_str))
+        result = []
+        removed = False
+        for arg in arguments:
+            if arg == '--keyFile':
+                next(arguments, None)
+                removed = True
+            elif arg.startswith('--keyFile='):
+                removed = True
+            else:
+                result.append(arg)
+        if os.name == 'nt' and not removed:
+            return command_str
+        return quoting.join(result)
+
+    def _start_on_ports(self, ports, wait=False, override_auth=False):
+        if override_auth and self.args['verbose']:
+            print("creating cluster without auth for setup, "
+                  "will enable auth at the end...")
+
+        def start_port(port):
+            command_str = self.startup_info[str(port)]
+
+            if override_auth:
+                # this is to set up sharded clusters without auth first,
+                # then relaunch with auth
+                command_str = self._without_keyfile(command_str)
+
+            binary = command_str.split()[0]
+            if '--configsvr' in command_str:
+                binary = 'config server'
+
+            if self.args['verbose']:
+                print("launching: %s" % command_str, flush=True)
+            else:
+                print("launching: %s on port %s" % (binary, port), flush=True)
+
+            try:
+                if os.name == 'nt':
+                    subprocess.check_call(command_str, shell=True)
+                    # create sub process on windows doesn't wait for output,
+                    # wait a few seconds for mongod instance up
+                    time.sleep(5)
+                elif sys.platform == 'darwin':
+                    proc = subprocess.Popen(command_str, shell=True,
+                                           stdout=subprocess.DEVNULL,
+                                           stderr=subprocess.STDOUT,
+                                           start_new_session=True)
+                    time.sleep(0.5)
+                    returncode = proc.poll()
+                    if returncode is not None and returncode != 0:
+                        raise SystemExit(f"Process failed to start, return code {returncode}. Tried to launch: {command_str}")
+                else:
+                    subprocess.check_output([command_str], shell=True,
+                                            stderr=subprocess.STDOUT)
+
+            except subprocess.CalledProcessError as e:
+                print(e.output)
+                print(self._get_last_error_log(command_str), file=sys.stderr)
+                log_path = self._get_log_path(command_str)
+                raise SystemExit("can't start process, return code %i. "
+                                  "tried to launch: %s\nlog: %s"
+                                  % (e.returncode, command_str, log_path))
+
+        port_list = list(ports)
+        with ThreadPoolExecutor(max_workers=min(32, max(1, len(port_list)))) as executor:
+            list(executor.map(start_port, port_list))
+
+        if wait:
+            self.wait_for(ports)
+
+    def _initiate_sharded_replsets(self, shard_names):
+        """Initialize the config server and shard replica sets concurrently."""
+        replsets = []
+        if self.args['csrs']:
+            if self.args['verbose']:
+                print('Initiating config server replica set.')
+            members = sorted(self.get_tagged(['config']))
+            replsets.append((members[0], 'configRepl'))
+        for shard in shard_names:
+            if self.args['verbose']:
+                print('Initiating shard replica set %s.' % shard)
+            members = sorted(self.get_tagged([shard]))
+            replsets.append((members[0], shard))
+
+        # Each set is independent, but all must initialize before mongos starts.
+        with ThreadPoolExecutor(max_workers=min(32, max(1, len(replsets)))) as executor:
+            futures = [executor.submit(self._initiate_replset, port, name)
+                       for port, name in replsets]
+            for future in futures:
+                future.result()
+
+    def _initiate_replset(self, port, name, maxwait=30):
+        """Initiate replica set."""
+        if not self.args['replicaset'] and name != 'configRepl':
+            if self.args['verbose']:
+                print('Skipping replica set initialization for %s' % name)
+            return
+
+        con = self.client('localhost:%i' % port, directConnection=True)
+        try:
+            rs_status = con['admin'].command({'replSetGetStatus': 1})
+            return rs_status
+        except OperationFailure:
+            # not initiated yet
+
+            if self.args['verbose']:
+                print("initializing replica set '%s' with configuration: %s"
+                      % (name, self.config_docs[name]))
+
+            initiated = False
+            for i in range(maxwait):
+                try:
+                    con['admin'].command({'replSetInitiate':
+                                          self.config_docs[name]})
+                    initiated = True
+                    break
+                except OperationFailure as e:
+                    print('Replica set initialization failed: %s - will retry' % e)
+                    time.sleep(1)
+
+            if initiated:
+                print(f"replica set '{name}' initialized.")
+            else:
+                raise SystemExit(f"replica set '{name}' failed to initialize.")
+
+    def _add_user(self, port, name, password, database, roles):
+        con = self.client('localhost:%i' % port, serverSelectionTimeoutMS=10000)
+
+        if database == "$external":
+            password = None
+
+        try:
+            con[database].command("createUser", name, pwd=password, roles=roles)
+        except OperationFailure as e:
+            raise e
+
+    def _get_processes(self):
+        all_ports = self.get_tagged(['running'])
+
+        process_dict = {}
+
+        for p in psutil.process_iter():
+            # deal with zombie process errors in OSX
+            try:
+                name = p.name()
+            except psutil.NoSuchProcess:
+                continue
+
+            # skip all but mongod / mongos
+            if os.name == 'nt':
+                if name not in ['mongos.exe', 'mongod.exe']:
+                    continue
+            else:
+                if name not in ['mongos', 'mongod']:
+                    continue
+
+            port = None
+            for possible_port in self.startup_info:
+                # compare ports based on command line argument
+                startup = self.startup_info[possible_port].split()
+                try:
+                    p_port = p.cmdline()[p.cmdline().index('--port') + 1]
+                    startup_port = startup[startup.index('--port') + 1]
+                except ValueError:
+                    continue
+
+                if str(p_port) == str(startup_port):
+                    port = int(possible_port)
+                    break
+
+            # only consider processes belonging to this environment
+            if port in all_ports:
+                process_dict[port] = p
+
+        return process_dict
+
+    def _wait_for_primary(self):
+
+        hosts = ([x['host']
+                  for x in self.config_docs[self.args['name']]['members']])
+        rs_name = self.config_docs[self.args['name']]['_id']
+        mrsc = self.client(hosts, replicaSet=rs_name,
+                           serverSelectionTimeoutMS=30000)
+
+        if mrsc.is_primary:
+            # update cluster tags now that we have a primary
+            self.cluster_tags['primary'].append(mrsc.primary[1])
+            self.cluster_tags['secondary'].extend(list(map(itemgetter(1),
+                                                       mrsc.secondaries)))
+            self.cluster_tags['arbiter'].extend(list(map(itemgetter(1),
+                                                     mrsc.arbiters)))
+
+            # secondaries in cluster_tree (order is now important)
+            self.cluster_tree.setdefault('secondary', [])
+            for i, secondary in enumerate(sorted(map(itemgetter(1),
+                                                     mrsc.secondaries))):
+                if len(self.cluster_tree['secondary']) <= i:
+                    self.cluster_tree['secondary'].append([])
+                self.cluster_tree['secondary'][i].append(secondary)
+            return True
+
+        return False
+
+    # --- below are command line constructor methods, that build the command
+    # --- line strings to be called
+
+    def _construct_cmdlines(self):
+        """
+        Top-level _construct_* method.
+
+        From here, it will branch out to the different cases:
+        _construct_sharded, _construct_replicaset, _construct_single. These can
+        themselves call each other (for example sharded needs to create the
+        shards with either replicaset or single node). At the lowest level, the
+        construct_mongod, _mongos, _config will create the actual command line
+        strings and store them in self.startup_info.
+        """
+        self._get_key_file_from_args()
+        if self.args['sharded']:
+            # construct startup string for sharded environments
+            self._construct_sharded()
+
+        elif self.args['single']:
+            # construct startup string for single node environment
+            self._construct_single(self.dir, self.args['port'])
+
+        elif self.args['replicaset']:
+            # construct startup strings for a non-sharded replica set
+            self._construct_replset(self.dir, self.args['port'],
+                                    self.args['name'],
+                                    list(range(self.args['nodes'])),
+                                    self.args['arbiter'])
+
+        # discover current setup
+        self.discover()
+
+    def _construct_sharded(self):
+        """Construct command line strings for a sharded cluster."""
+
+        num_mongos = self.args['mongos'] if self.args['mongos'] > 0 else 1
+        shard_names = self._get_shard_names(self.args)
+
+        # create shards as stand-alones or replica sets
+        nextport = self.args['port'] + num_mongos
+        for shard in shard_names:
+            if self.args['single']:
+                errmsg = " \n * In MongoDB 3.6 and above a Shard must be " \
+                         "made up of a replica set. Please use --replicaset " \
+                         "option when starting a sharded cluster.*"
+                raise SystemExit(errmsg)
+            elif self.args['replicaset']:
+                self.shard_connection_str.append(
+                    self._construct_replset(
+                        self.dir, nextport, shard,
+                        num_nodes=list(range(self.args['nodes'])),
+                        arbiter=self.args['arbiter'], extra='--shardsvr'))
+                nextport += self.args['nodes']
+                if self.args['arbiter']:
+                    nextport += 1
+
+        # start up config server(s)
+        config_string = []
+
+        # CSRS config servers (MongoDB >=3.1.0)
+        config_string.append(self._construct_config(self.dir, nextport,
+                                                        "configRepl", True))
+
+        # multiple mongos use <datadir>/mongos/ as subdir for log files
+        if num_mongos > 1:
+            mongosdir = os.path.join(self.dir, 'mongos')
+            if not os.path.exists(mongosdir):
+                if self.args['verbose']:
+                    print("creating directory: %s" % mongosdir)
+                os.makedirs(mongosdir)
+
+        # start up mongos, but put them to the front of the port range
+        nextport = self.args['port']
+        for i in range(num_mongos):
+            if num_mongos > 1:
+                mongos_logfile = 'mongos/mongos_%i.log' % nextport
+            else:
+                mongos_logfile = 'mongos.log'
+            self._construct_mongos(os.path.join(self.dir, mongos_logfile),
+                                   nextport, ','.join(config_string))
+
+            nextport += 1
+
+    def _construct_replset(self, basedir, portstart, name, num_nodes,
+                           arbiter, extra=''):
+        """
+        Construct command line strings for a replicaset.
+
+        Handles single set or sharded cluster.
+        """
+        self.config_docs[name] = {'_id': name, 'members': []}
+
+        # Construct individual replica set nodes
+        for i in num_nodes:
+            datapath = self._create_paths(basedir, '%s/rs%i' % (name, i + 1))
+            self._construct_mongod(os.path.join(datapath, 'db'),
+                                   os.path.join(datapath, 'mongod.log'),
+                                   portstart + i, replset=name, extra=extra)
+
+            host = '%s:%i' % (self.args['hostname'], portstart + i)
+            member_config = {
+                '_id': len(self.config_docs[name]['members']),
+                'host': host,
+            }
+
+            # First node gets increased priority.
+            if i == 0 and self.args['priority']:
+                member_config['priority'] = 10
+
+            if i >= 7:
+                member_config['votes'] = 0
+                member_config['priority'] = 0
+
+            self.config_docs[name]['members'].append(member_config)
+
+        # launch arbiter if True
+        if arbiter:
+            datapath = self._create_paths(basedir, '%s/arb' % (name))
+            self._construct_mongod(os.path.join(datapath, 'db'),
+                                   os.path.join(datapath, 'mongod.log'),
+                                   portstart + self.args['nodes'],
+                                   replset=name)
+
+            host = '%s:%i' % (self.args['hostname'],
+                              portstart + self.args['nodes'])
+            (self.config_docs[name]['members']
+             .append({'_id': len(self.config_docs[name]['members']),
+                      'host': host,
+                      'arbiterOnly': True}))
+
+        return(name + '/' +
+               ','.join([c['host']
+                         for c in self.config_docs[name]['members']]))
+
+    def _construct_config(self, basedir, port, name=None, isreplset=False):
+        """Construct command line strings for a config server."""
+        if isreplset:
+            return self._construct_replset(basedir=basedir, portstart=port,
+                                           name=name,
+                                           num_nodes=list(range(
+                                               self.args['config'])),
+                                           arbiter=False, extra='--configsvr')
+        else:
+            datapath = self._create_paths(basedir, name)
+            self._construct_mongod(os.path.join(datapath, 'db'),
+                                   os.path.join(datapath, 'mongod.log'),
+                                   port, replset=None, extra='--configsvr')
+
+    def _construct_single(self, basedir, port, name=None, extra=''):
+        """
+        Construct command line strings for a single node.
+
+        Handles shards and stand-alones.
+        """
+        datapath = self._create_paths(basedir, name)
+        self._construct_mongod(os.path.join(datapath, 'db'),
+                               os.path.join(datapath, 'mongod.log'), port,
+                               replset=None, extra=extra)
+
+        host = '%s:%i' % (self.args['hostname'], port)
+
+        return host
+
+    def _construct_mongod(self, dbpath, logpath, port, replset=None, extra=''):
+        """Construct command line strings for mongod process."""
+        arguments = self._get_args_for_binary('mongod')
+        rs_param = ''
+        if replset:
+            rs_param = '--replSet %s' % replset
+
+        auth_param = ''
+        if self.args['auth']:
+            auth_param = ''
+            if self._get_key_file_from_args() is None:
+                key_path = os.path.abspath(os.path.join(self.dir, 'keyfile'))
+                auth_param = f'{auth_param} --keyFile "{key_path}"'
+
+        if arguments:
+            config = '--configsvr' in extra
+            extra = self._filter_valid_arguments(arguments, "mongod",
+                                                 config=config) + ' ' + extra
+
+        # set WiredTiger cache size to 1 GB by default
+        if ('--wiredTigerCacheSizeGB' not in extra and
+                self._filter_valid_arguments(['--wiredTigerCacheSizeGB'],
+                                             'mongod')):
+            extra += ' --wiredTigerCacheSizeGB 1 '
+
+        # Exit with error if hostname is specified but not bind_ip options
+        if (self.args['hostname'] != 'localhost'
+                and version.parse(self.current_version) >= version.parse("3.6.0")
+                and (self.args['sharded'] or self.args['replicaset'])
+                and '--bind_ip' not in extra):
+            os.removedirs(dbpath)
+            errmsg = " \n * If hostname is specified, please include "\
+                "'--bind_ip_all' or '--bind_ip' options when deploying "\
+                "replica sets or sharded cluster with MongoDB version 3.6.0 "\
+                "or greater"
+            raise SystemExit(errmsg)
+
+        extra += self._get_ssl_server_args()
+        extra += self._get_tls_server_args()
+
+        path = self.args['binarypath'] or ''
+        if os.name == 'nt':
+            newdbpath = dbpath.replace('\\', '\\\\')
+            newlogpath = logpath.replace('\\', '\\\\')
+            command_str = ("start /b \"\" \"%s\" %s --dbpath \"%s\" "
+                           " --logpath \"%s\" --port %i "
+                           "%s %s" % (os.path.join(path, 'mongod.exe'),
+                                      rs_param, newdbpath, newlogpath, port,
+                                      auth_param, extra))
+        elif sys.platform == 'darwin':
+            command_str = ("\"%s\" %s --dbpath \"%s\" --logpath \"%s\" "
+                           "--port %i"
+                           "%s %s" % (os.path.join(path, 'mongod'), rs_param,
+                                      dbpath, logpath, port, auth_param,
+                                      extra))
+        else:
+            command_str = ("\"%s\" %s --dbpath \"%s\" --logpath \"%s\" "
+                           "--port %i --fork "
+                           "%s %s" % (os.path.join(path, 'mongod'), rs_param,
+                                      dbpath, logpath, port, auth_param,
+                                      extra))
+
+        # store parameters in startup_info
+        self.startup_info[str(port)] = command_str
+
+    def _construct_mongos(self, logpath, port, configdb):
+        """Construct command line strings for a mongos process."""
+        arguments = self._get_args_for_binary('mongos')
+        extra = ''
+
+        auth_param = ''
+        if self.args['auth']:
+            auth_param = ''
+            if self._get_key_file_from_args() is None:
+                key_path = os.path.abspath(os.path.join(self.dir, 'keyfile'))
+                auth_param = f'{auth_param} --keyFile "{key_path}"'
+
+        if arguments:
+            extra = self._filter_valid_arguments(arguments,
+                                                 "mongos") + extra
+
+        extra += ' ' + self._get_ssl_server_args()
+        extra += ' ' + self._get_tls_server_args()
+
+        path = self.args['binarypath'] or ''
+        if os.name == 'nt':
+            newlogpath = logpath.replace('\\', '\\\\')
+            command_str = ("start /b %s --logpath \"%s\" --port %i --configdb %s "
+                           "%s %s " % (os.path.join(path, 'mongos'),
+                                       newlogpath, port, configdb,
+                                       auth_param, extra))
+        elif sys.platform == 'darwin':
+            command_str = ("%s --logpath \"%s\" --port %i --configdb %s %s %s "
+                           % (os.path.join(path, 'mongos'), logpath,
+                                       port, configdb, auth_param, extra))
+        else:
+            command_str = ("%s --logpath \"%s\" --port %i --configdb %s %s %s "
+                           "--fork" % (os.path.join(path, 'mongos'), logpath,
+                                       port, configdb, auth_param, extra))
+
+        # store parameters in startup_info
+        self.startup_info[str(port)] = command_str
+
+    def _read_key_file(self, keyfile=None):
+        if not keyfile:
+            with open(os.path.join(self.dir, 'keyfile'), 'rb') as f:
+                return ''.join(f.readlines())
+        else:
+            with open(keyfile, 'rb') as f:
+                return ''.join(f.readlines())
+
+    def _check_if_embeddedcsrs(self) -> bool:
+        """
+        Returns True if embedded CSRS is used
+        """
+        mongos = sorted(self.get_tagged(['mongos']))
+        con = self.client('localhost:%i' % mongos[0], readPreference="primaryPreferred")
+        try:
+            if con['config']['shards'].find_one({ '_id': 'config' }):
+                return True
+            return False
+        except OperationFailure:
+            print("WARNING: Unable to check if config server is embedded")
+            return False
+
+def main():
+    tool = MRunTool()
+    tool.run()
+
+
+if __name__ == '__main__':
+    sys.exit(main())

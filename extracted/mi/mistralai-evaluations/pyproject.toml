@@ -1,0 +1,100 @@
+[project]
+name = "mistralai-evaluations"
+dynamic = ["version"]
+description = "Mistral AI Studio evaluation tools"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+authors = [
+    { name = "Mistral AI", email = "support@mistral.ai" },
+]
+keywords = ["ai", "observability", "evaluation", "mistral", "llm"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "pydantic>=2.0.0",
+    "structlog>=24.0.0",
+    "colorama>=0.4.0",
+    # mistralai 2.x brings httpx and 3.x brings httpx2: the SDK handles both and declares neither.
+    "mistralai>=2.7.1,<4.0.0",
+]
+
+[project.urls]
+Homepage = "https://mistral.ai"
+
+[tool.uv]
+exclude-newer = "2 days"
+exclude-newer-package = { mistralai = false }
+index-strategy = "first-index"
+
+[build-system]
+requires = ["hatchling", "uv-dynamic-versioning"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["mistralai"]
+
+# Keep the Socket-backed dev lockfile out of the published sdist so internal
+# registry URLs never ship to public PyPI.
+[tool.hatch.build.targets.sdist]
+exclude = ["uv.lock"]
+
+# The version is derived from the release tag (evaluations-sdk/vX.Y.Z), not
+# stored in code, so releasing never needs a version-bump PR. The release
+# workflow overrides it at build time via UV_DYNAMIC_VERSIONING_BYPASS.
+[tool.hatch.version]
+source = "uv-dynamic-versioning"
+
+[tool.uv-dynamic-versioning]
+vcs = "git"
+pattern-prefix = "evaluations-sdk/"
+
+[dependency-groups]
+dev = [
+    "ruff>=0.9.5",
+    "mypy>=1.11.0",
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "types-colorama>=0.4.0",
+    # Typecheck and test both HTTP paths with the locked mistralai 3.x.
+    "httpx>=0.28.1",
+    "httpx2>=2.13.0",
+]
+
+[tool.ruff.lint]
+select = ["A", "C", "C4", "E", "EM", "PERF", "ERA", "UP", "LOG", "F", "W", "B", "N", "T20", "SIM", "DTZ", "PIE", "Q", "I"]
+ignore = ["E203"]
+fixable = ["ALL"]
+unfixable = []
+exclude = []
+
+[tool.ruff.lint.per-file-ignores]
+"mistralai/evaluations/display.py" = ["T201"]  # Allow print statements in display module
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint.isort]
+known-first-party = ["mistralai.evaluations"]
+known-third-party = ["mistralai"]
+
+[tool.mypy]
+disallow_untyped_defs = true
+show_error_codes = true
+no_implicit_optional = true
+warn_return_any = true
+warn_unused_ignores = true
+namespace_packages = true
+explicit_package_bases = true
+plugins = ["pydantic.mypy"]
+exclude = []
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"

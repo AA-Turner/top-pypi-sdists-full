@@ -1,0 +1,341 @@
+"""A program built with `cmpnd.mcp_tools` deploys, and the registry is what makes it one.
+
+The SDK holds a tool's RAW schema, from the live session it listed the server on. The
+PINNED reduced schema lives in the org's tool-server registry, and that is the document
+every call downstream is validated against. So a deploy resolves the program's
+references against the registry before it packages anything: it pins the same document
+the platform will enforce, and it turns what would have been a runtime failure — a
+deployed program whose tool nobody agreed to — into a refusal at the terminal the user
+is sitting at.
+
+Two refusals live here for the two ways that resolution comes up empty. serve refuses
+both authoritatively as well; these are the earlier and friendlier ones, and they must
+not say anything serve would contradict.
+"""
+
+from __future__ import annotations
+
+import json
+from contextlib import contextmanager
+from typing import Any
+from unittest import mock
+
+import httpx
+import pytest
+
+from tests._fake_clock import FakeClock
+
+dspy = pytest.importorskip("dspy")
+
+import cmpnd  # noqa: E402
+from cmpnd import deployment, mcp_servers  # noqa: E402
+
+_SERVER = "https://mcp.exa.ai/mcp"
+_SCHEMA_HASH = "a1" * 32
+
+#: What the registry answers for Exa's `web_search_exa`: the reduced document, `type`
+#: always an array, `numResults` declared `number` and not `integer` — which is what the
+#: real server says and why the synthesized annotation is `float`.
+_PINNED_SCHEMA = {
+    "type": ["object"],
+    "properties": {
+        "numResults": {"type": ["number"]},
+        "query": {"type": ["string"]},
+    },
+    "required": ["query"],
+}
+
+
+@pytest.fixture(autouse=True)
+def _configure_sdk():
+    cmpnd.configuration._configure("ct_test_key", "http://localhost:3000", None, "p_0123456789Ab")
+    yield
+    cmpnd.configuration._config = None
+
+
+class _FakeSession:
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+        return {}
+
+
+class _ServerTool:
+    name = "web_search_exa"
+    description = "Search the web and get contents from the results."
+    inputSchema = {  # noqa: N815 — the MCP wire name, not ours
+        "type": "object",
+        "properties": {"query": {"type": "string"}, "numResults": {"type": "number"}},
+        "required": ["query"],
+    }
+
+
+@pytest.fixture
+def exa_tool(monkeypatch):
+    """One tool as `cmpnd.mcp_tools` returns it, with the network stood in for."""
+    monkeypatch.setattr(mcp_servers, "_connect", lambda url, headers, timeout_s: (_FakeSession(), [_ServerTool()]))
+    return mcp_servers.mcp_tools(_SERVER, auth=mcp_servers.Bearer("notarealkey"))[0]
+
+
+class _Platform:
+    """A scripted platform routed by path, because a deploy with MCP tools makes two
+    kinds of GET — the registry reads and the readiness polls — and a queue keyed only
+    by method could not tell them apart."""
+
+    def __init__(self, *, servers=None, tools=None, server_status=200):
+        self.servers = (
+            servers
+            if servers is not None
+            else [{"id": "ts_1", "url": _SERVER, "name": "exa", "credential_name": "exa-prod"}]
+        )
+        self.tools = (
+            tools
+            if tools is not None
+            else [
+                {
+                    "name": "web_search_exa",
+                    "description": "Search the web and get contents from the results.",
+                    "schema_hash": _SCHEMA_HASH,
+                    "input_schema": _PINNED_SCHEMA,
+                    "allow_listed": True,
+                }
+            ]
+        )
+        self.server_status = server_status
+        self.requests: list[httpx.Request] = []
+
+    def sent(self, method: str) -> list[httpx.Request]:
+        return [r for r in self.requests if r.method == method]
+
+    def create_body(self) -> dict[str, Any]:
+        return json.loads(self.sent("POST")[0].content)
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        request.read()
+        self.requests.append(request)
+        path = request.url.path
+        if path == "/api/v1/org/tool-servers":
+            return httpx.Response(200, json={"tool_servers": self.servers, "total": len(self.servers)})
+        if path.startswith("/api/v1/org/tool-servers/"):
+            if self.server_status != 200:
+                return httpx.Response(self.server_status, json={"error": "no"})
+            return httpx.Response(200, json={"server": self.servers[0], "tools": self.tools})
+        if request.method == "POST":
+            return httpx.Response(
+                201,
+                json={
+                    "deployment_id": "dep-123",
+                    "deploy_program_id": "prog-456",
+                    "upload_url": "https://uploads.example.test/slot",
+                    "upload_method": "PUT",
+                },
+            )
+        if request.method == "PUT":
+            return httpx.Response(200)
+        return httpx.Response(200, json={"deployment_id": "dep-123", "status": "ready"})
+
+
+@contextmanager
+def _running(platform: _Platform):
+    build_client = httpx.Client
+
+    def _client(**kwargs):
+        return build_client(transport=httpx.MockTransport(platform), **kwargs)
+
+    with mock.patch.object(httpx, "Client", _client), mock.patch.object(deployment, "time", FakeClock()):
+        yield
+
+
+def _deploy(platform: _Platform, module):
+    """Deploy ``module`` on the configured account, as ``cmpnd.Client.deploy_program`` deploys a program's module."""
+    config = cmpnd.configuration.require_config()
+    with _running(platform):
+        return deployment.deploy_module_under(module, None, 300, None, config.program_id, config)
+
+
+class TestTheRoundTripToTheRegistry:
+    def test_an_rlm_with_an_mcp_tool_deploys(self, exa_tool):
+        platform = _Platform()
+        result = _deploy(platform, dspy.RLM("question -> answer", tools=[exa_tool]))
+        assert str(result) == "dep-123"
+
+    def test_it_reads_the_listing_and_then_the_one_server_it_needs(self, exa_tool):
+        platform = _Platform()
+        _deploy(platform, dspy.RLM("question -> answer", tools=[exa_tool]))
+        registry_paths = [r.url.path for r in platform.sent("GET") if "tool-servers" in r.url.path]
+        assert registry_paths == ["/api/v1/org/tool-servers", "/api/v1/org/tool-servers/ts_1"]
+
+    def test_the_registry_reads_carry_the_api_key(self, exa_tool):
+        platform = _Platform()
+        _deploy(platform, dspy.RLM("question -> answer", tools=[exa_tool]))
+        registry = [r for r in platform.sent("GET") if "tool-servers" in r.url.path]
+        assert all(r.headers["X-API-Key"] == "ct_test_key" for r in registry)
+
+    def test_the_create_body_declares_each_reference(self, exa_tool):
+        platform = _Platform()
+        _deploy(platform, dspy.RLM("question -> answer", tools=[exa_tool]))
+        assert platform.create_body()["tool_references"] == [
+            {
+                "server_url": _SERVER,
+                "tool": "web_search_exa",
+                "schema_hash": _SCHEMA_HASH,
+                "parameters": ["query", "numResults"],
+            }
+        ]
+
+    def test_the_declared_parameters_are_the_bundles_own(self, exa_tool):
+        """serve forwards this list verbatim and the worker binds a positionally-called
+        stub against it, so the body and the bundle must not be able to disagree."""
+        from cmpnd import packaging
+
+        platform = _Platform()
+        module = dspy.RLM("question -> answer", tools=[exa_tool])
+        _deploy(platform, module)
+        pinned = {
+            (_SERVER, "web_search_exa"): mcp_servers.PinnedTool(
+                server_url=_SERVER,
+                tool_name="web_search_exa",
+                schema_hash=_SCHEMA_HASH,
+                input_schema=_PINNED_SCHEMA,
+            )
+        }
+        namespace: dict[str, Any] = {}
+        source = packaging.generate_program_source(module, mcp_tools=pinned)
+        exec(compile(source, "<generated>", "exec"), namespace)  # noqa: S102
+        declared = namespace["__cmpnd_mcp_tools__"][0]
+        sent = platform.create_body()["tool_references"][0]
+        assert sent["parameters"] == declared["parameters"]
+        assert sent["schema_hash"] == declared["schema_hash"]
+
+    def test_the_field_is_absent_when_the_program_has_no_mcp_tools(self):
+        platform = _Platform()
+        _deploy(platform, dspy.Predict("question -> answer"))
+        assert "tool_references" not in platform.create_body()
+
+    def test_no_registry_read_at_all_when_the_program_has_no_mcp_tools(self):
+        """A deploy that needs nothing from the registry asks it nothing — the round trip
+        costs a request and exists to pin a document, not to be a handshake."""
+        platform = _Platform()
+        _deploy(platform, dspy.Predict("question -> answer"))
+        assert [r.url.path for r in platform.sent("GET") if "tool-servers" in r.url.path] == []
+
+
+class TestWhenTheRegistryCannotResolveIt:
+    def test_a_missing_pinned_schema_refuses_before_upload(self, exa_tool):
+        platform = _Platform(tools=[{"name": "web_search_exa", "schema_hash": _SCHEMA_HASH}])
+        with pytest.raises(ValueError, match="pinned schema"):
+            _deploy(platform, dspy.ReAct("question -> answer", tools=[exa_tool]))
+        assert platform.sent("POST") == []
+        assert platform.sent("PUT") == []
+
+    def test_an_unregistered_server_is_refused_by_name_with_the_command_to_fix_it(self, exa_tool):
+        platform = _Platform(servers=[])
+        with pytest.raises(ValueError) as excinfo:
+            _deploy(platform, dspy.RLM("question -> answer", tools=[exa_tool]))
+        message = str(excinfo.value)
+        assert _SERVER in message
+        assert "web_search_exa" in message
+        assert "cmpnd tool-servers create" in message
+        assert "notarealkey" not in message
+
+    def test_nothing_is_uploaded_when_a_reference_does_not_resolve(self, exa_tool):
+        """The refusal comes before the deployment row exists, which is the point of
+        resolving at deploy time rather than at dispatch."""
+        platform = _Platform(servers=[])
+        with pytest.raises(ValueError):
+            _deploy(platform, dspy.RLM("question -> answer", tools=[exa_tool]))
+        assert platform.sent("POST") == []
+        assert platform.sent("PUT") == []
+
+    def test_a_tool_the_registry_does_not_list_is_refused_by_name(self, exa_tool):
+        platform = _Platform(tools=[{"name": "web_fetch_exa", "schema_hash": "b" * 64, "input_schema": {}}])
+        with pytest.raises(ValueError) as excinfo:
+            _deploy(platform, dspy.RLM("question -> answer", tools=[exa_tool]))
+        message = str(excinfo.value)
+        assert "web_search_exa" in message
+        assert _SERVER in message
+        assert "ts_1" in message, "the message should name the server id the fix commands take"
+        assert "cmpnd tool-servers refresh" in message
+
+    def test_a_trailing_slash_is_not_a_different_server(self, monkeypatch):
+        """A registry row and a program's URL can differ by the slash a person typed."""
+        monkeypatch.setattr(mcp_servers, "_connect", lambda url, headers, timeout_s: (_FakeSession(), [_ServerTool()]))
+        tool = mcp_servers.mcp_tools(_SERVER + "/", auth=mcp_servers.Bearer("notarealkey"))[0]
+        platform = _Platform()
+        assert str(_deploy(platform, dspy.RLM("question -> answer", tools=[tool]))) == "dep-123"
+
+    def test_an_explicit_credential_name_must_match_the_registered_binding(self, monkeypatch):
+        monkeypatch.setattr(mcp_servers, "_connect", lambda url, headers, timeout_s: (_FakeSession(), [_ServerTool()]))
+        tool = mcp_servers.mcp_tools(
+            _SERVER,
+            auth=mcp_servers.Bearer("notarealkey"),
+            credential_name="exa-staging",
+        )[0]
+        platform = _Platform()
+
+        with pytest.raises(ValueError, match=r"exa-staging.*exa-prod"):
+            _deploy(platform, dspy.RLM("question -> answer", tools=[tool]))
+
+        assert platform.sent("POST") == []
+
+
+def look_up_the_weather(city: str) -> str:
+    """An ordinary Python tool: source the packager extracts, running in the sandbox."""
+    return f"sunny in {city}"
+
+
+class TestReActTools:
+    def test_a_react_program_that_declares_an_mcp_tool_deploys(self, exa_tool):
+        platform = _Platform()
+        assert str(_deploy(platform, dspy.ReAct("question -> answer", tools=[exa_tool]))) == "dep-123"
+
+    def test_composed_react_discovers_registered_tools(self, exa_tool):
+        from cmpnd.deployment import _mcp_tool_references
+
+        class Research(dspy.Module):
+            def __init__(self):
+                self.solve = dspy.ReAct("question -> answer", tools=[exa_tool])
+
+        references = _mcp_tool_references(Research())
+        assert [reference.tool_name for reference in references] == ["web_search_exa"]
+
+    def test_composed_react_refuses_a_local_tool_shadowing_a_registered_name(self, exa_tool):
+        from cmpnd.deployment import _mcp_tool_references
+
+        class Research(dspy.Module):
+            def __init__(self):
+                self.remote = dspy.ReAct("question -> answer", tools=[exa_tool])
+                self.local = dspy.ReAct(
+                    "question -> answer", tools=[dspy.Tool(look_up_the_weather, name="web_search_exa")]
+                )
+
+        with pytest.raises(ValueError, match="web_search_exa.*different tools"):
+            _mcp_tool_references(Research())
+
+    def test_composed_react_refuses_the_same_name_from_different_servers(self, exa_tool):
+        import copy
+
+        from cmpnd.deployment import _mcp_tool_references
+
+        other = copy.copy(exa_tool)
+        setattr(
+            other,
+            mcp_servers.MCP_REFERENCE_ATTR,
+            mcp_servers.McpToolReference("https://other.example/mcp", "web_search_exa"),
+        )
+
+        class Research(dspy.Module):
+            def __init__(self):
+                self.solvers = [
+                    dspy.ReAct("question -> answer", tools=[exa_tool]),
+                    dspy.ReAct("question -> answer", tools=[other]),
+                ]
+
+        with pytest.raises(ValueError, match="web_search_exa.*different tools"):
+            _mcp_tool_references(Research())
+
+    def test_a_react_program_with_ordinary_python_tools_still_deploys(self):
+        """The non-goal, pinned. Source tools run in the sandbox on every module, so this
+        refusal must be invisible to every program that does not name an MCP server."""
+        platform = _Platform()
+        module = dspy.ReAct("question -> answer", tools=[look_up_the_weather])
+        assert str(_deploy(platform, module)) == "dep-123"
+        assert [r.url.path for r in platform.requests if "tool-servers" in r.url.path] == []

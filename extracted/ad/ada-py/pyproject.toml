@@ -1,0 +1,187 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ada-py"
+version = "0.188.0"
+license = "GPL-3.0-or-later"
+authors = [
+    { name = "Kristoffer H. Andersen", email = "kristoffer_andersen@outlook.com" },
+]
+description = "Advanced Design & Analysis - A python library and 'ada' command line tool for structural analysis and design"
+readme = "README.md"
+requires-python = ">=3.11"
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Utilities",
+]
+# The distribution is `ada-py`; the console script it installs is `ada`. The
+# conda recipe lives out of tree (conda-forge/ada-py-feedstock) and restates
+# this entry point by hand, so the two must be kept in step — see
+# tests/core/test_cli_surface_docs.py, which pins the name against every
+# in-repo surface that documents it.
+[project.scripts]
+ada = "ada_cli.main:main"
+
+# paradoc plugin surface. paradoc's startup walks
+# ``importlib.metadata.entry_points(group="paradoc.figure_sources")``
+# and calls each entry point with its dispatcher so adapy (and other
+# packages) can register `<!-- paradoc:figure -->` block-sugar handlers
+# without paradoc needing to know about adapy by name.
+#
+# ``fea_artefact_bundle`` is the discriminator a user puts on
+# ``figure_source:`` in markdown; the handler bakes the result file
+# referenced by ``source_inp:`` into a bundle dir, registers the
+# ThreeDData rows, and emits the static + interactive figure pair.
+[project.entry-points."paradoc.figure_sources"]
+fea_artefact_bundle = "ada.fem.results.docs:register_paradoc_block_sugar"
+
+[project.urls]
+"Homepage" = "https://github.com/Krande/adapy"
+"Bug Tracker" = "https://github.com/Krande/adapy/issues"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["ada*", "ada_cli*"]
+exclude = ["frontend*", "flatbuffers*"]
+
+[tool.setuptools.package-data]
+ada = [
+    "sections/resources/ProfileDB.json",
+    "materials/metals/resources/NLMatParams.json",
+    "cadit/gxml/write/resources/xml_blank.xml",
+    "cadit/dexpi/resources/*.json",
+    "fem/results/resources/results.sql",
+    "visit/rendering/resources/index.zip",
+    "topo_model/templates_data/*.json",
+    # The REST API's schema migrations, applied at boot under an advisory lock.
+    # WITHOUT THIS LINE THE PACKAGE SHIPS NONE OF THEM: they are data files beside
+    # python modules, so nothing in the build notices they are gone, every test
+    # passes (tests run from a checkout, where the files are simply there), and a
+    # conda- or wheel-installed API cannot migrate a database at all. Confirmed by
+    # building the conda-forge recipe against a checkout: 30 files here, 0 in the
+    # package. See scripts/packaging/localise_feedstock_recipe.py, which exists because of it.
+    "comms/rest/migrations/*.sql"
+]
+
+
+[tool.black]
+line-length = 120
+
+[tool.ruff]
+line-length = 120
+exclude = ["examples/", ".pixi/", "temp/"]
+# Tell Ruff where your source root is so it can classify first-party imports
+src = ["src"]
+
+[tool.ruff.lint]
+ignore = ["E741"]
+
+[tool.ruff.format]
+# Ruff's formatter is compatible with Black
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "auto"
+
+[tool.ruff.lint.isort]
+# Configure import sorting (replaces isort)
+# Remove the 'profile' line - ruff doesn't use profiles
+force-single-line = false
+combine-as-imports = true
+split-on-trailing-comma = true
+
+[tool.isort]
+profile = "black"
+# Keep isort happy during transition; match Ruff’s view of the world
+src_paths = ["src"]
+skip = [".pixi", "node_modules", "temp", "examples"]
+# files/dexpi_files/_external/ is the official DEXPI corpus fetched on demand by
+# scripts/codegen/fetch_dexpi_testcases.py -- third-party CC BY 4.0 code, git-ignored and not ours to
+# format. black and ruff skip it via .gitignore; isort does not read .gitignore, so it is named here.
+skip_glob = [
+    "**/node_modules/**",
+    "**/temp/**",
+    "**/_build/**",
+    "**/files/dexpi_files/_external/**",
+]
+
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "session"
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = [
+    # REST tests whose assertions specifically exercise the adacpp NGEOM streaming tessellator
+    # (tessellate_stream). Run under the viewer-api-tests-adacpp env (`test-rest-adacpp`); they
+    # also pass under OCC via the object-path fallback in the plain viewer-api-tests leg.
+    "adacpp_stream: REST test exercising the adacpp streaming tessellation path",
+    # Needs the pythonocc kernel: either as the subject under test, or as the other half of a
+    # cross-kernel comparison. Applied automatically from the fixtures a test asks for
+    # (tests/conftest.py's `pytest_collection_modifyitems`), so it cannot drift from reality.
+    # The default suite DESELECTS these (`-m "not pyocc"`); `pixi run test-compat` selects them
+    # in an env carrying both kernels, where a missing one fails rather than skips.
+    "pyocc: test requiring the pythonocc kernel (run by the compat leg, not the default suite)",
+    # medcoupling has no macOS build on conda-forge, so these are deselected there rather than
+    # skipped -- a skip would report a hole in every macOS run for a package that cannot exist.
+    "medcoupling: test requiring the medcoupling MED reader (linux/windows only)",
+    # The mirror of `pyocc`: a test whose subject is the adacpp kernel, deselected in the
+    # pythonocc-only envs rather than skipped there.
+    "adacpp: test requiring the adacpp kernel",
+    # Calls ifcopenshell's geometry kernel (ifcopenshell.geom.iterator / create_shape) directly.
+    # When tests/conftest.py's session probe finds that kernel crashing the interpreter (the
+    # conda-forge 0.9.0 macOS build), these SKIP instead of killing the run; indirect callers are
+    # caught by the same probe's runtime guard. What FAILS in that case is
+    # tests/core/cadit/ifc/test_ifcopenshell_geometry_health.py.
+    # Drives a real browser through Playwright (tests/full/frontend). Applied automatically to every
+    # test whose module imports Playwright, and deselected off Linux: the browser tests run on Linux only.
+    "browser: Playwright browser test (Linux only; deselected elsewhere)",
+    "ifcgeom: test calling ifcopenshell's geometry kernel (skipped when the session probe finds it crashing)",
+]
+# This is meant to stop and catch any unintended hangs
+timeout = 600
+timeout_method = "thread"
+addopts = "--basetemp=temp"
+asyncio_mode = "auto"

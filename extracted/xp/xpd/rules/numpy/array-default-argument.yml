@@ -1,0 +1,25 @@
+id: array-default-argument
+language: python
+severity: warning
+message: The default for $P is one array that every call shares, and this function writes into it, so later calls see the change. Default to None and build the array inside the function.
+rule:
+  any:
+    - kind: default_parameter
+    - kind: typed_default_parameter
+  all:
+    - has: { field: name, pattern: $P }
+    - has: { field: value, kind: call, has: { field: function, regex: '^(np|numpy)\.(zeros|ones|empty|full|array|asarray|arange|linspace|eye|identity|zeros_like|ones_like|full_like)$' } }
+    - inside:
+        stopBy: end
+        kind: function_definition
+        has:
+          field: body
+          has:
+            stopBy: { kind: function_definition }
+            any:
+              - kind: augmented_assignment
+                has: { field: left, any: [{ pattern: $P }, { pattern: "$P[$I]" }] }
+              - kind: assignment
+                has: { field: left, pattern: "$P[$I]" }
+              - kind: call
+                has: { field: function, kind: attribute, all: [{ has: { field: object, pattern: $P } }, { has: { field: attribute, regex: '^(fill|sort|resize|put|itemset|setfield|partition)$' } }] }

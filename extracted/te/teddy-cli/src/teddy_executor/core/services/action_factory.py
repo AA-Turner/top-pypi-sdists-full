@@ -1,8 +1,14 @@
 import logging
-from typing import Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, Optional
+
 from teddy_executor.core.domain.models.action_ports import ActionPorts
 from teddy_executor.core.domain.models.plan import DEFAULT_SIMILARITY_THRESHOLD
 from teddy_executor.core.services.action_dispatcher import IAction, IActionFactory
+from teddy_executor.core.services.parser_infrastructure import coerce_param
+from teddy_executor.core.utils.pdf import cap_extracted_text, is_pdf_source
+
+if TYPE_CHECKING:
+    from teddy_executor.core.services.web_content_service import WebContentService
 
 
 class ActionFactory(IActionFactory):
@@ -18,15 +24,22 @@ class ActionFactory(IActionFactory):
         "EXECUTE": "execute",
         "MESSAGE": "message",
         "RESEARCH": "research",
+        "MOVE": "move",
+        "DELETE": "delete",
     }
 
-    def __init__(self, ports: ActionPorts):
+    def __init__(
+        self,
+        ports: ActionPorts,
+        web_content_service: Optional["WebContentService"] = None,
+    ):
         self._shell_executor = ports.shell_executor
         self._file_system_manager = ports.file_system_manager
         self._user_interactor = ports.user_interactor
-        self._web_scraper = ports.web_scraper
         self._web_searcher = ports.web_searcher
         self._config_service = ports.config_service
+        self._pdf_extractor = ports.pdf_extractor
+        self._web_content_service = web_content_service
         self._standalone_actions: set[str] = set()
         self._action_map: Dict[str, Any] = {
             "execute": self._shell_executor,
@@ -35,6 +48,8 @@ class ActionFactory(IActionFactory):
             "read_file": self._file_system_manager,
             "message": self._user_interactor,
             "research": self._web_searcher,
+            "move": self._file_system_manager,
+            "delete": self._file_system_manager,
         }
 
     def _normalize_action_type(self, action_type: str) -> str:
@@ -47,26 +62,33 @@ class ActionFactory(IActionFactory):
         # Fallback to lowercasing for YAML/other formats.
         return action_type.lower()
 
-    def _create_read_action(self, params: Optional[dict] = None) -> IAction:
+    def _create_read_action(
+        self, params: Optional[dict] = None, session_root: Optional[str] = None
+    ) -> IAction:
         """Handles the special routing for the READ action."""
         safe_params = params or {}
         resource = safe_params.get("resource", safe_params.get("path", ""))
         if resource.startswith("http"):
+            fetch = self._url_fetcher(session_root)
+
             # Return a wrapper instead of monkeypatching the adapter
             class WebReadAction:
-                def __init__(self, scraper):
-                    self._scraper = scraper
+                def __init__(self, fetcher):
+                    self._fetcher = fetcher
 
                 def execute(self, **kwargs: Any) -> Any:
                     try:
-                        return self._scraper.get_content(url=kwargs["path"])
+                        return self._fetcher(kwargs["path"])
                     except Exception as e:
                         logging.getLogger(__name__).debug(
                             "Failed to fetch URL '%s': %s", kwargs.get("path"), e
                         )
                         return f"Error: Failed to fetch URL ({e})"
 
-            return WebReadAction(self._web_scraper)
+            return WebReadAction(fetch)
+
+        if is_pdf_source(resource):
+            return self._create_pdf_read_action()
 
         if safe_params.get("lines"):
             # Lines-aware read: use read_raw_file (bypass truncation) and extract range
@@ -86,6 +108,48 @@ class ActionFactory(IActionFactory):
 
         # Fall through to the standard file system handler for local files
         return self._create_standard_action("read_file", params)
+
+    def _url_fetcher(self, session_root: Optional[str]) -> Callable[[str], str]:
+        """Binds the coordinator's cached read to the creation-time session root.
+
+        A remote read has no other route: the coordinator owns the session cache
+        and the announced cap, so a factory built without one cannot serve a URL.
+        """
+        coordinator = self._web_content_service
+        assert coordinator is not None, (
+            "web_content_service is required for a READ on a URL"
+        )
+        return lambda url: coordinator.fetch_one(url, session_root=session_root)
+
+    def _create_pdf_read_action(self) -> IAction:
+        """Builds a READ handler that extracts text from a local PDF payload."""
+        fs = self._file_system_manager
+        extractor = self._pdf_extractor
+        assert extractor is not None, (
+            "pdf_extractor port is required for a local PDF read"
+        )
+        max_lines = self._resolve_read_max_lines()
+
+        class PdfReadAction:
+            def execute(self, **kwargs: Any) -> Any:
+                path = kwargs.get("path", kwargs.get("resource", ""))
+                data = fs.read_file_bytes(path=path)
+                text = extractor.extract_text(data, source=path)
+                if max_lines is None:
+                    return text
+                return cap_extracted_text(text, max_lines)
+
+        return PdfReadAction()
+
+    def _resolve_read_max_lines(self) -> Optional[int]:
+        """Resolves the shared ``read.max_lines`` budget, or ``None`` when unset."""
+        if not self._config_service:
+            return None
+        raw = self._config_service.get_setting("read.max_lines", None)
+        coerced = coerce_param(raw, int)
+        if not isinstance(coerced, int) or coerced <= 0:
+            return None
+        return coerced
 
     def _get_action_wrapper(self, handler: Any, method_name: str) -> IAction:
         """Returns an IAction wrapper around an adapter method."""
@@ -138,10 +202,6 @@ class ActionFactory(IActionFactory):
                 "execute.default_timeout_seconds", 60.0
             )
             if default_timeout is not None:
-                from teddy_executor.core.services.parser_infrastructure import (
-                    coerce_param,
-                )
-
                 coerced = coerce_param(default_timeout, float)
                 if coerced is not None:
                     execute_params["timeout"] = coerced
@@ -157,10 +217,6 @@ class ActionFactory(IActionFactory):
                 "edit.similarity_threshold", DEFAULT_SIMILARITY_THRESHOLD
             )
             if global_threshold is not None:
-                from teddy_executor.core.services.parser_infrastructure import (
-                    coerce_param,
-                )
-
                 coerced = coerce_param(global_threshold, float)
                 if coerced is not None:
                     kwargs["similarity_threshold"] = coerced
@@ -194,6 +250,8 @@ class ActionFactory(IActionFactory):
             "message": "ask_question",
             "research": "search",
             "execute": "execute",
+            "move": "move_path",
+            "delete": "remove_path",
         }
 
         if action_type_key not in method_map:
@@ -206,11 +264,16 @@ class ActionFactory(IActionFactory):
 
         return self._get_action_wrapper(action_handler, method_map[action_type_key])
 
-    def create_action(self, action_type: str, params: Optional[dict] = None) -> IAction:
+    def create_action(
+        self,
+        action_type: str,
+        params: Optional[dict] = None,
+        session_root: Optional[str] = None,
+    ) -> IAction:
         """
         Looks up the adapter protocol for the given action type and binds the correct
         adapter method to the `execute` method required by the IAction protocol.
         """
         if action_type.lower() == "read":
-            return self._create_read_action(params)
+            return self._create_read_action(params, session_root=session_root)
         return self._create_standard_action(action_type, params)

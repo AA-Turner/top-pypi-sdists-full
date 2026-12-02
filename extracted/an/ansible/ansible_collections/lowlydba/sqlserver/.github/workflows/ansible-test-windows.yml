@@ -36,12 +36,38 @@ env:
   DBATOOLS_VERSION: "2.0.0"
 
 jobs:
+  # Fetch files that tests would otherwise download straight from GitHub (rate limits/403s),
+  # retrying here once, then hand them to every integration job as an artifact.
+  prefetch:
+    name: Prefetch test downloads
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - name: Download sp_WhoIsActive
+        run: |
+          mkdir -p prefetch
+          curl --fail --silent --show-error --location \
+            --retry 5 --retry-delay 10 --retry-all-errors \
+            --output prefetch/sp_WhoIsActive.sql \
+            https://raw.githubusercontent.com/amachanic/sp_whoisactive/master/sp_WhoIsActive.sql
+          test -s prefetch/sp_WhoIsActive.sql
+
+      - name: Upload prefetched files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: win-test-prefetch
+          path: prefetch/
+          if-no-files-found: error
+          retention-days: 7
+
   ###
   # Integration tests (RECOMMENDED)
   #
   # https://docs.ansible.com/ansible/latest/dev_guide/testing_integration.html
 
   integration:
+    needs: [prefetch]
     runs-on: ${{ matrix.os }}
     name: I (Ⓐ${{ matrix.ansible }}+win-2025|grp${{ matrix.group }})
     # Historically ~17m avg, ~21m max; guard against hung WSL/SQL Server setup
@@ -55,9 +81,9 @@ jobs:
         wsl:
           - Ubuntu-24.04
         ansible:
-          - stable-2.19
           - stable-2.20
           - stable-2.21
+          - stable-2.22
           - devel
         python:
           - python3
@@ -88,7 +114,9 @@ jobs:
       # wsl-bash launches `wsl.exe bash ...` directly, which does NOT inherit arbitrary Windows
       # env vars; only names listed in WSLENV get imported into the guest. /u makes this
       # one-way (Windows -> Linux), no path translation needed since the value is relative.
-      WSLENV: PIP_CACHE_DIR/u
+      WSLENV: PIP_CACHE_DIR/u:WHOISACTIVE_LOCAL_FILE/u
+      # Windows path (consumed on the target) to the prefetched sp_WhoIsActive.sql so tests skip the GitHub download.
+      WHOISACTIVE_LOCAL_FILE: C:\prefetch\sp_WhoIsActive.sql
 
     steps:
       - name: Check out code
@@ -96,6 +124,12 @@ jobs:
         with:
           path: ansible_collections/${{env.NAMESPACE}}/${{env.COLLECTION_NAME}}
           persist-credentials: false
+
+      - name: Download prefetched test files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: win-test-prefetch
+          path: C:\prefetch
 
       - name: Create an admin user  # zizmor: ignore[misfeature] -- Windows-specific cmd required for net user commands; pwsh cannot create local users
         shell: cmd
@@ -110,7 +144,7 @@ jobs:
         shell: cmd
         run: echo 127.0.0.1 sqlserver >> "%WinDir%\System32\Drivers\etc\hosts"
 
-      - uses: Vampire/setup-wsl@d1da7f2c0322a5ee4f24975344f67fc0f5baf364 # v7.0.0
+      - uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4 # v7.2.0
         with:
           distribution: ${{ matrix.wsl }}
           update: "false"
@@ -142,14 +176,16 @@ jobs:
 
       # Override break-sys-pkg defaults, because we don't need to bother with python venv for CI
       #
-      # ansible-core devel requires Python >= 3.13 (see pyproject.toml on the devel branch),
+      # ansible-core 2.22 and newer (including devel) require Python >= 3.13 (see pyproject.toml on those branches),
       # which isn't packaged in the Ubuntu-24.04 WSL image used here (default python3 is 3.12).
       # actions/setup-python only provisions the Windows host, not this WSL guest, so install a
-      # standalone Python 3.13 via uv for that leg instead of an apt/PPA install.
-      - name: Install ansible-base (${{ matrix.ansible }})  # zizmor: ignore[template-injection] -- matrix.ansible is a controlled enum value (stable-2.19, stable-2.20, devel)
+      # standalone Python 3.13 via uv for those legs instead of an apt/PPA install.
+      - name: Install ansible-base (${{ matrix.ansible }})  # zizmor: ignore[template-injection] -- matrix.ansible is a controlled enum value (stable-2.20, stable-2.21, stable-2.22, devel)
         run: |
           PYTHON_BIN=python3
-          if [ "${{ matrix.ansible }}" = "devel" ]; then
+          USE_UV_PYTHON=true
+          case "${{ matrix.ansible }}" in stable-2.20|stable-2.21) USE_UV_PYTHON=false ;; esac
+          if [ "$USE_UV_PYTHON" = true ]; then
             curl -LsSf https://astral.sh/uv/install.sh | sh
             "$HOME/.local/bin/uv" python install 3.13
             PYTHON_BIN="$("$HOME/.local/bin/uv" python find 3.13)"
@@ -157,7 +193,7 @@ jobs:
           "$PYTHON_BIN" -m pip config set global.break-system-packages true
           "$PYTHON_BIN" -m pip install --upgrade setuptools pypsrp --disable-pip-version-check --retries 10
           "$PYTHON_BIN" -m pip install "https://github.com/ansible/ansible/archive/${{ matrix.ansible }}.tar.gz" --disable-pip-version-check --retries 10
-          if [ "${{ matrix.ansible }}" = "devel" ]; then
+          if [ "$USE_UV_PYTHON" = true ]; then
             # uv's standalone Python isn't on PATH, and its console scripts don't land in
             # /usr/local/bin like the system python3 case does, so symlink them there for later
             # wsl-bash steps (each one is a fresh --norc/--noprofile shell, nothing persists).
@@ -187,20 +223,22 @@ jobs:
       - name: Install SQL Server
         continue-on-error: true
         id: mssqlsuite
-        uses: potatoqualitee/mssqlsuite@2291d923e83859edd871679c05b379037376761f # v1.12
+        uses: potatoqualitee/mssqlsuite@bc850f242e5fe551e36cea6fa4bed608c58fa489 # v2
         with:
           install: sqlengine
           sa-password: L0wlydb4
           version: 2025
+          disable-telemetry: false # Only works on non-Developer edition (default option)
 
       - name: Retry SQL Server install
         id: retry1
         if: steps.mssqlsuite.outcome == 'failure'
-        uses: potatoqualitee/mssqlsuite@2291d923e83859edd871679c05b379037376761f # v1.12
+        uses: potatoqualitee/mssqlsuite@bc850f242e5fe551e36cea6fa4bed608c58fa489 # v2
         with:
           install: sqlengine
           sa-password: L0wlydb4
           version: 2025
+          disable-telemetry: false # Only works on non-Developer edition (default option)
 
       - name: Run integration test  # zizmor: ignore[template-injection] -- matrix values are controlled enums
         working-directory: ./ansible_collections/${{env.NAMESPACE}}/${{env.COLLECTION_NAME}}
@@ -211,16 +249,16 @@ jobs:
         run: ansible-test coverage xml -v --requirements
 
       # See the reports at https://codecov.io/gh/lowlydba/lowlydba.sqlserver
-      - uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           fail_ci_if_error: false
 
   win-ci-test-rollup:
     name: Are we good? (Windows)
     runs-on: ubuntu-slim
-    needs: [integration]
+    needs: [prefetch, integration]
     if: always()
     steps:
-      - uses: lowlydba/are-we-good@f506ed6324f55ec5e4ff5d92204a72c7f1c2b4f8 # v1.0.5
+      - uses: lowlydba/are-we-good@6b10e5f2697555fbaf7f8f37ce38d4454c954a4c # v1.2.2
         with:
           jobs: ${{ toJSON(needs) }}

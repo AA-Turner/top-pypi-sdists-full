@@ -1,0 +1,139 @@
+services:
+
+  # Generate self-signed certs
+  # See: https://docker-mailserver.github.io/docker-mailserver/latest/config/security/ssl/#self-signed-certificates
+  step-ca:
+    image: smallstep/step-ca:latest
+    working_dir: /certs
+    volumes:
+      - certs:/certs
+    entrypoint:
+      - /bin/sh
+    user: 0:0
+    command:
+      - -c
+      - |
+          set -eu
+          if [ ! -d demoCA ]; then
+              mkdir -p demoCA
+
+              step certificate create "Smallstep Root CA" "demoCA/cacert.pem" "demoCA/cakey.pem" \
+                --no-password --insecure \
+                --profile root-ca \
+                --not-before "2021-01-01T00:00:00+00:00" \
+                --not-after "2031-01-01T00:00:00+00:00" \
+                --san "example.test" \
+                --san "mail.example.test" \
+                --kty RSA --size 2048
+
+              step certificate create "Smallstep Leaf" mail.example.test-cert.pem mail.example.test-key.pem \
+                --no-password --insecure \
+                --profile leaf \
+                --ca "demoCA/cacert.pem" \
+                --ca-key "demoCA/cakey.pem" \
+                --not-before "2021-01-01T00:00:00+00:00" \
+                --not-after "2031-01-01T00:00:00+00:00" \
+                --san "example.test" \
+                --san "mail.example.test" \
+                --san "imap.example.test" \
+                --san "smtp.example.test" \
+                --kty RSA --size 2048
+          fi
+
+
+  mailserver:
+    image: ghcr.io/docker-mailserver/docker-mailserver:15.1
+    hostname: mail.example.test
+    domainname: example.test
+    container_name: mail.example.test
+    environment:
+      - PERMIT_DOCKER=container
+      - ENABLE_POP3=1
+      - DOVECOT_TLS="yes"
+      - ENABLE_SASLAUTHD=1
+      - SASLAUTHD_MECHANISMS=rimap
+      - SASLAUTHD_MECH_OPTIONS=mail.example.test
+      - ENABLE_SPAMASSASSIN=1
+      - ENABLE_CLAMAV=1
+      - ENABLE_FAIL2BAN=0
+      - ENABLE_POSTGREY=0
+      - ENABLE_MANAGESIEVE=1
+      - ONE_DIR=1
+      - DMS_DEBUG=1
+      - POSTFIX_INET_PROTOCOLS=ipv4
+      - DOVECOT_INET_PROTOCOLS=ipv4
+      - SSL_TYPE=manual
+      - SSL_CERT_PATH=/certs/mail.example.test-cert.pem
+      - SSL_KEY_PATH=/certs/mail.example.test-key.pem
+    ports:
+      - "25:25"
+      - "143:143"
+      - "587:587"
+      - "993:993"
+    volumes:
+      - certs:/certs
+      - dms-mail-data:/var/mail
+      - dms-mail-state:/var/mail-state
+      - dms-mail-logs:/var/log/mail
+      - dms-config:/tmp/docker-mailserver
+      - ..:/tmp/docker-mailserver/getmail6
+    networks:
+      default:
+        aliases:
+          - example.test
+          - mail.example.test
+          - imap.example.test
+          - smtp.example.test
+    depends_on:
+      step-ca:
+        condition: service_completed_successfully
+    restart: always
+    cap_add:
+      - SYS_PTRACE
+    entrypoint:
+      - /bin/sh
+    configs:
+      - source: dms-accounts
+        target: /tmp/docker-mailserver/postfix-accounts.cf
+      - source: sieve
+        target: /tmp/docker-mailserver/user1@example.test.dovecot.sieve
+    command:
+      - -c
+      - |
+          set -eu
+          echo "Trusting demoCA certificate"
+          cp -v /certs/demoCA/cacert.pem /usr/local/share/ca-certificates/cacert.crt  # Debian expects certs to end with .crt
+          update-ca-certificates
+          exec supervisord -c /etc/supervisor/supervisord.conf && apt-get update && apt-get install git iputils-ping make nmap procmail python3-pip 
+configs:
+  dms-accounts:
+    content: |
+      user1@example.test|{SHA512-CRYPT}$$6$$dYbNDylPQ6NYODnh$$5glpgs6CPVODN7b/DB90DnsBcZ83qhwp.8rlw9DGprCP6WkiRPb.mwPgttNabOasafDiVsC3i4xnw20YHgiFJ0
+      user2@example.test|{SHA512-CRYPT}$$6$$uGamQc.IJBwltENN$$Iwzkr18xbl3lXYwntWXNdzcVofOqjEr0Y4BS/OawulE9zgY2uyc4Qjqk.446zkV87Mez2hqt5pBQUwI4mD5VG0
+  sieve:
+    content: |
+      require ["envelope", "fileinto", "mailbox", "subaddress", "variables"];
+      if envelope :detail "to" "idle1" {
+        if mailboxexists "idle1" {
+          fileinto "idle1";
+        } else {
+          fileinto :create "idle1";
+        }
+      }
+      if envelope :detail "to" "idle2" {
+        if mailboxexists "idle2" {
+          fileinto "idle2";
+        } else {
+          fileinto :create "idle2";
+        }
+      }
+
+volumes:
+  certs:
+  dms-mail-data:
+  dms-mail-state:
+  dms-mail-logs:
+  dms-config:
+
+networks:
+  default:

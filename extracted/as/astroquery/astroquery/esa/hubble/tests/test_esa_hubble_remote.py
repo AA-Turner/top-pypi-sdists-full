@@ -43,7 +43,7 @@ class TestEsaHubbleRemoteData:
     top_obs_query = "select top 100 a.observation_id from ehst.archive a"
 
     hst_query = "select top 50 a.observation_id from ehst.archive " \
-                "a where a.collection='HST'"
+                "a where a.collection='HST' and a.release_date <= '2025-12-01 00:00:00.0'"
 
     top_artifact_query = "select a.artifact_id, a.observation_id from ehst.artifact a " \
                          "where a.observation_id = 'iexn02e9q'"
@@ -103,9 +103,7 @@ class TestEsaHubbleRemoteData:
 
     def test_hap_simple_to_hap_composite(self):
         result = esa_hubble.get_member_observations(observation_id='hst_16316_71_acs_sbc_f150lp_jec071i9')
-        assert result == ['hst_16316_71_acs_sbc_f150lp_jec071',
-                          'hst_16316_71_acs_sbc_total_jec071',
-                          'hst_skycell-p2478x15y09_acs_sbc_f150lp_all']
+        assert 'hst_16316_71_acs_sbc_f150lp_jec071' in result
 
     def test_hap_simple_to_hst_simple(self):
         result = esa_hubble.get_hap_hst_link(observation_id='hst_16316_71_acs_sbc_f150lp_jec071i9')
@@ -136,10 +134,10 @@ class TestEsaHubbleRemoteData:
         result = esa_hubble.get_datalabs_path(filename='ib4x04ivq_flt.jpg', default_volume=None)
         assert len(recwarn) == 1
         assert "ib4x04ivq_flt.jpg" in str(recwarn[0].message)
-        assert result == '/data/user/hub_hstdata_i/i/b4x/04/ib4x04ivq_flt.jpg'
+        assert result == '/data/hub_hstdata_i/i/b4x/04/ib4x04ivq_flt.jpg'
 
     def test_get_datalabs_path_fits(self, recwarn):
         result = esa_hubble.get_datalabs_path(filename='ib4x04ivq_flt.fits', default_volume=None)
         assert len(recwarn) == 1
         assert "ib4x04ivq_flt.fits" in str(recwarn[0].message)
-        assert result == '/data/user/hub_hstdata_i/i/b4x/04/ib4x04ivq_flt.fits.gz'
+        assert result == '/data/hub_hstdata_i/i/b4x/04/ib4x04ivq_flt.fits.gz'

@@ -1,0 +1,271 @@
+name: Rust
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - 'v*'
+      - 'cli-v*'
+      - 'wasm-v*'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-library:
+    runs-on: ubuntu-24.04
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Check Formatting
+        run: cargo fmt -- --check
+      - name: Security audit
+        run: |
+          cargo install cargo-audit
+          cargo audit
+      - name: Build Library
+        run: cargo build --verbose
+      - name: Run Library Tests
+        run: |
+          cargo test --verbose
+          cargo test --verbose -F std
+      - name: Run Library Tests with plaintext before with enabled
+        run: cargo test --verbose -F plaintext-before-extension
+      - name: Run workspace and decryption regression tests
+        run: |
+          cargo test --workspace --verbose --features decryption
+          cargo test --workspace --verbose --features decryption,plaintext-before-extension
+      - name: Check manufacturer decoder crate
+        run: |
+          cargo test -p m-bus-manufacturer --all-targets
+          rustup target add thumbv7em-none-eabi
+          cargo build -p m-bus-manufacturer --target thumbv7em-none-eabi
+      - name: Test individual decryption modes
+        run: |
+          for mode in 5 7 10 13; do
+            cargo test -p m-bus-core --no-default-features --features "decryption-mode-$mode"
+            cargo test --no-default-features --features "std,decryption-mode-$mode"
+            cargo check --no-default-features --features "decryption-mode-$mode" --target thumbv7em-none-eabi
+            cargo check -p m-bus-parser-cli -p m-bus-parser-wasm-pack -p pymbusparser --no-default-features --features "decryption-mode-$mode"
+          done
+      - name: Lint with Clippy
+        run: |
+          rustup component add clippy
+          cargo clippy -- -D warnings
+
+  build-cli:
+    runs-on: ubuntu-24.04
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    needs: build-library
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Check CLI Formatting
+        run: |
+          cd cli
+          cargo fmt -- --check
+      - name: Build CLI
+        run: |
+          cd cli
+          cargo build --verbose
+      - name: Run CLI Tests
+        run: |
+          cd cli
+          cargo test --verbose
+      - name: Lint CLI with Clippy
+        run: |
+          rustup component add clippy
+          cd cli
+          cargo clippy -- -D warnings
+
+  build-wasm:
+    runs-on: ubuntu-24.04
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    needs: build-library
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Check WASM Formatting
+        run: |
+          cd wasm
+          cargo fmt -- --check
+      - name: Build WASM
+        run: |
+          cd wasm
+          cargo build --verbose
+      - name: Run WASM Tests
+        run: |
+          cd wasm
+          cargo test --verbose
+      - name: Install wasm-pack
+        run: cargo install wasm-pack --locked
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Test mode 13 browser sessions
+        run: node --test wasm/tests/mode13.mjs
+      - name: Run WASM browser tests
+        run: |
+          cd wasm
+          wasm-pack test --headless --firefox
+      - name: Test Mode 7 WebAssembly bindings
+        run: wasm-pack test --node wasm --test mode7
+      - name: Lint WASM with Clippy
+        run: |
+          rustup component add clippy
+          cd wasm
+          cargo clippy -- -D warnings
+
+  publish-library:
+    needs: build-library
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write
+      contents: read
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      - name: Publish Library to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          set -euo pipefail
+
+          CRATES_USER_AGENT="m-bus-parser-release-workflow (https://github.com/maebli/m-bus-parser)"
+
+          crate_exists() {
+            curl -fsS -A "$CRATES_USER_AGENT" "https://crates.io/api/v1/crates/$1/$2" >/dev/null
+          }
+
+          wait_for_crate() {
+            crate="$1"
+            version="$2"
+            for _ in {1..40}; do
+              if crate_exists "$crate" "$version"; then
+                return 0
+              fi
+              sleep 15
+            done
+
+            echo "$crate $version did not appear on crates.io"
+            return 1
+          }
+
+          publish_crate() {
+            crate="$1"
+            manifest="$2"
+            manifest_path="$(realpath "$manifest")"
+            version="$(
+              cargo metadata --manifest-path "$manifest" --no-deps --format-version 1 |
+                jq -r --arg manifest_path "$manifest_path" \
+                  '.packages[] | select(.manifest_path == $manifest_path) | .version'
+            )"
+            if crate_exists "$crate" "$version"; then
+              echo "$crate $version is already published"
+              return 0
+            fi
+
+            cargo publish --manifest-path "$manifest"
+            wait_for_crate "$crate" "$version"
+          }
+
+          publish_crate m-bus-core crates/m-bus-core/Cargo.toml
+          publish_crate wired-mbus-link-layer crates/wired-mbus-link-layer/Cargo.toml
+          publish_crate wireless-mbus-link-layer crates/wireless-mbus-link-layer/Cargo.toml
+          publish_crate m-bus-application-layer crates/m-bus-application-layer/Cargo.toml
+          publish_crate m-bus-manufacturer crates/m-bus-manufacturer/Cargo.toml
+          publish_crate m-bus-parser Cargo.toml
+
+  publish-cli:
+    needs: build-cli
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write
+      contents: read
+    if: startsWith(github.ref, 'refs/tags/cli-v')
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      - name: Publish CLI to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          RELEASE_REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          VERSION="${RELEASE_REF_NAME#cli-v}"
+          CRATES_USER_AGENT="m-bus-parser-release-workflow (https://github.com/maebli/m-bus-parser)"
+
+          crate_exists() {
+            curl -fsS -A "$CRATES_USER_AGENT" "https://crates.io/api/v1/crates/$1/$VERSION" >/dev/null
+          }
+
+          wait_for_crate() {
+            crate="$1"
+            for _ in {1..40}; do
+              if crate_exists "$crate"; then
+                return 0
+              fi
+              sleep 15
+            done
+
+            echo "$crate $VERSION did not appear on crates.io"
+            return 1
+          }
+
+          wait_for_crate m-bus-parser
+          if crate_exists m-bus-parser-cli; then
+            echo "m-bus-parser-cli $VERSION is already published"
+            exit 0
+          fi
+
+          cd cli
+          cargo publish
+
+  publish-wasm:
+    needs: build-wasm
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write
+      contents: read
+    if: startsWith(github.ref, 'refs/tags/wasm-v')
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Install wasm-pack
+        run: cargo install wasm-pack
+      - name: Build wasm package
+        run: |
+          cd wasm
+          wasm-pack build --target bundler
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+      - name: Publish WASM package
+        run: wasm-pack publish --access public wasm

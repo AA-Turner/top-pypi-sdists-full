@@ -38,6 +38,7 @@ from .. import errors
 from ..client.client import Client
 from ..settings.settings import Mode, resolve_mode
 from ..run.context.context import FailureContext
+from .config_args import RunConfigArgs
 
 if TYPE_CHECKING:
 
@@ -100,6 +101,12 @@ def init(
     few-quick-retries behaviour. A run create whose answer was lost is sent
     again only where the server replays it (``creation_key``), never twice.
 
+    ``config_file=`` (or ``PROBE_CONFIG_FILE``): a YAML, JSON or TOML file (at most 1 MiB) whose values
+    become the run's config, ``config=`` keys winning; its text is kept on the run, secrets scrubbed.
+    ``config_inputs={"inputs.model": "init", "inputs.datasets.*": "train"}`` (or ``PROBE_CONFIG_INPUTS``
+    as JSON): the config lines that name the run's inputs, linked when the run starts (``*`` is any key
+    at one level). Neither ever raises: what failed is in the launch block and ``probe run check``.
+
     ``mode=`` (or ``PROBE_MODE``): ``"online"`` (default); ``"disabled"``,
     which returns a :class:`~probe.sdk.run.disabled.DisabledRun` that records
     nothing and touches neither the network nor the disk; or ``"offline"``
@@ -143,6 +150,11 @@ def init(
         # machine's queue holds, so the child joins it offline (no server knows it yet).
         run_mode = Mode.OFFLINE
     reinit_mode = _reinit_mode(reinit)
+    # `config_file=` / `config_inputs=` (or PROBE_CONFIG_FILE / PROBE_CONFIG_INPUTS): the file's values
+    # join `config=` before the run opens; once open, the file is kept and the named lines linked.
+    run_config = RunConfigArgs() if run_mode is Mode.DISABLED else RunConfigArgs.load_from(kw)
+    kw.pop("config_file", None)
+    kw.pop("config_inputs", None)
     if run_mode is not Mode.DISABLED:
         # This process does a run's work from here on, offline too: what it
         # writes is the run's, never its agent being active (R41).
@@ -154,7 +166,7 @@ def init(
         return _replace_previous(
             reinit_mode,
             {**kw, "client": client},
-            lambda: _init_offline(kw, reinit_mode=reinit_mode),
+            lambda: _start_run_config(run_config, _init_offline(kw, reinit_mode=reinit_mode)),
         )
     if run_mode is Mode.DISABLED:
         # Replacing an open run follows `reinit` too: a disabled run bound
@@ -196,10 +208,17 @@ def init(
             "capture_outputs": capture_outputs,
             "ignore": ignore,
         },
-        lambda: _open_and_bind(
-            client, reinit_mode, kw, capture_reads, outputs, capture_outputs, ignore
+        lambda: _start_run_config(
+            run_config,
+            _open_and_bind(client, reinit_mode, kw, capture_reads, outputs, capture_outputs, ignore),
         ),
     )
+
+
+def _start_run_config(run_config: RunConfigArgs, run: "Run") -> "Run":
+    """The run just opened, after its config file and inputs are set going (never waited for)."""
+    run_config.start(run)
+    return run
 
 
 def _names_offline_run() -> bool:

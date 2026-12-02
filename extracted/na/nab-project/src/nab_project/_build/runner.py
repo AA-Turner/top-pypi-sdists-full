@@ -117,6 +117,7 @@ def run_build_backend(
     offline: bool = False,
     chain: BuildChain = (),
     transport_factory: Callable[[], AsyncHttpTransport] | None = None,
+    on_metadata: Callable[[WheelMetadata, str], None] | None = None,
 ) -> WheelMetadata:
     """Extract wheel metadata for ``source_dir`` via the build backend.
 
@@ -157,7 +158,9 @@ def run_build_backend(
             backend=backend,
             skip_prepare=_should_skip_prepare(backend, data),
         )
-        return _parse_metadata(metadata_dir / "METADATA", output_dir=Path(out_str))
+        return _parse_metadata(
+            metadata_dir / "METADATA", output_dir=Path(out_str), on_metadata=on_metadata
+        )
 
 
 def build_wheel_for_install(
@@ -237,6 +240,7 @@ def _prepared_project(
             requires=list(requires),
             config=config,
             offline=offline,
+            source_dir=source_dir,
             chain=chain,
             transport_factory=transport_factory,
         ) as env:
@@ -259,6 +263,13 @@ def _prepared_project(
             f"build env setup for {backend!r} failed: "
         )
         raise BuildBackendError(report) from exc
+
+
+def read_build_requirements(source_dir: Path) -> tuple[str, ...]:
+    """Read the requirements of the declared backend without invoking it."""
+    _backend, requires, backend_path = _read_build_system(_read_pyproject(source_dir))
+    _validate_backend_path(source_dir, backend_path)
+    return requires
 
 
 def _install_extra_requires(
@@ -536,11 +547,23 @@ def _read_backend_metadata(metadata_path: Path, display_path: Path) -> str:
 
 
 def _parse_metadata(
-    metadata_path: Path, *, output_dir: Path | None = None
+    metadata_path: Path,
+    *,
+    output_dir: Path | None = None,
+    on_metadata: Callable[[WheelMetadata, str], None] | None = None,
 ) -> WheelMetadata:
     """Parse METADATA, displaying paths inside ``output_dir`` relative to it."""
     display_path = _metadata_display_path(metadata_path, output_dir)
-    msg_obj = message_from_string(_read_backend_metadata(metadata_path, display_path))
+    text = _read_backend_metadata(metadata_path, display_path)
+    metadata = parse_backend_metadata(text, display_path)
+    if on_metadata is not None:
+        on_metadata(metadata, text)
+    return metadata
+
+
+def parse_backend_metadata(text: str, display_path: Path) -> WheelMetadata:
+    """Read the dependency fields produced by a build backend."""
+    msg_obj = message_from_string(text)
 
     name_raw = msg_obj.get("Name")
     version_raw = msg_obj.get("Version")

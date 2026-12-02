@@ -5,7 +5,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from contextlib import suppress
 from functools import cached_property
-from time import sleep
+from time import monotonic, sleep
 from typing import Any, List
 
 from ...client import Client
@@ -21,14 +21,24 @@ from .errors import (
 from .filters import TableFilters
 from .models import (
     Action,
+    AnomaloViewAction,
     Check,
     CheckAction,
     LabelAction,
     NotificationChannelAction,
     State,
+    Table,
     TableConfigAction,
+    is_anomalo_view_ref,
 )
 from .plan import ResourceKey
+
+
+# The server discovers a new Anomalo View's columns in a background task. The
+# timeout covers a slow warehouse with margin; a refresh still running after it
+# is reported rather than waited on.
+VIEW_COLUMNS_POLL_SECONDS = 1
+VIEW_COLUMNS_TIMEOUT_SECONDS = 300
 
 
 def _normalize_time_columns_for_pull(time_columns):
@@ -161,6 +171,10 @@ class APIDriver:
 
     def load_from_state(self, other_state: State) -> None:
         for table_ref, table in other_state.tables.items():
+            if self._is_view_to_create(table_ref, table):
+                # The actual state stays empty, which the differ reads as a view
+                # to create.
+                continue
             if table.config:
                 self.load_table(table_ref)
             for check_ref in table.checks:
@@ -170,6 +184,60 @@ class APIDriver:
             # Unlike with non-system checks, we always load system checks
             # since they can't be maintained specially by the user
             self.load_system_checks(table_ref)
+
+    def _is_view_to_create(self, table_ref: str, table: Table) -> bool:
+        """Whether the file names an Anomalo View that doesn't exist yet.
+
+        Only a view ref whose configuration carries the view's SQL can be created.
+        Any other missing table, and a view in an unknown warehouse, still raises.
+        """
+        if not (
+            is_anomalo_view_ref(table_ref) and table.config.get("anomalo_view_sql")
+        ):
+            return False
+        warehouse_name, _ = self._table_ref_parts(table_ref)
+        if warehouse_name not in self._warehouses:
+            raise TableNotFound(table_ref)
+        try:
+            self._table_raw(table_ref)
+        except TableNotFound:
+            return True
+        return False
+
+    def _wait_for_view_columns(self, table_ref: str) -> None:
+        """Wait for the server to discover a new view's columns.
+
+        The create endpoint returns once the view's row exists and discovers the
+        columns in a background task. A check that names one of those columns is
+        rejected as "not a column" until the task ends, so the writes that follow
+        the create wait for it here instead of racing it.
+
+        The server clears the view's task id when the task ends, so a task id that
+        is gone with no columns means the refresh failed; the create reports that
+        rather than letting the rest of the file write checks that cannot work.
+        The response reads the columns before the task id, so a refresh that
+        commits its columns between those two reads reports neither. The re-read
+        below runs after the cleared task id was seen, so it sees the columns a
+        successful refresh committed.
+        """
+        deadline = monotonic() + VIEW_COLUMNS_TIMEOUT_SECONDS
+        while True:
+            table = self._fetch_table_raw(table_ref)
+            if not table.get("anomalo_view_task_id") and not table.get("columns"):
+                table = self._fetch_table_raw(table_ref)
+            if not table.get("anomalo_view_task_id"):
+                if table.get("columns"):
+                    return
+                raise RuntimeError(
+                    f"the server could not discover {table_ref}'s columns."
+                    " Fix the view's SQL, then apply again"
+                )
+            if monotonic() >= deadline:
+                raise RuntimeError(
+                    f"timed out waiting for the server to discover {table_ref}'s"
+                    " columns. Apply again once it has finished"
+                )
+            sleep(VIEW_COLUMNS_POLL_SECONDS)
 
     def apply_action(self, action: Action) -> None:
         self._dispatch_action(action)
@@ -181,7 +249,19 @@ class APIDriver:
             self._invalidate_table(action.table_ref)
 
     def _dispatch_action(self, action: Action) -> None:
-        if isinstance(action, TableConfigAction):
+        if isinstance(action, AnomaloViewAction):
+            if action.is_delete:
+                # The server answers 202 once the view is gone from every lookup.
+                self.client.delete_table(self._table_id(action.table_ref))
+                return
+            warehouse_name, schema_and_name = self._table_ref_parts(action.table_ref)
+            self.client.create_table(
+                schema_and_name.split(".", 1)[1],
+                anomalo_view_sql=action.new,
+                warehouse_id=self.warehouse_id(warehouse_name),
+            )
+            self._wait_for_view_columns(action.table_ref)
+        elif isinstance(action, TableConfigAction):
             if action.new:
                 self.client.configure_table(
                     table_id=self._table_id(action.table_ref), **action.new

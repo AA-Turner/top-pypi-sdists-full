@@ -8,7 +8,7 @@ deprecated shim over it.
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, List, Tuple, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from typing_extensions import deprecated
 
@@ -28,6 +28,15 @@ from application_sdk.storage.batch import download_prefix as _download_prefix
 
 if TYPE_CHECKING:
     from obstore.store import ObjectStore
+
+__all__ = [
+    "count_json_files_recursive",
+    "download_current_state",
+    "download_prefix",
+    "get_persistent_s3_prefix",
+    "run_in_thread",
+]
+
 
 _T = TypeVar("_T")
 
@@ -76,7 +85,7 @@ async def download_prefix(
     strip_prefix: bool = False,
     max_concurrency: int = 4,
     sync: bool = False,
-) -> List[str]:
+) -> list[str]:
     """Deprecated alias of :func:`application_sdk.storage.batch.download_prefix`.
 
     .. deprecated:: 3.x
@@ -131,7 +140,7 @@ async def run_in_thread(func: Callable[..., _T], *args: Any, **kwargs: Any) -> _
 async def download_current_state(
     connection_qualified_name: str,
     application_name: str = "",
-) -> Tuple[Path, str, bool, int]:
+) -> tuple[Path, str, bool, int]:
     """Download the committed current-state snapshot to the connection's fixed directory.
 
     .. deprecated:: 3.x

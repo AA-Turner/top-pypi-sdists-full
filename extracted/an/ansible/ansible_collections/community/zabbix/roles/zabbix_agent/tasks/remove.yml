@@ -9,12 +9,14 @@
     enabled: false
   become: true
   when: |
-    ansible_facts.services["zabbix-agent.service"] is defined or
-    ansible_facts.services["zabbix-agent"] is defined
+    (ansible_facts.services["zabbix-agent.service"] is defined and
+    ansible_facts.services["zabbix-agent.service"].status != "not-found") or
+    (ansible_facts.services["zabbix-agent"] is defined and
+    ansible_facts.services["zabbix-agent"].status != "not-found")
 
 - name: "Remove | Package removal"
   ansible.builtin.package:
-    name: "{{ zabbix_agent_package | replace('agent2', 'agent') }}"
+    name: zabbix-agent
     state: absent
   become: true
 

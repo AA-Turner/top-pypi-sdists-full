@@ -502,11 +502,7 @@ impl ReqwestTransport {
                 .send_with_client(request, select_client(), false, &mut received_status)
                 .await;
         }
-        let budget = Duration::from_millis(if args.timeout_ms == 0 {
-            10_000
-        } else {
-            args.timeout_ms
-        });
+        let budget = args.timeout();
         tokio::time::timeout(budget, async {
             let use_http2 = self.plaintext_http2_available(args, budget).await;
             if args
@@ -560,7 +556,17 @@ impl ReqwestTransport {
             builder.send().await.map_err(get_error_message)
         };
         // Preserve the status if a total HTTP/2 attempt deadline expires while reading the body.
-        *received_status = response.as_ref().ok().map(|value| value.status().as_u16());
+        if let Ok(response) = &response {
+            *received_status = Some(response.status().as_u16());
+            if crate::networking::read_throttle::observe_headers(request.args, response) {
+                // A throttled read only needs the headers. Release a potentially stalled body.
+                return ResponseLimitOutcome::Response(Response {
+                    status_code: *received_status,
+                    data: None,
+                    error: None,
+                });
+            }
+        }
         match request.max_response_bytes {
             Some(limit) => {
                 self.read_limited_response(request.args, response, limit)
@@ -812,11 +818,7 @@ impl ReqwestTransport {
 
         let mut request = client.request(method_actual, &request_args.url);
 
-        let timeout_duration = match request_args.timeout_ms > 0 {
-            true => Duration::from_millis(request_args.timeout_ms),
-            false => Duration::from_secs(10),
-        };
-        request = request.timeout(timeout_duration);
+        request = request.timeout(request_args.timeout());
 
         if let Some(headers) = &request_args.headers {
             for (key, value) in headers {

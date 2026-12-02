@@ -17,6 +17,7 @@ from ....generated.models import (
     RunUpstreamOut,
 )
 from ..resource import Resource
+from .projects.papers import refuse_part_of
 from typing import Any
 from ....models import (
     EdgeCreate,
@@ -54,7 +55,12 @@ class LineageMixin:
         (you found the paper in a reference list) is paper-only and refused
         elsewhere; the literature fact "A's bibliography names B" is a
         ``cites`` link (:meth:`paper_citations`), not an edge.
+
+        ``part_of`` between two projects was removed: it raises ``ValueError``
+        before any request.
         """
+        if source_type == target_type == "project":
+            refuse_part_of(relation)
         model = EdgeCreate(
             source_type=source_type,
             source_id=source_id,

@@ -1,0 +1,40 @@
+id: setdefault-without-defaultdict
+language: python
+severity: warning
+message: $D can be a defaultdict. Start it with collections.defaultdict(list), or with set or dict for another kind of value, and write $D[$KEY] in place of this setdefault call, which builds a new empty value on every pass.
+rule:
+  all:
+    - any:
+        - pattern: $D.setdefault($KEY, $FACTORY())
+        - pattern: $D.setdefault($KEY, $EMPTY)
+    - any:
+        - inside:
+            stopBy: { kind: function_definition }
+            kind: function_definition
+            has:
+              stopBy: end
+              kind: assignment
+              any:
+                - pattern: $D = {}
+                - pattern: "$D: $TYPE = {}"
+                - pattern: $D = dict()
+                - pattern: "$D: $TYPE = dict()"
+        - all:
+            - not:
+                inside: { stopBy: end, kind: function_definition }
+            - inside:
+                stopBy: end
+                kind: module
+                has:
+                  kind: expression_statement
+                  has:
+                    kind: assignment
+                    any:
+                      - pattern: $D = {}
+                      - pattern: "$D: $TYPE = {}"
+                      - pattern: $D = dict()
+                      - pattern: "$D: $TYPE = dict()"
+constraints:
+  D: { kind: identifier }
+  FACTORY: { regex: ^(list|set|dict)$ }
+  EMPTY: { regex: "^(\\[\\]|\\{\\})$" }

@@ -1,0 +1,615 @@
+"""Many projects behind one server.
+
+A hub is a directory whose sub-directories are exuvia projects. Projects are
+loaded on first use, each with its own workspace, scheduler state and agent.
+A host application (one that treats each of its documents as a project) gets:
+
+* create / delete / list projects, optionally from a template directory;
+* one ``tick()`` that advances every project's schedules and says when the
+  next one is due, so the host can sleep in between;
+* ``state()`` — a change counter and a busy flag — plus ``export()`` /
+  ``restore()`` of everything (code, run history, artifacts), so a host with
+  an ephemeral disk can persist the hub somewhere durable and bring it back.
+  With a remote artifact store (``artifacts.py``) the export leaves out the
+  outputs the store already holds; with a shared database (``EXUVIA_DB``,
+  see ``db.py``) it leaves out the records, which already live there.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import os
+import re
+import shutil
+import sqlite3
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from . import envvars
+from .artifacts import artifact_store
+from .db import HUB_STORES, database_url, shared_database
+from .pool import WarmPool
+from .project import VIEW_DIR, Project
+from .store import Store, project_scope, stored_paths_at
+
+PROJECT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+SKIP_DIRS = {"__pycache__", "node_modules"}
+DB_REL = ".exuvia/exuvia.db"
+PACKAGES_REL = ".exuvia/packages/"
+# A project's own secrets key (envvars.Keyring), when the server has none.
+SECRETS_KEY_REL = f".exuvia/{envvars.KEY_FILE}"
+# Parts extracted from multi-output artifacts (workspace.part_file): a cache.
+PARTS_REL = ".exuvia/parts/"
+# Rows a partitioned node's run returned, until they are committed (workspace._staging).
+STAGING_REL = ".exuvia/staging/"
+# The hub's user list (users.py), under the hub's directory beside the
+# projects, unless EXUVIA_DB holds it. Exports carry it at the same path.
+HUB_USERS_DB = ".exuvia/hub.db"
+# The hub's own secrets key (envvars.Keyring), for its groups' secrets
+# (groups.py) when the server has no EXUVIA_SECRETS_KEY. Exports carry it then.
+HUB_SECRETS_KEY = f".exuvia/{envvars.KEY_FILE}"
+# Package installs shared by the hub's projects (packages.py), beside them.
+# Projects that resolve to the same packages share an install, and it outlives
+# restarts and exuvia upgrades that leave the packages as they were.
+HUB_PACKAGES = ".exuvia/packages"
+# The modules of the npm packages the hub's projects' views import (npm.py): a
+# cache shared by them, beside them.
+HUB_NPM = ".exuvia/npm"
+NPM_REL = ".exuvia/npm/"
+# Where the hub's warm runners (Hub.pool) start: a folder of their own, so
+# their warm imports never search the hub's folder, where a project named
+# like a library would shadow it.
+HUB_RUNNERS = ".exuvia/runners"
+# Pauses between attempts to remove a folder (see _remove_tree).
+REMOVE_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8)
+
+
+class StillInUse(OSError):
+    """A folder could not be removed because a file in it is still open."""
+
+
+class Hub:
+    def __init__(self, root: str | Path, templates: str | Path | None = None):
+        self.root = Path(root).resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.templates_dir = Path(templates).resolve() if templates else None
+        self._ctxs: dict[str, Any] = {}
+        # Held by create / delete / apply_template / restore / close; each of
+        # them that changes a project also holds that project's lock.
+        self._lock = asyncio.Lock()
+        # project id -> the lock held while it loads (get) or changes under
+        # the hub lock: projects load side by side, and never while one of
+        # those changes it.
+        self._project_locks: dict[str, asyncio.Lock] = {}
+        self._structural = 0  # creates / deletes / restores
+        self._retired = 0  # change counts of workspaces that were unloaded
+        self._export_path: Path | None = None
+        # How to label code changes found when a project next loads.
+        self._load_origin: dict[str, str] = {}
+        # Everyone who has signed in (set by create_hub_app when people sign in).
+        self.users: Any = None
+        # Who can open and change each project (sharing.py; set by
+        # create_hub_app when the hub has any auth). None: everyone can.
+        self.sharing: Any = None
+        # The people's MCP servers for the built-in agent (agent_mcp.py).
+        self.mcp: Any = None
+        # Groups of projects and the variables they share (groups.py; set by
+        # create_hub_app), and the keyring for those variables' secrets.
+        self.groups: Any = None
+        # When each person last opened and changed each project (activity.py;
+        # set by create_hub_app, in the groups' database).
+        self.activity: Any = None
+        # Read-only keys for the data API (datakeys.py; set by create_hub_app).
+        self.data_keys: Any = None
+        self.keyring = envvars.Keyring(self.root / ".exuvia")
+        # The runs of runs_on nodes, waiting for or held by runners on
+        # people's machines, for every project (runners.py).
+        from .runners import Broker
+
+        self.runners = Broker()
+        # The projects a request may see (create_hub_app filters by sharing).
+        self.visible: Any = self.list
+        # The hub's ASGI app (set by create_hub_app): its MCP endpoint calls
+        # the hub's API in process (mcp_http.HubLocalBackend).
+        self.app: Any = None
+        # Warm runners for every project's runs (pool.py), started with the
+        # hub (start) and closed with it; a project stopping leaves them be.
+        # None when nodes run on a remote executor (EXUVIA_EXECUTOR_URL).
+        self.pool: WarmPool | None = (
+            None if os.environ.get("EXUVIA_EXECUTOR_URL") else WarmPool(self.root / HUB_RUNNERS, warm_runners())
+        )
+        self._pool_started = False
+
+    def start(self) -> None:
+        """Warm the shared runners (once; get() does it too)."""
+        if self.pool is not None and not self._pool_started:
+            self._pool_started = True
+            self.pool.start()
+
+    # -- projects ------------------------------------------------------------
+    def exists(self, project_id: str) -> bool:
+        return (self.root / project_id / "nodes").is_dir()
+
+    def ids(self) -> list[str]:
+        return sorted(p.name for p in self.root.iterdir() if p.is_dir() and PROJECT_ID.match(p.name) and self.exists(p.name))
+
+    def list(self) -> list[dict[str, Any]]:
+        out = []
+        for pid in self.ids():
+            ctx = self._ctxs.get(pid)
+            project = ctx.ws.project if ctx else Project(self.root / pid)
+            out.append({
+                "id": pid,
+                "name": project.name,
+                "nodes": len(project.node_files()),
+                "loaded": ctx is not None,
+                "description": project.readme_summary(),
+            })
+        return out
+
+    def files_changed(self, project_id: str) -> float | None:
+        """When the project's code last changed on disk: its newest node file
+        or ``exuvia.json`` (the time it changed for anyone, before activity.py
+        noted it)."""
+        project = Project(self.root / project_id)
+        times = []
+        for f in (*project.node_files(), project.root / "exuvia.json"):
+            try:
+                times.append(f.stat().st_mtime)
+            except OSError:
+                pass
+        return max(times, default=None)
+
+    def project_name(self, project_id: str) -> str:
+        ctx = self._ctxs.get(project_id)
+        return (ctx.ws.project if ctx else Project(self.root / project_id)).name
+
+    def templates(self) -> list[str]:
+        if not self.templates_dir or not self.templates_dir.is_dir():
+            return []
+        return sorted(p.name for p in self.templates_dir.iterdir() if p.is_dir() and PROJECT_ID.match(p.name))
+
+    def _project_lock(self, project_id: str) -> asyncio.Lock:
+        return self._project_locks.setdefault(project_id, asyncio.Lock())
+
+    async def get(self, project_id: str) -> Any:
+        """The loaded project (workspace + agent), starting it on first use.
+        A loaded project is returned at once; loading one waits only for
+        that project (another load of it, or a change to it), not for other
+        projects' loads."""
+        ctx = self._ctxs.get(project_id)
+        if ctx is not None:
+            return ctx
+        from .agent import Agent
+        from .server import Ctx
+        from .workspace import Workspace
+
+        self.start()
+        async with self._project_lock(project_id):
+            ctx = self._ctxs.get(project_id)
+            if ctx is None:
+                ws = Workspace(
+                    self.root / project_id,
+                    origin=self._load_origin.pop(project_id, "load"),
+                    packages_store=self.root / HUB_PACKAGES,
+                    npm_store=self.root / HUB_NPM,
+                    pool=self.pool,
+                )
+                ws.api_prefix = f"/p/{project_id}/api"
+                ws.runners, ws.project_id = self.runners, project_id
+                if self.groups is not None:
+                    ws.inherited_env = lambda pid=project_id: self.inherited_env(pid)
+                try:
+                    await ws.start()
+                except BaseException:
+                    await ws.stop()
+                    ws.store.close()
+                    raise
+                ctx = Ctx(ws, Agent(ws, command="hub"))
+                ctx.agent.mcp = self.mcp
+                self._ctxs[project_id] = ctx
+            return ctx
+
+    async def create(
+        self, project_id: str, name: str | None = None, template: str | None = None,
+        access: str | None = None, owner: str | None = None,
+    ) -> None:
+        """A new project. With sharing on, ``owner`` (a user id; default: the
+        signed-in person, nobody for the operator) owns it and ``access`` is
+        what everyone else signed in gets (default: sharing.new_project_general)."""
+        from . import auth
+        from .sharing import GENERAL
+
+        if not PROJECT_ID.match(project_id):
+            raise ValueError("project ids are 1-64 letters, digits, `-` or `_`")
+        if access is not None and access not in GENERAL:
+            raise ValueError(f"access must be one of {', '.join(GENERAL)}")
+        if owner is None:
+            owner = auth.current_uid()
+        elif self.users is None or self.users.get(owner) is None:
+            raise ValueError(f"no user {owner} to own the project")
+        target = self.root / project_id
+        if target.exists():
+            raise FileExistsError(project_id)
+        if template:
+            if template not in self.templates():
+                raise ValueError(f"unknown template {template!r}")
+            assert self.templates_dir is not None
+            shutil.copytree(
+                self.templates_dir / template, target, ignore=shutil.ignore_patterns("__pycache__", ".exuvia")
+            )
+        project = Project(target)  # creates nodes/ and .exuvia/
+        if name:
+            project.update_config(lambda cfg: cfg.__setitem__("name", name))
+        if self.sharing is not None:
+            self.sharing.init_project(project_id, owner, access)
+        if self.groups is not None:  # nor a group membership left under that id
+            self.groups.forget_project(project_id)
+        self._structural += 1
+
+    async def apply_template(self, project_id: str, template: str) -> None:
+        """Bring an existing project's code in line with a template: its node
+        files, views, ``exuvia.json`` and notes are replaced by the template's,
+        and node files and views the template does not have are removed (a
+        view is replaced as a whole folder, so no stale file of an old version
+        lingers). The project keeps its name, run history and stored outputs,
+        and every removed file stays restorable from its code revisions. For
+        projects whose code is maintained somewhere else (a host that ships it
+        as a template)."""
+        if template not in self.templates():
+            raise ValueError(f"unknown template {template!r}")
+        if not self.exists(project_id):
+            raise KeyError(project_id)
+        assert self.templates_dir is not None
+        source = self.templates_dir / template
+        target = self.root / project_id
+        async with self._lock, self._project_lock(project_id):
+            await self._unload(project_id)
+            name = Project(target).name
+            source_nodes = source / "nodes"
+            keep = {p.name for p in source_nodes.iterdir() if p.is_file()} if source_nodes.is_dir() else set()
+            for path in (target / "nodes").iterdir():
+                if path.is_file() and path.name not in keep:
+                    path.unlink()
+            await _remove_tree(target / VIEW_DIR)
+            shutil.copytree(
+                source, target, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", ".exuvia")
+            )
+            Project(target).update_config(lambda cfg: cfg.__setitem__("name", name))
+            self._load_origin[project_id] = "template"
+            self._structural += 1
+
+    # -- groups (groups.py) --------------------------------------------------------
+    def group_env(self, gid: str) -> envvars.Env:
+        """A group's variables, with a project's rules (envvars.Env)."""
+        return envvars.Env(self.groups.vars(gid), self.keyring)
+
+    def hub_env(self) -> envvars.Env:
+        """The hub's own variables, every project's (groups.HubVars), with a
+        project's rules."""
+        return envvars.Env(self.groups.hub_vars(), self.keyring)
+
+    def inherited_env(self, project_id: str) -> dict[str, Any] | None:
+        """What a project gets from above it: ``{group, rows}``, ``group``
+        its group (None outside one) and ``rows`` its group's variables then
+        the hub's, values decrypted, each with ``source`` (``group`` or
+        ``hub``); the group's comes first, and wins. None when there are
+        none and no group. Read from the database every time, so a change on
+        another replica reaches the next run."""
+        group = self.groups.group_of(project_id, fresh=True)
+        rows: list[dict[str, Any]] = []
+        if group is not None:
+            for r in self.group_env(group["id"]).rows():
+                r["source"] = "group"
+                if not r["readable"]:
+                    r["problem"] = (
+                        f"it is group {group['name']}'s, and was encrypted with a key this hub does not have: set "
+                        "EXUVIA_SECRETS_KEY to that key (or put the hub's .exuvia/secrets.key back), or enter it again"
+                    )
+                rows.append(r)
+        for r in self.hub_env().rows():
+            r["source"] = "hub"
+            if not r["readable"]:
+                r["problem"] = (
+                    "it is the hub's, and was encrypted with a key this hub does not have: set EXUVIA_SECRETS_KEY "
+                    "to that key (or put the hub's .exuvia/secrets.key back), or have an admin enter it again"
+                )
+            rows.append(r)
+        if group is None and not rows:
+            return None
+        return {"group": group, "rows": rows}
+
+    def seal_group_env(self) -> None:
+        """Encrypt again, with the current key, the group and hub secrets
+        saved with another (rotation), as projects do when they load."""
+        if self.groups is None:
+            return
+        for gid in self.groups.all_env_groups():
+            for name in self.group_env(gid).seal_all():
+                print(f"exuvia: group {gid}'s secret {name} cannot be decrypted with this hub's key", file=sys.stderr)
+        for name in self.hub_env().seal_all():
+            print(f"exuvia: the hub's secret {name} cannot be decrypted with this hub's key", file=sys.stderr)
+
+    def env_changed(self, projects: list[str] | None = None) -> None:
+        """Tell the loaded projects among ``projects`` (None: all of them)
+        that their variables changed (their workbench's Environment panel
+        reloads)."""
+        for pid in list(self._ctxs) if projects is None else projects:
+            ctx = self._ctxs.get(pid)
+            if ctx is not None:
+                ctx.ws.bus.publish({"type": "env"})
+
+    async def _unload(self, project_id: str) -> None:
+        ctx = self._ctxs.pop(project_id, None)
+        if ctx is None:
+            return
+        for sid in list(ctx.agent.running):
+            ctx.agent.cancel(sid)
+        await ctx.ws.stop()
+        ctx.ws.store.close()
+        self._retired += ctx.ws.bus.version
+
+    async def delete(self, project_id: str) -> None:
+        async with self._lock, self._project_lock(project_id):
+            await self._unload(project_id)
+            try:
+                await _remove_tree(self.root / project_id)
+            finally:
+                self._structural += 1
+            shared = _shared_store(project_id)
+            if shared is not None:
+                shared.delete_all()
+            if self.sharing is not None:
+                self.sharing.forget(project_id)
+            if self.groups is not None:
+                self.groups.forget_project(project_id)
+            if self.activity is not None:
+                self.activity.forget(project_id)
+            if self.data_keys is not None:
+                self.data_keys.forget_project(project_id)
+            self._load_origin.pop(project_id, None)
+        store = artifact_store()
+        if store is not None:
+            try:
+                await asyncio.to_thread(store.delete_under, f"{project_id}/")
+            except Exception as e:  # noqa: BLE001 - the project is gone either way; say what was left behind
+                print(f"exuvia: could not delete {project_id}'s outputs from {store.describe()}: {e}", file=sys.stderr)
+
+    async def close(self) -> None:
+        async with self._lock:
+            for pid in list(self._project_locks):
+                async with self._project_lock(pid):  # a load in progress finishes first
+                    await self._unload(pid)
+        if self.pool is not None:
+            self.pool.close()
+        if self.data_keys is not None:
+            self.data_keys.close()  # writes the usage still counted in memory, before the database closes
+        if self.sharing is not None:
+            self.sharing.close()
+        if self.groups is not None:
+            self.groups.close()
+        if self.users is not None:
+            self.users.close()
+        if self.mcp is not None:
+            self.mcp.close()
+
+    # -- scheduling ------------------------------------------------------------
+    async def tick(self) -> dict[str, Any]:
+        """Advance every project's schedules. A project that fails to load or
+        tick is reported under ``errors`` (project id → reason) and skipped;
+        it never stops the other projects' schedules."""
+        started: dict[str, list[str]] = {}
+        upcoming: list[float] = []
+        errors: dict[str, str] = {}
+        for pid in self.ids():
+            try:
+                ctx = await self.get(pid)
+                due = await ctx.ws.tick()
+                nxt = ctx.ws.next_fire_at()
+            except Exception as e:  # noqa: BLE001 - one broken project must not stall the hub
+                errors[pid] = f"{type(e).__name__}: {e}"[:500]
+                print(f"exuvia: schedule tick failed for {pid}: {errors[pid]}", file=sys.stderr)
+                continue
+            if due:
+                started[pid] = due
+            if nxt is not None:
+                upcoming.append(nxt)
+        out: dict[str, Any] = {"started": started, "next": min(upcoming) if upcoming else None}
+        if errors:
+            out["errors"] = errors
+        return out
+
+    # -- persistence -------------------------------------------------------------
+    def state(self) -> dict[str, Any]:
+        ctxs = list(self._ctxs.values())
+        return {
+            "version": self._structural + self._retired + sum(c.ws.bus.version for c in ctxs),
+            "busy": any(c.ws.busy or c.agent.running for c in ctxs),
+            "projects": len(self.ids()),
+            "loaded": len(ctxs),
+        }
+
+    def export(self) -> Path:
+        """Write every project to a .tar.gz and return its path. Run databases
+        are copied through SQLite's backup API, so this is safe mid-run.
+        Outputs already in a remote artifact store (see artifacts.py) are
+        left out: the restored project downloads them when it reads them."""
+        fd, name = tempfile.mkstemp(prefix="exuvia-hub-", suffix=".tar.gz")
+        os.close(fd)
+        out = Path(name)
+        remote = artifact_store() is not None
+        # With EXUVIA_SECRETS_KEY the export carries encrypted secrets only;
+        # without it, each project's own key goes along so a restore keeps them.
+        own_key_stays = bool(envvars.server_keys())
+        with tempfile.TemporaryDirectory(prefix="exuvia-export-") as scratch, tarfile.open(out, "w:gz") as tar:
+            for pid in self.ids():
+                base = self.root / pid
+                # The database first: it says which outputs the store already has.
+                db = base / DB_REL
+                copy: Path | None = None
+                # With a shared database the records live there, not in the archive.
+                shared = _shared_store(pid)
+                if shared is None and db.is_file():
+                    copy = Path(scratch) / f"{pid}.db"
+                    ctx = self._ctxs.get(pid)
+                    if ctx is not None:
+                        ctx.ws.store.backup_to(copy)
+                    else:
+                        _backup_db(db, copy)
+                if not remote:
+                    stored: set[str] = set()
+                elif shared is not None:
+                    stored = shared.stored_paths()
+                else:
+                    stored = stored_paths_at(copy) if copy is not None else set()
+                # nodes/ marks a project folder for restore(); it is added on its
+                # own because a project with no nodes has no file inside it.
+                tar.add(base / "nodes", arcname=f"{pid}/nodes", recursive=False)
+                for path in sorted(base.rglob("*")):
+                    rel = path.relative_to(base)
+                    if not path.is_file() or SKIP_DIRS & set(rel.parts):
+                        continue
+                    posix = rel.as_posix()
+                    if posix.startswith(DB_REL):
+                        continue  # the live database (and its -wal/-shm) is copied above
+                    if posix.startswith(PACKAGES_REL):
+                        continue  # installed packages: rebuilt from pyproject.toml when the project loads
+                    if posix.startswith(NPM_REL):
+                        continue  # fetched npm modules: fetched again from package.json when a view needs them
+                    if posix.startswith(PARTS_REL):
+                        continue  # extracted from the artifacts on the next read
+                    if posix.startswith(STAGING_REL):
+                        continue  # a run in progress: its rows are committed, or dropped, when it ends
+                    if posix == SECRETS_KEY_REL and own_key_stays:
+                        continue  # the server's EXUVIA_SECRETS_KEY encrypts: the archive holds no key
+                    if rel.name.endswith((".tmp", ".part")):
+                        continue  # half-written artifacts
+                    if posix in stored:
+                        continue  # durable in the remote artifact store
+                    tar.add(path, arcname=f"{pid}/{posix}")
+                if copy is not None:
+                    tar.add(copy, arcname=f"{pid}/{DB_REL}")
+            # The user list, the projects' sharing, the groups and the data keys, unless a
+            # shared database holds them.
+            stores = [s for s in (getattr(self, name) for name in HUB_STORES) if s is not None]
+            if stores and not database_url():
+                users = Path(scratch) / "hub.db"
+                for s in stores:
+                    s.dump_to(users)
+                tar.add(users, arcname=HUB_USERS_DB)
+            # The hub's own key, for its groups' secrets: as a project's, only
+            # when EXUVIA_SECRETS_KEY does not encrypt them.
+            hub_key = self.root / HUB_SECRETS_KEY
+            if not own_key_stays and hub_key.is_file():
+                tar.add(hub_key, arcname=HUB_SECRETS_KEY)
+        if self._export_path and self._export_path != out:
+            self._export_path.unlink(missing_ok=True)
+        self._export_path = out
+        return out
+
+    async def restore(self, blob: bytes) -> list[str]:
+        """Replace the projects found in an export archive."""
+        with tempfile.TemporaryDirectory(prefix="exuvia-import-") as scratch:
+            try:
+                with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tar:
+                    tar.extractall(scratch, filter="data")  # refuses links and paths outside
+            except (tarfile.TarError, OSError, EOFError) as e:
+                raise ValueError(f"not a exuvia hub export: {e}") from e
+            found = sorted(
+                p.name for p in Path(scratch).iterdir() if p.is_dir() and PROJECT_ID.match(p.name) and (p / "nodes").is_dir()
+            )
+            users = Path(scratch) / HUB_USERS_DB
+            if not found:
+                raise ValueError("the archive contains no projects")
+            # The archive's user list and sharing replace this hub's (roles,
+            # disabled users and who can open what included), unless a shared
+            # database holds them.
+            if users.is_file() and not database_url():
+                has_users = "users" in _sqlite_tables(users)
+                for name in HUB_STORES:
+                    store = getattr(self, name)
+                    # An archive without a user list keeps this hub's people (and so their names).
+                    if store is not None and (name != "users" or has_users):
+                        store.replace_from(users)
+            # The hub's key comes along with the groups it encrypts; with a
+            # shared database (whose groups the archive does not replace) it
+            # only fills in a key this hub does not have yet.
+            key = Path(scratch) / HUB_SECRETS_KEY
+            target = self.root / HUB_SECRETS_KEY
+            if key.is_file() and (not database_url() or not target.is_file()):
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(key, target)
+                os.chmod(target, 0o600)
+                self.keyring = envvars.Keyring(self.root / ".exuvia")
+            async with self._lock:
+                try:
+                    for pid in found:
+                        async with self._project_lock(pid):
+                            await self._unload(pid)
+                            # The target must be gone: moving onto a folder that
+                            # survived would put the project inside it, at pid/pid.
+                            await _remove_tree(self.root / pid)
+                            shutil.move(str(Path(scratch) / pid), str(self.root / pid))
+                            self._load_origin[pid] = "import"
+                finally:
+                    self._structural += 1
+        return found
+
+
+def warm_runners() -> int:
+    """How many runners a hub keeps warm for all its projects together:
+    ``EXUVIA_HUB_WARM_RUNNERS``, by default ``EXUVIA_MAX_PARALLEL`` (4)."""
+    raw = os.environ.get("EXUVIA_HUB_WARM_RUNNERS") or os.environ.get("EXUVIA_MAX_PARALLEL") or "4"
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        raise ValueError(f"EXUVIA_HUB_WARM_RUNNERS must be a whole number, not {raw!r}") from None
+
+
+async def _remove_tree(path: Path) -> None:
+    """Remove ``path`` completely, or raise ``StillInUse``. On Windows a file
+    closed a moment ago (the run database, a file watcher's handle, a virus
+    scanner reading a new file) can stay locked briefly, so removal is retried
+    with a short backoff. A folder that survives every attempt is an error,
+    never a silent half-removal that a later copy or move lands inside."""
+    for delay in (*REMOVE_RETRY_DELAYS, None):
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists():
+            return
+        if delay is not None:
+            await asyncio.sleep(delay)
+    raise StillInUse(f"could not remove {path.name}: a file in it is still in use; try again")
+
+
+def _sqlite_tables(path: Path) -> set[str]:
+    """The tables in a SQLite file (an archive's hub.db may hold only some)."""
+    con = sqlite3.connect(path)
+    try:
+        return {r[0] for r in con.execute("select name from sqlite_master where type='table'")}
+    except sqlite3.DatabaseError:
+        return set()
+    finally:
+        con.close()
+
+
+def _backup_db(src: Path, dst: Path) -> None:
+    source = sqlite3.connect(src)
+    dest = sqlite3.connect(dst)
+    try:
+        source.backup(dest)
+    finally:
+        dest.close()
+        source.close()
+
+
+def _shared_store(project_id: str) -> Store | None:
+    """The project's records in the shared database, when ``EXUVIA_DB`` names
+    one (None: each project keeps its own SQLite file)."""
+    url = database_url()
+    if not url:
+        return None
+    return Store(shared_database(url), scope=project_scope(project_id), owns_db=False)

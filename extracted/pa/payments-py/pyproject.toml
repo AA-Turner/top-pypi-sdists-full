@@ -1,0 +1,102 @@
+[tool.poetry]
+name = "payments-py"
+version = "1.22.0"
+description = ""
+authors = ["enrique <enrique@nevermined.io>", "Charly López <charly@nevermined.io>"]
+readme = "README.md"
+packages = [{include = "payments_py"}]
+# poetry.lock is on lock-version 2.1; Poetry 1.x cannot read it. Surface the
+# requirement upfront so contributors on older Poetry see a clear error.
+requires-poetry = ">=2.1"
+
+[tool.poetry.dependencies]
+python = "^3.10"
+requests = "^2.31.0"
+mkdocs = "^1.5.3"
+mkdocs-material = "^9.5.0"
+mkdocstrings = {version = "^1.0.6", extras = ["python"]}
+mike = "^2.1.0"
+pydantic = "^2.14.4"
+pyjwt = "^2.15.1"
+python-socketio = "^5.18.1"
+aiohttp = "^3.14.5"
+pytest-asyncio = "^1.5.0"
+websocket-client = "^1.8.0"
+black = "^26.10.1"
+# Floor is 0.3.25, not 0.3.0: `ResultAggregator.consume_and_break_on_interrupt`
+# returns `(result, interrupted, background_task)` only from 0.3.25 (a2a-python
+# #775). `payments_request_handler` unpacks the triple, so 0.3.0-0.3.24 would
+# raise ValueError on every `message/send`. The lock cannot catch this — only a
+# downstream install resolving an older a2a-sdk would.
+a2a-sdk = "^0.3.25"
+helicone-helpers = "^1.1.1"
+jsonschema = "^4.25.1"
+mcp = "^1.25.0"
+# Optional dependencies
+fastapi = {version = "^0.162.5", optional = true}
+starlette = {version = "^1.7.0", optional = true}
+uvicorn = {version = "^0.54.0", optional = true}
+strands-agents = {version = ">=1.65.0", optional = true}
+langchain-core = {version = ">=1.7.7", optional = true}
+langsmith = {version = ">=0.14.17,<1.0.0", optional = true}
+# Ceiling is <0.45: 0.45+ eagerly imports an experiment/evaluator client that
+# needs `httpx` without declaring it (packaging bug), so `from traceloop.sdk
+# import Traceloop` breaks on install. 0.40–0.44 import cleanly and carry the
+# full API used here (`Traceloop.init(exporter=...)` + `set_association_properties`).
+traceloop-sdk = {version = ">=0.63.1,<0.64.0", optional = true}
+
+[tool.poetry.extras]
+fastapi = ["fastapi", "starlette", "uvicorn"]
+strands = ["strands-agents"]
+langchain = ["langchain-core"]
+langsmith = ["langsmith", "fastapi", "starlette"]
+traceloop = ["traceloop-sdk"]
+
+[tool.poetry.group.test.dependencies]
+pytest = "^9.2.0"
+requests-mock = "^1.11.0"
+pytest-timeout = "^2.2.0"
+pytest-cov = "^7.1.0"
+pytest-asyncio = "^1.5.0"
+httpx = "^0.28.1"
+fastapi = "^0.162.5"
+a2a-sdk = {version = "^0.3.25", extras = ["http-server"]}
+uvicorn = "^0.54.0"
+pytest-rerunfailures = "^16.7.0"
+langgraph = "^1.2.24"
+pre-commit = "^4.0.0"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
+
+[virtualenvs]
+create = true
+in-project = true
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "session"
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+#addopts = "-v --cov=payments_py --cov-report=term-missing"
+timeout = 30
+
+[tool.black]
+line-length = 88
+target-version = ['py310']
+include = '\.pyi?$'
+
+[tool.isort]
+profile = "black"
+multi_line_output = 3
+
+[tool.mypy]
+python_version = "3.8"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+
+[tool.flake8]
+max-line-length = 88
+extend-ignore = "E203"

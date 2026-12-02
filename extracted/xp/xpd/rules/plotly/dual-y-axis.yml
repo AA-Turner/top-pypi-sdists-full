@@ -1,0 +1,67 @@
+id: dual-y-axis
+language: python
+severity: info
+message: This setting configures a second y axis. If traces use both overlaid axes with independent ranges, where the lines cross depends on those ranges. Two measured series crossed at x=1.67 with automatic ranges and at x=1.81 with another range. An unused axis does not draw a second scale. Tufte asks to show data variation, not design variation. For two populated scales, use separate panels with make_subplots(rows=2, shared_xaxes=True), or index both series to one base.
+rule:
+  any:
+    - kind: pair
+      all:
+        - has: { field: key, regex: '^["'']secondary_y["'']$' }
+        - has: { field: value, kind: 'true' }
+    - kind: keyword_argument
+      all:
+        - has: { field: name, regex: '^secondary_y$' }
+        - has: { field: value, kind: 'true' }
+        - inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '^dict$' } } }
+  inside:
+    stopBy: end
+    kind: keyword_argument
+    all:
+      - has: { field: name, regex: '^specs$' }
+      - inside:
+          kind: argument_list
+          inside:
+            kind: call
+            all:
+              - has: { field: function, regex: '(^|\.)make_subplots$' }
+              - inside: { stopBy: end, kind: module, has: { stopBy: end, any: [{ kind: import_statement }, { kind: import_from_statement }], regex: 'plotly\.(subplots|tools)|from plotly import [^\n]*(subplots|tools)' } }
+metadata: { style: house }
+---
+id: dual-y-axis
+language: python
+severity: info
+message: This setting configures an axis with overlaying=$V. If traces use both overlaid axes with independent ranges, where the lines cross depends on those ranges. Two measured series crossed at x=1.67 with automatic ranges and at x=1.81 with another range. An unused axis does not draw a second scale. Tufte asks to show data variation, not design variation. For two populated scales, use separate panels with make_subplots(rows=2, shared_xaxes=True), or index both series to one base.
+rule:
+  any:
+    - kind: keyword_argument
+      all:
+        - has: { field: name, regex: '^overlaying$' }
+        - has: { field: value, pattern: $V, regex: '^["''][xy][0-9]*["'']$' }
+        - not: { inside: { kind: argument_list, has: { kind: keyword_argument, has: { field: name, regex: '^matches$' } } } }
+    - kind: pair
+      all:
+        - has: { field: key, regex: '^["'']overlaying["'']$' }
+        - has: { field: value, pattern: $V, regex: '^["''][xy][0-9]*["'']$' }
+        - not: { inside: { kind: dictionary, has: { kind: pair, has: { field: key, regex: '^["'']matches["'']$' } } } }
+  inside: { stopBy: end, matches: layout-call }
+utils:
+  figure-type:
+    kind: type
+    has: { kind: attribute, all: [{ has: { field: attribute, regex: '^Figure(Widget)?$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+  figure-expr:
+    any:
+      - matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } }
+      - kind: call
+        all:
+          - has: { field: function, kind: attribute, has: { field: attribute, regex: '^(update_|add_|for_each_)' } }
+          - has: { stopBy: { not: { any: [{ kind: call }, { kind: attribute }] } }, matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } } }
+  figure:
+    any:
+      - matches: figure-expr
+      - { kind: identifier, pattern: $FIG }
+  layout-call:
+    kind: call
+    any:
+      - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^update_layout$' } }, { has: { field: object, matches: figure } }] }
+      - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(Layout|Figure|FigureWidget)$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+metadata: { style: house, holds: { FIG: { any: [{ matches: figure-expr }, { matches: figure-type }] } } }

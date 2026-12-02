@@ -1,2 +1,0 @@
-createObjects = True
-deleteObjects = True

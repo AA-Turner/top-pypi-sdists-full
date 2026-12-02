@@ -83,6 +83,11 @@ if TYPE_CHECKING:
 def _patched_inductor_config() -> contextlib.AbstractContextManager[None]:
     settings = CompileEnvironment.current().settings
     patch: dict[str, object] = {
+        # Lower as for Inductor's Triton backend, whatever cuda_backend the
+        # caller set: with cuda_backend "helion" (helion.inductor), Inductor's
+        # upcast_compute_type() keeps bf16, and x * 0.1 multiplies by
+        # tl.full([], 0.1, tl.bfloat16) rather than tl.float32.
+        "cuda_backend": "triton",
         # Allow implicit upcasts to FP32 for elementwise math correctness
         "triton.codegen_upcast_to_fp32": True,
         # Ensure Inductor preserves reductions (even tiny ones) as Reduction IR
@@ -145,7 +150,8 @@ def _functional_twins() -> dict[OpOverload, OpOverload]:
     buffer, which fails the ``ComputedBuffer`` check in
     ``prepare_node_lowering`` since PyTorch nightly stopped swinging a realized
     buffer's data pointer onto the new value.  Only pairs Inductor can lower on
-    both sides are mapped; anything else keeps its original lowering.
+    both sides and with an SSA result are mapped. A void mutation has no
+    result for the functional twin to replace.
     """
     from torch._inductor.lowering import lowerings
 
@@ -156,7 +162,7 @@ def _functional_twins() -> dict[OpOverload, OpOverload]:
     }
     twins: dict[OpOverload, OpOverload] = {}
     for (name, overload), op in by_name.items():
-        if name.endswith("_") and not name.endswith("__"):
+        if op._schema.returns and name.endswith("_") and not name.endswith("__"):
             twin = by_name.get((name[:-1], overload))
             if twin is not None:
                 twins[op] = twin
@@ -281,6 +287,15 @@ def prepare_node_lowering(
             node.meta["lowering"] = aten_lowering_dispatch[node.target](node)
             return
 
+    if (
+        isinstance(node.target, torch._ops.OpOverload)
+        and not node.target._schema.returns
+    ):
+        # Helion's Inductor path below needs result metadata and an output buffer.
+        raise CompileEnvironment.current().backend.unsupported(
+            f"{node.target} in device code"
+        )
+
     if isinstance(
         val := node.meta["val"],
         (torch.SymInt, torch.SymFloat, torch.SymBool, int, float, bool),
@@ -352,15 +367,19 @@ def prepare_node_lowering(
     prior_buffers = len(graph_lowering.buffers)
     input_names: list[str] = []
     input_layouts: dict[str, tuple[list[sympy.Expr], list[sympy.Expr]]] = {}
+    lowering_context = CompileEnvironment.current().backend.inductor_lowering_context
     with _patched_inductor_config():
         with node.meta["location"], graph_lowering.set_current_node(node):
+            # pyrefly: ignore [bad-argument-type]
+            args, kwargs = map_arg((node.args, node.kwargs), convert_arg)
             try:
-                result = graph_lowering.call_function(
-                    # pyrefly: ignore [bad-argument-type]
-                    node.target,
-                    # pyrefly: ignore [bad-argument-type]
-                    *map_arg((node.args, node.kwargs), convert_arg),
-                )
+                with lowering_context(node):
+                    result = graph_lowering.call_function(
+                        # pyrefly: ignore [bad-argument-type]
+                        node.target,
+                        args,
+                        kwargs,
+                    )
             # pyrefly: ignore [implicit-import]
             except torch._inductor.exc.LoweringException as e:
                 # Wrap in Helion exception to get location automatically
@@ -1654,7 +1673,7 @@ class GenerateASTFromInductor(DefaultHandler):
         inner_name = self._lift(self._create_cast_expr(x, torch.float32))
 
         env = CompileEnvironment.current()
-        if env.settings.fast_math and env.backend.name == "triton":
+        if env.settings.fast_math and env.backend.uses_triton_compiler:
             # libdevice's fast_dividef / fast_expf exist on the Triton backend
             # only; TileIR shares the Triton codegen and keeps the exact form.
             # The exponent is of -|x| so it never overflows (``fast_expf`` of a
@@ -1750,7 +1769,7 @@ class GenerateASTFromInductor(DefaultHandler):
                 rounded = self._cast_ast(self._to_ast(exact), dtype)
                 return self._lift(self._cast_ast(rounded, torch.float32))
             return exact
-        if env.backend.name != "triton" or not env.settings.fast_math:
+        if not env.backend.uses_triton_compiler or not env.settings.fast_math:
             return self._default("truediv", (a, b), {})
         if node is None or not _is_plain_true_division(node):
             return self._default("truediv", (a, b), {})
@@ -1818,7 +1837,7 @@ class GenerateASTFromInductor(DefaultHandler):
         # Retain the legacy dtype correction for non-opmath Triton products.
         # Opmath products round once at the FX node boundary instead, including
         # fused inner math such as the scalar multiplication in add(alpha=...).
-        if CompileEnvironment.current().backend.name != "triton":
+        if not CompileEnvironment.current().backend.uses_triton_compiler:
             return self._default("mul", (a, b), {})
 
         result_expr = self._parse_op(self.parent_handler.mul(a, b))
@@ -2034,7 +2053,13 @@ class GraphInterpreter(LoweringContext, Interpreter):
                     # pyrefly: ignore [no-matching-overload]
                     self.env.update(exchanged)
                     try:
-                        result = lowering.codegen(self, n)
+                        result = (
+                            CompileEnvironment.current().backend.codegen_node(self, n)
+                            if CompileEnvironment.has_current()
+                            else NotImplemented
+                        )
+                        if result is NotImplemented:
+                            result = lowering.codegen(self, n)
                     finally:
                         self.env.update(own_values)
                     n.meta["codegen"] = result
@@ -2195,6 +2220,18 @@ class CodegenState(NamedTuple):
 
     def add_statement(self, statement: ast.AST | str) -> None:
         return self.codegen.add_statement(statement)
+
+    def tuple_results(
+        self, expr: ast.AST, count: int, *, prefix: str, dce: bool = True
+    ) -> list[ast.AST]:
+        """``expr[0] .. expr[count - 1]`` over ``expr`` bound to a name once: each
+        result indexing the expression itself would emit the call once per
+        result (MLIR CSE does not merge region ops such as ``tt.reduce``)."""
+        result = self.codegen.lift(expr, dce=dce, prefix=prefix)
+        return [
+            expr_from_string("{result}[{index}]", result=result, index=ast.Constant(i))
+            for i in range(count)
+        ]
 
     def sympy_expr(self, expr: sympy.Expr) -> str:
         return self.codegen.device_function.sympy_expr(expr)

@@ -1,0 +1,16 @@
+[tool.unref]
+# The overrides below stand in for the built-in rules of pytest, which are turned off.
+used-names = ["everywhere_*"]
+
+[tool.unref.frameworks]
+pytest = false
+unittest = false
+
+[[tool.unref.overrides]]
+paths = ["tests", "conftest.py"]
+used-names = ["test_*"]
+used-decorators = ["pytest.fixture"]
+
+[[tool.unref.overrides]]
+paths = ["tests/unit"]
+used-names = ["Test*"]

@@ -2688,6 +2688,19 @@ class NumberField_generic(WithEqualityById, number_field_base.NumberField):
             sage: k.<a> = NumberField(x)
             sage: k.is_isomorphic(k)
             True
+
+        Check that :issue:`43197` is fixed::
+
+            sage: x = polygen(QQ)
+            sage: f = 2*x^2 - x - 2
+            sage: K.<a> = NumberField(f)
+            sage: ok, maps = K.is_isomorphic(K, isomorphism_maps=True)
+            sage: ok
+            True
+            sage: sorted(maps)
+            [-x + 1/2, x]
+            sage: [f(g(a)) for g in maps]
+            [0, 0]
         """
         if not isinstance(other, NumberField_generic):
             raise ValueError("other must be a generic number field.")
@@ -2700,10 +2713,12 @@ class NumberField_generic(WithEqualityById, number_field_base.NumberField):
             res = True
 
         if isomorphism_maps:
-            R = self.polynomial().parent()
-            return res, [R(ti) for ti in t]
-        else:
-            return res
+            # PARI returns the maps as polynomials in its own generator;
+            # convert them to polynomials in Sage's generator.
+            alpha = self._pari_absolute_structure()[1].lift()
+            maps = [self(alpha(ti), check=False).polynomial() for ti in t]
+            return res, maps
+        return res
 
     def is_totally_real(self):
         """
@@ -4918,12 +4933,17 @@ class NumberField_generic(WithEqualityById, number_field_base.NumberField):
             True
 
         Number fields defined by non-monic and non-integral
-        polynomials are supported (:issue:`252`)::
+        polynomials are supported (:issue:`252`). The units returned
+        below differ slightly depending on the CPU and the pari version::
 
             sage: K.<a> = NumberField(2*x^2 - 1/3)
-            sage: K._S_class_group_and_units(tuple(K.primes_above(2) + K.primes_above(3)))
-            ([6*a + 2, -6*a + 3, -1, -12*a - 5], [])  # 64-bit
-            ([6*a + 2, -6*a - 3, -1, -12*a - 5], [])  # 32-bit
+            sage: ps = tuple(K.primes_above(2) + K.primes_above(3))
+            sage: units, gens = K._S_class_group_and_units(ps)
+            sage: gens
+            []
+            sage: units
+            [6*a + 2, -6*a ... 3, -1, -12*a - 5]
+
         """
         K_pari = self.pari_bnf(proof=proof)
         S_pari = [p.pari_prime() for p in sorted(set(S))]

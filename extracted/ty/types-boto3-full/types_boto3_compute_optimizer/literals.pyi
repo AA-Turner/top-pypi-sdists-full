@@ -136,6 +136,7 @@ DimensionType = Literal["SavingsValue", "SavingsValueAfterDiscount"]
 EBSFilterNameType = Literal["Finding"]
 EBSFindingType = Literal["NotOptimized", "Optimized"]
 EBSMetricNameType = Literal[
+    "VolumeConsumedBytes",
     "VolumeIOPSExceeded",
     "VolumeReadBytesPerSecond",
     "VolumeReadOpsPerSecond",
@@ -303,6 +304,7 @@ ExportableIdleFieldType = Literal[
     "UtilizationMetricsPacketsInFromSourceMaximum",
     "UtilizationMetricsSetTypeCmdsSum",
     "UtilizationMetricsUserConnectedSum",
+    "UtilizationMetricsVolumeConsumedBytesMaximum",
     "UtilizationMetricsVolumeReadOpsPerSecondMaximum",
     "UtilizationMetricsVolumeWriteOpsPerSecondMaximum",
 ]
@@ -551,6 +553,7 @@ ExportableVolumeFieldType = Literal[
     "RecommendationOptionsSavingsOpportunityPercentage",
     "RootVolume",
     "Tags",
+    "UtilizationMetricsVolumeConsumedBytesMaximum",
     "UtilizationMetricsVolumeIOPSExceededMaximum",
     "UtilizationMetricsVolumeReadBytesPerSecondMaximum",
     "UtilizationMetricsVolumeReadOpsPerSecondMaximum",
@@ -612,6 +615,7 @@ IdleMetricNameType = Literal[
     "PacketsInFromSource",
     "SetTypeCmds",
     "UserConnected",
+    "VolumeConsumedBytes",
     "VolumeReadOpsPerSecond",
     "VolumeWriteOpsPerSecond",
 ]
@@ -849,6 +853,7 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",

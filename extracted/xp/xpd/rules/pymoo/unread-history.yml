@@ -1,0 +1,20 @@
+id: unread-history
+language: python
+severity: info
+message: save_history=True keeps a deep copy of the algorithm for every generation, and this file never reads history. A run of 200 generations with 100 solutions took 2.6 times as long, and its result pickled to 20.3 MB against 0.13 MB, with the same F. Drop save_history, or record the values you need in a Callback.
+rule:
+  kind: keyword_argument
+  regex: '^save_history\s*=\s*True$'
+  all:
+    - inside: { kind: argument_list, inside: { matches: pymoo-minimize } }
+    - not: { inside: { stopBy: end, any: [{ kind: function_definition }, { kind: class_definition }] } }
+    - not:
+        inside:
+          kind: module
+          stopBy: end
+          has: { stopBy: end, any: [{ kind: attribute, has: { field: attribute, regex: 'history' } }, { kind: string, regex: 'history' }, { kind: identifier, regex: '^(dill|pickle|joblib)$' }] }
+fix:
+  template: ''
+  expandStart: { regex: '^,$' }
+  expandEnd: { regex: '^,$', follows: { follows: { regex: '^[(]$' } } }
+metadata: { fix: unsafe }

@@ -1,0 +1,557 @@
+# Keep in mind that all tests raising a minimum backend version error
+# will be automatically skipped. This set of incompatible tests
+# is an additional list of tests that are known to be incompatible
+# for different reasons.
+backends:
+  - version: "24.1"
+    incompatible_tests:
+      # Model used is too new for this version
+      - tests/integration/test_plotter.py::test_plot_highlight_bracket_face_selection
+      - tests/integration/test_design.py::test_design_parameters
+      - tests/integration/test_design.py::test_unitless_design_parameters
+      - tests/integration/test_design.py::test_old_backend_version
+      - tests/integration/test_design_import.py::test_design_import_with_named_selections
+      - tests/integration/test_design_import.py::test_design_import_stride_with_named_selections
+      - tests/integration/test_geometry_commands.py::test_split_body_by_slicer_edge
+      - tests/integration/test_geometry_commands.py::test_linear_pattern_on_imported_geometry_faces
+      - tests/integration/test_geometry_commands.py::test_modify_linear_pattern_on_imported_geometry_faces
+      - tests/integration/test_geometry_commands.py::test_circular_pattern_on_imported_geometry_faces
+      - tests/integration/test_geometry_commands.py::test_circular_pattern_on_imported_geometry_faces_modify
+      - tests/integration/test_geometry_commands.py::test_fill_pattern_on_imported_geometry_faces
+      - tests/integration/test_geometry_commands.py::test_update_fill_pattern_on_imported_geometry_faces
+      - tests/integration/test_mating_conditions.py::test_align_condition
+      - tests/integration/test_mating_conditions.py::test_tangent_condition
+      - tests/integration/test_mating_conditions.py::test_orient_condition
+      - tests/integration/test_prepare_tools.py::test_detect_sweepable_bodies
+      - tests/integration/test_prepare_tools.py::test_volume_extract_from_faces
+      - tests/integration/test_prepare_tools.py::test_volume_extract_from_edge_loops
+      - tests/integration/test_prepare_tools.py::test_remove_rounds
+      - tests/integration/test_prepare_tools.py::test_detect_logos
+      - tests/integration/test_prepare_tools.py::test_detect_and_fix_logo_as_problem_area
+      - tests/integration/test_prepare_tools.py::test_volume_extract_bad_faces
+      - tests/integration/test_prepare_tools.py::test_volume_extract_bad_edges
+      - tests/integration/test_prepare_tools.py::test_volume_extract_bad_edges
+      - tests/integration/test_prepare_tools.py::test_helix_detection
+      - tests/integration/test_prepare_tools.py::test_box_enclosure
+      - tests/integration/test_prepare_tools.py::test_cylinder_enclosure
+      - tests/integration/test_prepare_tools.py::test_sphere_enclosure
+      - tests/integration/test_repair_tools.py::test_find_bad_faces
+      - tests/integration/test_repair_tools.py::test_fix_small_face
+      - tests/integration/test_repair_tools.py::test_find_interference
+      - tests/integration/test_repair_tools.py::test_fix_interference
+      - tests/integration/test_repair_tools.py::test_find_and_fix_stitch_faces
+      - tests/integration/test_repair_tools.py::test_find_and_fix_stitch_faces_comprehensive
+      - tests/integration/test_repair_tools.py::test_find_and_fix_duplicate_faces
+      - tests/integration/test_repair_tools.py::test_find_and_fix_extra_edges_problem_areas
+      - tests/integration/test_repair_tools.py::test_find_and_fix_extra_edges_in_components
+      - tests/integration/test_repair_tools.py::test_find_and_fix_inexact_edges
+      - tests/integration/test_repair_tools.py::test_find_and_fix_missing_faces
+      - tests/integration/test_repair_tools.py::test_find_and_fix_missing_faces_angle_distance
+      - tests/integration/test_repair_tools.py::test_find_and_fix_short_edges_problem_areas
+      - tests/integration/test_repair_tools.py::test_find_and_fix_split_edges_problem_areas
+      - tests/integration/test_repair_tools.py::test_find_and_stitch_and_missing_faces
+      - tests/integration/test_repair_tools.py::test_find_simplify
+      - tests/integration/test_repair_tools.py::test_fix_simplify
+      - tests/integration/test_repair_tools.py::test_find_and_fix_short_edges
+      - tests/integration/test_repair_tools.py::test_find_and_fix_split_edges
+      - tests/integration/test_repair_tools.py::test_find_and_fix_extra_edges
+      - tests/integration/test_repair_tools.py::test_find_and_fix_short_edges_comprehensive
+      - tests/integration/test_repair_tools.py::test_find_and_fix_split_edges_comprehensive
+      - tests/integration/test_repair_tools.py::test_find_and_fix_extra_edges_comprehensive
+      - tests/integration/test_repair_tools.py::test_find_and_fix_simplify
+      - tests/integration/test_repair_tools.py::test_design_import_check_geometry
+      - tests/integration/test_design.py::test_import_component_named_selections
+      - tests/integration/test_design.py::test_component_make_independent
+      - tests/integration/test_spaceclaim_tutorial_examples.py::test_combine_example
+      - tests/integration/test_spaceclaim_tutorial_examples.py::test_pull_example
+      - tests/integration/test_spaceclaim_tutorial_examples.py::test_intersect_example
+      - tests/integration/test_design.py::test_legacy_export_download
+      - tests/integration/test_design.py::test_updating_design_from_tracker
+      - tests/integration/test_design.py::test_failure_for_export
+      - tests/integration/test_design.py::test_combine_subtract_transfer_ns
+      - tests/integration/test_design.py::test_combine_subtract_transfer_ns_default_options_changed
+      - tests/integration/test_face.py::test_get_face_tight_bounding_box
+      - tests/integration/test_design.py::test_get_edge_tight_bounding_box
+      - tests/integration/test_body.py::test_get_body_tight_bounding_box
+      - tests/integration/test_design.py::test_datum_planes
+      - tests/integration/test_design.py::test_remove_member_from_imported_named_selection
+      - tests/integration/test_body_selection.py::*
+      - tests/integration/test_face_selection.py::*
+      - tests/integration/test_edge_selection.py::*
+      - tests/integration/test_datum_lines.py::test_import_datum_lines
+      # Opening large files through streaming is only available from 25.2 onwards
+      - tests/integration/test_design.py::test_modeler_open_files
+      # Named selections elements are only consistent from 25.2 onwards
+      - tests/integration/test_design.py::test_design_selection
+      # Empty materials are only supported from 25.2 onwards
+      - tests/integration/test_body.py::test_get_empty_material
+      # File streaming is only available from 25.2 onwards
+      - tests/integration/test_design.py::test_stream_upload_file
+      # Components and vertex only available from 26.1 onwards
+      - tests/integration/test_design.py::test_named_selection_contents
+      - tests/integration/test_design.py::test_named_selections_components
+      - tests/integration/test_design.py::test_vertices
+      - tests/integration/test_design.py::test_components_get_named_selections
+      - tests/integration/test_design.py::test_vertices_get_named_selections
+      - tests/integration/test_design.py::test_add_member_to_imported_named_selection
+      # Bounding box center is only available from 25R2 onwards
+      - tests/integration/test_body.py::test_get_body_bounding_box
+      # Export to DSCO files is only available from 25R2 onwards
+      - tests/integration/test_design_export.py::test_export_to_dsco
+      # Export to STEP/IGES/FMD-with-options is only available from 27R1 onwards
+      - tests/integration/test_design_export.py::test_export_to_step
+      - tests/integration/test_design_export.py::test_export_to_iges
+      - tests/integration/test_design_export.py::test_export_to_fmd_with_options
+      # Insert/Import file operations caused problems prior to 26.1
+      - tests/integration/test_design_import.py::test_design_import_acad_2024
+      - tests/integration/test_design_import.py::test_design_import_cat5_2024
+      - tests/integration/test_design_import.py::test_design_import_cat6_2023
+      - tests/integration/test_design_import.py::test_design_import_creo_11
+      - tests/integration/test_design_import.py::test_design_import_jt
+      - tests/integration/test_design_import.py::test_design_import_solid_edge2025
+      - tests/integration/test_design_import.py::test_design_import_nx2412
+      - tests/integration/test_design_import.py::test_design_import_inventor2026
+      - tests/integration/test_design.py::test_failure_for_export
+      # Bug fix included from 25.2 onwards
+      - tests/integration/test_issues.py::test_issue_1192_temp_body_on_empty_intersect
+      - tests/integration/test_issues.py::test_issue_2251_double_import_crash
+      # Enhancements on tool results from 25.2 onwards
+      - tests/integration/test_repair_tools.py::test_fix_extra_edge
+      # Issues in log retrieval from server when empty log are solved from 25R1 onwards
+      - tests/integration/test_client.py::test_client_get_service_logs
+      # body.is_surface property is only available from 24R2 onwards
+      - tests/integration/test_design.py::test_component_body
+      - tests/integration/test_design.py::test_midsurface_properties
+      - tests/integration/test_issues.py::test_issue_834_design_import_with_surfaces
+      - tests/integration/test_geometry_commands.py::test_thicken_surface_body
+      - tests/integration/test_geometry_commands.py::test_project_to_solid_face_onto_face
+      # Ordering of faces/edges changed from 24R2 onwards
+      - tests/integration/test_design.py::test_faces_edges
+      # Due to test setup, these tests error out and are not caught by the backend version error
+      # So we will explicitly skip them in this file -- "shapes" are supported from 24R2 onwards
+      - tests/integration/test_trimmed_geometry.py::test_trimmed_surface_properties
+      - tests/integration/test_trimmed_geometry.py::test_trimmed_surface_normals
+      - tests/integration/test_trimmed_geometry.py::test_trimmed_curve_properties
+      - tests/integration/test_trimmed_geometry.py::test_trimmed_curve_line_translate
+      - tests/integration/test_trimmed_geometry.py::test_trimmed_curve_line_rotate
+      - tests/integration/test_trimmed_geometry.py::test_trimmed_curve_circle_translate
+      - tests/integration/test_trimmed_geometry.py::test_trimmed_curve_circle_rotate
+      # Bug fix included from 26.1 onwards
+      - tests/integration/test_design_import.py::test_named_selections_after_file_insert
+      - tests/integration/test_design_import.py::test_named_selections_after_file_open
+      - tests/integration/test_design_import.py::test_file_insert_import_named_selections_post_import
+      - tests/integration/test_geometry_commands.py::test_circular_pattern_about_line
+      # Export body facets added in 26.1
+      - tests/integration/test_design_export.py::test_write_body_facets_on_save[scdocx-None]
+      - tests/integration/test_design_export.py::test_write_body_facets_on_save[dsco-DISCO]
+      - tests/integration/test_design_export.py::test_export_to_dsco_with_facets
+      # Edge tessellation added in 26.1
+      - tests/integration/test_tessellation.py::test_body_tessellate_with_edges
+      # Tracker is introduced in 25.2
+      - tests/integration/test_design.py::test_design_update_with_booleans
+      - tests/integration/test_design.py::test_check_design_update
+      - tests/integration/test_design.py::test_check_design_update_2
+      # Tessellation options provide different results prior to 27.1
+      - tests/integration/test_tessellation.py::test_body_tessellate_with_options
+      # Import error message added in 27.1
+      - tests/integration/test_design_import.py::test_import_unsupported_filetype
+      # Heavyweight conversion is only available from 27R1 onwards
+      - tests/integration/test_unsupported.py::test_import_lightweight_and_convert
+      # SC color tones import added in 27.1
+      - tests/integration/test_design_import.py::test_importing_with_sc_colors
+      # Root part CS not loaded until 27.1
+      - tests/integration/test_design.py::test_coordinate_systems_on_design_refresh
+
+  - version: "24.2"
+    incompatible_tests:
+      # Model used is too new for this version
+      - tests/integration/test_plotter.py::test_plot_highlight_bracket_face_selection
+      - tests/integration/test_design.py::test_design_parameters
+      - tests/integration/test_design.py::test_unitless_design_parameters
+      - tests/integration/test_design.py::test_old_backend_version
+      - tests/integration/test_design_import.py::test_design_import_with_named_selections
+      - tests/integration/test_design_import.py::test_design_import_stride_with_named_selections
+      - tests/integration/test_geometry_commands.py::test_split_body_by_slicer_edge
+      - tests/integration/test_geometry_commands.py::test_linear_pattern_on_imported_geometry_faces
+      - tests/integration/test_geometry_commands.py::test_modify_linear_pattern_on_imported_geometry_faces
+      - tests/integration/test_geometry_commands.py::test_circular_pattern_on_imported_geometry_faces
+      - tests/integration/test_geometry_commands.py::test_circular_pattern_on_imported_geometry_faces_modify
+      - tests/integration/test_geometry_commands.py::test_fill_pattern_on_imported_geometry_faces
+      - tests/integration/test_geometry_commands.py::test_update_fill_pattern_on_imported_geometry_faces
+      - tests/integration/test_geometry_commands.py::test_split_body_error_paths
+      - tests/integration/test_mating_conditions.py::test_align_condition
+      - tests/integration/test_mating_conditions.py::test_tangent_condition
+      - tests/integration/test_mating_conditions.py::test_orient_condition
+      - tests/integration/test_prepare_tools.py::test_detect_sweepable_bodies
+      - tests/integration/test_prepare_tools.py::test_volume_extract_from_faces
+      - tests/integration/test_prepare_tools.py::test_volume_extract_from_edge_loops
+      - tests/integration/test_prepare_tools.py::test_remove_rounds
+      - tests/integration/test_prepare_tools.py::test_detect_logos
+      - tests/integration/test_prepare_tools.py::test_detect_and_fix_logo_as_problem_area
+      - tests/integration/test_prepare_tools.py::test_volume_extract_bad_faces
+      - tests/integration/test_prepare_tools.py::test_volume_extract_bad_edges
+      - tests/integration/test_prepare_tools.py::test_volume_extract_bad_edges
+      - tests/integration/test_prepare_tools.py::test_helix_detection
+      - tests/integration/test_prepare_tools.py::test_box_enclosure
+      - tests/integration/test_prepare_tools.py::test_cylinder_enclosure
+      - tests/integration/test_prepare_tools.py::test_sphere_enclosure
+      - tests/integration/test_repair_tools.py::test_find_bad_faces
+      - tests/integration/test_repair_tools.py::test_fix_small_face
+      - tests/integration/test_repair_tools.py::test_find_interference
+      - tests/integration/test_repair_tools.py::test_fix_interference
+      - tests/integration/test_repair_tools.py::test_find_and_fix_stitch_faces
+      - tests/integration/test_repair_tools.py::test_find_and_fix_stitch_faces_comprehensive
+      - tests/integration/test_repair_tools.py::test_find_and_fix_duplicate_faces
+      - tests/integration/test_repair_tools.py::test_find_and_fix_extra_edges_problem_areas
+      - tests/integration/test_repair_tools.py::test_find_and_fix_extra_edges_in_components
+      - tests/integration/test_repair_tools.py::test_find_and_fix_inexact_edges
+      - tests/integration/test_repair_tools.py::test_find_and_fix_missing_faces
+      - tests/integration/test_repair_tools.py::test_find_and_fix_missing_faces_angle_distance
+      - tests/integration/test_repair_tools.py::test_find_and_fix_short_edges_problem_areas
+      - tests/integration/test_repair_tools.py::test_find_and_fix_split_edges_problem_areas
+      - tests/integration/test_repair_tools.py::test_find_and_stitch_and_missing_faces
+      - tests/integration/test_repair_tools.py::test_find_simplify
+      - tests/integration/test_repair_tools.py::test_fix_simplify
+      - tests/integration/test_repair_tools.py::test_find_and_fix_short_edges
+      - tests/integration/test_repair_tools.py::test_find_and_fix_split_edges
+      - tests/integration/test_repair_tools.py::test_find_and_fix_extra_edges
+      - tests/integration/test_repair_tools.py::test_find_and_fix_short_edges_comprehensive
+      - tests/integration/test_repair_tools.py::test_find_and_fix_split_edges_comprehensive
+      - tests/integration/test_repair_tools.py::test_find_and_fix_extra_edges_comprehensive
+      - tests/integration/test_repair_tools.py::test_find_and_fix_simplify
+      - tests/integration/test_repair_tools.py::test_design_import_check_geometry
+      - tests/integration/test_design.py::test_import_component_named_selections
+      - tests/integration/test_design.py::test_component_make_independent
+      - tests/integration/test_spaceclaim_tutorial_examples.py::test_combine_example
+      - tests/integration/test_spaceclaim_tutorial_examples.py::test_pull_example
+      - tests/integration/test_spaceclaim_tutorial_examples.py::test_intersect_example
+      - tests/integration/test_design.py::test_updating_design_from_tracker
+      - tests/integration/test_design.py::test_failure_for_export
+      - tests/integration/test_design.py::test_combine_subtract_transfer_ns
+      - tests/integration/test_design.py::test_combine_subtract_transfer_ns_default_options_changed
+      - tests/integration/test_face.py::test_get_face_tight_bounding_box
+      - tests/integration/test_design.py::test_get_edge_tight_bounding_box
+      - tests/integration/test_body.py::test_get_body_tight_bounding_box
+      - tests/integration/test_design.py::test_datum_planes
+      - tests/integration/test_design.py::test_remove_member_from_imported_named_selection
+      - tests/integration/test_body_selection.py::*
+      - tests/integration/test_face_selection.py::*
+      - tests/integration/test_edge_selection.py::*
+      - tests/integration/test_datum_lines.py::test_import_datum_lines
+      - tests/integration/test_design.py::test_load_small_units
+      - tests/integration/test_design.py::test_load_large_units
+      - tests/integration/test_design.py::test_set_length_scale
+      # Opening large files through streaming is only available from 25.2 onwards
+      - tests/integration/test_design.py::test_modeler_open_files
+      # Named selections elements are only consistent from 25.2 onwards
+      - tests/integration/test_design.py::test_design_selection
+      # Empty materials are only supported from 25.2 onwards
+      - tests/integration/test_body.py::test_get_empty_material
+      # File streaming is only available from 25.2 onwards
+      - tests/integration/test_design.py::test_stream_upload_file
+      # No sketch on imprinted curves is only supported from 25.2 onwards
+      - tests/integration/test_design.py::test_imprint_trimmed_curves
+      - tests/integration/test_geometry_commands.py::test_move_imprint_edges
+      # Components and vertex only available from 26.1 onwards
+      - tests/integration/test_design.py::test_named_selection_contents
+      - tests/integration/test_design.py::test_named_selections_components
+      - tests/integration/test_design.py::test_vertices
+      - tests/integration/test_design.py::test_components_get_named_selections
+      - tests/integration/test_design.py::test_vertices_get_named_selections
+      - tests/integration/test_design.py::test_add_member_to_imported_named_selection
+      # Bounding box center is only available from 25R2 onwards
+      - tests/integration/test_body.py::test_get_body_bounding_box
+      # Export to DSCO files is only available from 25R2 onwards
+      - tests/integration/test_design_export.py::test_export_to_dsco
+      # Export to STEP/IGES/FMD-with-options is only available from 27R1 onwards
+      - tests/integration/test_design_export.py::test_export_to_step
+      - tests/integration/test_design_export.py::test_export_to_iges
+      - tests/integration/test_design_export.py::test_export_to_fmd_with_options
+      # Insert/Import file operations caused problems prior to 26.1
+      - tests/integration/test_design_export.py::test_import_export_reimport_design_scdocx
+      - tests/integration/test_design_export.py::test_import_export_reimport_design_x_t
+      - tests/integration/test_design_export.py::test_import_export_glb
+      - tests/integration/test_design_export.py::test_import_export_open_file_design[PARASOLID_TEXT-x_t-rci_std.x_t-1-1]
+      - tests/integration/test_design_export.py::test_import_export_open_file_design[SCDOCX-scdocx-reactorWNS.scdocx-1-3]
+      - tests/integration/test_design_import.py::test_design_insert_id_bug
+      - tests/integration/test_design_import.py::test_design_import_acad_2024
+      - tests/integration/test_design_import.py::test_design_import_cat5_2024
+      - tests/integration/test_design_import.py::test_design_import_cat6_2023
+      - tests/integration/test_design_import.py::test_design_import_creo_11
+      - tests/integration/test_design_import.py::test_design_import_jt
+      - tests/integration/test_design_import.py::test_design_import_solid_edge2025
+      - tests/integration/test_design_import.py::test_design_import_nx2412
+      - tests/integration/test_design_import.py::test_design_import_inventor2026
+      - tests/integration/test_design.py::test_legacy_export_download
+      - tests/integration/test_design.py::test_failure_for_export
+      # Insert file naming convention changed in 26.1
+      - tests/integration/test_design_import.py::test_design_insert
+      # Bug fix included from 25.2 onwards
+      - tests/integration/test_issues.py::test_issue_1192_temp_body_on_empty_intersect
+      - tests/integration/test_issues.py::test_issue_2251_double_import_crash
+      # Enhancements on tool results from 25.2 onwards
+      - tests/integration/test_prepare_tools.py::test_share_topology
+      - tests/integration/test_repair_tools.py::test_fix_extra_edge
+      # Issues in log retrieval from server when empty log are solved from 25R1 onwards
+      - tests/integration/test_client.py::test_client_get_service_logs
+      # Bug fix included from 26.1 onwards
+      - tests/integration/test_design_import.py::test_named_selections_after_file_insert
+      - tests/integration/test_design_import.py::test_named_selections_after_file_open
+      - tests/integration/test_design_import.py::test_file_insert_import_named_selections_post_import
+      - tests/integration/test_geometry_commands.py::test_circular_pattern_about_line
+      # Export body facets add in 26.1
+      - tests/integration/test_design_export.py::test_write_body_facets_on_save[scdocx-None]
+      - tests/integration/test_design_export.py::test_write_body_facets_on_save[dsco-DISCO]
+      - tests/integration/test_design_export.py::test_export_to_dsco_with_facets
+      # Edge tessellation added in 26.1
+      - tests/integration/test_tessellation.py::test_body_tessellate_with_edges
+      # Tracker is introduced in 25.2
+      - tests/integration/test_design.py::test_design_update_with_booleans
+      - tests/integration/test_design.py::test_check_design_update
+      - tests/integration/test_design.py::test_check_design_update_2
+      # Tessellation options provide different results prior to 27.1
+      - tests/integration/test_tessellation.py::test_body_tessellate_with_options
+      # Import error message added in 27.1
+      - tests/integration/test_design_import.py::test_import_unsupported_filetype
+      # Heavyweight conversion is only available from 27R1 onwards
+      - tests/integration/test_unsupported.py::test_import_lightweight_and_convert
+      # No support before 27.1
+      - tests/integration/test_design.py::test_design_download_v1_api
+      # SC color tones import added in 27.1
+      - tests/integration/test_design_import.py::test_importing_with_sc_colors
+      # Root part CS not loaded until 27.1
+      - tests/integration/test_design.py::test_coordinate_systems_on_design_refresh
+
+  - version: "25.1"
+    incompatible_tests:
+      # Model used is too new for this version
+      - tests/integration/test_plotter.py::test_plot_highlight_bracket_face_selection
+      - tests/integration/test_design.py::test_import_component_named_selections
+      - tests/integration/test_design.py::test_component_make_independent
+      - tests/integration/test_prepare_tools.py::test_detect_sweepable_bodies
+      - tests/integration/test_prepare_tools.py::test_helix_detection
+      - tests/integration/test_spaceclaim_tutorial_examples.py::test_combine_example
+      - tests/integration/test_spaceclaim_tutorial_examples.py::test_pull_example
+      - tests/integration/test_spaceclaim_tutorial_examples.py::test_intersect_example
+      - tests/integration/test_design.py::test_updating_design_from_tracker
+      - tests/integration/test_design.py::test_failure_for_export
+      - tests/integration/test_design.py::test_combine_subtract_transfer_ns
+      - tests/integration/test_design.py::test_combine_subtract_transfer_ns_default_options_changed
+      - tests/integration/test_face.py::test_get_face_tight_bounding_box
+      - tests/integration/test_design.py::test_get_edge_tight_bounding_box
+      - tests/integration/test_body.py::test_get_body_tight_bounding_box
+      - tests/integration/test_design.py::test_datum_planes
+      - tests/integration/test_design.py::test_remove_member_from_imported_named_selection
+      - tests/integration/test_body_selection.py::*
+      - tests/integration/test_face_selection.py::*
+      - tests/integration/test_edge_selection.py::*
+      - tests/integration/test_repair_tools.py::test_find_bad_faces
+      - tests/integration/test_datum_lines.py::test_import_datum_lines
+      - tests/integration/test_design.py::test_load_small_units
+      - tests/integration/test_design.py::test_load_large_units
+      - tests/integration/test_geometry_commands.py::test_split_body_error_paths
+      # Opening large files through streaming is only available from 25.2 onwards
+      - tests/integration/test_design.py::test_modeler_open_files
+      # Named selections elements are only consistent from 25.2 onwards
+      - tests/integration/test_design.py::test_design_selection
+      # Empty materials are only supported from 25.2 onwards
+      - tests/integration/test_body.py::test_get_empty_material
+      # File streaming is only available from 25.2 onwards
+      - tests/integration/test_design.py::test_stream_upload_file
+      # No sketch on imprinted curves is only supported from 25.2 onwards
+      - tests/integration/test_design.py::test_imprint_trimmed_curves
+      - tests/integration/test_geometry_commands.py::test_move_imprint_edges
+      # Components and vertex only available from 26.1 onwards
+      - tests/integration/test_design.py::test_named_selection_contents
+      - tests/integration/test_design.py::test_named_selections_components
+      - tests/integration/test_design.py::test_vertices
+      - tests/integration/test_design.py::test_components_get_named_selections
+      - tests/integration/test_design.py::test_vertices_get_named_selections
+      - tests/integration/test_design.py::test_add_member_to_imported_named_selection
+      # Potential problem in model/reading design for importing parameters
+      - tests/integration/test_design.py::test_design_parameters
+      - tests/integration/test_design.py::test_unitless_design_parameters
+      # Bounding box center is only available from 25R2 onwards
+      - tests/integration/test_body.py::test_get_body_bounding_box
+      # Export to DSCO files is only available from 25R2 onwards
+      - tests/integration/test_design_export.py::test_export_to_dsco
+      # Export to STEP/IGES/FMD-with-options is only available from 27R1 onwards
+      - tests/integration/test_design_export.py::test_export_to_step
+      - tests/integration/test_design_export.py::test_export_to_iges
+      - tests/integration/test_design_export.py::test_export_to_fmd_with_options
+      # Stitch faces fixed in 25R2
+      - tests/integration/test_repair_tools.py::test_find_and_fix_stitch_faces
+      - tests/integration/test_repair_tools.py::test_find_and_fix_stitch_faces_comprehensive
+      # Insert/Import file operations caused problems prior to 26.1
+      - tests/integration/test_design_export.py::test_import_export_reimport_design_scdocx
+      - tests/integration/test_design_export.py::test_import_export_glb
+      - tests/integration/test_design_export.py::test_import_export_open_file_design[SCDOCX-scdocx-reactorWNS.scdocx-1-3]
+      - tests/integration/test_design_import.py::test_design_insert_id_bug
+      - tests/integration/test_design_import.py::test_design_import_acad_2024
+      - tests/integration/test_design_import.py::test_design_import_cat6_2023
+      - tests/integration/test_design_import.py::test_design_import_jt
+      - tests/integration/test_design_import.py::test_design_import_solid_edge2025
+      - tests/integration/test_design_import.py::test_design_import_nx2412
+      - tests/integration/test_design.py::test_legacy_export_download
+      - tests/integration/test_design.py::test_failure_for_export
+      # Insert file naming convention changed in 26.1
+      - tests/integration/test_design_import.py::test_design_insert
+      # Importing named selections from design was not available prior to 26.1
+      - tests/integration/test_design_import.py::test_design_import_with_named_selections
+      - tests/integration/test_design_import.py::test_design_import_stride_with_named_selections
+      # Fix small faces tests have been impacted by changes in the repair tools (improved in 26.1)
+      - tests/integration/test_repair_tools.py::test_fix_small_face
+      - tests/integration/test_repair_tools.py::test_find_and_fix_missing_faces_angle_distance
+      # Bug fix included from 25.2 onwards
+      - tests/integration/test_issues.py::test_issue_1192_temp_body_on_empty_intersect
+      - tests/integration/test_issues.py::test_issue_2251_double_import_crash
+      # Files used require 25.2 or later
+      - tests/integration/test_mating_conditions.py::test_align_condition
+      - tests/integration/test_mating_conditions.py::test_tangent_condition
+      - tests/integration/test_mating_conditions.py::test_orient_condition
+      - tests/integration/test_repair_tools.py::test_design_import_check_geometry
+      # Enhancements on tool results from 25.2 onwards
+      - tests/integration/test_prepare_tools.py::test_share_topology
+      - tests/integration/test_repair_tools.py::test_find_and_fix_extra_edges_in_components
+      - tests/integration/test_repair_tools.py::test_find_and_fix_short_edges
+      - tests/integration/test_repair_tools.py::test_find_and_fix_split_edges
+      - tests/integration/test_repair_tools.py::test_find_and_fix_extra_edges
+      - tests/integration/test_repair_tools.py::test_find_and_fix_short_edges_comprehensive
+      - tests/integration/test_repair_tools.py::test_find_and_fix_split_edges_comprehensive
+      - tests/integration/test_repair_tools.py::test_find_and_fix_extra_edges_comprehensive
+      # Bug fix included from 26.1 onwards
+      - tests/integration/test_design_import.py::test_named_selections_after_file_insert
+      - tests/integration/test_design_import.py::test_named_selections_after_file_open
+      - tests/integration/test_design_import.py::test_file_insert_import_named_selections_post_import
+      - tests/integration/test_geometry_commands.py::test_circular_pattern_about_line
+      # Export body facets add in 26.1
+      - tests/integration/test_design_export.py::test_write_body_facets_on_save[scdocx-None]
+      - tests/integration/test_design_export.py::test_write_body_facets_on_save[dsco-DISCO]
+      - tests/integration/test_design_export.py::test_export_to_dsco_with_facets
+      # NURBS surface creation only available from 26.1 onwards
+      - tests/integration/test_nurbs.py::test_nurbs_surface_body_creation
+      # Edge tessellation added in 26.1
+      - tests/integration/test_tessellation.py::test_body_tessellate_with_edges
+      # Tracker is introduced in 25.2
+      - tests/integration/test_design.py::test_design_update_with_booleans
+      - tests/integration/test_design.py::test_check_design_update
+      - tests/integration/test_design.py::test_check_design_update_2
+      # Tessellation options provide different results prior to 27.1
+      - tests/integration/test_tessellation.py::test_body_tessellate_with_options
+      # Import error message added in 27.1
+      - tests/integration/test_design_import.py::test_import_unsupported_filetype
+      # Heavyweight conversion is only available from 27R1 onwards
+      - tests/integration/test_unsupported.py::test_import_lightweight_and_convert
+      # No support before 27.1
+      - tests/integration/test_design.py::test_design_download_v1_api
+      # SC color tones import added in 27.1
+      - tests/integration/test_design_import.py::test_importing_with_sc_colors
+      # Root part CS not loaded until 27.1
+      - tests/integration/test_design.py::test_coordinate_systems_on_design_refresh
+
+  - version: "25.2"
+    incompatible_tests:
+      # Model used is too new for this version
+      - tests/integration/test_plotter.py::test_plot_highlight_bracket_face_selection
+      - tests/integration/test_design.py::test_import_component_named_selections
+      - tests/integration/test_body_selection.py::*
+      - tests/integration/test_face_selection.py::*
+      - tests/integration/test_edge_selection.py::*
+      - tests/integration/test_repair_tools.py::test_find_bad_faces
+      - tests/integration/test_datum_lines.py::test_import_datum_lines
+      - tests/integration/test_design.py::test_load_small_units
+      - tests/integration/test_design.py::test_load_large_units
+      # Components and vertex only available on 26.1 onwards
+      - tests/integration/test_design.py::test_named_selection_contents
+      - tests/integration/test_design.py::test_named_selections_components
+      - tests/integration/test_design.py::test_component_make_independent
+      - tests/integration/test_design.py::test_vertices
+      - tests/integration/test_design.py::test_components_get_named_selections
+      - tests/integration/test_design.py::test_vertices_get_named_selections
+      - tests/integration/test_design.py::test_add_member_to_imported_named_selection
+      # Insert/Import file operations caused problems prior to 26.1
+      - tests/integration/test_design_export.py::test_import_export_reimport_design_scdocx
+      - tests/integration/test_design_export.py::test_import_export_reimport_design_x_t
+      - tests/integration/test_design_export.py::test_import_export_glb
+      - tests/integration/test_design_export.py::test_import_export_open_file_design[PARASOLID_TEXT-x_t-rci_std.x_t-1-1]
+      - tests/integration/test_design_export.py::test_import_export_open_file_design[SCDOCX-scdocx-reactorWNS.scdocx-1-3]
+      - tests/integration/test_design_import.py::test_design_insert_id_bug
+      - tests/integration/test_design.py::test_legacy_export_download
+      - tests/integration/test_design.py::test_failure_for_export
+      # Insert file naming convention changed in 26.1
+      - tests/integration/test_design_import.py::test_design_insert
+      # Importing named selections from design was not available prior to 26.1
+      - tests/integration/test_design_import.py::test_design_import_with_named_selections
+      - tests/integration/test_design_import.py::test_design_import_stride_with_named_selections
+      # Fix small faces tests have been impacted by changes in the repair tools (improved in 26.1)
+      - tests/integration/test_repair_tools.py::test_fix_small_face
+      - tests/integration/test_repair_tools.py::test_find_small_faces
+      - tests/integration/test_repair_tools.py::test_find_small_face_id
+      - tests/integration/test_repair_tools.py::test_find_and_fix_missing_faces_angle_distance
+      # Bug fix included from 26.1 onwards
+      - tests/integration/test_design_import.py::test_named_selections_after_file_insert
+      - tests/integration/test_design_import.py::test_named_selections_after_file_open
+      - tests/integration/test_design_import.py::test_file_insert_import_named_selections_post_import
+      - tests/integration/test_geometry_commands.py::test_circular_pattern_about_line
+      # Bug fix included from 27.1 onwards
+      - tests/integration/test_geometry_commands.py::test_project_to_solid_face_onto_face
+      - tests/integration/test_geometry_commands.py::test_project_to_solid_edge_onto_face
+      - tests/integration/test_geometry_commands.py::test_project_to_solid_multiple_sources
+      # Export body facets add in 26.1
+      - tests/integration/test_design_export.py::test_write_body_facets_on_save[scdocx-None]
+      - tests/integration/test_design_export.py::test_write_body_facets_on_save[dsco-DISCO]
+      - tests/integration/test_design_export.py::test_export_to_dsco_with_facets
+      # Export to STEP/IGES/FMD-with-options is only available from 27R1 onwards
+      - tests/integration/test_design_export.py::test_export_to_step
+      - tests/integration/test_design_export.py::test_export_to_iges
+      - tests/integration/test_design_export.py::test_export_to_fmd_with_options
+      # NURBS surface creation only available from 26.1 onwards
+      - tests/integration/test_nurbs.py::test_nurbs_surface_body_creation
+      # Edge tessellation added in 26.1
+      - tests/integration/test_tessellation.py::test_body_tessellate_with_edges
+      # Fix for pattern introduced in 27.1
+      - tests/integration/test_design.py::test_unitless_design_parameters
+      # Tessellation options provide different results prior to 27.1
+      - tests/integration/test_tessellation.py::test_body_tessellate_with_options
+      # Import error message added in 27.1
+      - tests/integration/test_design_import.py::test_import_unsupported_filetype
+      # Heavyweight conversion is only available from 27R1 onwards
+      - tests/integration/test_unsupported.py::test_import_lightweight_and_convert
+      # No support before 27.1
+      - tests/integration/test_design.py::test_design_download_v1_api
+      # Update design in place breaks component rename before 27.1 (Core Service)
+      - tests/integration/test_design.py::test_set_component_name
+      # SC color tones import added in 27.1
+      - tests/integration/test_design_import.py::test_importing_with_sc_colors
+      # Root part CS not loaded until 27.1
+      - tests/integration/test_design.py::test_coordinate_systems_on_design_refresh
+
+  - version: "26.1"
+    incompatible_tests:
+      # Fix for pattern introduced in 27.1
+      - tests/integration/test_design.py::test_unitless_design_parameters
+      # NURBS Curves and surfaces for intersection was introduced in 27.1
+      - tests/integration/test_geometry_commands.py::test_intersect_curve_and_surface
+      # Export to STEP/IGES/FMD-with-options is only available from 27R1 onwards
+      - tests/integration/test_design_export.py::test_export_to_step
+      - tests/integration/test_design_export.py::test_export_to_iges
+      - tests/integration/test_design_export.py::test_export_to_fmd_with_options
+      # Tessellation options provide different results prior to 27.1
+      - tests/integration/test_tessellation.py::test_body_tessellate_with_options
+      # Import error message added in 27.1
+      - tests/integration/test_design_import.py::test_import_unsupported_filetype
+      # Heavyweight conversion is only available from 27R1 onwards
+      - tests/integration/test_unsupported.py::test_import_lightweight_and_convert
+      # No support before 27.1
+      - tests/integration/test_design.py::test_design_download_v1_api
+      # Update design in place breaks component rename before 27.1 (Core Service)
+      - tests/integration/test_design.py::test_set_component_name
+      # SC color tones import added in 27.1
+      - tests/integration/test_design_import.py::test_importing_with_sc_colors
+      # Root part CS not loaded until 27.1
+      - tests/integration/test_design.py::test_coordinate_systems_on_design_refresh
+      # Datum lines not supported until 27.1
+      - tests/integration/test_datum_lines.py::test_import_datum_lines
+      # Length scale not supported until 27.1
+      - tests/integration/test_design.py::test_load_small_units
+      - tests/integration/test_design.py::test_load_large_units

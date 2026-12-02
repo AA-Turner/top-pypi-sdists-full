@@ -1,0 +1,11 @@
+identifiers:
+  cnames: []
+  ips: []
+  nameservers:
+  - type: word
+    value: .name.com
+  not_cnames: []
+matcher_rule: null
+mode: dns_nosoa
+service_name: name.com
+source: dnsreaper

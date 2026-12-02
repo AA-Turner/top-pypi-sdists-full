@@ -4,6 +4,7 @@ path from its WriteOp; `classify` reads any path back. The only place a route's 
 from __future__ import annotations
 
 import re
+import uuid
 from dataclasses import dataclass
 
 from ...foundation.compat.compat import StrEnum
@@ -127,6 +128,93 @@ def run_ref_of(path: str) -> str | None:
     barrier key stamped on every op, so it keeps the shape older releases stamped."""
     match = _RUN_PATH.match(path)
     return match.group(1) if match else None
+
+
+# -- the run a write is for, and a route's shape -------------------------------------------------
+def _parse_uuid(value: object) -> uuid.UUID | None:
+    """``value`` as a uuid by the server's own rule (`uuid.UUID`: hyphenated, 32 hex, braces or a
+    `urn:uuid:` prefix), else None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        return None
+
+
+def is_run_id(value: object) -> bool:
+    """A run's server id (a uuid, in any spelling the server takes), not a slug or a `local:` key."""
+    return _parse_uuid(value) is not None
+
+
+def is_foreign_run(own_run: str | None, target: object) -> bool:
+    """A per-run token's process writing ANOTHER run by id, which the server answers 404. A slug,
+    a `local:` key or no target is never compared: nothing proves which run it is."""
+    target_id = _parse_uuid(target)
+    if not own_run or target_id is None:
+        return False
+    own_id = _parse_uuid(own_run)
+    return target_id != own_id if own_id is not None else str(target).lower() != own_run.lower()
+
+
+#: Every literal word of a route the SDK sends (its writes, uploads and reads). A route's shape
+#: keeps only these; anything else in a path (a project slug, a pane or dataset name) is a name.
+ROUTE_WORDS = frozenset("""
+    v1 ingest runs projects experiments artifacts uploads multipart parts confirm complete batch
+    many points samples steps spans span metrics metric key-metrics chart-title chart-settings
+    writers release heartbeat beat log-chunks traces delivery-stalled writer-gone interruptions hardware
+    files file content groups grouped notes sub-notes team-note sessions workspaces workspace
+    workspace-files workspace-digest manifests versions edges lineage catalog datasets
+    environments evals panes visuals overview summary execution-records events messages transcript
+    trajectory status title data series inputs outputs references citations citation-graph
+    papers paper-edges paragraph checkpoints commits branches branch code code-sources sources
+    compute clusters machines nodes integrations wandb wandb-sources google-docs github accounts
+    members teams team scopes scope-options tokens service-tokens enrollment-tokens credentials
+    capture-credential companion-credential credential-attachment-grants access-groups
+    client-installations agents agent-actions-paused launches trials rules run-alerts decisions
+    directions intent features capabilities onboarding desktop settings options me server
+    shared share unshare undelete restore retire retry revert revoke reopen reproduce fork move
+    mark pins pin-impact claim cancel extend refresh reconnect sync poll apply copied created
+    counts current latest live default deletion download export preview diff digest query read
+    search sql browse gallery filing tree subtree upstream provenance usage uses views web wide
+    work templates bundle by-hash coordinates contributors chart-opening base-state
+    sandbox-state backfills best brief candidates commands compare connections edits example
+    failures gc inherited keep media mirror name pulls readme releases
+    ack activity agent-settings answer applied availability bundles capture capture-repair chat
+    check client client-version command-check companion completions curve device-state
+    diagnostics directives documents enroll episode-rewards episode-task-history episodes evidence failure feedback find
+    gated-skills gpus head hints import-jobs ingest-state key-drops keys links logs owners people
+    pings plan points-store profile projects-search publish queue-jobs records replies reports
+    repositories settings-request stages stats stints tasks turns uninstall uninstalled
+    update-reports updates verdict watch weights queue idle-alerts idle-action insights
+    agent-session agent-activity
+""".split())
+#: A segment after one of these names one thing (an id, a slug, a digest): never kept, even
+#: when it happens to spell a route word.
+_COLLECTIONS = frozenset({"runs", "projects", "experiments", "artifacts", "writers", "groups",
+                          "manifests", "files", "uploads", "sessions", "workspaces", "notes", "parts",
+                          "datasets", "environments", "evals", "panes"})
+#: Everything after this is a file's path in a workspace: names only, however they are spelled.
+_PATH_PREFIX = "workspace-files"
+
+
+def get_route_template(method: str, path: str | None) -> str:
+    """``"POST /v1/runs/{run}/spans"``: a route's shape with every id, slug and query gone, so
+    telemetry can name it without a name or key. A segment stays only when it is one of the
+    SDK's own route words (`ROUTE_WORDS`) and does not follow a collection; the one after
+    `runs` is ``{run}``, any other ``{id}``, and every one after `workspace-files` ``{id}``."""
+    bare = (path if isinstance(path, str) else "").split("?", 1)[0].split("#", 1)[0].strip("/")
+    shaped: list[str] = []
+    previous = ""
+    for segment in bare.split("/") if bare else []:
+        if previous == "runs":
+            shaped.append("{run}")
+        elif _PATH_PREFIX not in shaped and previous not in _COLLECTIONS and segment in ROUTE_WORDS:
+            shaped.append(segment)
+        else:
+            shaped.append("{id}")
+        previous = shaped[-1]  # as shaped: a name never decides what follows it
+    return f"{(method or '').upper()} /{'/'.join(shaped)}"[:120]
 
 
 # -- tokens ---------------------------------------------------------------------------------

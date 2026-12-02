@@ -1,4 +1,5 @@
 import copy
+import inspect
 import os
 from collections import Counter, namedtuple
 
@@ -37,6 +38,11 @@ from tdda.serial.utils import (
 from tdda.serial.dateutils import infer_date_format_from_strings
 from tdda.serial.constants import TDDASERIAL
 from tdda.utils import delistify, listify, warn, nvl
+
+# Polars 2 removed this read_csv argument (see translate_removed_read_csv_args)
+POLARS_READ_CSV_HAS_MISSING_UTF8 = (
+    'missing_utf8_is_empty_string' in inspect.signature(pl.read_csv).parameters
+)
 
 
 class POLARS:
@@ -669,6 +675,58 @@ def polars_infer_dates(df, specified_types=None):
     return df
 
 
+def positional_schema_args(kw):
+    """Make a full ``schema`` in polars ``read_csv`` arguments apply by
+    position, as Polars 1 did.
+
+    tdda uses a full ``schema`` (one entry per column, in order) both
+    to type and to name the columns, which Polars 1 applied by position.
+    Polars 2 matches ``schema`` keys to the column names instead (after
+    any ``new_columns``) and fails on any mismatch. Making the names
+    explicit with ``new_columns`` gives the same result in both.
+
+    Args:
+        kw (dict): Keyword arguments for ``pl.read_csv``.
+
+    Returns:
+        dict: The arguments, with ``new_columns`` set from ``schema``
+        if absent, or ``schema`` re-keyed to ``new_columns`` if present.
+    """
+    schema = kw.get('schema')
+    if not schema:
+        return kw
+    kw = dict(kw)
+    new_columns = kw.get('new_columns')
+    if new_columns:
+        kw['schema'] = dict(zip(new_columns, schema.values()))
+    else:
+        kw['new_columns'] = list(schema)
+    return kw
+
+
+def translate_removed_read_csv_args(kw):
+    """Translate ``read_csv`` arguments removed from newer Polars.
+
+    Polars 2 removed ``missing_utf8_is_empty_string`` (treat missing
+    string values as ``''`` rather than null); its replacement,
+    ``empty_string_is_null``, has the opposite sense. The old argument
+    is translated only if the installed ``pl.read_csv`` does not
+    accept it (``POLARS_READ_CSV_HAS_MISSING_UTF8``, set once on import).
+
+    Args:
+        kw (dict): Keyword arguments for ``pl.read_csv``.
+
+    Returns:
+        dict: The arguments, translated as needed.
+    """
+    old = 'missing_utf8_is_empty_string'
+    if old not in kw or POLARS_READ_CSV_HAS_MISSING_UTF8:
+        return kw
+    kw = dict(kw)
+    kw['empty_string_is_null'] = not kw.pop(old)
+    return kw
+
+
 def csv_to_polars(
     path=None,
     md_path=None,
@@ -769,6 +827,8 @@ def csv_to_polars(
     kw = set_delimiter_from_path(kw, path, 'separator')
     if infer_datetime_formats:
         kw.setdefault('try_parse_dates', True)
+    kw = positional_schema_args(kw)
+    kw = translate_removed_read_csv_args(kw)
     df = pl.read_csv(path, **kw)
     if rename_map:
         rename_map = {k: v for k, v in rename_map.items() if k in df.columns}

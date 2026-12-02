@@ -12,6 +12,8 @@ from .sdk.capture.capture import stable_span_id as stable_span_id
 from .sdk.catalog.catalog import source as source
 from .sdk.catalog.environments import EnvironmentRef as EnvironmentRef
 from .sdk.catalog.environments import environment as environment
+from .sdk.catalog.evals import EvalRef as EvalRef
+from .sdk.catalog.evals import eval as eval
 from .sdk.catalog.refs import DatasetRef as DatasetRef
 from .sdk.catalog.refs import SourceRef as SourceRef
 from .sdk.client.client import Authorship as Authorship
@@ -67,9 +69,11 @@ __all__ = [
     "SourceRef",
     "SpanHandle",
     "EnvironmentRef",
+    "EvalRef",
     "active_run",
     "context",
     "environment",
+    "eval",
     "expect",
     "expr",
     "finish",

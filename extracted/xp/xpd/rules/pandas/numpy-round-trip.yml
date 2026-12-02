@@ -1,0 +1,12 @@
+id: numpy-round-trip
+language: python
+severity: warning
+message: This function takes columns out with to_numpy three times or more and writes arrays back into a frame. Compute on the columns in pandas, or take the arrays out once and return arrays, so that the row order is not kept by hand.
+rule:
+  kind: function_definition
+  all:
+    - regex: '(?s)\.to_numpy\(.*\.to_numpy\(.*\.to_numpy\('
+    - has:
+        stopBy: end
+        kind: assignment
+        has: { field: left, kind: subscript, has: { field: subscript, kind: string } }

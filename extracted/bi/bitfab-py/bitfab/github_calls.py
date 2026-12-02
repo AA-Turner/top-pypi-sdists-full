@@ -39,6 +39,7 @@ from bitfab.integration_fixture import (
     extract_integration_fixtures,
     has_integration_fixture,
 )
+from bitfab.redaction import redact_fields
 from bitfab.sandbox import SANDBOX_FIXTURE_PREFIX
 
 SESSIONS_MODULE = "requests.sessions"
@@ -106,6 +107,17 @@ TOP_ROUTES: tuple[tuple[str, str, str], ...] = (
     ),
 )
 OTHER_OPERATION = "github.other"
+SECRET_FIELDS = frozenset(
+    {
+        "token",
+        "access_token",
+        "client_secret",
+        "webhook_secret",
+        "pem",
+        "encoded_jit_config",
+        "secret",
+    }
+)
 
 _lock = threading.Lock()
 _snapshot_tried: set[str] = set()
@@ -211,6 +223,12 @@ def response_result(response: Any, streamed: bool) -> dict[str, Any]:
         return {"status": status, "headers": headers, "json": json.loads(content)}
     except ValueError:
         return {**omitted, "size": len(content)}
+
+
+def without_secrets(recorded: dict[str, Any]) -> dict[str, Any]:
+    if recorded.get("json") is None:
+        return recorded
+    return {**recorded, "json": redact_fields(recorded["json"], SECRET_FIELDS)}
 
 
 def _content(result: dict[str, Any]) -> bytes:
@@ -406,13 +424,18 @@ def _patched_send(original: Any) -> Any:
         def send_to_github() -> dict[str, Any]:
             response = original(self, request, **kwargs)
             held.append(response)
-            return response_result(response, bool(kwargs.get("stream")))
+            return without_secrets(
+                response_result(response, bool(kwargs.get("stream")))
+            )
 
         result = service_calls.run(
             service_calls.ServiceCall(
                 integration=INTEGRATION,
                 method=operation_name(params["method"], params["path"]),
-                params=params,
+                params={
+                    **params,
+                    "body": redact_fields(params["body"], SECRET_FIELDS),
+                },
                 send=send_to_github,
                 request=request,
             )

@@ -1,4 +1,5 @@
 # conformance: ignore[L002] self_failure_logger must be stdlib: a failing OTel sink logging through get_logger would recurse into itself
+import asyncio
 import logging
 import os
 import threading
@@ -7,7 +8,11 @@ from collections.abc import Callable
 
 from opentelemetry.sdk.resources import Resource
 
-from application_sdk._install import worker_only_missing
+from application_sdk._env import pod_name as read_pod_name
+
+# Unused here since in_temporal_workflow imports temporalio unconditionally,
+# but importable from this module in past releases (docs/standards/symbols.md).
+from application_sdk._install import worker_only_missing  # noqa: F401
 from application_sdk.constants import (
     APP_SDK_VERSION,
     APP_TYPE,
@@ -25,7 +30,24 @@ from application_sdk.constants import (
     SERVICE_VERSION,
     TEMPORARY_PATH,
 )
-from application_sdk.observability.context import correlation_context
+from application_sdk.observability.context import (
+    correlation_context,
+    get_execution_context,
+)
+
+__all__ = [
+    "build_otel_resource",
+    "get_metric_enrichment_labels",
+    "get_metric_labels",
+    "get_observability_dir",
+    "get_workflow_context",
+    "in_temporal_workflow",
+    "METRIC_ENRICHMENT_KEYS",
+    "parse_otel_resource_attributes",
+    "SELF_FAILURE_LOG_INTERVAL_SECONDS",
+    "self_failure_logger",
+]
+
 
 #: Minimum seconds between two records of the same observability self-failure.
 SELF_FAILURE_LOG_INTERVAL_SECONDS = 60.0
@@ -147,10 +169,6 @@ def get_metric_labels() -> dict[str, str]:
     High-cardinality identifiers (workflow_id, run_id, activity_id, task_queue,
     namespace, attempt) are intentionally excluded to prevent time-series explosion.
     """
-    from application_sdk.observability.context import (  # noqa: PLC0415 — circular: observability.context imports observability.utils transitively
-        get_execution_context,
-    )
-
     ctx = get_execution_context()
     return {
         # Deliberately CONNECTOR-LEVEL (the process-wide env value), NOT the
@@ -193,15 +211,9 @@ def in_temporal_workflow() -> bool:
         worker process shutdown, tests and CLI tools.
     """
     # conformance: ignore[P006] safety guard, not orchestration. Relocating this behind execution/_temporal/ would invert the dependency (observability would import execution, which already imports observability). The ExecutionContext ContextVar alternative is a derived signal that reads False for any worker not built by create_worker, failing the guard open; temporalio's own in_workflow() is ground truth.
-    try:
-        from temporalio import (  # noqa: PLC0415 — cold path: consulted only on flush/shutdown paths
-            workflow,
-        )
-    except ModuleNotFoundError as exc:
-        if not worker_only_missing(exc):
-            raise
-        # api-only install (the API host): no Temporal, so never workflow code.
-        return False
+    from temporalio import (  # noqa: PLC0415 — cold path: consulted only on flush/shutdown paths
+        workflow,
+    )
 
     return workflow.in_workflow()
 
@@ -217,10 +229,6 @@ def get_workflow_context() -> dict[str, str]:
     Returns:
         dict[str, str]: The workflow context fields.
     """
-    from application_sdk.observability.context import (  # noqa: PLC0415 — circular: observability is imported transitively by many modules; lifting risks circles
-        get_execution_context,
-    )
-
     ctx = get_execution_context()
     context: dict[str, str] = {
         "in_workflow": str(ctx.execution_type == "workflow").lower(),
@@ -306,9 +314,31 @@ def build_otel_resource(extra_attrs: dict[str, str] | None = None) -> Resource:
         resource_attributes["app.published_at"] = PUBLISHED_AT
     if DOMAIN_NAME:
         resource_attributes["k8s.domain.name"] = DOMAIN_NAME
-    pod_name = os.environ.get("K8S_POD_NAME") or os.environ.get("HOSTNAME", "")
+    pod_name = read_pod_name()
     if pod_name:
         resource_attributes["k8s.pod.name"] = pod_name
     if extra_attrs:
         resource_attributes.update(extra_attrs)
     return Resource.create(resource_attributes)
+
+
+def running_loop_or_none() -> asyncio.AbstractEventLoop | None:
+    """The event loop the calling thread is running, or ``None``.
+
+    SDK-internal (not in ``__all__``): the one running-loop probe, shared by
+    observability's flush paths and the testing harness's sync bridge.
+
+    :func:`asyncio.get_running_loop` is the only way to ask, and it answers "no"
+    by raising, so the ``except`` here is the negative answer rather than a
+    swallowed failure — there is nothing to log and nothing to recover from.
+    """
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        # conformance: ignore[E007] the RuntimeError IS the answer "no loop is running" — asyncio offers no non-raising query, so there is no error here to log
+        return None
+
+
+def has_running_loop() -> bool:
+    """Whether the calling thread is running an asyncio event loop."""
+    return running_loop_or_none() is not None

@@ -1,0 +1,84 @@
+[project]
+name = "logot"
+version = "1.8.0"
+description = "Test whether your code is logging correctly 🪵"
+authors = [{ name = "Dave Hall", email = "dave@etianen.com" }]
+license = "MIT"
+readme = "README.md"
+keywords = ["test", "unittest", "pytest", "logging"]
+dynamic = ["classifiers", "dependencies", "requires-python"]
+
+[project.entry-points.pytest11]
+logot = "logot._pytest"
+
+[project.optional-dependencies]
+loguru = ["loguru>=0.6,<0.8"]
+pytest = ["pytest>=7,<10"]
+structlog = ["structlog>=23.3,<27"]
+trio = ["trio>=0.23,<0.36"]
+
+[project.urls]
+homepage = "https://logot.readthedocs.io"
+repository = "https://github.com/etianen/logot"
+documentation = "https://logot.readthedocs.io"
+Changelog = "https://github.com/etianen/logot/releases"
+Tracker = "https://github.com/etianen/logot/issues"
+
+[tool.poetry]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Framework :: AsyncIO",
+    "Framework :: Pytest",
+    "Framework :: Trio",
+    "Intended Audience :: Developers",
+    "Topic :: Software Development :: Testing",
+    "Topic :: Software Development :: Testing :: Unit",
+    "Topic :: System :: Logging",
+    "Typing :: Typed",
+]
+packages = [{ include = "logot" }]
+
+[tool.poetry.dependencies]
+python = "^3.11"
+
+[tool.poetry.group.dev.dependencies]
+coverage = "^7.17.0"
+furo = { version = "*", python = "^3.13" }
+hypothesis = "^6.170.14"
+mypy = "^2.4.1"
+ruff = "^0.17.3"
+sphinx = { version = "9.2.0", python = "^3.13" }
+sphinx-autobuild = { version = "*", python = "^3.13" }
+
+[tool.coverage.run]
+source = ["logot", "tests"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 100
+exclude_lines = ["pragma: no cover", "raise NotImplementedError"]
+
+[tool.mypy]
+files = ["logot/**/*.py", "tests/**/*.py"]
+allow_redefinition = true
+explicit_package_bases = true
+show_column_numbers = true
+strict = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+console_output_style = "classic"
+addopts = "--tb=native --import-mode=importlib"
+
+[tool.ruff]
+include = ["docs/**/*.py", "logot/**/*.py", "tests/**/*.py"]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP"]
+
+[build-system]
+requires = ["poetry-core>=2.0.0"]
+build-backend = "poetry.core.masonry.api"

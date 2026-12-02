@@ -4,10 +4,13 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import UniversalBaseModel
+from .output_binding_type import OutputBindingType
 
 
 class OutputBinding(UniversalBaseModel):
-    stage: str
+    default: typing.Optional[typing.Any] = None
     name: str
+    stage: str
+    type: OutputBindingType
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)

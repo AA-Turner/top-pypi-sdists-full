@@ -25,11 +25,15 @@ from .danger_logging import scan as scan_secret_logging
 from .pickle_provenance import safe_pickle_loads
 from .yaml_loader_provenance import yaml_loader_classes, yaml_load_call_name
 from .callable_bindings import callable_names
+from .rsa_config_defaults import scan_configured_rsa
+from .ssh_host_keys import scan as scan_ssh_host_keys
+from .tls_protocol_policy import scan as scan_tls_protocol_policy
 from .python_security_gaps import (
     mentions_graph_query,
     scan as scan_python_security_gaps,
 )
 from .regex_dos import scan as scan_regex_backtracking
+from .django_balance_race import scan as scan_django_balance_race
 from skylos.rules.quality._test_code import is_python_test_file
 from .danger_fs.weak_path_defence import scan as scan_weak_path_defence
 from .weak_random_context import private_model_slug_evidence
@@ -669,6 +673,20 @@ def scan_file_with_tree(
     tree, file_path, findings, *, source: str | None = None, project_root=None
 ):
     """Run taint-flow scanners on an already-parsed AST (no re-read/re-parse)."""
+    if source is None or "set_missing_host_key_policy" in source:
+        scan_ssh_host_keys(tree, file_path, findings, project_root=project_root)
+    if source is None or _has_any(
+        source, ("PROTOCOL_", "TLSVersion", "_METHOD", "set_min_proto_version")
+    ):
+        scan_tls_protocol_policy(tree, file_path, findings, project_root=project_root)
+    if source is None or all(token in source for token in ("objects", "get", "save", "-")):
+        scan_django_balance_race(tree, file_path, findings, project_root=project_root)
+    if (
+        source is None
+        or ("IntOpt" in source and "oslo" in source)
+        or ("initial" in source and "django" in source)
+    ):
+        scan_configured_rsa(tree, file_path, findings, project_root)
     if (
         source is None
         or _has_any(
@@ -676,6 +694,9 @@ def scan_file_with_tree(
             (
                 "jinja",
                 "lxml",
+                "cryptography",
+                "crypto.cipher",
+                "cryptodome.cipher",
                 "xml.sax",
                 "setfeature",
                 "hmac",
@@ -706,8 +727,8 @@ def scan_file_with_tree(
     if source is None:
         scan_sql(tree, file_path, findings, project_root=project_root)
         scan_cmd(tree, file_path, findings, project_root=project_root)
-        scan_sql_raw(tree, file_path, findings)
-        scan_ssrf(tree, file_path, findings)
+        scan_sql_raw(tree, file_path, findings, project_root=project_root)
+        scan_ssrf(tree, file_path, findings, project_root=project_root)
         scan_path(tree, file_path, findings, project_root=project_root)
         scan_xss(tree, file_path, findings, project_root=project_root)
         scan_redirect(tree, file_path, findings, project_root=project_root)
@@ -732,9 +753,9 @@ def scan_file_with_tree(
     if _has_any(source_lower, _CMD_TOKENS):
         scan_cmd(tree, file_path, findings, project_root=project_root)
     if _has_any(source_lower, _SQL_RAW_TOKENS):
-        scan_sql_raw(tree, file_path, findings)
+        scan_sql_raw(tree, file_path, findings, project_root=project_root)
     if _has_any(source_lower, _SSRF_TOKENS):
-        scan_ssrf(tree, file_path, findings)
+        scan_ssrf(tree, file_path, findings, project_root=project_root)
     if _has_any(source_lower, _PATH_TOKENS):
         scan_path(tree, file_path, findings, project_root=project_root)
     if _has_any(source_lower, _XSS_TOKENS):

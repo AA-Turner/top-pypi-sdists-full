@@ -1,0 +1,25 @@
+id: objectives-stacked-by-row
+language: python
+severity: error
+message: $NP.$FN of a list has one row per objective, and pymoo reshapes it to one row per solution without transposing, so each solution gets the wrong values. Two objectives over four solutions came back as [[0.1, 0.3], [0.5, 0.7], [10.2, 10.4], [10.6, 10.8]], and NSGA2 then reported a least f2 of 0.003 where the true least is 10. Write $NP.column_stack($LIST).
+rule:
+  pattern: $NP.$FN($LIST)
+  all:
+    - has: { field: function, regex: '^(np|numpy|anp)\.(array|asarray|vstack|stack|row_stack)$' }
+    - has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, kind: list, has: { nthChild: { position: 2, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } } } } }
+    - inside:
+        kind: assignment
+        field: right
+        has: { field: left, kind: subscript, regex: '^\w+\[\s*["''](F|G|H)["'']\s*\]$' }
+    - inside:
+        stopBy: end
+        kind: class_definition
+        all:
+          - has: { field: superclasses, has: { kind: identifier, regex: '^Problem$' } }
+          - not: { has: { stopBy: end, any: [{ kind: keyword_argument, regex: '^elementwise(_evaluation)?\s*=', not: { regex: '=\s*False$' } }, { kind: dictionary_splat, inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '\.__init__$' } } } }] } }
+          - inside:
+              kind: module
+              stopBy: end
+              has: { stopBy: end, kind: import_from_statement, regex: '^from\s+pymoo\.core\.problem\s+import\b[^#]*\bProblem\b' }
+fix: $NP.column_stack($LIST)
+metadata: { fix: unsafe, since: "0.6" }

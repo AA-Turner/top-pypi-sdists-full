@@ -1,6 +1,5 @@
 import asyncio
 from concurrent.futures import Future
-from typing import Dict
 
 from lsprotocol.types import (
     PROGRESS,
@@ -8,10 +7,11 @@ from lsprotocol.types import (
     ProgressParams,
     ProgressToken,
     WorkDoneProgressBegin,
+    WorkDoneProgressCreateParams,
     WorkDoneProgressEnd,
     WorkDoneProgressReport,
-    WorkDoneProgressCreateParams,
 )
+
 from pygls.protocol import LanguageServerProtocol
 
 
@@ -22,17 +22,18 @@ class Progress:
         _lsp(LanguageServerProtocol): Language server protocol instance
         tokens(dict): Holds futures for work done progress tokens that are
             already registered. These futures will be cancelled if the client
-            sends a cancel work done process notification.
+            sends a cancel work done process notification, and removed when
+            progress ends.
     """
 
     def __init__(self, lsp: LanguageServerProtocol) -> None:
         self._lsp = lsp
 
-        self.tokens: Dict[ProgressToken, Future] = {}
+        self.tokens: dict[ProgressToken, Future] = {}
 
     def _check_token_registered(self, token: ProgressToken) -> None:
         if token in self.tokens:
-            raise Exception("Token is already registered!")
+            raise ValueError("Token is already registered!")
 
     def _register_token(self, token: ProgressToken) -> None:
         self.tokens[token] = Future()
@@ -76,4 +77,5 @@ class Progress:
 
     def end(self, token: ProgressToken, value: WorkDoneProgressEnd) -> None:
         """Notify end of work."""
+        self.tokens.pop(token, None)
         self._lsp.notify(PROGRESS, ProgressParams(token=token, value=value))

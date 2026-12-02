@@ -46,12 +46,9 @@ def _adopt_run_token(run_id: str, client: Client) -> str:
     attached, for the CLI inside the job). A PROBE_RUN_ID naming another run is
     refused here rather than at the first write. Any other credential -- the
     client's own, which wins over the environment's -- leaves `run_id` as it was."""
-    from ..settings.settings import run_token_run_id
-
     if run_id and run_id == _EXPORTED_RUN_ID:
         run_id = ""
-    token = getattr(getattr(client, "settings", None), "token", None) or os.environ.get("PROBE_TOKEN")
-    token_run = run_token_run_id(token)
+    token_run = _get_sent_token_run_id(client)
     if token_run is None:
         return run_id
     if not run_id:
@@ -280,10 +277,20 @@ def _is_this_runs_home(client: Client, run: dict, kind: str, ref: str) -> bool |
 
 def _is_run_token(client: Client) -> bool:
     """This client's credential is a per-run token (`probe exec`'s hand-off)."""
+    return _get_sent_token_run_id(client) is not None
+
+
+def _get_sent_token_run_id(client: Client) -> str | None:
+    """The run the credential this client SENDS records, when it is a per-run token
+    (`Settings.get_bearer_run_id`): a team key that outranks a run token on `token` restricts
+    nothing, as in the transport and the journal. A client without real settings reads
+    PROBE_TOKEN."""
     from ..settings.settings import run_token_run_id
 
-    token = getattr(getattr(client, "settings", None), "token", None) or os.environ.get("PROBE_TOKEN")
-    return run_token_run_id(token) is not None
+    settings = getattr(client, "settings", None)
+    if callable(getattr(settings, "get_bearer_run_id", None)):
+        return settings.get_bearer_run_id()
+    return run_token_run_id(getattr(settings, "token", None) or os.environ.get("PROBE_TOKEN"))
 
 
 def _nonzero_global_rank() -> int | None:

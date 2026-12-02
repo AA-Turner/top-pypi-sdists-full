@@ -365,6 +365,53 @@ _SAME_EDGE_DROP_R = True
 # choose between.
 _SAME_EDGE_WINDOW_BLOCKS = True
 
+# momwire#2187: THE SAME-EDGE FIXUP IS BANDED. The sweep fills every pair with
+# the off-edge rule (`n_qp_pair` Gauss points per segment, the ladder's order
+# 4 past 16 lengths) and the fixup replaces a same-edge pair's value with the
+# same-edge routine's (analytic static part + regularised part) by adding
+# `(A_st + A_reg) - J`. That difference is only worth adding where the
+# off-edge rule fails, which is where the kernel's singularity, a radius off
+# the axis, is within a segment of the pair: on longwire's 1,501-segment edge
+# (h = 49 mm, a = 1 mm, 14 MHz, EK) the correction is 0.67 of the entry at
+# |j - i| = 0 and 1.3e-3 at 1, then flat at 3e-13..9e-13 of the entry from 2
+# out to 1,024. That floor is the ROUTINE's error, not J's: against J at
+# order 32 without the ladder the routine errs 3e-13..9e-13 at every offset
+# >= 2, J 2.7e-13 at 2 and 2e-14..3e-15 from 8 out. So past the near band
+# the correction swaps a value for a worse one, and costs N_e² per edge
+# (0.26 s of longwire's 0.38 s fill a frequency on 4 threads).
+#
+# The band is the pair_reuse plan's same-edge near rule (C++
+# `reuse::NEAR_LENGTHS`, `_bspline_pair_reuse_core.h`; `test_same_edge_band_
+# 2187.py` holds the two equal): a pair is near while |j - i| h < this many
+# max(h, a), so |j - i| <= 3 on a wire thinner than its segments and a band
+# that grows with the radius on a thicker one, where the kernel varies over
+# a rather than h. The correction is needed at |j - i| <= 1, so the rule
+# keeps two offsets of margin (a band of 1 still meets the gate). Only
+# a uniform edge is banded (the C++ route refuses any other); a non-uniform
+# edge, or one the band spans, keeps the whole-edge fixup.
+_SAME_EDGE_NEAR_LENGTHS = 4.0
+# Edges whose fixup took the band in this process: a gate's evidence that the
+# banded route ran.
+SAME_EDGE_BANDED_EDGES = 0
+
+
+def _same_edge_band(arc, a):
+    """The largest |j - i| of a near same-edge pair of the edge `arc` of
+    radius `a` (`_SAME_EDGE_NEAR_LENGTHS`), or None when the edge keeps the
+    whole-edge fixup: not uniform, or every pair of it near. The exe's
+    `same_edge_band_offsets` is the twin, arithmetic for arithmetic."""
+    arc = np.asarray(arc, dtype=np.float64)
+    n = arc.size - 1
+    if n < 2 or not _bspline_kernels._static_is_toeplitz(arc):
+        return None
+    h = float(arc[1] - arc[0])
+    reach = _SAME_EDGE_NEAR_LENGTHS * max(h, float(a))
+    b = 0
+    while b + 1 < n and not (float(b + 1) * h >= reach):
+        b += 1
+    return None if b >= n - 1 else b
+
+
 # momwire#1411: the exact-kernel correction walks each coaxial group in
 # observer-row windows (`swept_mem_mb` each) rather than building the group's
 # whole (d+1)²·n² block. Off restores the whole-group route, the reference the
@@ -712,6 +759,14 @@ _NEAR_IMAGE_DELTA_OVER_2H = 0.5
 # bspline's own clip, so patching one trunk's cap never moves the other's.
 _REMAINDER_QP_CAP = 192
 _REMAINDER_QP_C = 1.0
+
+# momwire#2187: the dense fill drops from `n_qp_sommerfeld` = 3 to
+# `_REMAINDER_LOWER_Q` when every segment is shorter than
+# `1 / _REMAINDER_LOWER_RATIO` of both the wavelength and twice the lowest
+# height (`_quadrature.remainder_fill_order` has the derivation and the
+# measured drift). Read at call time; a ratio of 0 turns the rule off.
+_REMAINDER_LOWER_Q = 2
+_REMAINDER_LOWER_RATIO = 800.0
 
 # momwire#1189: the dense remainder fill keys the order PER SEGMENT PAIR
 # (`_quadrature.remainder_qp_pairs`) rather than deck-wide. Read at call time,
@@ -1866,7 +1921,6 @@ class BSplineSolver(
         swept_mem_mb=256,
         rotational_symmetry=None,
         pair_reuse=None,
-        offset_reuse=None,
         transmitted_anchors=None,
         mixed_lu=None,
         factored_columns=None,
@@ -1923,8 +1977,6 @@ class BSplineSolver(
         # and the same-edge Toeplitz form together, False turns both off.
         # Since momwire#2063 the census finds the classes itself
         # (`_reuse_plan`), so a hint is read as True and not kept.
-        # `offset_reuse` is its deprecated spelling here, warned, and
-        # `pair_reuse` wins when both are given (`_features.enabled`).
         reuse = None if pair_reuse is None else pair_reuse is not False
         # Every feature this family honours is resolved here, once
         # (`_features.bind`, momwire#1980), and read off `bound` below.
@@ -1932,7 +1984,6 @@ class BSplineSolver(
             self,
             self.FEATURE_SOLVER,
             pair_reuse=reuse,
-            offset_reuse=offset_reuse,
             transmitted_anchors=transmitted_anchors,
             factored_columns=factored_columns,
             height_sheet_recal=height_sheet_recal,
@@ -1947,6 +1998,9 @@ class BSplineSolver(
         )
         self._rotational_bound = bound["rotational_symmetry"]
         self._reuse_on = bool(bound["pair_reuse"])
+        # Whether the registry (env var, deck pragma) asked, not the keyword:
+        # only that request is advised when it is declined (momwire#2186).
+        self._pair_reuse_from_registry = pair_reuse is None
         # (geom, plan or None) of the last `_reuse_plan`, and that plan's
         # evaluation groups, both per geometry object.
         self._reuse_plan_cache = None
@@ -3194,6 +3248,10 @@ class BSplineSolver(
             eps=self.eps,
             a_above=None if two is None else two[0],
             a_below=None if two is None else two[1],
+            # momwire#2192: the far buried wires' line tests at their own radius
+            wire_radius=None
+            if two is None
+            else tuple(float(r) for r in self._radius_per_wire),
             cancel=self._cancel,
             # momwire#1487: a junction port's member ends take no by-parts
             # end term — the port's voltage IS that boundary term.
@@ -3586,6 +3644,25 @@ class BSplineSolver(
             self.n_qp_sommerfeld,
             cap,
             _REMAINDER_QP_C,
+        )
+
+    def _remainder_fill_order(self, seg_l, seg_r, gz, q):
+        """`_quadrature.remainder_fill_order` on the base-order observers
+        `_remainder_qp` reads (momwire#2187): `_REMAINDER_LOWER_Q` for a
+        deck short against both the wavelength and its image distance,
+        else `q` unchanged."""
+        xg, _ = leggauss(int(self.n_qp_sommerfeld))
+        tq = 0.5 * (xg + 1.0)
+        nodes = seg_l[:, None, :] + tq[None, :, None] * (seg_r - seg_l)[:, None, :]
+        return _quadrature.remainder_fill_order(
+            nodes.reshape(-1, 3),
+            seg_l,
+            seg_r,
+            gz,
+            self.k,
+            q,
+            lower=_REMAINDER_LOWER_Q,
+            ratio=_REMAINDER_LOWER_RATIO,
         )
 
     def _remainder_qp_pairs(self, seg_l, seg_r, gz, cap=None, c=None):
@@ -4490,6 +4567,12 @@ class BSplineSolver(
         else:
             pairs = None
             q = self._remainder_qp(seg_l, seg_r, gz)
+        # momwire#2187: the lowering needs nothing raised. The correction
+        # takes back base-order moments, so a lowered fill with a raised pair
+        # would subtract moments it never added; the rule's own bound already
+        # implies an empty list, and this keeps that structural.
+        if pairs is None or pairs[0].size == 0:
+            q = self._remainder_fill_order(seg_l, seg_r, gz, q)
         self._last_remainder_orders = self._remainder_order_census(n_seg, q, pairs)
         self._last_remainder_graded = 0
         xg, wg = leggauss(q)
@@ -6137,8 +6220,12 @@ class BSplineSolver(
         the all-at-once assembly. Same-edge blocks are then fixed up
         per edge with a correction window (analytic static + regularised
         split MINUS the full-kernel block the sweep already added), the
-        chunked equivalent of `_build_J_blocks`'s overwrite. Identical
-        quadrature and algebra to `_build_J_blocks` + `_assemble_Z`; the
+        chunked equivalent of `_build_J_blocks`'s overwrite, on a uniform
+        edge for its near pairs only (momwire#2187: past them the sweep's
+        value stands, closer to the integral than the routine's, so the two
+        routes there agree to the routine's 1e-12 floor, not to roundoff).
+        Otherwise identical quadrature and algebra to `_build_J_blocks` +
+        `_assemble_Z`; the
         peak transient is one row chunk (bounded by `swept_mem_mb`, the
         same fill-transient budget the batched sweep uses) instead of the
         full tensor — the difference between ~3 GB and ~0.25 GB on a
@@ -6448,7 +6535,18 @@ class BSplineSolver(
         else:
             entries = [(sl, A_st, reg, None, None) for sl, A_st, reg in same_edge_prep]
 
+        # momwire#2187: each edge's near band (`_same_edge_band`); None keeps
+        # the whole-edge fixup below.
+        bands = {
+            sl.start: _same_edge_band(arc, a_w)
+            for _w, sl, arc, a_w in self._edge_ingredients(geom)
+        }
+
         def _fix_edge(sl, A_st, reg, ed_arc_e, a_w):
+            band = bands[sl.start]
+            if band is not None:
+                _fix_edge_banded(sl, A_st, reg, ed_arc_e, a_w, band)
+                return
             A_reg = None
             if reg is not None:
                 A_reg = (
@@ -6524,6 +6622,107 @@ class BSplineSolver(
                 [(sl.start, sl.stop)],
                 corr_chunk,
                 _corr_block,
+                sources=[(sl.start, sl.stop)],
+            )
+
+        def _fix_edge_banded(sl, A_st, reg, ed_arc_e, a_w, band):
+            """The fixup of a uniform edge, its near pairs only (momwire#2187):
+            rows in `_SAME_EDGE_VALUE_ROWS` windows, each against the columns
+            within `band` of it, the correction of every pair farther apart
+            zero. A near pair's terms are the whole-edge route's: the sweep's
+            moments for the pair, the static table's entry j - i, the reg
+            moments of the pair's own nodes (`_seg_seg_reg_geometry_pairs`,
+            the windowed dict of the Toeplitz form under offset reuse)."""
+            global SAME_EDGE_BANDED_EDGES
+            SAME_EDGE_BANDED_EDGES += 1
+            n_qp_se = self.n_qp_pair_same_edge
+            A_reg = None
+            if reg is not None:
+                A_reg = (
+                    _seg_seg_reg_moments_from_geometry(reg, k)
+                    if isinstance(reg, dict)
+                    else reg
+                )
+                if owns_prep and _SAME_EDGE_DROP_R and isinstance(reg, dict):
+                    reg.clear()
+            n_edge = sl.stop - sl.start
+            toeplitz_reg = (
+                _bspline_kernels._REG_TOEPLITZ.get()
+                and n_edge >= _bspline_kernels._REG_TOEPLITZ_MIN_N
+            )
+            nodes = None
+            if ed_arc_e is not None and not toeplitz_reg:
+                nodes = _seg_seg_reg_nodes(ed_arc_e, d, n_qp_se)
+            corr_row_bytes = (d + 1) ** 2 * n_edge * 16 + (
+                self._offedge_fallback_row_bytes(n_edge)
+            )
+            corr_chunk = _schedule.mb_rows(self.swept_mem_mb, corr_row_bytes)
+            rows_per = min(corr_chunk, _SAME_EDGE_VALUE_ROWS)
+
+            def _corr_band(r0, r1, _j0, _j1):
+                c0, c1 = max(sl.start, r0 - band), min(sl.stop, r1 + band)
+                win, cw = slice(r0, r1), slice(c0, c1)
+                J_win = _seg_seg_full_moments_offedge(
+                    seg_l[win],
+                    seg_r[win],
+                    seg_l[cw],
+                    seg_r[cw],
+                    a_row[win],
+                    k,
+                    d,
+                    self.n_qp_pair,
+                    ek=_ek_slice(ek, rows=win, cols=cw),
+                    ladder=ladder,  # the sweep's, not this block's (#907)
+                )
+                lo, hi = r0 - sl.start, r1 - sl.start
+                l0, l1 = c0 - sl.start, c1 - sl.start
+                if ed_arc_e is None:
+                    A_st_w = A_st[:, :, lo:hi, l0:l1]
+                    A_reg_w = A_reg[:, :, lo:hi, l0:l1]
+                else:
+                    rr, cc = np.arange(lo, hi), np.arange(l0, l1)
+                    A_st_w = _seg_seg_static_moments_window(
+                        ed_arc_e, a_w, d, rr, cc, ek=ek_se
+                    )
+                    if toeplitz_reg:
+                        A_reg_w = _seg_seg_reg_moments_from_geometry(
+                            _seg_seg_reg_geometry(
+                                ed_arc_e,
+                                a_w,
+                                max_d=d,
+                                n_qp=n_qp_se,
+                                ek=ek_se,
+                                rows=slice(lo, hi),
+                            ),
+                            k,
+                        )[:, :, :, l0:l1]
+                    else:
+                        A_reg_w = _seg_seg_reg_moments_from_geometry(
+                            _seg_seg_reg_geometry_pairs(
+                                nodes, a_w, n_qp_se, rr, cc, ek=ek_se
+                            ),
+                            k,
+                        )
+                corr = _same_edge_corr(
+                    np.ascontiguousarray(A_st_w), np.ascontiguousarray(A_reg_w), J_win
+                )
+                del J_win, A_st_w, A_reg_w  # not beside the assembler's call (#338)
+                far = np.abs(np.arange(r0, r1)[:, None] - np.arange(c0, c1)) > band
+                corr[:, :, far] = 0.0
+                _accumulate(
+                    corr,
+                    r0,
+                    r1,
+                    c0,
+                    c1,
+                    _bases_touching(r0, r1),
+                    _bases_touching(c0, c1),
+                )
+
+            _schedule.sweep(
+                [(sl.start, sl.stop)],
+                rows_per,
+                _corr_band,
                 sources=[(sl.start, sl.stop)],
             )
 
@@ -9756,9 +9955,11 @@ class BSplineSolver(
         fits `swept_mem_mb`, where the dense fill takes the tensor route
         instead. The restricted tensor is not a thing the tensor assembler
         can take (it is square in the basis), and the two dense routes are
-        the same numbers to roundoff rather than to the bit: the tensor route
-        OVERWRITES each same-edge block, the chunked one adds a correction
-        onto the sweep's. So on such a deck the rows agree with the dense
+        not the same bits: the tensor route OVERWRITES each same-edge block,
+        the chunked one adds a correction onto the sweep's, and on a uniform
+        edge only its near pairs' (momwire#2187), so they agree to roundoff
+        and, on a long uniform edge's far pairs, to the same-edge routine's
+        1e-12 floor. So on such a deck the rows agree with the dense
         answer at the chunked-vs-tensor roundoff, which the route's own
         Z_in / currents gate already covers.
 

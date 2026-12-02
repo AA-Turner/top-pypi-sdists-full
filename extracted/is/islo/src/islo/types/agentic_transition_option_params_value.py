@@ -9,6 +9,13 @@ import typing_extensions
 from ..core.pydantic_utilities import UniversalBaseModel
 
 
+class AgenticTransitionOptionParamsValue_Failure(UniversalBaseModel):
+    type: typing.Literal["failure"] = "failure"
+    stage: str
+
+    model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
+
+
 class AgenticTransitionOptionParamsValue_Input(UniversalBaseModel):
     type: typing.Literal["input"] = "input"
     name: str
@@ -25,14 +32,16 @@ class AgenticTransitionOptionParamsValue_Literal(UniversalBaseModel):
 
 class AgenticTransitionOptionParamsValue_Output(UniversalBaseModel):
     type: typing.Literal["output"] = "output"
-    stage: str
+    default: typing.Optional[typing.Any] = None
     name: str
+    stage: str
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
 
 
 AgenticTransitionOptionParamsValue = typing_extensions.Annotated[
     typing.Union[
+        AgenticTransitionOptionParamsValue_Failure,
         AgenticTransitionOptionParamsValue_Input,
         AgenticTransitionOptionParamsValue_Literal,
         AgenticTransitionOptionParamsValue_Output,

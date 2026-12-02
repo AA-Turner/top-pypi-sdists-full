@@ -2,9 +2,7 @@ import pickle
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from xml.etree import ElementTree
 
-import textparser  # type: ignore
 from parameterized import parameterized  # type: ignore
 
 import cantools.database
@@ -15,7 +13,7 @@ from cantools.database.can.formats.dbc import (
     DbcAttributeDefinition,
 )
 from cantools.database.can.node import Node
-from cantools.database.errors import Error
+from cantools.database.errors import Error, ParseError
 
 
 def dbc_source(prefix='Original', frame_id=1793, version='first'):
@@ -74,6 +72,33 @@ Var=AddedSignal unsigned 0,8
 
 
 class DatabaseMetadataMergeTest(unittest.TestCase):
+    @parameterized.expand([('dbc',), ('kcd',), ('sym',)])
+    def test_import_without_global_comment_preserves_existing(self, database_format):
+        database = cantools.database.Database(comment='Original')
+        getattr(database, 'add_' + database_format + '_string')(
+            added_source(database_format))
+        self.assertEqual(database.comment, 'Original')
+
+    def test_arxml_import_merges_global_comment_languages(self):
+        database = cantools.database.Database(comment='Original')
+        database.add_arxml_string(added_source('arxml'))
+        self.assertEqual(database.comment, 'Original')
+        self.assertEqual(database.comments,
+                         {None: 'Original',
+                          'FOR-ALL': 'Global system comment.',
+                          'DE': 'Globaler Systemkommentar.'})
+
+    def test_failed_import_preserves_global_comment(self):
+        database = cantools.database.load_string(dbc_source(), 'dbc')
+        database.comment = 'Original'
+        incoming = cantools.database.load_string(
+            dbc_source('Added', 1794) + 'CM_ "Incoming";\n', 'dbc')
+        with (unittest.mock.patch.object(database, '_add_messages',
+                                         side_effect=RuntimeError('failed')),
+              self.assertRaisesRegex(RuntimeError, 'failed')):
+            database._add_database(incoming)
+        self.assertEqual(database.comment, 'Original')
+
     def test_message_addition_failure_leaves_database_unchanged(self):
         database = cantools.database.load_string(dbc_source(), 'dbc')
         original_messages = database.messages
@@ -336,7 +361,7 @@ BA_ "OldNodeAttribute" BU_ OriginalNode 11;
 BA_DEF_ BU_ "NewNodeAttribute" INT 0 100;
 BA_ "NewNodeAttribute" BU_ OriginalNode 13;
 CM_ BU_ OriginalNode "second";
-CM_ "second bus";
+CM_ "database documentation";
 '''
         database.add_dbc_string(incoming)
 
@@ -349,8 +374,9 @@ CM_ "second bus";
         self.assertEqual(node.dbc.attributes['OldNodeAttribute'].value, 11)
         self.assertEqual(node.dbc.attributes['NewNodeAttribute'].value, 13)
         bus = database.get_bus_by_name('OriginalBus')
+        self.assertEqual(database.comment, 'database documentation')
         self.assertEqual(bus.comments,
-                         {None: 'second bus', 'DE': 'Bus Deutsch'})
+                         {None: 'first bus', 'DE': 'Bus Deutsch'})
         self.assertEqual((bus.baudrate, bus.fd_baudrate), (500000, 2000000))
         self.assertEqual(old_node.comments[None], 'first')
         self.assertEqual(old_bus.comments[None], 'first bus')
@@ -396,10 +422,10 @@ EV_ AddedEnvironment: 0 [0|50] "" 0 2 DUMMY_NODE_VECTOR0 AddedNode;
                       database.messages[1])
 
     @parameterized.expand([
-        ('dbc', textparser.ParseError),
-        ('kcd', ElementTree.ParseError),
-        ('sym', Error),
-        ('arxml', ElementTree.ParseError),
+        ('dbc', ParseError),
+        ('kcd', ParseError),
+        ('sym', ParseError),
+        ('arxml', ParseError),
     ])
     def test_parse_failure_leaves_database_unchanged(self, database_format,
                                                     exception):

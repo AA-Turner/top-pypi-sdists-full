@@ -8,12 +8,13 @@ import io
 import tarfile
 from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from packaging.pylock import Pylock
 
 from nab.cli import run
-from nab_project import toml_io, toml_writer
+from nab_project import resolve, toml_io, toml_writer
 from nab_provider.testing import FakeFetchPort
 
 from .lock_registry import Registry
@@ -450,6 +451,28 @@ def test_batch_provenance_replays_each_individual_plan(
     assert arguments[arguments.index("--plan") + 1] == "build"
 
 
+def test_plan_records_and_replays_the_selected_upgrade(named: Registry) -> None:
+    assert command(named, "--plan", "dev") == 0
+    named.add_release()
+    named.declarations["a"]["2"] = ("b>=1",)
+
+    assert command(named, "--plan", "dev", "--upgrade-package", "a") == 0
+
+    output = named.project.with_name("pylock.dev.toml")
+    document = toml_io.load_path(output)
+    assert {p["name"]: p["version"] for p in document["packages"]} == {
+        "a": "2",
+        "b": "1",
+    }
+    named.declarations["a"]["3"] = ("b>=1",)
+    assert run(tuple(document["tool"]["nab"]["command-line"][1:])) == 0
+    document = toml_io.load_path(output)
+    assert {p["name"]: p["version"] for p in document["packages"]} == {
+        "a": "3",
+        "b": "1",
+    }
+
+
 @pytest.mark.parametrize("output", ['"-"', "3"])
 def test_batch_refuses_outputs_that_are_not_files(named: Registry, output: str) -> None:
     named.project.write_text(
@@ -784,3 +807,504 @@ def test_unknown_input_leaves_existing_lock_in_place(named: Registry) -> None:
         file.write('[tool.nab.plans.dev.inputs.missing]\ngroups=["test"]\n')
     assert command(named, "--plan", "dev") == 1
     assert path.read_bytes() == saved
+
+
+def test_batch_uses_each_plans_format(
+    named: Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with named.project.open("a") as stream:
+        stream.write('format="requirements-without-hashes"\n')
+
+    build = named.project.with_name("build.requirements.txt")
+    assert command(named, "--all-plans") == 0
+    assert build.read_text().splitlines() == ["b==1"]
+    assert toml_io.load_path(named.project.with_name("pylock.dev.toml"))["packages"]
+
+    monkeypatch.setenv("NAB_FORMAT", "requirements")
+    assert command(named, "--all-plans") == 0
+    assert "--hash=" in build.read_text()
+
+    assert command(named, "--all-plans", "--format", "pylock") == 0
+    assert toml_io.load_path(named.project.with_name("pylock.build.toml"))["packages"]
+
+
+def test_declared_format_collision_is_checked_before_resolution(
+    named: Registry,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    named.project.write_text(
+        '[tool.nab.plans.dev]\nformat="requirements"\n'
+        '[tool.nab.plans.build]\noutput="dev.requirements.txt"\n'
+    )
+
+    assert command(named, "--all-plans") == 1
+    assert not named.coordinators
+    assert "both write" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("format_name", ["pdm", "poetry", "uv"])
+def test_project_lock_plan_default_name_and_stdout(
+    named: Registry, capsys: pytest.CaptureFixture[str], format_name: str
+) -> None:
+    with named.project.open("a") as file:
+        file.write(f'format="{format_name}"\n')
+
+    assert command(named, "--plan", "build") == 0
+    output = named.project.with_name(f"build.{format_name}.lock")
+    document = toml_io.load_path(output)
+    assert {p["name"] for p in document["package"]} == (
+        {"app", "b"} if format_name == "uv" else {"b"}
+    )
+    capsys.readouterr()
+
+    assert command(named, "--plan", "build", "--output", "-") == 0
+    stdout = toml_io.loads(capsys.readouterr().out)
+    # Each invocation records its own command line and timestamp.
+    assert (
+        stdout.pop("tool")["nab"]["solution"] == document.pop("tool")["nab"]["solution"]
+    )
+    assert stdout == document
+
+
+@pytest.mark.parametrize("format_name", ["pdm", "poetry", "uv"])
+def test_native_saved_plan_checks_reuse_and_upgrades(
+    named: Registry, format_name: str
+) -> None:
+    with named.project.open("a") as stream:
+        stream.write(f'format="{format_name}"\n')
+    args = ("--plan", "build")
+    output = named.project.with_name(f"build.{format_name}.lock")
+    assert command(named, *args) == 0
+    saved = output.read_bytes()
+    fetches = len(named.coordinators)
+
+    # A consistency check and a reuse hit do not open a resolver transport.
+    assert command(named, *args, "--locked") == 0
+    assert command(named, *args, "--lock-policy", "reuse") == 0
+    assert len(named.coordinators) == fetches
+    assert command(named, *args, "--reproduce") == 0
+    assert output.read_bytes() == saved
+
+    named.add_release()
+    assert command(named, *args, "--reproduce") == 1
+    assert output.read_bytes() == saved
+
+    assert command(named, *args, "--lock-policy", "prefer-existing") == 0
+
+    def pin() -> str:
+        return next(
+            row["version"]
+            for row in toml_io.load_path(output)["package"]
+            if row["name"] == "b"
+        )
+
+    assert pin() == "1"
+    assert command(named, *args, "--upgrade-package", "b") == 0
+    assert pin() == "2"
+    assert command(named, *args, "--locked") == 0
+
+    output.write_text(output.read_text().replace('version = "2"', 'version = "3"', 1))
+    assert command(named, *args, "--locked") == 1
+
+
+@pytest.mark.parametrize("format_name", ["uv", "poetry", "pdm"])
+def test_native_default_project_path_checks_the_same_lock(
+    registry: Registry, monkeypatch: pytest.MonkeyPatch, format_name: str
+) -> None:
+    monkeypatch.chdir(registry.project.parent)
+    args = ("--format", format_name)
+    assert command(registry, *args) == 0
+    path = registry.project.with_name(f"{format_name}.lock")
+    previous = path.read_bytes()
+    assert command(registry, *args, "--locked") == 0
+    assert command(registry, *args, "--reproduce") == 0
+    assert path.read_bytes() == previous
+
+
+@pytest.mark.parametrize("format_name", ["pdm", "poetry", "uv", "pylock"])
+def test_lock_group_uses_extras_from_the_project(
+    registry: Registry, format_name: str
+) -> None:
+    registry.declarations["example"] = {"1": ()}
+    registry.project.write_text(
+        '[project]\nname="example"\nversion="2"\n'
+        '[project.optional-dependencies]\nchecks=["b"]\n'
+        '[dependency-groups]\ntest=["example[checks]"]\n',
+        encoding="utf-8",
+    )
+    filename = "pylock.toml" if format_name == "pylock" else f"{format_name}.lock"
+    output = registry.project.with_name(filename)
+    args = ("--format", format_name, "--groups", "test", "--output", str(output))
+
+    assert command(registry, *args) == 0
+    assert command(registry, *args, "--locked") == 0
+
+    lock = toml_io.load_path(output)
+    rows = lock["packages" if format_name == "pylock" else "package"]
+    if format_name == "uv":
+        dependency, root = rows
+        assert dependency["name"] == "b"
+        assert root["dev-dependencies"]["test"] == [{"name": "b"}]
+    else:
+        (row,) = rows
+        assert row["name"] == "b"
+        if format_name != "pylock":
+            assert row["groups"] == ["test"]
+
+    document = registry.project.read_text().replace('checks=["b"]', 'checks=["a"]')
+    registry.project.write_text(document, encoding="utf-8")
+    assert command(registry, *args, "--locked") == 1
+
+
+@pytest.mark.parametrize("first", ["uv", "pylock"])
+def test_two_formats_share_one_resolve_and_keep_separate_provenance(
+    named: Registry, first: str
+) -> None:
+    formats = (first, "uv" if first == "pylock" else "pylock")
+    document = toml_io.load_path(named.project)
+    plans = {name: {"format": name, "groups": ["test"]} for name in formats}
+    # Separate equivalent plans with a different selection to exercise batch lifetime.
+    document["tool"]["nab"]["plans"] = {
+        first: plans[first],
+        "other": {"groups": ["release"]},
+        formats[1]: plans[formats[1]],
+    }
+    named.project.write_text(toml_writer.dumps(document))
+
+    with patch.object(
+        resolve, "resolve_with_coordinator", wraps=resolve.resolve_with_coordinator
+    ) as solves:
+        assert command(named, "--all-plans", "--no-cache") == 0
+
+    assert solves.call_count == 2
+    assert len(named.coordinators) == 1
+    uv = toml_io.load_path(named.project.with_name("uv.uv.lock"))
+    pylock = toml_io.load_path(named.project.with_name("pylock.pylock.toml"))
+    (a,) = [row for row in uv["package"] if row["name"] == "a"]
+    assert a["dependencies"] == [{"name": "b"}]
+    assert {row["name"] for row in pylock["packages"]} == {"a", "b"}
+    for name, output in (("uv", uv), ("pylock", pylock)):
+        arguments = output["tool"]["nab"]["command-line"]
+        assert arguments[arguments.index("--plan") + 1] == name
+        assert command(named, "--plan", name, "--locked") == 0
+        assert command(named, "--plan", name, "--reproduce") == 0
+
+
+def test_batch_respects_each_outputs_saved_preferences(named: Registry) -> None:
+    document = toml_io.load_path(named.project)
+    document["tool"]["nab"]["plans"] = {
+        name: {"groups": ["release"], "format": fmt}
+        for name, fmt in (("first", "pylock"), ("second", "uv"))
+    }
+    named.project.write_text(toml_writer.dumps(document))
+    assert command(named, "--plan", "first") == 0
+    named.add_release()
+    assert command(named, "--plan", "second") == 0
+
+    assert command(named, "--all-plans", "--lock-policy", "prefer-existing") == 0
+
+    first = toml_io.load_path(named.project.with_name("pylock.first.toml"))
+    second = toml_io.load_path(named.project.with_name("second.uv.lock"))
+    assert first["packages"][0]["version"] == "1"
+    assert (
+        next(row["version"] for row in second["package"] if row["name"] == "b") == "2"
+    )
+
+
+def test_same_selection_respects_each_outputs_upload_cutoff(named: Registry) -> None:
+    document = toml_io.load_path(named.project)
+    document["tool"]["nab"]["uploaded-prior-to"] = "P7D"
+    document["tool"]["nab"]["plans"] = {
+        name: {"groups": ["release"], "format": fmt}
+        for name, fmt in (("first", "pylock"), ("second", "uv"))
+    }
+    named.project.write_text(toml_writer.dumps(document))
+    named.upload_time = "2020-01-01T00:00:00Z"
+    named.add_release()
+    named.upload_times["b", "2"] = "2022-01-01T00:00:00Z"
+    assert command(named, "--all-plans") == 0
+
+    # Re-lock each file with its own original seven-day window.
+    first = named.project.with_name("pylock.first.toml")
+    second = named.project.with_name("second.uv.lock")
+    for path, year in ((first, 2021), (second, 2023)):
+        saved = toml_io.load_path(path)
+        anchor = saved["tool"]["nab"]["created-at"]
+        saved["tool"]["nab"]["created-at"] = anchor.replace(year=year, month=6, day=1)
+        path.write_text(toml_writer.dumps(saved))
+
+    assert command(named, "--all-plans") == 0
+    assert toml_io.load_path(first)["packages"][0]["version"] == "1"
+    packages = toml_io.load_path(second)["package"]
+    assert next(row["version"] for row in packages if row["name"] == "b") == "2"
+
+
+@pytest.mark.parametrize(
+    ("format_name", "legacy", "groups", "warning"),
+    [
+        ("uv", "", "", False),
+        ("uv", "[tool.uv]\ndev-dependencies=[]\n", "", False),
+        ("uv", '[tool.uv]\ndev-dependencies=["pytest"]\n', "", True),
+        ("uv", '[tool.uv]\ndev-dependencies=["pytest"]\n', 'dev=["ruff"]\n', True),
+        (
+            "uv",
+            '[tool.uv]\ndev-dependencies=["b", "A >= 1"]\n',
+            'DEV=[{include-group="tools"}, "extra"]\ntools=["a>=1", "b"]\n',
+            False,
+        ),
+        ("pdm", '[tool.pdm.dev-dependencies]\ndev=["pytest"]\n', "", True),
+        (
+            "pdm",
+            '[tool.pdm.dev-dependencies]\nDev_Tools=["pytest>=7"]\nempty=[]\n',
+            'dev-tools=["pytest>=7"]\n',
+            False,
+        ),
+        (
+            "pdm",
+            '[tool.pdm.dev-dependencies]\ndev=["pytest>=7"]\n',
+            'dev=["pytest>=8"]\n',
+            True,
+        ),
+        (
+            "pdm",
+            '[tool.pdm.dev-dependencies]\ndev=["-e file:///example"]\n',
+            'dev=["pytest"]\n',
+            True,
+        ),
+        (
+            "pdm",
+            '[tool.pdm.dev-dependencies]\ndev=[{include-group="tools"}]\n',
+            'dev=["pytest"]\ntools=["pytest"]\n',
+            False,
+        ),
+        (
+            "poetry",
+            '[tool.poetry.dev-dependencies]\npytest="*"\n',
+            'dev=["pytest"]\n',
+            False,
+        ),
+        (
+            "poetry",
+            '[tool.poetry.dev-dependencies]\npytest="^7.1"\n',
+            'dev=["pytest<8,>=7.1"]\n',
+            False,
+        ),
+        (
+            "poetry",
+            '[tool.poetry.dev-dependencies]\ntools="^0.0.2"\n',
+            'dev=["tools>=0.0.2,<0.0.3"]\n',
+            False,
+        ),
+        (
+            "poetry",
+            '[tool.poetry.dev-dependencies]\ntools="~1!2.3"\n',
+            'dev=["tools>=1!2.3,<1!2.4"]\n',
+            False,
+        ),
+        (
+            "poetry",
+            '[tool.poetry.dev-dependencies]\ntools="~=2.1"\n',
+            'dev=["tools~=2.1"]\n',
+            False,
+        ),
+        (
+            "poetry",
+            (
+                "[tool.poetry.dev-dependencies]\n"
+                'tool={version="1.2",extras=["cli"],markers="sys_platform == \'win32\'"}\n'
+            ),
+            "dev=[\"tool[cli]==1.2; sys_platform == 'win32'\"]\n",
+            False,
+        ),
+        (
+            "poetry",
+            '[tool.poetry.dev-dependencies]\ntool={path="../tool"}\n',
+            'dev=["tool"]\n',
+            True,
+        ),
+        (
+            "poetry",
+            '[tool.poetry]\ndev-dependencies=["pytest"]\n',
+            'dev=["pytest"]\n',
+            True,
+        ),
+        ("uv", '[tool.pdm.dev-dependencies]\ndev=["pytest"]\n', "", False),
+        ("pdm", '[tool.uv]\ndev-dependencies=["pytest"]\n', "", False),
+        ("pylock", '[tool.uv]\ndev-dependencies=["pytest"]\n', "", False),
+    ],
+)
+def test_native_lock_warns_about_unmatched_legacy_groups(
+    registry: Registry,
+    capsys: pytest.CaptureFixture[str],
+    format_name: str,
+    legacy: str,
+    groups: str,
+    warning: bool,
+) -> None:
+    with registry.project.open("a", encoding="utf-8") as stream:
+        if groups:
+            stream.write("[dependency-groups]\n" + groups)
+        stream.write(legacy)
+    original = registry.project.read_bytes()
+
+    assert command(registry, "--format", format_name, "--output", "-") == 0
+
+    captured = capsys.readouterr()
+    if warning:
+        assert f"warning: tool.{format_name}.dev-dependencies" in captured.err
+        assert "move the requirements to [dependency-groups].dev" in captured.err
+        assert "--groups dev" in captured.err
+    else:
+        assert ".dev-dependencies has requirements without a match" not in captured.err
+    assert "requirements without a match" not in captured.out
+    assert registry.project.read_bytes() == original
+
+
+def test_legacy_group_warning_follows_effective_plan_formats(
+    named: Registry, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with named.project.open("a", encoding="utf-8") as stream:
+        stream.write(
+            'format="pdm"\n[tool.nab.plans.pdm]\nformat="pdm"\n'
+            '[tool.pdm.dev-dependencies]\nDev_Tools=["pytest"]\n'
+            '[tool.poetry.dev-dependencies]\npytest="*"\n'
+        )
+
+    assert command(named, "--all-plans") == 0
+
+    output = capsys.readouterr().err
+    assert output.count("warning: tool.pdm.dev-dependencies") == 1
+    assert "[dependency-groups].dev-tools" in output
+    assert "warning: tool.poetry.dev-dependencies" not in output
+
+    assert command(named, "--plan", "pdm", "--format", "poetry") == 0
+
+    output = capsys.readouterr().err
+    assert "warning: tool.poetry.dev-dependencies" in output
+    assert "warning: tool.pdm.dev-dependencies" not in output
+
+
+def test_native_lock_without_tool_tables(
+    registry: Registry, capsys: pytest.CaptureFixture[str]
+) -> None:
+    registry.project.write_text('[project]\nname="app"\nversion="1"\n')
+
+    assert command(registry, "--format", "uv", "--output", "-") == 0
+
+    assert "dev-dependencies" not in capsys.readouterr().err
+
+
+def test_advisory_project_read_failure_does_not_abort_a_lock(
+    registry: Registry,
+) -> None:
+    document = toml_io.load_path(registry.project)
+
+    with patch(
+        "nab._lock.read_input_document", side_effect=[OSError("unreadable"), document]
+    ):
+        assert command(registry, "--format", "pdm", "--output", "-") == 0
+
+
+def test_uv_package_type_and_freshness_use_nab_settings(registry: Registry) -> None:
+    native = registry.project.read_text(encoding="utf-8")
+    registry.project.write_text(
+        native + "\n[tool.uv]\npackage=false\n", encoding="utf-8"
+    )
+    configuration = registry.project.with_name("nab.toml")
+    configuration.write_text("[uv-packages]\nExample=true\n", encoding="utf-8")
+    output = registry.project.with_name("uv.lock")
+    args = ("--format", "uv", "--output", str(output))
+
+    assert command(registry, *args) == 0
+    root = next(
+        row for row in toml_io.load_path(output)["package"] if row["name"] == "example"
+    )
+    assert root["source"] == {"editable": "."}
+
+    registry.project.write_text(
+        native + "\n[tool.uv]\npackage=true\n", encoding="utf-8"
+    )
+
+    assert command(registry, *args, "--locked") == 0
+
+    configuration.write_text("[uv-packages]\nExample=false\n", encoding="utf-8")
+
+    assert command(registry, *args, "--locked") == 1
+    assert command(registry, *args) == 0
+    root = next(
+        row for row in toml_io.load_path(output)["package"] if row["name"] == "example"
+    )
+    assert root["source"] == {"virtual": "."}
+
+
+def test_uv_package_choices_do_not_invalidate_a_pylock(registry: Registry) -> None:
+    configuration = registry.project.with_name("nab.toml")
+    configuration.write_text("[uv-packages]\nexample=true\n", encoding="utf-8")
+    args = ("--output", str(registry.project.with_name("pylock.toml")))
+
+    assert command(registry, *args) == 0
+
+    configuration.write_text("[uv-packages]\nexample=false\n", encoding="utf-8")
+
+    assert command(registry, *args, "--locked") == 0
+
+
+def test_uv_import_uses_the_opt_in_for_output_and_freshness(registry: Registry) -> None:
+    manifest = registry.project.read_text(encoding="utf-8")
+    registry.project.write_text(
+        manifest + "\n[tool.uv]\npackage=true\n", encoding="utf-8"
+    )
+    output = registry.project.with_name("uv.lock")
+    uv = ("--format", "uv", "--output", str(output))
+    opt_in = ("--setting", "project.import-uv-packages=true")
+
+    assert command(registry, *uv) == 0
+    root = next(
+        row for row in toml_io.load_path(output)["package"] if row["name"] == "example"
+    )
+    assert root["source"] == {"virtual": "."}
+
+    assert command(registry, *uv, *opt_in) == 0
+    root = next(
+        row for row in toml_io.load_path(output)["package"] if row["name"] == "example"
+    )
+    assert root["source"] == {"editable": "."}
+    assert command(registry, *uv, *opt_in, "--locked") == 0
+
+    registry.project.write_text(
+        manifest + "\n[tool.uv]\npackage=false\n", encoding="utf-8"
+    )
+
+    assert command(registry, *uv, *opt_in, "--locked") == 1
+
+
+@pytest.mark.parametrize("manual", ["", "example=true\n"])
+def test_uv_package_import_and_manual_table_are_exclusive(
+    registry: Registry, capsys: pytest.CaptureFixture[str], manual: str
+) -> None:
+    configuration = registry.project.with_name("nab.toml")
+    configuration.write_text(
+        "import-uv-packages=true\n[uv-packages]\n" + manual, encoding="utf-8"
+    )
+    output = registry.project.with_name("uv.lock")
+
+    assert command(registry, "--format", "uv", "--output", str(output)) == 1
+
+    assert "choose import-uv-packages or uv-packages" in capsys.readouterr().err
+    assert not output.exists()
+
+
+def test_uv_package_import_is_only_read_for_uv_output(
+    registry: Registry, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with registry.project.open("a", encoding="utf-8") as stream:
+        stream.write('\n[tool.uv]\npackage="invalid"\n')
+    configuration = registry.project.with_name("nab.toml")
+    configuration.write_text("import-uv-packages=true\n", encoding="utf-8")
+    pylock = registry.project.with_name("pylock.toml")
+    uv = registry.project.with_name("uv.lock")
+
+    assert command(registry, "--format", "pylock", "--output", str(pylock)) == 0
+    assert command(registry, "--format", "uv", "--output", str(uv)) == 1
+
+    assert "tool.uv.package must be a boolean" in capsys.readouterr().err

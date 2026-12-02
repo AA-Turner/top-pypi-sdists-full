@@ -1,0 +1,72 @@
+pub mod histogram;
+
+use rayon::prelude::*;
+use std::cmp::PartialOrd;
+use std::marker::Copy;
+
+/// Estimates the minimum value of a slice
+pub fn min<T: PartialOrd + Copy>(v: &[T]) -> T {
+    let mut min = v[0];
+    for item in &v[1..] {
+        if *item < min {
+            min = *item;
+        }
+    }
+    min
+}
+
+/// Alias for min (kept for compatibility)
+#[inline]
+pub fn min_slice<T: PartialOrd + Copy>(v: &[T]) -> T {
+    min(v)
+}
+
+/// Estimates the maximum value of a slice
+pub fn max<T: PartialOrd + Copy>(v: &[T]) -> T {
+    let mut max = v[0];
+    for item in &v[1..] {
+        if *item > max {
+            max = *item;
+        }
+    }
+    max
+}
+
+/// Alias for max (kept for compatibility)
+#[inline]
+pub fn max_slice<T: PartialOrd + Copy>(v: &[T]) -> T {
+    max(v)
+}
+
+/// Divides vector a by vector b element-wise
+pub fn divide(a: &[f64], b: &[f64]) -> Vec<f64> {
+    a.par_iter()
+        .zip(b.par_iter())
+        .map(|(a, b)| a / b)
+        .collect::<Vec<f64>>()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_min() {
+        let v = vec![3.0, 1.0, 3.0, 4.0, 5.0];
+        assert_eq!(min(&v), 1.0);
+        let v = vec![3, 2, 4, 1, 5, 6, 7, 8, 9, 10];
+        assert_eq!(min(&v), 1);
+        let v = vec!['a', 'b', 'z', 'm'];
+        assert_eq!(min(&v), 'a');
+    }
+
+    #[test]
+    fn test_max() {
+        let v = vec![3.0, 1.0, 3.0, 4.0, 5.0];
+        assert_eq!(max(&v), 5.0);
+        let v = vec![3, 2, 4, 1, 5, 6, 7, 8, 9, 10];
+        assert_eq!(max(&v), 10);
+        let v = vec!['a', 'b', 'z', 'm'];
+        assert_eq!(max(&v), 'z');
+    }
+}

@@ -1,12 +1,26 @@
 import logging
 import math
+import time
+from collections.abc import Callable
 from typing import Any, Dict, List, Mapping, Optional, Protocol
 from teddy_executor.core.ports.outbound.config_service import IConfigService
 from teddy_executor.core.domain.models.exceptions import ConfigurationError
+from teddy_executor.core.domain.models.token_usage import TokenUsage
 from teddy_executor.core.ports.outbound.llm_client import ILlmClient, LlmApiError
 from teddy_executor.core.ports.outbound.time_service import ITimeService
+from teddy_executor.core.utils.retry_budget import (
+    RETRY_WINDOW_SECONDS,
+    RetryBudget,
+    is_transient_status_code,
+)
 
 logger = logging.getLogger(__name__)
+
+_STREAM_REJECTION_MESSAGE = (
+    "'llm.stream' (or the persona-level 'stream' key under 'agents') must not "
+    "be enabled: streaming is unsupported because plan generation reads one "
+    "complete, non-streamed response."
+)
 
 
 class IOpenRouterHydrator(Protocol):
@@ -33,10 +47,12 @@ class LiteLLMAdapter(ILlmClient):
         hydrator: Optional[IOpenRouterHydrator] = None,
         time_service: Optional[ITimeService] = None,
         _litellm_provider: Optional[Any] = None,
+        monotonic: Optional[Callable[[], float]] = None,
     ):
         self._config_service = config_service
         self._hydrator = hydrator
         self._time_service = time_service
+        self._monotonic = monotonic or time.monotonic
         self._litellm_initialized = _litellm_provider is not None
         self._litellm_module: Any = _litellm_provider
         self._encoding: Any = None
@@ -139,11 +155,16 @@ class LiteLLMAdapter(ILlmClient):
             model, llm_overrides=llm_overrides, **kwargs
         )
 
-        max_attempts_val = final_params.get("max_retries")
-        max_attempts = int(max_attempts_val) if max_attempts_val is not None else 3
+        # The budget bounds the loop by elapsed monotonic time, never by an
+        # attempt count: an attempt ceiling both multiplies with the provider
+        # client's own retry loop and burns out while a woken machine is still
+        # reassociating. It reads no completion parameter, so ``final_params``
+        # reaches the provider unchanged on every attempt.
+        budget = RetryBudget(self._monotonic)
         last_exception: Optional[Exception] = None
 
-        for attempt in range(max_attempts):
+        while True:
+            budget.begin_attempt()
             try:
                 return litellm.completion(messages=messages, **final_params)
             except Exception as e:
@@ -152,14 +173,23 @@ class LiteLLMAdapter(ILlmClient):
                 if response:
                     return response
 
-                if self._should_retry_completion(e, attempt, max_attempts):
-                    continue
-
-                self._raise_specific_completion_errors(e)
-                break
+                # A permanent verdict and a spent window both end the loop the
+                # same way, so one guard covers both.
+                retry_delay = (
+                    budget.delay_before_retry()
+                    if self._is_transient_completion_error(e)
+                    else None
+                )
+                if retry_delay is None:
+                    self._raise_specific_completion_errors(e)
+                    break
+                self._sleep_before_retry(retry_delay)
 
         final_msg = str(last_exception) if last_exception else "Unknown error"
-        raise LlmApiError(f"LLM Completion failed: {final_msg}") from last_exception
+        raise LlmApiError(
+            f"LLM Completion failed after {budget.attempts} attempt(s) within a "
+            f"{RETRY_WINDOW_SECONDS:g}s retry window: {final_msg}"
+        ) from last_exception
 
     def _prepare_completion_params(
         self,
@@ -183,6 +213,12 @@ class LiteLLMAdapter(ILlmClient):
 
         if llm_overrides:
             params.update(llm_overrides)
+
+        # Preflight only inspects the global ``llm.stream``, so a persona
+        # overlay or a runtime kwarg could reintroduce streaming. This is the
+        # single point where every layer is merged, so the backstop lives here.
+        if self._is_truthy_flag(params.get("stream")):
+            raise ConfigurationError(_STREAM_REJECTION_MESSAGE)
 
         # Drop an empty/blank api_key so litellm applies the provider's own
         # default (e.g. a dummy key for keyless local models). Forwarding "" is
@@ -229,28 +265,54 @@ class LiteLLMAdapter(ILlmClient):
         candidate = getattr(self._get_litellm(), "AuthenticationError", None)
         return isinstance(candidate, type) and isinstance(error, candidate)
 
-    def _should_retry_completion(
-        self, error: Exception, attempt: int, max_attempts: int
-    ) -> bool:
-        """Retries transient errors with exponential backoff; never auth errors.
+    # The builtin ``ConnectionError`` and ``TimeoutError`` are deliberately
+    # absent: both are ``OSError`` subclasses, so the arm above classifies them
+    # before this list is consulted, and listing them here would suggest the
+    # name check is load-bearing for them.
+    _TRANSIENT_ERROR_TYPE_NAMES = frozenset(
+        {
+            "APIConnectionError",
+            "APITimeoutError",
+            "BadGatewayError",
+            "ConnectError",
+            "ConnectTimeout",
+            "InternalServerError",
+            "RateLimitError",
+            "ReadTimeout",
+            "RemoteProtocolError",
+            "ServiceUnavailableError",
+            "Timeout",
+            "TransportError",
+        }
+    )
 
-        Authentication errors are permanent, so they are surfaced immediately
-        (fail fast) instead of burning the backoff budget on calls that cannot
-        succeed. All other exceptions keep the retry-on-any-error behaviour,
-        since config validation has already passed.
+    def _is_transient_completion_error(self, error: Exception) -> bool:
+        """Classifies a completion failure as an outage, not a verdict.
+
+        Only a transport failure can succeed on another attempt, so every other
+        failure is refused outright: ``litellm`` derives its budget, PII, and
+        guardrail classes from bare ``Exception``, and retrying a policy
+        violation spends the window with no chance of success. A status code is
+        generic HTTP semantics, so it is classified by the shared core
+        vocabulary and a future class carrying a code needs no change here. A
+        builtin ``OSError`` is the raw socket layer a suspended machine leaves
+        behind, and the type-name allow-list carries the library's status-less
+        connection classes, which is provider naming and therefore stays in this
+        adapter.
         """
-        if self._is_auth_error(error):
-            return False
-        if attempt < max_attempts - 1:
-            delay = 0.5 * (2**attempt)
-            if self._time_service:
-                self._time_service.sleep(delay)
-            else:
-                import time
-
-                time.sleep(delay)
+        status_code = getattr(error, "status_code", None)
+        if isinstance(status_code, int):
+            return is_transient_status_code(status_code)
+        if isinstance(error, OSError):
             return True
-        return False
+        return type(error).__name__ in self._TRANSIENT_ERROR_TYPE_NAMES
+
+    def _sleep_before_retry(self, delay: float) -> None:
+        """Sleeps the computed delay through the injected time service."""
+        if self._time_service:
+            self._time_service.sleep(delay)
+        else:
+            time.sleep(delay)
 
     def _raise_specific_completion_errors(self, error: Exception) -> None:
         """Raises a specific error based on the exception signature.
@@ -278,6 +340,27 @@ class LiteLLMAdapter(ILlmClient):
         resolved_model = self._resolve_model(model)
         encoding = self._get_encoding(resolved_model)
         return len(encoding.encode(text, disallowed_special=()))
+
+    def get_token_usage(self, completion_response: Any) -> TokenUsage:
+        """Reads the provider's token usage, zero-filling absent fields.
+
+        ``prompt_tokens`` is the provider's own input count, not the
+        request estimate the adapter computes before the call. A provider
+        that reports no cache details contributes ``cached_tokens=0``; a
+        value of a non-integer type is dropped rather than stored.
+        """
+        return TokenUsage(
+            prompt_tokens=self._extract_usage_value(
+                completion_response, "prompt_tokens"
+            )
+            or 0,
+            cached_tokens=self._extract_detail_value(
+                completion_response,
+                "prompt_tokens_details",
+                "cached_tokens",
+            )
+            or 0,
+        )
 
     def get_completion_cost(
         self, completion_response: Any, model_override: Optional[str] = None
@@ -547,14 +630,21 @@ class LiteLLMAdapter(ILlmClient):
                 "(or your shell environment)."
             )
 
-        # 2. Provider resolution: a bare model name cannot be routed, so the
+        # 2. Streaming is rejected outright: every llm.* key passes through to
+        # litellm.completion, so a truthy llm.stream yields a stream wrapper,
+        # the plan extraction finds no choices, and the turn burns its retries
+        # on an empty plan.
+        if self._is_truthy_flag(self._config_service.get_setting("llm.stream")):
+            errors.append(_STREAM_REJECTION_MESSAGE)
+
+        # 3. Provider resolution: a bare model name cannot be routed, so the
         # failure surfaces at preflight with a paste-ready fix instead of at the
         # first completion. Skipped when an earlier error already explains the
         # configuration problem.
         if not errors:
             errors.extend(self._provider_resolution_errors(model))
 
-        # 3. Optional remote check: verify key validity and expiration.
+        # 4. Optional remote check: verify key validity and expiration.
         if not errors:
             errors.extend(
                 self._remote_check_errors(
@@ -563,6 +653,19 @@ class LiteLLMAdapter(ILlmClient):
             )
 
         return errors
+
+    @staticmethod
+    def _is_truthy_flag(value: Any) -> bool:
+        """Interprets a boolean-ish config value.
+
+        YAML parses a bare ``true``/``false`` as booleans, while ``${VAR}``
+        interpolation yields the literal strings ``"true"``/``"false"``. A bare
+        ``bool("false")`` would be truthy and enable the broken path, so the
+        string form is compared case-insensitively instead.
+        """
+        if isinstance(value, str):
+            return value.strip().lower() == "true"
+        return bool(value)
 
     def _provider_resolution_errors(self, model: str) -> List[str]:
         """Returns the paste-ready error when litellm cannot infer a provider.

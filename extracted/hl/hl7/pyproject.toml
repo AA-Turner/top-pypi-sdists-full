@@ -1,0 +1,93 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hl7"
+description = "Python library parsing HL7 v2.x messages"
+readme = "README.rst"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+version = "0.5.0"
+authors = [
+    { name = "John Paulett", email = "john@paulett.org" }
+]
+keywords = [
+    "HL7",
+    "Health Level 7",
+    "healthcare",
+    "health care",
+    "medical record",
+    "mllp"
+]
+classifiers = [
+    "License :: OSI Approved :: BSD License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Healthcare Industry",
+    "Topic :: Communications",
+    "Topic :: Scientific/Engineering :: Medical Science Apps.",
+    "Topic :: Software Development :: Libraries :: Python Modules"
+]
+
+[project.urls]
+Source = "https://github.com/johnpaulett/python-hl7"
+
+[project.scripts]
+mllp_send = "hl7.client:mllp_send"
+
+[project.optional-dependencies]
+# Development requirements previously listed in requirements.txt
+dev = [
+    "tox==4.67.17",
+    "Sphinx==9.0.4",
+    "coverage==7.18.0",
+    "ruff==0.17.6",
+    "wheel==0.48.0",
+    "setuptools==84.2.1",
+    "hatchling==1.33.0",
+    "commitizen==4.20.1"
+]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "hl7",
+    "tests",
+    "docs",
+    "README.rst",
+    "LICENSE",
+    "AUTHORS",
+    "MANIFEST.in"
+]
+
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+exclude = [".git", "env", "__pycache__", "build", "dist"]
+
+[tool.ruff.lint]
+# Pin to ruff's historical default rule set; newer ruff releases enable more
+# rules by default.
+select = ["E4", "E7", "E9", "F"]
+ignore = ["E203", "E501"]
+
+[tool.commitizen]
+name = "cz_conventional_commits"
+version = "0.5.0"
+tag_format = "$version"
+version_files = [
+    "pyproject.toml:version",
+    "hl7/__init__.py:__version__",
+]
+changelog_file = "docs/changelog.rst"
+update_changelog_on_bump = true

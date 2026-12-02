@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any, TypeVar
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+
+from ..models.database_line_config_engine import DatabaseLineConfigEngine
+from ..types import UNSET, Unset
+
+T = TypeVar("T", bound="DatabaseLineConfig")
+
+
+@_attrs_define
+class DatabaseLineConfig:
+    """The managed database a `managed_database` cart line buys (`docs/497` §8).
+
+    The values are **not trusted from here**: the engine re-resolves the whole purchase through the same validator
+    fulfilment will use, so a size that is not on sale, a version we do not run, an engine/size mismatch, a name the
+    organisation already uses or an account out of good standing is a `422` at add-to-cart — while the customer can
+    still fix it, and before any money moves.
+
+        Attributes:
+            label (str): What the customer calls the database. Theirs, shown back verbatim, and never sent to the
+                infrastructure — the cluster is named from the row's own id.
+            size (str): A size code from `GET /v1/databases/catalogue` (`db_pg_s`, `db_my_m`). It is also the catalogue plan
+                code that carries the price, so the two can never disagree.
+            engine (DatabaseLineConfigEngine | Unset): Omitted uses the default engine. Must match the engine the `size`
+                belongs to.
+            engine_version (str | Unset): The engine major (`"18"`, `"8.4"`). Omitted resolves to the newest we offer for
+                that engine, excluding any past-end-of-life carve-out, and the resolved value is pinned onto the line so the
+                invoice and the built cluster agree.
+    """
+
+    label: str
+    size: str
+    engine: DatabaseLineConfigEngine | Unset = UNSET
+    engine_version: str | Unset = UNSET
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        label = self.label
+
+        size = self.size
+
+        engine: str | Unset = UNSET
+        if not isinstance(self.engine, Unset):
+            engine = self.engine.value
+
+        engine_version = self.engine_version
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update(
+            {
+                "label": label,
+                "size": size,
+            }
+        )
+        if engine is not UNSET:
+            field_dict["engine"] = engine
+        if engine_version is not UNSET:
+            field_dict["engine_version"] = engine_version
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        d = dict(src_dict)
+        label = d.pop("label")
+
+        size = d.pop("size")
+
+        _engine = d.pop("engine", UNSET)
+        engine: DatabaseLineConfigEngine | Unset
+        if isinstance(_engine, Unset):
+            engine = UNSET
+        else:
+            engine = DatabaseLineConfigEngine(_engine)
+
+        engine_version = d.pop("engine_version", UNSET)
+
+        database_line_config = cls(
+            label=label,
+            size=size,
+            engine=engine,
+            engine_version=engine_version,
+        )
+
+        database_line_config.additional_properties = d
+        return database_line_config
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

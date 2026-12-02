@@ -1,0 +1,68 @@
+id: dict-name
+language: python
+rule:
+  kind: identifier
+  pattern: $DICT_NAME
+  any:
+    - inside:
+        stopBy: { any: [{ kind: function_definition }, { kind: module }] }
+        any: [{ kind: function_definition }, { kind: module }]
+        has: &binds-dict
+          stopBy: end
+          any:
+            - kind: assignment
+              all:
+                - has: { field: left, pattern: $DICT_NAME }
+                - any:
+                    - has: { field: right, matches: dict-value }
+                    - has: { field: type, matches: dict-type }
+            - any: [{ kind: typed_parameter }, { kind: typed_default_parameter }]
+              all:
+                - has: { kind: identifier, pattern: $DICT_NAME }
+                - has: { field: type, matches: dict-type }
+        not:
+          has: &binds-other
+            stopBy: end
+            any:
+              - kind: assignment
+                all:
+                  - has: { field: left, pattern: $DICT_NAME }
+                  - not: { has: { field: right, matches: dict-value } }
+                  - not: { has: { field: type, matches: dict-type } }
+              - any: [{ kind: typed_parameter }, { kind: typed_default_parameter }]
+                all:
+                  - has: { kind: identifier, pattern: $DICT_NAME }
+                  - not: { has: { field: type, matches: dict-type } }
+              - kind: default_parameter
+                has: { field: name, pattern: $DICT_NAME }
+              - kind: identifier
+                pattern: $DICT_NAME
+                inside: { kind: parameters }
+    - all:
+        - inside:
+            stopBy: { any: [{ kind: function_definition }, { kind: module }] }
+            kind: function_definition
+            not: { has: *binds-dict }
+        - inside:
+            stopBy: { any: [{ kind: function_definition }, { kind: module }] }
+            kind: function_definition
+            not: { has: *binds-other }
+        - inside:
+            stopBy: end
+            kind: module
+            has:
+              stopBy: { kind: function_definition }
+              kind: assignment
+              all:
+                - has: { field: left, pattern: $DICT_NAME }
+                - any:
+                    - has: { field: right, matches: dict-value }
+                    - has: { field: type, matches: dict-type }
+            not:
+              has:
+                stopBy: { kind: function_definition }
+                kind: assignment
+                all:
+                  - has: { field: left, pattern: $DICT_NAME }
+                  - not: { has: { field: right, matches: dict-value } }
+                  - not: { has: { field: type, matches: dict-type } }

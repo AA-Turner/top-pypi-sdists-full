@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from mypy_boto3_dlm.literals import DefaultPoliciesTypeValuesType
+    from mypy_boto3_dlm.literals import CopyIntervalUnitValuesType
 
-    data: DefaultPoliciesTypeValuesType = "ALL"
+    data: CopyIntervalUnitValuesType = "DAYS"
     ```
 """
 
@@ -23,6 +23,7 @@ else:
 
 
 __all__ = (
+    "CopyIntervalUnitValuesType",
     "DLMServiceName",
     "DefaultPoliciesTypeValuesType",
     "DefaultPolicyTypeValuesType",
@@ -32,6 +33,7 @@ __all__ = (
     "GettablePolicyStateValuesType",
     "IntervalUnitValuesType",
     "LocationValuesType",
+    "PolicyClassValuesType",
     "PolicyLanguageValuesType",
     "PolicyTypeValuesType",
     "RegionName",
@@ -45,6 +47,7 @@ __all__ = (
 )
 
 
+CopyIntervalUnitValuesType = Literal["DAYS", "HOURS"]
 DefaultPoliciesTypeValuesType = Literal["ALL", "INSTANCE", "VOLUME"]
 DefaultPolicyTypeValuesType = Literal["INSTANCE", "VOLUME"]
 EventSourceValuesType = Literal["MANAGED_CWE"]
@@ -53,6 +56,7 @@ ExecutionHandlerServiceValuesType = Literal["AWS_SYSTEMS_MANAGER"]
 GettablePolicyStateValuesType = Literal["DISABLED", "ENABLED", "ERROR"]
 IntervalUnitValuesType = Literal["HOURS"]
 LocationValuesType = Literal["CLOUD", "LOCAL_ZONE", "OUTPOST_LOCAL"]
+PolicyClassValuesType = Literal["MULTI_AVAILABILITY_ZONE_POLICY"]
 PolicyLanguageValuesType = Literal["SIMPLIFIED", "STANDARD"]
 PolicyTypeValuesType = Literal["EBS_SNAPSHOT_MANAGEMENT", "EVENT_BASED_POLICY", "IMAGE_MANAGEMENT"]
 ResourceLocationValuesType = Literal["CLOUD", "LOCAL_ZONE", "OUTPOST"]
@@ -76,12 +80,14 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
     "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -91,6 +97,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -103,6 +110,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -135,6 +143,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -178,6 +187,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",

@@ -1,0 +1,23 @@
+from kaldi_decoder.lib._kaldi_decoder import (
+    AlignConfig,
+    DecodableCtc,
+    DecodableInterface,
+    DecodableMatrixMapped,
+    DecodableMatrixMappedOffset,
+    DecodableMatrixScaled,
+    DecodableMatrixScaledMapped,
+    FasterDecoder,
+    FasterDecoderOptions,
+    LatticeFasterDecoder,
+    LatticeFasterDecoderConfig,
+    LatticeFasterOnlineDecoder,
+    LatticeSimpleDecoder,
+    LatticeSimpleDecoderConfig,
+    SimpleDecoder,
+    TransitionInformation,
+    align_utterance_wrapper,
+    decode_utterance_lattice_faster,
+    decode_utterance_lattice_simple,
+    lattice_best_path,
+)
+__version__ = '0.6.5'

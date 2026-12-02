@@ -1,0 +1,1044 @@
+type: pyaml.accelerator
+facility: Synchrotron SOLEIL
+machine: sr
+data_folder: /data/store
+energy: 1000000000.0
+simulators:
+- type: pyaml.lattice.simulator
+  lattice: ${path:../../../../lattice/fodo_1gev_6d.json}
+  name: design
+  linker:
+    type: pyaml.lattice.attribute_linker
+    attribute_name: UUID
+controls:
+- type: tango.pyaml.controlsystem
+  name: live
+  tango_host: 127.0.0.1:10000
+  catalog: ${include:fodo_1gev_6d_pyaml_catalogs.yaml}
+arrays:
+- type: pyaml.arrays.element
+  name: Cell1
+  elements:
+  - QF_001
+  - SF_001
+  - QD_001
+  - SD_001
+  - BPM_001
+  - COR_001
+- type: pyaml.arrays.element
+  name: Cell2
+  elements:
+  - QF_002
+  - SF_002
+  - QD_002
+  - SD_002
+  - BPM_002
+  - COR_002
+- type: pyaml.arrays.element
+  name: Cell3
+  elements:
+  - QF_003
+  - SF_003
+  - QD_003
+  - SD_003
+  - BPM_003
+  - COR_003
+- type: pyaml.arrays.element
+  name: Cell4
+  elements:
+  - QF_004
+  - SF_004
+  - QD_004
+  - SD_004
+  - BPM_004
+  - COR_004
+- type: pyaml.arrays.element
+  name: Cell5
+  elements:
+  - QF_005
+  - SF_005
+  - QD_005
+  - SD_005
+  - BPM_005
+  - COR_005
+- type: pyaml.arrays.element
+  name: Cell6
+  elements:
+  - QF_006
+  - SF_006
+  - QD_006
+  - SD_006
+  - BPM_006
+  - COR_006
+- type: pyaml.arrays.element
+  name: Cell7
+  elements:
+  - QF_007
+  - SF_007
+  - QD_007
+  - SD_007
+  - BPM_007
+  - COR_007
+- type: pyaml.arrays.element
+  name: Cell8
+  elements:
+  - QF_008
+  - SF_008
+  - QD_008
+  - SD_008
+  - BPM_008
+  - COR_008
+- type: pyaml.arrays.element
+  name: Cell9
+  elements:
+  - QF_009
+  - SF_009
+  - QD_009
+  - SD_009
+  - BPM_009
+  - COR_009
+- type: pyaml.arrays.element
+  name: Cell10
+  elements:
+  - QF_010
+  - SF_010
+  - QD_010
+  - SD_010
+  - BPM_010
+  - COR_010
+- type: pyaml.arrays.element
+  name: Cell11
+  elements:
+  - QF_011
+  - SF_011
+  - QD_011
+  - SD_011
+  - BPM_011
+  - COR_011
+- type: pyaml.arrays.element
+  name: Cell12
+  elements:
+  - QF_012
+  - SF_012
+  - QD_012
+  - SD_012
+  - BPM_012
+  - COR_012
+- type: pyaml.arrays.element
+  name: Cell13
+  elements:
+  - QF_013
+  - SF_013
+  - QD_013
+  - SD_013
+  - BPM_013
+  - COR_013
+- type: pyaml.arrays.element
+  name: Cell14
+  elements:
+  - QF_014
+  - SF_014
+  - QD_014
+  - SD_014
+  - BPM_014
+  - COR_014
+- type: pyaml.arrays.element
+  name: Cell15
+  elements:
+  - QF_015
+  - SF_015
+  - QD_015
+  - SD_015
+  - BPM_015
+  - COR_015
+- type: pyaml.arrays.element
+  name: Cell16
+  elements:
+  - QF_016
+  - SF_016
+  - QD_016
+  - SD_016
+  - BPM_016
+  - COR_016
+- type: pyaml.arrays.bpm
+  name: BPM
+  elements:
+  - BPM_001
+  - BPM_002
+  - BPM_003
+  - BPM_004
+  - BPM_005
+  - BPM_006
+  - BPM_007
+  - BPM_008
+  - BPM_009
+  - BPM_010
+  - BPM_011
+  - BPM_012
+  - BPM_013
+  - BPM_014
+  - BPM_015
+  - BPM_016
+- type: pyaml.arrays.magnet
+  name: HCorr
+  elements:
+  - COR_001.hcorrector
+  - COR_002.hcorrector
+  - COR_003.hcorrector
+  - COR_004.hcorrector
+  - COR_005.hcorrector
+  - COR_006.hcorrector
+  - COR_007.hcorrector
+  - COR_008.hcorrector
+  - COR_009.hcorrector
+  - COR_010.hcorrector
+  - COR_011.hcorrector
+  - COR_012.hcorrector
+  - COR_013.hcorrector
+  - COR_014.hcorrector
+  - COR_015.hcorrector
+  - COR_016.hcorrector
+- type: pyaml.arrays.magnet
+  name: VCorr
+  elements:
+  - COR_001.vcorrector
+  - COR_002.vcorrector
+  - COR_003.vcorrector
+  - COR_004.vcorrector
+  - COR_005.vcorrector
+  - COR_006.vcorrector
+  - COR_007.vcorrector
+  - COR_008.vcorrector
+  - COR_009.vcorrector
+  - COR_010.vcorrector
+  - COR_011.vcorrector
+  - COR_012.vcorrector
+  - COR_013.vcorrector
+  - COR_014.vcorrector
+  - COR_015.vcorrector
+  - COR_016.vcorrector
+- type: pyaml.arrays.magnet
+  name: QForTune
+  elements:
+  - QF_001
+  - QF_002
+  - QF_003
+  - QF_004
+  - QF_005
+  - QF_006
+  - QF_007
+  - QF_008
+  - QF_009
+  - QF_010
+  - QF_011
+  - QF_012
+  - QF_013
+  - QF_014
+  - QF_015
+  - QF_016
+  - QD_001
+  - QD_002
+  - QD_003
+  - QD_004
+  - QD_005
+  - QD_006
+  - QD_007
+  - QD_008
+  - QD_009
+  - QD_010
+  - QD_011
+  - QD_012
+  - QD_013
+  - QD_014
+  - QD_015
+  - QD_016
+devices:
+- type: pyaml.magnet.quadrupole
+  name: QF_001
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN01-AR/EM-QP/QF.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SF_001
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN01-AR/EM-SX/SF.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QD_001
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN01-AR/EM-QP/QD.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SD_001
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN01-AR/EM-SX/SD.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QF_002
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN02-AR/EM-QP/QF.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SF_002
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN02-AR/EM-SX/SF.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QD_002
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN02-AR/EM-QP/QD.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SD_002
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN02-AR/EM-SX/SD.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QF_003
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN03-AR/EM-QP/QF.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SF_003
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN03-AR/EM-SX/SF.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QD_003
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN03-AR/EM-QP/QD.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SD_003
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN03-AR/EM-SX/SD.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QF_004
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN04-AR/EM-QP/QF.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SF_004
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN04-AR/EM-SX/SF.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QD_004
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN04-AR/EM-QP/QD.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SD_004
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN04-AR/EM-SX/SD.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QF_005
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN05-AR/EM-QP/QF.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SF_005
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN05-AR/EM-SX/SF.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QD_005
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN05-AR/EM-QP/QD.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SD_005
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN05-AR/EM-SX/SD.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QF_006
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN06-AR/EM-QP/QF.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SF_006
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN06-AR/EM-SX/SF.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QD_006
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN06-AR/EM-QP/QD.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SD_006
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN06-AR/EM-SX/SD.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QF_007
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN07-AR/EM-QP/QF.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SF_007
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN07-AR/EM-SX/SF.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QD_007
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN07-AR/EM-QP/QD.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SD_007
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN07-AR/EM-SX/SD.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QF_008
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN08-AR/EM-QP/QF.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SF_008
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN08-AR/EM-SX/SF.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QD_008
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN08-AR/EM-QP/QD.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SD_008
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN08-AR/EM-SX/SD.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QF_009
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN09-AR/EM-QP/QF.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SF_009
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN09-AR/EM-SX/SF.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QD_009
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN09-AR/EM-QP/QD.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SD_009
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN09-AR/EM-SX/SD.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QF_010
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN10-AR/EM-QP/QF.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SF_010
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN10-AR/EM-SX/SF.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QD_010
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN10-AR/EM-QP/QD.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SD_010
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN10-AR/EM-SX/SD.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QF_011
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN11-AR/EM-QP/QF.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SF_011
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN11-AR/EM-SX/SF.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QD_011
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN11-AR/EM-QP/QD.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SD_011
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN11-AR/EM-SX/SD.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QF_012
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN12-AR/EM-QP/QF.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SF_012
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN12-AR/EM-SX/SF.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QD_012
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN12-AR/EM-QP/QD.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SD_012
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN12-AR/EM-SX/SD.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QF_013
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN13-AR/EM-QP/QF.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SF_013
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN13-AR/EM-SX/SF.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QD_013
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN13-AR/EM-QP/QD.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SD_013
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN13-AR/EM-SX/SD.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QF_014
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN14-AR/EM-QP/QF.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SF_014
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN14-AR/EM-SX/SF.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QD_014
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN14-AR/EM-QP/QD.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SD_014
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN14-AR/EM-SX/SD.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QF_015
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN15-AR/EM-QP/QF.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SF_015
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN15-AR/EM-SX/SF.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QD_015
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN15-AR/EM-QP/QD.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SD_015
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN15-AR/EM-SX/SD.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QF_016
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN16-AR/EM-QP/QF.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SF_016
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN16-AR/EM-SX/SF.01/magnetic_strength
+- type: pyaml.magnet.quadrupole
+  name: QD_016
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m
+    physics: AN16-AR/EM-QP/QD.01/magnetic_strength
+- type: pyaml.magnet.sextupole
+  name: SD_016
+  model:
+    type: pyaml.magnet.identity_model
+    unit: 1/m**2
+    physics: AN16-AR/EM-SX/SD.01/magnetic_strength
+- type: pyaml.diagnostics.bpm
+  name: BPM_001
+  x_pos: AN01-AR/DG-EPOS/BPM.01/x
+  y_pos: AN01-AR/DG-EPOS/BPM.01/y
+- type: pyaml.diagnostics.bpm
+  name: BPM_002
+  x_pos: AN02-AR/DG-EPOS/BPM.01/x
+  y_pos: AN02-AR/DG-EPOS/BPM.01/y
+- type: pyaml.diagnostics.bpm
+  name: BPM_003
+  x_pos: AN03-AR/DG-EPOS/BPM.01/x
+  y_pos: AN03-AR/DG-EPOS/BPM.01/y
+- type: pyaml.diagnostics.bpm
+  name: BPM_004
+  x_pos: AN04-AR/DG-EPOS/BPM.01/x
+  y_pos: AN04-AR/DG-EPOS/BPM.01/y
+- type: pyaml.diagnostics.bpm
+  name: BPM_005
+  x_pos: AN05-AR/DG-EPOS/BPM.01/x
+  y_pos: AN05-AR/DG-EPOS/BPM.01/y
+- type: pyaml.diagnostics.bpm
+  name: BPM_006
+  x_pos: AN06-AR/DG-EPOS/BPM.01/x
+  y_pos: AN06-AR/DG-EPOS/BPM.01/y
+- type: pyaml.diagnostics.bpm
+  name: BPM_007
+  x_pos: AN07-AR/DG-EPOS/BPM.01/x
+  y_pos: AN07-AR/DG-EPOS/BPM.01/y
+- type: pyaml.diagnostics.bpm
+  name: BPM_008
+  x_pos: AN08-AR/DG-EPOS/BPM.01/x
+  y_pos: AN08-AR/DG-EPOS/BPM.01/y
+- type: pyaml.diagnostics.bpm
+  name: BPM_009
+  x_pos: AN09-AR/DG-EPOS/BPM.01/x
+  y_pos: AN09-AR/DG-EPOS/BPM.01/y
+- type: pyaml.diagnostics.bpm
+  name: BPM_010
+  x_pos: AN10-AR/DG-EPOS/BPM.01/x
+  y_pos: AN10-AR/DG-EPOS/BPM.01/y
+- type: pyaml.diagnostics.bpm
+  name: BPM_011
+  x_pos: AN11-AR/DG-EPOS/BPM.01/x
+  y_pos: AN11-AR/DG-EPOS/BPM.01/y
+- type: pyaml.diagnostics.bpm
+  name: BPM_012
+  x_pos: AN12-AR/DG-EPOS/BPM.01/x
+  y_pos: AN12-AR/DG-EPOS/BPM.01/y
+- type: pyaml.diagnostics.bpm
+  name: BPM_013
+  x_pos: AN13-AR/DG-EPOS/BPM.01/x
+  y_pos: AN13-AR/DG-EPOS/BPM.01/y
+- type: pyaml.diagnostics.bpm
+  name: BPM_014
+  x_pos: AN14-AR/DG-EPOS/BPM.01/x
+  y_pos: AN14-AR/DG-EPOS/BPM.01/y
+- type: pyaml.diagnostics.bpm
+  name: BPM_015
+  x_pos: AN15-AR/DG-EPOS/BPM.01/x
+  y_pos: AN15-AR/DG-EPOS/BPM.01/y
+- type: pyaml.diagnostics.bpm
+  name: BPM_016
+  x_pos: AN16-AR/DG-EPOS/BPM.01/x
+  y_pos: AN16-AR/DG-EPOS/BPM.01/y
+- type: pyaml.magnet.cfm_magnet
+  name: COR_001
+  mapping:
+  - - B0
+    - COR_001.hcorrector
+  - - A0
+    - COR_001.vcorrector
+  model:
+    type: pyaml.magnet.identity_cfm_model
+    multipoles:
+    - B0
+    - A0
+    units:
+    - '1'
+    - '1'
+    physics:
+    - AN01-AR/EM-COR/CH.01/magnetic_strength
+    - AN01-AR/EM-COR/CV.01/magnetic_strength
+- type: pyaml.magnet.cfm_magnet
+  name: COR_002
+  mapping:
+  - - B0
+    - COR_002.hcorrector
+  - - A0
+    - COR_002.vcorrector
+  model:
+    type: pyaml.magnet.identity_cfm_model
+    multipoles:
+    - B0
+    - A0
+    units:
+    - '1'
+    - '1'
+    physics:
+    - AN02-AR/EM-COR/CH.01/magnetic_strength
+    - AN02-AR/EM-COR/CV.01/magnetic_strength
+- type: pyaml.magnet.cfm_magnet
+  name: COR_003
+  mapping:
+  - - B0
+    - COR_003.hcorrector
+  - - A0
+    - COR_003.vcorrector
+  model:
+    type: pyaml.magnet.identity_cfm_model
+    multipoles:
+    - B0
+    - A0
+    units:
+    - '1'
+    - '1'
+    physics:
+    - AN03-AR/EM-COR/CH.01/magnetic_strength
+    - AN03-AR/EM-COR/CV.01/magnetic_strength
+- type: pyaml.magnet.cfm_magnet
+  name: COR_004
+  mapping:
+  - - B0
+    - COR_004.hcorrector
+  - - A0
+    - COR_004.vcorrector
+  model:
+    type: pyaml.magnet.identity_cfm_model
+    multipoles:
+    - B0
+    - A0
+    units:
+    - '1'
+    - '1'
+    physics:
+    - AN04-AR/EM-COR/CH.01/magnetic_strength
+    - AN04-AR/EM-COR/CV.01/magnetic_strength
+- type: pyaml.magnet.cfm_magnet
+  name: COR_005
+  mapping:
+  - - B0
+    - COR_005.hcorrector
+  - - A0
+    - COR_005.vcorrector
+  model:
+    type: pyaml.magnet.identity_cfm_model
+    multipoles:
+    - B0
+    - A0
+    units:
+    - '1'
+    - '1'
+    physics:
+    - AN05-AR/EM-COR/CH.01/magnetic_strength
+    - AN05-AR/EM-COR/CV.01/magnetic_strength
+- type: pyaml.magnet.cfm_magnet
+  name: COR_006
+  mapping:
+  - - B0
+    - COR_006.hcorrector
+  - - A0
+    - COR_006.vcorrector
+  model:
+    type: pyaml.magnet.identity_cfm_model
+    multipoles:
+    - B0
+    - A0
+    units:
+    - '1'
+    - '1'
+    physics:
+    - AN06-AR/EM-COR/CH.01/magnetic_strength
+    - AN06-AR/EM-COR/CV.01/magnetic_strength
+- type: pyaml.magnet.cfm_magnet
+  name: COR_007
+  mapping:
+  - - B0
+    - COR_007.hcorrector
+  - - A0
+    - COR_007.vcorrector
+  model:
+    type: pyaml.magnet.identity_cfm_model
+    multipoles:
+    - B0
+    - A0
+    units:
+    - '1'
+    - '1'
+    physics:
+    - AN07-AR/EM-COR/CH.01/magnetic_strength
+    - AN07-AR/EM-COR/CV.01/magnetic_strength
+- type: pyaml.magnet.cfm_magnet
+  name: COR_008
+  mapping:
+  - - B0
+    - COR_008.hcorrector
+  - - A0
+    - COR_008.vcorrector
+  model:
+    type: pyaml.magnet.identity_cfm_model
+    multipoles:
+    - B0
+    - A0
+    units:
+    - '1'
+    - '1'
+    physics:
+    - AN08-AR/EM-COR/CH.01/magnetic_strength
+    - AN08-AR/EM-COR/CV.01/magnetic_strength
+- type: pyaml.magnet.cfm_magnet
+  name: COR_009
+  mapping:
+  - - B0
+    - COR_009.hcorrector
+  - - A0
+    - COR_009.vcorrector
+  model:
+    type: pyaml.magnet.identity_cfm_model
+    multipoles:
+    - B0
+    - A0
+    units:
+    - '1'
+    - '1'
+    physics:
+    - AN09-AR/EM-COR/CH.01/magnetic_strength
+    - AN09-AR/EM-COR/CV.01/magnetic_strength
+- type: pyaml.magnet.cfm_magnet
+  name: COR_010
+  mapping:
+  - - B0
+    - COR_010.hcorrector
+  - - A0
+    - COR_010.vcorrector
+  model:
+    type: pyaml.magnet.identity_cfm_model
+    multipoles:
+    - B0
+    - A0
+    units:
+    - '1'
+    - '1'
+    physics:
+    - AN10-AR/EM-COR/CH.01/magnetic_strength
+    - AN10-AR/EM-COR/CV.01/magnetic_strength
+- type: pyaml.magnet.cfm_magnet
+  name: COR_011
+  mapping:
+  - - B0
+    - COR_011.hcorrector
+  - - A0
+    - COR_011.vcorrector
+  model:
+    type: pyaml.magnet.identity_cfm_model
+    multipoles:
+    - B0
+    - A0
+    units:
+    - '1'
+    - '1'
+    physics:
+    - AN11-AR/EM-COR/CH.01/magnetic_strength
+    - AN11-AR/EM-COR/CV.01/magnetic_strength
+- type: pyaml.magnet.cfm_magnet
+  name: COR_012
+  mapping:
+  - - B0
+    - COR_012.hcorrector
+  - - A0
+    - COR_012.vcorrector
+  model:
+    type: pyaml.magnet.identity_cfm_model
+    multipoles:
+    - B0
+    - A0
+    units:
+    - '1'
+    - '1'
+    physics:
+    - AN12-AR/EM-COR/CH.01/magnetic_strength
+    - AN12-AR/EM-COR/CV.01/magnetic_strength
+- type: pyaml.magnet.cfm_magnet
+  name: COR_013
+  mapping:
+  - - B0
+    - COR_013.hcorrector
+  - - A0
+    - COR_013.vcorrector
+  model:
+    type: pyaml.magnet.identity_cfm_model
+    multipoles:
+    - B0
+    - A0
+    units:
+    - '1'
+    - '1'
+    physics:
+    - AN13-AR/EM-COR/CH.01/magnetic_strength
+    - AN13-AR/EM-COR/CV.01/magnetic_strength
+- type: pyaml.magnet.cfm_magnet
+  name: COR_014
+  mapping:
+  - - B0
+    - COR_014.hcorrector
+  - - A0
+    - COR_014.vcorrector
+  model:
+    type: pyaml.magnet.identity_cfm_model
+    multipoles:
+    - B0
+    - A0
+    units:
+    - '1'
+    - '1'
+    physics:
+    - AN14-AR/EM-COR/CH.01/magnetic_strength
+    - AN14-AR/EM-COR/CV.01/magnetic_strength
+- type: pyaml.magnet.cfm_magnet
+  name: COR_015
+  mapping:
+  - - B0
+    - COR_015.hcorrector
+  - - A0
+    - COR_015.vcorrector
+  model:
+    type: pyaml.magnet.identity_cfm_model
+    multipoles:
+    - B0
+    - A0
+    units:
+    - '1'
+    - '1'
+    physics:
+    - AN15-AR/EM-COR/CH.01/magnetic_strength
+    - AN15-AR/EM-COR/CV.01/magnetic_strength
+- type: pyaml.magnet.cfm_magnet
+  name: COR_016
+  mapping:
+  - - B0
+    - COR_016.hcorrector
+  - - A0
+    - COR_016.vcorrector
+  model:
+    type: pyaml.magnet.identity_cfm_model
+    multipoles:
+    - B0
+    - A0
+    units:
+    - '1'
+    - '1'
+    physics:
+    - AN16-AR/EM-COR/CH.01/magnetic_strength
+    - AN16-AR/EM-COR/CV.01/magnetic_strength
+- type: pyaml.rf.rf_plant
+  name: RF
+  masterclock: simulator/ringsimulator/ringsimulator/reference_frequency
+  transmitters:
+  - type: pyaml.rf.rf_transmitter
+    name: RFTRA
+    cavities: [RF_001]
+    harmonic: 1
+    distribution: 1
+    voltage: simulator/ringsimulator/ringsimulator/voltage
+- type: pyaml.diagnostics.tune_monitor
+  name: BETATRON_TUNE
+  tune_h: simulator/ringsimulator/ringsimulator/hor
+  tune_v: simulator/ringsimulator/ringsimulator/vert
+- type: pyaml.tuning_tools.tune
+  name: DEFAULT_TUNE_CORRECTION
+  quad_array_name: QForTune
+  betatron_tune_name: BETATRON_TUNE
+  response_matrix: ${path:../../trm.json}
+- type: pyaml.tuning_tools.tune_response_matrix
+  name: DEFAULT_TUNE_RESPONSE_MATRIX
+  quad_array_name: QForTune
+  betatron_tune_name: BETATRON_TUNE
+  quad_delta: 0.001
+- type: pyaml.tuning_tools.chromaticity_monitor
+  name: CHROMATICITY_MONITOR
+  betatron_tune_name: BETATRON_TUNE
+  rf_plant_name: RF
+  fit_order: 2
+  n_avg_meas: 3
+  n_step: 15
+  sleep_between_meas: 2
+  sleep_between_step: 2
+  e_delta: 0.01
+  max_e_delta: 0.05
+- type: pyaml.tuning_tools.orbit_response_matrix
+  name: DEFAULT_ORBIT_RESPONSE_MATRIX
+  bpm_array_name: BPM
+  hcorr_array_name: HCorr
+  vcorr_array_name: VCorr
+  corrector_delta: 1.0e-05
+- type: pyaml.tuning_tools.dispersion
+  name: DEFAULT_DISPERSION
+  bpm_array_name: BPM
+  rf_plant_name: RF
+  frequency_delta: 100
+- type: pyaml.tuning_tools.orbit
+  name: DEFAULT_ORBIT_CORRECTION
+  bpm_array_name: BPM
+  hcorr_array_name: HCorr
+  vcorr_array_name: VCorr
+  singular_values: 16
+  response_matrix: ${path:../../orm.json}

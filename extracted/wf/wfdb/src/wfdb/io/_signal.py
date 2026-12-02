@@ -6,7 +6,7 @@ import sys
 import numpy as np
 
 from wfdb.io import _coreio, download, util
-from wfdb.io._coreio import CLOUD_PROTOCOLS
+from wfdb.io._coreio import READ_URI_PROTOCOLS
 
 MAX_I32 = 2147483647
 MIN_I32 = -2147483648
@@ -1124,7 +1124,15 @@ class SignalMixin:
                     chunk_end = chunk_start + CHUNK_SIZE
                     chunk = frames[chunk_start:chunk_end, :]
                     signal_sum = np.sum(chunk, axis=1, dtype=intermediate_dtype)
-                    signal[chunk_start:chunk_end, ch] = signal_sum / spf[ch]
+                    if sigtype == "digital":
+                        # Match WFDB C low-resolution mode: nearest integer,
+                        # with exact halfway cases rounded upward. Divide
+                        # before rounding to avoid overflowing int64 sums.
+                        quotient, remainder = np.divmod(signal_sum, spf[ch])
+                        quotient += remainder >= (spf[ch] + 1) // 2
+                        signal[chunk_start:chunk_end, ch] = quotient
+                    else:
+                        signal[chunk_start:chunk_end, ch] = signal_sum / spf[ch]
                     if invalid is not None:
                         has_invalid = np.any(chunk == invalid, axis=1)
                         signal[chunk_start:chunk_end, ch][has_invalid] = invalid
@@ -1756,7 +1764,7 @@ def _rd_dat_file(
     # Stream dat file from PhysioNet
     else:
         # check to make sure a cloud path isn't being passed under pn_dir
-        if any(pn_dir.startswith(proto) for proto in CLOUD_PROTOCOLS):
+        if any(pn_dir.startswith(proto) for proto in READ_URI_PROTOCOLS):
             raise ValueError(
                 "Cloud paths should be passed under record_name, not under pn_dir"
             )
@@ -2639,14 +2647,12 @@ def _infer_sig_len(
     sig_len * tsamps_per_frame * bytes_per_sample == file_size
 
     """
-    from wfdb.io.record import CLOUD_PROTOCOLS
-
     # If the dat file is in a .wfdb archive, get its uncompressed size
     if wfdb_archive is not None:
         file_size = wfdb_archive.file_size(file_name)
 
     # If this is a cloud path, use fsspec to open the file
-    elif any(dir_name.startswith(proto) for proto in CLOUD_PROTOCOLS):
+    elif any(dir_name.startswith(proto) for proto in READ_URI_PROTOCOLS):
         with _coreio._fsspec_open(
             _coreio._join_path(dir_name, file_name), mode="rb"
         ) as f:
@@ -2656,7 +2662,7 @@ def _infer_sig_len(
     # database version
     elif pn_dir is not None:
         # check to make sure a cloud path isn't being passed under pn_dir
-        if any(pn_dir.startswith(proto) for proto in CLOUD_PROTOCOLS):
+        if any(pn_dir.startswith(proto) for proto in READ_URI_PROTOCOLS):
             raise ValueError(
                 "Cloud paths should be passed under record_name, not under pn_dir"
             )

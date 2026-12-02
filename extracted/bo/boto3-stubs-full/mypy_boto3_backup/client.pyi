@@ -68,6 +68,8 @@ from .type_defs import (
     CreateFrameworkOutputTypeDef,
     CreateLegalHoldInputTypeDef,
     CreateLegalHoldOutputTypeDef,
+    CreateLocalBackupVaultInputTypeDef,
+    CreateLocalBackupVaultOutputTypeDef,
     CreateLogicallyAirGappedBackupVaultInputTypeDef,
     CreateLogicallyAirGappedBackupVaultOutputTypeDef,
     CreateReportPlanInputTypeDef,
@@ -389,6 +391,16 @@ class BackupClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/backup/client/create_legal_hold.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_backup/client/#create_legal_hold)
+        """
+
+    def create_local_backup_vault(
+        self, **kwargs: Unpack[CreateLocalBackupVaultInputTypeDef]
+    ) -> CreateLocalBackupVaultOutputTypeDef:
+        """
+        Creates a local backup vault for a backup appliance.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/backup/client/create_local_backup_vault.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_backup/client/#create_local_backup_vault)
         """
 
     def create_logically_air_gapped_backup_vault(

@@ -1,0 +1,13 @@
+from collections.abc import Sequence
+
+def encode_mpet(
+    in_ch: int,
+    out_ch: int,
+    element_blobs: Sequence[bytes],
+) -> bytes: ...
+
+def decode_mpet(body: bytes) -> dict: ...
+
+def decode_element(buf: bytes) -> dict: ...
+
+def validate_mpet(decoded: dict) -> None: ...

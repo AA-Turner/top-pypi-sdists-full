@@ -1,0 +1,9 @@
+id: shown-by-cell
+language: python
+rule:
+  inside:
+    kind: expression_statement
+    inside: { kind: module, has: { matches: cell-marker } }
+    any:
+      - precedes: { stopBy: { not: { kind: comment } }, matches: cell-marker }
+      - not: { precedes: { stopBy: end, not: { kind: comment } } }

@@ -8,7 +8,7 @@ from .. import errors
 
 def _route_absent(exc: errors.RosError) -> bool:
     """FastAPI's own 404 for a path no route matches: an older server."""
-    return isinstance(exc, errors.NotFoundError) and exc.detail == "Not Found"
+    return errors.is_route_absent(exc)
 
 
 class ServerFeaturesMixin:

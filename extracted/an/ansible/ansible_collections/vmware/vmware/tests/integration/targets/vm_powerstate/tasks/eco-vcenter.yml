@@ -4,10 +4,12 @@
     vcenter_rp_id: >-
       {{ lookup('vmware.vmware.moid_from_path', '/' + vcenter_datacenter +
       '/host/' + vcenter_cluster_name + '/' + vcenter_resource_pool,
-      **vmware_rest_auth_vars) }}
+      **vmware_auth_vars) }}
 
 - name: Test
-  environment: "{{ environment_auth_vars }}"
+  module_defaults:
+    group/vmware.vmware.vmware: "{{ vmware_auth_vars }}"
+    group/vmware.vmware_rest.vmware_rest: "{{ vmware_rest_auth_vars }}"
 
   block:
     - name: Create a test resource pool
@@ -27,42 +29,43 @@
 
     - name: Set the state of a virtual machine to poweredon
       vmware.vmware.vm_powerstate:
-        datacenter: "{{ vm_datacenter }}"
         folder: "{{ vm_folder }}"
         name: "{{ vm }}"
         state: powered-on
       register: deploy
 
     - name: Wait for the virtual machine to power on
-      community.vmware.vmware_vm_info:
-        vm_name: "{{ vm }}"
+      vmware.vmware.vm_info:
+        datacenter: "{{ vm_datacenter }}"
+        folder: "{{ vm_folder }}"
+        name: "{{ vm }}"
       register: vm_info
       until:
         - vm_info is not failed
-        - vm_info.virtual_machines[0].power_state == "poweredOn"
+        - vm_info.vms[0].hw_power_status == "poweredOn"
       retries: 60
       delay: 5
 
     - name: Restart the virtual machine
       vmware.vmware.vm_powerstate:
-        datacenter: "{{ vm_datacenter }}"
         folder: "{{ vm_folder }}"
         name: "{{ vm }}"
         state: restarted
 
     - name: Wait for the virtual machine to power on
-      community.vmware.vmware_vm_info:
-        vm_name: "{{ vm }}"
+      vmware.vmware.vm_info:
+        datacenter: "{{ vm_datacenter }}"
+        folder: "{{ vm_folder }}"
+        name: "{{ vm }}"
       register: vm_info
       until:
         - vm_info is not failed
-        - vm_info.virtual_machines[0].power_state == "poweredOn"
+        - vm_info.vms[0].hw_power_status == "poweredOn"
       retries: 60
       delay: 5
 
     - name: Power on a virtual machine with the question_answers param
       vmware.vmware.vm_powerstate:
-        datacenter: "{{ vm_datacenter }}"
         folder: "{{ vm_folder }}"
         name: "{{ vm }}"
         question_answers:
@@ -71,69 +74,72 @@
         state: powered-on
 
     - name: Wait for the virtual machine to power on
-      community.vmware.vmware_vm_info:
-        vm_name: "{{ vm }}"
+      vmware.vmware.vm_info:
+        datacenter: "{{ vm_datacenter }}"
+        folder: "{{ vm_folder }}"
+        name: "{{ vm }}"
       register: vm_info
       until:
         - vm_info is not failed
-        - vm_info.virtual_machines[0].power_state == "poweredOn"
+        - vm_info.vms[0].hw_power_status == "poweredOn"
       retries: 60
       delay: 5
 
     - name: Set the state of a virtual machine to poweroff using MoID
       vmware.vmware.vm_powerstate:
-        datacenter: "{{ vm_datacenter }}"
         folder: "{{ vm_folder }}"
         moid: "{{ deploy.vm.moid }}"
         state: powered-off
 
     - name: Wait for the virtual machine to power off
-      community.vmware.vmware_vm_info:
-        vm_name: "{{ vm }}"
+      vmware.vmware.vm_info:
+        datacenter: "{{ vm_datacenter }}"
+        folder: "{{ vm_folder }}"
+        name: "{{ vm }}"
       register: vm_info
       until:
         - vm_info is not failed
-        - vm_info.virtual_machines[0].power_state == "poweredOff"
+        - vm_info.vms[0].hw_power_status == "poweredOff"
       retries: 60
       delay: 5
 
     - name: Set the state of a virtual machine to poweron using MoID
       vmware.vmware.vm_powerstate:
-        datacenter: "{{ vm_datacenter }}"
-        folder: "{{ vm_folder }}"
         moid: "{{ deploy.vm.moid }}"
         state: powered-on
 
     - name: Wait for the virtual machine to power on
-      community.vmware.vmware_vm_info:
-        vm_name: "{{ vm }}"
+      vmware.vmware.vm_info:
+        datacenter: "{{ vm_datacenter }}"
+        folder: "{{ vm_folder }}"
+        name: "{{ vm }}"
       register: vm_info
       until:
         - vm_info is not failed
-        - vm_info.virtual_machines[0].power_state == "poweredOn"
+        - vm_info.vms[0].hw_power_status == "poweredOn"
       retries: 60
       delay: 5
 
     - name: Suspend the virtual machine
       vmware.vmware.vm_powerstate:
-        datacenter: "{{ vm_datacenter }}"
         folder: "{{ vm_folder }}"
         name: "{{ vm }}"
         state: suspended
 
     - name: Wait for the virtual machine to be suspended
-      community.vmware.vmware_vm_info:
-        vm_name: "{{ vm }}"
+      vmware.vmware.vm_info:
+        datacenter: "{{ vm_datacenter }}"
+        folder: "{{ vm_folder }}"
+        name: "{{ vm }}"
       register: vm_info
       until:
         - vm_info is not failed
-        - vm_info.virtual_machines[0].power_state == "suspended"
+        - vm_info.vms[0].hw_power_status == "suspended"
       retries: 60
       delay: 5
 
     - name: Power on the virtual machine without force
       vmware.vmware.vm_powerstate:
-        datacenter: "{{ vm_datacenter }}"
         folder: "{{ vm_folder }}"
         name: "{{ vm }}"
         state: powered-on
@@ -147,25 +153,25 @@
 
     - name: Power on the virtual machine with force
       vmware.vmware.vm_powerstate:
-        datacenter: "{{ vm_datacenter }}"
         folder: "{{ vm_folder }}"
         name: "{{ vm }}"
         state: powered-on
         force: true
 
     - name: Wait for the virtual machine to power on
-      community.vmware.vmware_vm_info:
-        vm_name: "{{ vm }}"
+      vmware.vmware.vm_info:
+        datacenter: "{{ vm_datacenter }}"
+        folder: "{{ vm_folder }}"
+        name: "{{ vm }}"
       register: vm_info
       until:
         - vm_info is not failed
-        - vm_info.virtual_machines[0].power_state == "poweredOn"
+        - vm_info.vms[0].hw_power_status == "poweredOn"
       retries: 60
       delay: 5
 
     - name: Set the state of a virtual machine to poweroff at given scheduled time
       vmware.vmware.vm_powerstate:
-        datacenter: "{{ vm_datacenter }}"
         folder: "{{ vm_folder }}"
         name: "{{ vm }}"
         state: powered-off
@@ -175,18 +181,19 @@
         scheduled_task_enabled: true
 
     - name: Wait for the virtual machine to power off
-      community.vmware.vmware_vm_info:
-        vm_name: "{{ vm }}"
+      vmware.vmware.vm_info:
+        datacenter: "{{ vm_datacenter }}"
+        folder: "{{ vm_folder }}"
+        name: "{{ vm }}"
       register: vm_info
       until:
         - vm_info is not failed
-        - vm_info.virtual_machines[0].power_state == "poweredOff"
+        - vm_info.vms[0].hw_power_status == "poweredOff"
       retries: 60
       delay: 5
 
     - name: Set the state of a virtual machine to poweron using MoID
       vmware.vmware.vm_powerstate:
-        datacenter: "{{ vm_datacenter }}"
         folder: "{{ vm_folder }}"
         moid: "{{ deploy.vm.moid }}"
         state: powered-on
@@ -203,23 +210,23 @@
 
     - name: Shutdown virtual machine
       vmware.vmware.vm_powerstate:
-        datacenter: "{{ vm_datacenter }}"
         name: "{{ vm }}"
         state: shutdown-guest
 
     - name: Wait for the virtual machine to shutdown
-      community.vmware.vmware_vm_info:
-        vm_name: "{{ vm }}"
+      vmware.vmware.vm_info:
+        datacenter: "{{ vm_datacenter }}"
+        folder: "{{ vm_folder }}"
+        name: "{{ vm }}"
       register: vm_info
       until:
         - vm_info is not failed
-        - vm_info.virtual_machines[0].power_state == "poweredOff"
+        - vm_info.vms[0].hw_power_status == "poweredOff"
       retries: 60
       delay: 5
 
     - name: Set the state of a virtual machine to poweredon
       vmware.vmware.vm_powerstate:
-        datacenter: "{{ vm_datacenter }}"
         folder: "{{ vm_folder }}"
         name: "{{ vm }}"
         state: powered-on
@@ -237,7 +244,6 @@
 
     - name: Shutdown the guest and wait for it to power off
       vmware.vmware.vm_powerstate:
-        datacenter: "{{ vm_datacenter }}"
         folder: "{{ vm_folder }}"
         name: "{{ vm }}"
         state: shutdown-guest
@@ -262,7 +268,6 @@
 
     - name: Power the virtual machine back on
       vmware.vmware.vm_powerstate:
-        datacenter: "{{ vm_datacenter }}"
         folder: "{{ vm_folder }}"
         name: "{{ vm }}"
         state: powered-on
@@ -279,7 +284,6 @@
 
     - name: Reboot the virtual machine with force
       vmware.vmware.vm_powerstate:
-        datacenter: "{{ vm_datacenter }}"
         folder: "{{ vm_folder }}"
         name: "{{ vm }}"
         state: reboot-guest
@@ -292,10 +296,8 @@
         state: absent
 
     - name: "Test teardown: Destroy VM guest {{ vm }}"
-      community.vmware.vmware_guest:
-        cluster: "{{ vm_cluster }}"
-        datacenter: "{{ vm_datacenter }}"
+      vmware.vmware.vm:
         folder: "{{ vm_folder }}"
         state: absent
-        force: true
+        allow_power_cycling: true
         name: "{{ vm }}"

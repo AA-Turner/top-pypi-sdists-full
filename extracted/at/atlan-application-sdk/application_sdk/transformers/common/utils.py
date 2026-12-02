@@ -16,13 +16,20 @@ transformer's own class-level warning already tells it to migrate.
 import glob
 import os
 import re
-from typing import Dict, List, Optional
 
 from typing_extensions import deprecated
 
 from application_sdk.common.yaml_templates import (
     flatten_yaml_columns as _flatten_yaml_columns,
 )
+
+__all__ = [
+    "build_atlas_qualified_name",
+    "build_phoenix_uri",
+    "flatten_yaml_columns",
+    "get_yaml_query_template_path_mappings",
+    "process_text",
+]
 
 
 def _process_text(text: str, max_length: int = 100000) -> str:
@@ -107,10 +114,10 @@ def build_atlas_qualified_name(connection_qualified_name: str, *args: str) -> st
 
 
 def _get_yaml_query_template_path_mappings(
-    custom_templates_path: Optional[str] = None,
-    assets: Optional[List[str]] = None,
-) -> Dict[str, str]:
-    default_yaml_files: List[str] = glob.glob(
+    custom_templates_path: str | None = None,
+    assets: list[str] | None = None,
+) -> dict[str, str]:
+    default_yaml_files: list[str] = glob.glob(
         os.path.join(
             os.path.join(
                 os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -121,7 +128,7 @@ def _get_yaml_query_template_path_mappings(
         recursive=True,
     )
 
-    yaml_files: List[str] = (
+    yaml_files: list[str] = (
         glob.glob(
             os.path.join(
                 custom_templates_path,
@@ -133,7 +140,7 @@ def _get_yaml_query_template_path_mappings(
         else []
     )
 
-    result: Dict[str, str] = {}
+    result: dict[str, str] = {}
     for file in default_yaml_files + yaml_files:
         file_name = os.path.basename(file).upper().replace(".YAML", "")
         if not assets or (assets and file_name in assets):
@@ -149,9 +156,9 @@ def _get_yaml_query_template_path_mappings(
     "default template you rely on into it) — will be removed in v4.0."
 )
 def get_yaml_query_template_path_mappings(
-    custom_templates_path: Optional[str] = None,
-    assets: Optional[List[str]] = None,
-) -> Dict[str, str]:
+    custom_templates_path: str | None = None,
+    assets: list[str] | None = None,
+) -> dict[str, str]:
     """Map each data asset (TABLE, COLUMN, …) to its YAML query template path.
 
     Template resolution order (later entries override earlier ones by filename):

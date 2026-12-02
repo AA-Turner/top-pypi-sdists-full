@@ -1,0 +1,53 @@
+id: boxed-axis-frame
+language: python
+severity: info
+message: mirror=$M repeats the axis line on the far side of the plot, which closes a box around the data. The x axis line went from one segment to two. Tufte counts frame lines as ink that shows no data. Keep showline=True for the two axis lines and drop mirror.
+rule:
+  any:
+    - kind: keyword_argument
+      all:
+        - has: { field: name, regex: '^(mirror)$' }
+        - has: { field: value, pattern: $M, any: [{ kind: 'true' }, { kind: string, regex: '^["''](all|ticks|allticks)["'']$' }] }
+        - inside:
+            kind: argument_list
+            inside:
+              kind: call
+              any:
+                - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^update_[xy]axes$' } }, { has: { field: object, matches: figure } }] }
+                - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^[XY]Axis$' } }, { has: { field: object, kind: attribute, has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } } }] }
+        - inside: { any: [{ kind: argument_list }, { kind: dictionary }], has: { any: [{ kind: keyword_argument, all: [{ has: { field: name, regex: '(^|_)(showline)$' } }, { has: { field: value, kind: 'true' } }] }, { kind: pair, all: [{ has: { field: key, regex: '^["''](showline)["'']$' } }, { has: { field: value, kind: 'true' } }] }] } }
+    - any: [{ kind: keyword_argument, has: { field: name, regex: '^(mirror)$' } }, { kind: pair, has: { field: key, regex: '^["''](mirror)["'']$' } }]
+      all:
+        - has: { field: value, pattern: $M, any: [{ kind: 'true' }, { kind: string, regex: '^["''](all|ticks|allticks)["'']$' }] }
+        - inside:
+            any: [{ kind: argument_list, inside: { kind: call, has: { field: function, regex: '^dict$' } } }, { kind: dictionary }]
+            inside:
+              stopBy: { kind: argument_list }
+              any: [{ kind: keyword_argument, has: { field: name, regex: '^[xy]axis[0-9]*$' } }, { kind: pair, has: { field: key, regex: '^["''][xy]axis[0-9]*["'']$' } }]
+              inside: { stopBy: end, matches: layout-call }
+        - inside: { any: [{ kind: argument_list }, { kind: dictionary }], has: { any: [{ kind: keyword_argument, all: [{ has: { field: name, regex: '(^|_)(showline)$' } }, { has: { field: value, kind: 'true' } }] }, { kind: pair, all: [{ has: { field: key, regex: '^["''](showline)["'']$' } }, { has: { field: value, kind: 'true' } }] }] } }
+utils:
+  figure-type:
+    kind: type
+    has: { kind: attribute, all: [{ has: { field: attribute, regex: '^Figure(Widget)?$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+  figure-expr:
+    any:
+      - matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } }
+      - kind: call
+        all:
+          - has: { field: function, kind: attribute, has: { field: attribute, regex: '^(update_|add_|for_each_)' } }
+          - has: { stopBy: { not: { any: [{ kind: call }, { kind: attribute }] } }, matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } } }
+  figure:
+    any:
+      - matches: figure-expr
+      - { kind: identifier, pattern: $FIG }
+  layout-call:
+    kind: call
+    any:
+      - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^update_layout$' } }, { has: { field: object, matches: figure } }] }
+      - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(Layout|Figure|FigureWidget)$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+fix:
+  template: ''
+  expandStart: { regex: '^,$' }
+  expandEnd: { regex: '^,$', follows: { follows: { regex: '^[({]$' } } }
+metadata: { style: house, fix: unsafe, holds: { FIG: { any: [{ matches: figure-expr }, { matches: figure-type }] } } }

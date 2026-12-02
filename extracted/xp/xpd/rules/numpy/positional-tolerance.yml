@@ -1,0 +1,79 @@
+id: positional-tolerance
+language: python
+severity: warning
+message: The third argument of $NP.$F is rtol, a relative tolerance, and atol stays 1e-8. Write rtol=$T, which keeps what the call does, and change it to atol=$T where an absolute tolerance was meant.
+rule:
+  pattern: $NP.$F($A, $B, $T)
+  not:
+    has:
+      field: arguments
+      any:
+        - has: { nthChild: 4, not: { kind: keyword_argument } }
+        - has: { kind: keyword_argument, has: { field: name, regex: ^atol$ } }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  F: { regex: '^(isclose|allclose)$' }
+  A: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+  B: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+  T:
+    not:
+      any:
+        - kind: keyword_argument
+        - kind: list_splat
+        - kind: dictionary_splat
+        - regex: '(?i)rtol'
+fix: $NP.$F($A, $B, rtol=$T)
+metadata: { fix: safe }
+---
+id: positional-tolerance
+language: python
+severity: warning
+message: The third argument of $NP.$F is rtol, a relative tolerance, and atol stays 1e-8. Write rtol=$T, which keeps what the call does, and change it to atol=$T where an absolute tolerance was meant.
+rule:
+  pattern: "$NP.$F($A, $B, $T, $$$REST)"
+  not:
+    has:
+      field: arguments
+      any:
+        - has: { nthChild: 4, not: { kind: keyword_argument } }
+        - has: { kind: keyword_argument, has: { field: name, regex: ^atol$ } }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  F: { regex: '^(isclose|allclose)$' }
+  A: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+  B: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+  T:
+    not:
+      any:
+        - kind: keyword_argument
+        - kind: list_splat
+        - kind: dictionary_splat
+        - regex: '(?i)rtol'
+fix: $NP.$F($A, $B, rtol=$T, $$$REST)
+metadata: { fix: safe }
+---
+id: positional-tolerance
+language: python
+severity: warning
+message: The third argument of $NP.$F is rtol, a relative tolerance, and atol stays 1e-8. Name it, as in rtol=$T, or write atol=$T for an absolute tolerance.
+rule:
+  any:
+    - pattern: $NP.$F($A, $B, $T)
+    - pattern: "$NP.$F($A, $B, $T, $$$REST)"
+  has: { field: arguments, any: [{ has: { nthChild: 1, any: [{ kind: list_splat }, { kind: dictionary_splat }] } }, { has: { nthChild: 2, any: [{ kind: list_splat }, { kind: dictionary_splat }] } }] }
+  not:
+    has:
+      field: arguments
+      any:
+        - has: { nthChild: 4, not: { kind: keyword_argument } }
+        - has: { kind: keyword_argument, has: { field: name, regex: ^atol$ } }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  F: { regex: '^(isclose|allclose)$' }
+  T:
+    not:
+      any:
+        - kind: keyword_argument
+        - kind: list_splat
+        - kind: dictionary_splat
+        - regex: '(?i)rtol'

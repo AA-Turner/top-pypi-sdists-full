@@ -1,0 +1,131 @@
+[project]
+name = "spawnllm"
+version = "0.17.10"
+description = "Delete your subprocess wrappers around claude, codex, and gemini."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = []
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Typing :: Typed",
+]
+requires-python = ">=3.13"
+dependencies = [
+    "click>=8",
+    "httpx>=0.27",
+    "loguru>=0.7",
+    "pydantic>=2",
+    "wasmtime>=46",
+]
+
+[[project.authors]]
+name = "Yasyf Mohamedali"
+email = "yasyfm@gmail.com"
+
+[project.optional-dependencies]
+dev = [
+    "anyio>=4",
+    "claude-agent-sdk>=0.2",
+    "pytest>=8.0",
+    "ruff>=0.8",
+    "ty>=0.0.44",
+    "zstandard>=0.25.0",
+    "numpy>=1.26",
+    "orjson>=3.10",
+    "openai>=2.43",
+    "anthropic>=0.111",
+]
+sdk = ["claude-agent-sdk>=0.2"]
+adapter = [
+    "zstandard>=0.25.0",
+    "numpy>=1.26",
+    "orjson>=3.10",
+]
+mlx = [
+    "zstandard>=0.25.0",
+    "numpy>=1.26",
+    "orjson>=3.10",
+    "anyio>=4.4",
+    "huggingface-hub>=0.25",
+    "mlx-lm>=0.31.3; sys_platform == 'darwin' and platform_machine == 'arm64'",
+]
+
+[project.scripts]
+spawnllm = "spawnllm.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/yasyf/spawnllm"
+Documentation = "https://yasyf.github.io/spawnllm/"
+Repository = "https://github.com/yasyf/spawnllm"
+Issues = "https://github.com/yasyf/spawnllm/issues"
+Changelog = "https://github.com/yasyf/spawnllm/blob/main/CHANGELOG.md"
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "spawnllm"
+module-root = ""
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+anyio_mode = "auto"
+addopts = [
+    "-ra",
+    "--strict-markers",
+    "--tb=short",
+    "-q",
+]
+markers = [
+    "unit: Pure unit tests",
+    "integration: Integration tests",
+]
+
+[tool.ty.rules]
+unused-type-ignore-comment = "ignore"
+unresolved-import = "ignore"
+
+[tool.pyright]
+pythonVersion = "3.13"
+typeCheckingMode = "basic"
+include = ["spawnllm"]
+venvPath = "."
+venv = ".venv"
+reportImplicitOverride = "none"
+reportIncompatibleVariableOverride = "none"
+reportUnknownVariableType = "none"
+reportUnknownMemberType = "none"
+reportUnknownArgumentType = "none"
+reportUnknownParameterType = "none"
+reportUnknownLambdaType = "none"
+reportMissingTypeArgument = "none"
+reportPrivateImportUsage = "none"
+reportUnusedCallResult = "none"
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+src = [
+    ".",
+    "tests",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",
+    "F",
+    "I",
+    "UP",
+]
+
+[dependency-groups]
+docs = [
+    "griffelib>=2.0",
+    "great-docs>=0.15,<0.16",
+]

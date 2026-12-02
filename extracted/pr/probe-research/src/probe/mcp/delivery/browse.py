@@ -30,12 +30,10 @@ _FIELDS = (
     "workspace_id",
     "workspace_name",
     "parent_project_id",
-    "part_of",
     "experiment_count",
     "run_count",
     "active_run_count",
     "direct_run_count",
-    "subproject_count",
     "contributor_count",
     "code_source_count",
     "repo",
@@ -47,7 +45,6 @@ _CURSOR_PARAMETERS = {
     "projects": "cursor",
     "experiments": "cursor",
     "runs": "runs_cursor",
-    "subprojects": "subprojects_cursor",
 }
 
 
@@ -146,7 +143,6 @@ def _smaller(row: dict):
         "workspace_id",
         "repo",
         "parent_project_id",
-        "part_of",
         "contributor_count",
         "code_source_count",
     ):
@@ -333,7 +329,7 @@ def invoke(arguments: dict, call: Callable[[dict], dict], scope: str) -> dict:
             UUID(parent)
         except (ValueError, TypeError, AttributeError):
             fail()
-        if level not in ("projects", "subprojects", "experiments"):
+        if level not in ("projects", "experiments"):
             fail()
         if type(state.get("root_more")) is not bool:
             fail()
@@ -344,7 +340,7 @@ def invoke(arguments: dict, call: Callable[[dict], dict], scope: str) -> dict:
         raise ContinuationError(
             "Legacy browse cursor cannot be safely translated; restart without cursor."
         )
-    child_level = "experiments" if level in ("projects", "subprojects") else "runs"
+    child_level = "experiments" if level == "projects" else "runs"
     target_level = child_level if parent is not None else level
     target_ref = (
         f"{'project' if child_level == 'experiments' else 'experiment'}:{parent}"
@@ -367,7 +363,6 @@ def invoke(arguments: dict, call: Callable[[dict], dict], scope: str) -> dict:
         "ref": target_ref,
         "cursor": None,
         "runs_cursor": None,
-        "subprojects_cursor": None,
         parameter: native,
         "depth": 1 if parent is not None else arguments.get("depth", 1),
         "limit": min(arguments.get("limit") or 10, 25),
@@ -494,7 +489,7 @@ def invoke(arguments: dict, call: Callable[[dict], dict], scope: str) -> dict:
                 name: [_tree_row(row) for row in data[name]]
                 if isinstance(data.get(name), list)
                 else None
-                for name in ("projects", "experiments", "runs", "subprojects")
+                for name in ("projects", "experiments", "runs")
             },
         }
         if data.get("available_views"):
@@ -598,7 +593,7 @@ def _plan_tree_phases(root_ref, arguments, state, fail):
     if root_ref is None:
         phases = ["projects"]
     elif isinstance(root_ref, str) and root_ref.startswith("project:"):
-        phases = ["experiments", "runs", "subprojects"]
+        phases = ["experiments", "runs"]
         stream_mask = state.get("streams")
         if stream_mask is None:
             # Remember the original selection, since `cursor` becomes our
@@ -609,9 +604,9 @@ def _plan_tree_phases(root_ref, arguments, state, fail):
                     for i, name in enumerate(phases)
                     if arguments.get(_CURSOR_PARAMETERS[name])
                 )
-                or 7
+                or 3
             )
-        if type(stream_mask) is not int or not 1 <= stream_mask <= 7:
+        if type(stream_mask) is not int or not 1 <= stream_mask <= 3:
             fail()
         phases = [name for i, name in enumerate(phases) if stream_mask & (1 << i)]
     elif isinstance(root_ref, str) and root_ref.startswith("experiment:"):

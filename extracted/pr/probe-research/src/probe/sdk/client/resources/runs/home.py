@@ -213,17 +213,12 @@ def _load_default_home(settings: Settings, env: Mapping[str, str] | None, experi
 
 
 def _home_from_record(record: dict, waited_s: float | None = None, *, experiment: str | None = None) -> RunHome:
-    """A session home record as a `FROM_ENV` run's home: by id, so a renamed one is still found.
-    Beside a named `experiment`, only the record's project."""
-    if experiment:
-        project = ID_PREFIX + record["project_id"]
-        return RunHome(project, experiment, HomeSource.SESSION, record["project"], waited_s, is_from_env=True)
-    if record.get("experiment_id"):
-        # The experiment alone, by id: it is found wherever it is filed now (Codex O1).
-        name = f"{record['project']}/{record['experiment']}"
-        return RunHome(None, ID_PREFIX + record["experiment_id"], HomeSource.SESSION, name, waited_s, is_from_env=True)
-    return RunHome(ID_PREFIX + record["project_id"], None, HomeSource.SESSION, record["project"], waited_s,
-                   is_from_env=True)
+    """A session home record as a `FROM_ENV` run's home: its project by id, so a renamed one is
+    still found, beside the run's own `experiment` when it names one. Never the record's
+    experiment (an older CLI wrote one): a run joins an experiment only by naming it, since only
+    the run knows whether it answers that experiment's question."""
+    project = ID_PREFIX + record["project_id"]
+    return RunHome(project, experiment or None, HomeSource.SESSION, record["project"], waited_s, is_from_env=True)
 
 
 def get_missing_home_case(env: Mapping[str, str] | None = None) -> MissingHome | None:
@@ -273,7 +268,7 @@ def wait_for_session_home(
 ) -> RunHome:
     """Ask this session's daemon writer to pick the session's project and wait for it, at most
     HOME_WAIT_S, saying so on stderr; a daemon that stops meanwhile ends the wait early.
-    Beside a named `experiment`, only its project is taken. Raises `ProjectRequired` (the fix
+    The home is a project; a named `experiment` rides beside it. Raises `ProjectRequired` (the fix
     for that case) when no project came."""
     session_id = get_session_id(env)
     if _is_home_elsewhere(settings, env):
@@ -371,7 +366,7 @@ def _say(line: str) -> None:
 
 @contextlib.contextmanager
 def explain_missing_home(home: RunHome) -> Iterator[None]:
-    """A session home whose project or experiment is gone (deleted, in the trash, another
+    """A session home whose project is gone (deleted, in the trash, another
     team's) fails naming the home and the fix, never falling through elsewhere (review F3)."""
     try:
         yield

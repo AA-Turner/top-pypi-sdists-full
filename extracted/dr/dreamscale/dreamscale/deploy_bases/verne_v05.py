@@ -14,7 +14,7 @@ import re
 from dreamscale_core import verne_v05_deploy as C
 
 from dreamscale.deploy_bases import Base, DeployBase, ExportedBase, Session, cmd
-from dreamscale.deploy_bases._preset import PresetUnits
+from dreamscale.deploy_bases.preset import PresetUnits
 
 NAME = "verne-v05-base"
 _EE_FRAME = re.compile(
@@ -101,7 +101,7 @@ def runner(embodiment, checkpoint_id, row, model):
     otherwise."""
     spec = row.get("embodiment") or {}
     if spec.get("preset") == C.PRESET and spec.get("ee_frame") not in (None, _YAM_POSE_FRAME):
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             f"{checkpoint_id} is a {C.VERNE_V05_PUBLIC_NAME} deployment whose poses are in frame "
             f"{spec['ee_frame']!r}, which `dreamscale run` doesn't drive",
             f'drive it from Python: dreamscale.connect("{NAME}", deployment="{checkpoint_id}"), '
@@ -111,13 +111,13 @@ def runner(embodiment, checkpoint_id, row, model):
     if spec.get("preset") == C.PRESET and embodiment.name == _YAM:
         return NAME
     if spec.get("preset") == C.PRESET:
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             f"{checkpoint_id} is a {C.VERNE_V05_PUBLIC_NAME} deployment for "
             f"{C.PRESET_LABEL}, which `dreamscale run {embodiment.name}` doesn't drive",
             f"run it with `dreamscale run {_YAM} --deployment {checkpoint_id}`",
             cause=f"`dreamscale run {embodiment.name}` drives {embodiment.label} only",
         )
-    raise cmd._invalid(
+    raise cmd.invalid_deployment(
         f"{checkpoint_id} is a {C.VERNE_V05_PUBLIC_NAME} deployment for a custom robot, which "
         "`dreamscale run` doesn't drive",
         f'drive it from Python: dreamscale.connect("{NAME}", deployment="{checkpoint_id}"), '

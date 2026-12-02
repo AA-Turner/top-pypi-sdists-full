@@ -1,0 +1,2425 @@
+import asyncio
+import logging
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote
+
+import anyio
+from googleapiclient.errors import HttpError
+from mcp.server.mcpserver import Context
+from mcp.types import ToolAnnotations
+
+from ...auth import SpreadsheetContext, after_abandoned_calls, execute_in_thread, invalidating
+from ...auth import is_rejection as _was_rejected
+from ...cache import CACHE_VALIDATE_MODIFIED_TIME
+from ...local_files import LocalFileAccessError, check_read, check_write
+from ..drive import _FolderInvalidation, _quota_error_text
+from ..drive.transfer import _GOOGLE_DOC_MIME
+from ..http_errors import http_error_has_reason, is_storage_quota_error
+from ..response_limits import enforce_response_size_cap, write_capped_result_to_disk
+from .anchors import compute_scheme_slugs, resolve_heading_anchor
+from .ast import (
+    IMAGE_SOURCE_DATA,
+    IMAGE_SOURCE_DRIVE,
+    IMAGE_SOURCE_LOCAL,
+    IMAGE_SOURCE_URL,
+    Image,
+    Table,
+    image_source_kind,
+    image_url,
+)
+from .batch_retry import send_dropping_failed_images
+from .doc_to_ast import literal_marker_length
+from .emitter import (
+    CellImages,
+    ImageFallbacks,
+    ast_to_requests,
+    extract_images,
+    fill_tables,
+    heading_image_ids,
+    iter_cell_leaves,
+    unstorable_link_urls,
+    without_paragraph_gaps,
+)
+from .html_parser import html_to_ast
+from .images import (
+    ImageShareLifecycle,
+    check_drive_image_metadata,
+    downscale_drive_file,
+    record_image_outcome,
+    rewrite_too_large_error,
+    share_image_file,
+    upload_and_share_local_image,
+)
+from .indices import _collect_doc_paragraphs, decode_code_run_text, utf16_len
+from .markdown_export import _discard_temp_doc
+from .md_to_html import _md_to_html
+from .style import _add_or_clear_field, _own_paragraph_spacing_fields
+
+logger = logging.getLogger(__name__)
+
+
+def _to_doc_requests(
+    content: str,
+    content_format: str = "html",
+    start_index: int = 1,
+    autolink_urls: bool = True,
+) -> tuple[list[dict], list[Table]]:
+    """Convert HTML or Markdown to Docs API batchUpdate requests via the AST pipeline.
+
+    Returns (requests, tables) where tables is a list of Table AST nodes. Table cells
+    are NOT filled here — call fill_tables() after executing the returned requests.
+    autolink_urls only affects content_format="markdown" — see _md_to_html.
+    """
+    if content_format == "markdown":
+        content = _md_to_html(content, autolink_urls=autolink_urls)
+    nodes = html_to_ast(content)
+    return ast_to_requests(nodes, start_index)
+
+
+def _html_to_doc_requests(
+    html_content: str, start_index: int = 1
+) -> tuple[list[dict], list[Table]]:
+    return _to_doc_requests(html_content, "html", start_index)
+
+
+@dataclass
+class ConvertedContent:
+    """The content of a doc edit, converted to phase-1 requests before anything
+    touches the Doc (#1240): _convert_doc_content's result, which _apply_doc_content
+    consumes.
+
+    Every image gets a placeholder URI in `requests`, keyed by id(image), since
+    which ones resolve isn't known until _apply_doc_content's upload and share step.
+    That step swaps a resolved image's placeholder for its real URI and replaces an
+    unresolved one's request with its fallback text (emitter.image_fallback_requests,
+    #1099), dropping its link request (`image_links`), since the fallback carries the
+    link. Its request sits in the descending-position tail, where text at the
+    image's own position shifts none of the requests still to come. An image in a
+    heading (`heading_image_ids`, emitter.heading_image_ids) gets no fallback text:
+    its request is dropped, with its link request. `images` keeps every Image alive,
+    so each id(image) stays valid."""
+
+    images: list[Image]
+    requests: list[dict]
+    tables: list[Table]
+    image_links: dict[int, dict]
+    placeholder_uris: dict[int, str]
+    unstorable_urls: list[str]
+    heading_image_ids: set[int] = field(default_factory=set)
+    # id(request) -> field of each paragraph gap beside a table (#1427), for
+    # without_paragraph_gaps.
+    table_gaps: dict[int, str] = field(default_factory=dict)
+
+
+def _convert_doc_content(
+    content: str, content_format: str, autolink_urls: bool
+) -> ConvertedContent:
+    """Markdown → HTML → AST → phase-1 requests, as one pure step. Pure CPU that
+    grows with the content (about 0.2s for a 50 KB document just for the Markdown
+    parse), so callers run it through asyncio.to_thread, and before they create,
+    copy, or clear a Doc, so a conversion that raises or is cancelled leaves the
+    Doc as it was (#1240)."""
+    html_content = (
+        _md_to_html(content, autolink_urls=autolink_urls)
+        if content_format == "markdown"
+        else content
+    )
+    nodes = html_to_ast(html_content)
+    images = extract_images(nodes)
+    placeholder_uris = {id(img): f"urn:mcp-gee-sweet:pending-image:{id(img)}" for img in images}
+    image_links: dict[int, dict] = {}
+    table_gaps: dict[int, str] = {}
+    requests, tables = ast_to_requests(
+        nodes,
+        start_index=1,
+        image_uris=placeholder_uris,
+        image_links=image_links,
+        table_gaps=table_gaps,
+    )
+    return ConvertedContent(
+        images=images,
+        requests=requests,
+        tables=tables,
+        image_links=image_links,
+        placeholder_uris=placeholder_uris,
+        unstorable_urls=unstorable_link_urls(nodes),
+        heading_image_ids=heading_image_ids(nodes),
+        table_gaps=table_gaps,
+    )
+
+
+async def _convert_in_thread(
+    content: str, content_format: str, autolink_urls: bool
+) -> ConvertedContent:
+    """_convert_doc_content off the event loop, so a large document doesn't stall
+    every other connection's tool calls while it converts."""
+    return await asyncio.to_thread(_convert_doc_content, content, content_format, autolink_urls)
+
+
+def _conversion_error_text(e: Exception, outcome: str) -> str:
+    """The error for a content conversion that raised; `outcome` says what that
+    left the Doc as ("no document was created", ...). Conversion has no expected
+    failures, so any hit is a bug: the traceback is logged here, since the caller
+    returns the error instead of raising it, and the type is always named ("list
+    index out of range" alone says little)."""
+    logger.error("Converting doc content failed (%s)", outcome, exc_info=e)
+    detail = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+    return f"Couldn't convert the content, so {outcome}: {detail}"
+
+
+_FAILED_INSERT_IMAGE_INDEX_RE = re.compile(r"requests\[(\d+)\]\.insertInlineImage")
+_FAILED_REQUEST_PREFIX_RE = re.compile(r"^Invalid requests\[\d+\]\.")
+
+
+def _failed_insert_image_request_index(error: HttpError) -> int | None:
+    """Extract the failing request's index from a batchUpdate HttpError whose
+    message names an insertInlineImage request specifically (#333) — e.g.
+    'Invalid requests[28].insertInlineImage: There was a problem retrieving the
+    image...'. Returns None for any other error shape, so the caller re-raises
+    instead of misinterpreting an unrelated failure as an image-fetch problem.
+
+    Matches the status code plus error.reason — which HttpError fills from the
+    JSON body's error.message — rather than str(error), whose display wrapper
+    could change independently of the API's own error body (#510). Body shape
+    confirmed live: {"error": {"code": 400, "message": "Invalid
+    requests[N].insertInlineImage: ...", "status": "INVALID_ARGUMENT"}}, naming
+    only the first failing image even when several in the same batch are
+    unfetchable.
+    """
+    if error.resp.status != 400 or not isinstance(error.reason, str):
+        return None
+    match = _FAILED_INSERT_IMAGE_INDEX_RE.search(error.reason)
+    return int(match.group(1)) if match else None
+
+
+def _failed_insert_image_message(error: HttpError) -> str:
+    """Caller-facing text for an image dropped by _apply_doc_content's retry: the
+    API's own message minus its 'Invalid requests[N].' lead-in, since N indexes
+    whichever internal retry batch failed and means nothing to the caller."""
+    return rewrite_too_large_error(_FAILED_REQUEST_PREFIX_RE.sub("", error.reason))
+
+
+_POSITIONAL_INSERT_KEYS = ("insertTable", "insertInlineImage")
+
+
+def _record_embed_failure(entry: dict[str, Any], e: HttpError) -> None:
+    """Record on an image's outcome entry that Docs couldn't fetch it at the embed step.
+
+    fileId/shared are left as-is: a local-path/drive: source was genuinely uploaded and
+    shared even though embedding it failed, so that's still real information for the
+    caller, and it still goes through the normal revoke_sharing-respecting cleanup rather
+    than being silently orphaned. An https:// source never had either field set, and is
+    the one source kind #400's pre-validation doesn't cover, so this is its only chance
+    to learn the size-limit cause at all."""
+    entry["error"] = f"doc edit failed: {_failed_insert_image_message(e)}"
+
+
+def _positional_insert_tail_start(
+    requests: list[dict],
+    image_links: dict[int, dict] | None = None,
+    fallback_ids: set[int] | None = None,
+) -> int:
+    """Index where ast_to_requests's trailing stage-3 pass (the descending-position
+    insertTable + insertInlineImage requests — see its docstring) begins: the start
+    of the maximal suffix made up only of those two request kinds, plus each linked
+    image's own link request (#977), each table's placeholder delete (#1097), and
+    the fallback-text requests that replaced an image (#1099). `image_links` is the
+    id(insert) -> link request map ast_to_requests filled; a link request counts by
+    identity, and so does a fallback request (`fallback_ids`). A placeholder delete
+    counts by its position, right after its own insertTable."""
+    link_ids = {id(link) for link in (image_links or {}).values()} | (fallback_ids or set())
+
+    def in_tail(i: int) -> bool:
+        request = requests[i]
+        if id(request) in link_ids or any(key in request for key in _POSITIONAL_INSERT_KEYS):
+            return True
+        return "deleteContentRange" in request and i > 0 and "insertTable" in requests[i - 1]
+
+    start = len(requests)
+    while start > 0 and in_tail(start - 1):
+        start -= 1
+    return start
+
+
+def _uploadable_local_image(src: str, source_dir: Path | None) -> bool:
+    """True when `src` is a local image _resolve_image_source would upload: a local
+    path (image_source_kind) the access policy lets this server read and that is a
+    file. Only such an image needs a folder, so only one can make
+    _replace_doc_content refuse (#1232 QA round 1): one the policy refuses, or that
+    doesn't exist, fails at resolution whatever the folder, and is written as its
+    alt text. Reads the filesystem, so callers run it via asyncio.to_thread."""
+    if image_source_kind(src) != IMAGE_SOURCE_LOCAL:
+        return False
+    return _find_local_image(src, source_dir)[0] is not None
+
+
+def _find_local_image(src: str, source_dir: Path | None) -> tuple[str | None, str]:
+    """(the path of the file a local-path src names, "") or (None, the error).
+
+    Tries the path as written first, then percent-decoded (PR #1310 QA round 2):
+    markdown-it keeps "images/my%20diagram.png" as written, and GitHub resolves it
+    to "images/my diagram.png". As written goes first, so a file whose name really
+    holds a "%" still wins. Each candidate goes through check_read before its stat
+    (#796); a policy refusal is the error when no candidate is a readable file."""
+    candidates = [src]
+    decoded = unquote(src)
+    if decoded != src:
+        candidates.append(decoded)
+    refusal: str | None = None
+    for candidate in candidates:
+        path = _local_image_path(candidate, source_dir)
+        try:
+            if check_read(path).is_file():
+                return path, ""
+        except LocalFileAccessError as e:
+            refusal = refusal or str(e)
+    if refusal is not None:
+        return None, refusal
+    path = _local_image_path(src, source_dir)
+    looked_in = f" (looked for {path!r})" if path != src else ""
+    return None, f"No file found at {src!r}{looked_in}"
+
+
+def _local_image_path(src: str, source_dir: Path | None) -> str:
+    """The path a local-path Image.src names. A relative one is relative to
+    `source_dir`, the folder of the .md/.html file it came from (#1121), as a
+    README's images are; with no source file, it stays relative to the server's
+    working directory. source_dir is the file's own spelling of its folder, not the
+    resolved one, so a symlinked file's images are found next to the link."""
+    if source_dir is None or Path(src).is_absolute():
+        return src
+    return str(source_dir / src)
+
+
+async def _resolve_image_source(
+    drive_service,
+    src: str,
+    target_folder_id: str | None,
+    auto_downscale: bool = False,
+    source_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Resolve an Image.src (#333) to a fetchable URI for insertInlineImage.
+
+    Three source kinds:
+      - a public http(s) URL: used as-is — no upload, no share, nothing to revoke, and
+        (per #400's scope boundary — see docs/decisions/decision-pillow-image-
+        dependency.md) no size pre-validation either, since that would mean fetching
+        arbitrary external content just to check it.
+      - "drive:<file_id>": an already-uploaded Drive file, shared anyone:reader — the
+        same requirement a fresh local upload needs below, since the Docs backend
+        fetches inline images as an anonymous HTTP request regardless of the caller's
+        own access (confirmed live in #332's insert_local_images).
+      - anything else: treated as a local filesystem path, uploaded to Drive first,
+        then shared the same way as the drive: case. A relative path is relative to
+        source_dir when the content came from a file (_local_image_path, #1121).
+
+    The drive: and local-path kinds are both checked against Google Docs' ~25-
+    megapixel and ~50MB inline-image limits (#400, #562) before ever being embedded —
+    a drive: file's dimensions and size come straight from Drive's own metadata (no
+    download needed); a local file's are read directly off disk. The default
+    (auto_downscale=False) returns {"error": ...} naming the limit and the image's
+    actual size, before any
+    upload/share happens. auto_downscale=True instead resizes it: a drive: source gets
+    a new " (resized)" copy created alongside the original (left untouched); a
+    local-path source uploads the resized bytes directly instead of the original file.
+
+    Returns {"uri": ...} for an http(s) source, or {"uri": ..., "file_id": ...,
+    "permission_id": ...} for a drive:/local source (plus "downscaled": True for a
+    local file auto_downscale resized) — the permission_id is the
+    just-granted anyone:reader permission, for the caller to revoke once the doc edit
+    that embeds this image is over, whether it succeeded or not (revoking any earlier
+    would break the embed, since Docs fetches the image at insertion time, not upload
+    time; #789). Returns
+    {"error": ...} on failure. If this call *uploaded* a local file and only the
+    sharing step afterward failed, the error also carries {"file_id": ...} so the
+    caller isn't left with an untracked orphan (#649, mirrors #420's fix in
+    drive/transfer.py). A "drive:" source's sharing failure deliberately does NOT
+    carry file_id — that file is the caller's own pre-existing artifact, not an
+    orphan this call created, and surfacing it in a failed-image outcome would let a
+    caller with orphan-reclaim logic delete a file it never made (PR #652 QA round 1).
+
+    A "data:" URI is none of these (ast.image_source_kind): Docs takes an inline
+    image only by URL, so it's an error, never read as a local path.
+    """
+    kind = image_source_kind(src)
+    if kind == IMAGE_SOURCE_URL:
+        return {"uri": image_url(src)}
+
+    if kind == IMAGE_SOURCE_DATA:
+        return {"error": "a data: URI image can't be embedded: Docs takes an image only by URL"}
+
+    if kind == IMAGE_SOURCE_DRIVE:
+        file_id = src[len("drive:") :]
+        if not file_id:
+            return {"error": "'drive:' reference has no file ID"}
+
+        try:
+            drive_metadata = await execute_in_thread(
+                drive_service.files()
+                .get(
+                    fileId=file_id,
+                    fields="name,parents,imageMediaMetadata,size,webContentLink,permissionIds",
+                    supportsAllDrives=True,
+                )
+                .execute,
+                drive_service,
+            )
+        except Exception as e:
+            return {"error": f"failed to get Drive file metadata: {e}"}
+
+        size_error = check_drive_image_metadata(drive_metadata)
+        if size_error is not None:
+            if not auto_downscale:
+                return size_error
+            return await downscale_drive_file(
+                drive_service, file_id, drive_metadata, target_folder_id
+            )
+        # A "drive:" file pre-existed this call, so a sharing failure never reports
+        # it as an orphan (created_here=False) — see the docstring.
+        return await share_image_file(
+            drive_service,
+            file_id,
+            drive_metadata.get("webContentLink"),
+            drive_metadata.get("permissionIds"),
+            created_here=False,
+        )
+    else:
+        path, not_found = _find_local_image(src, source_dir)
+        if path is None:
+            return {"error": not_found}
+        if not target_folder_id:
+            # Reached only when folder_id, the server's default folder and the doc's
+            # own folder are all unknown (_image_folder).
+            return {
+                "error": "no Drive folder to upload this local image to: pass folder_id "
+                "(the server has no default folder, and the doc's own folder isn't known)"
+            }
+
+        return await upload_and_share_local_image(
+            drive_service, path, target_folder_id, auto_downscale=auto_downscale
+        )
+
+
+_SOURCE_FILE_FORMATS = {".md": "markdown", ".html": "html", ".htm": "html"}
+
+
+def _read_doc_source_file(
+    local_path: str, content_format: str | None, *, format_overridable: bool
+) -> tuple[str, str] | dict[str, Any]:
+    """Shared file reading for create_doc_from_file / update_doc_from_file (#567):
+    returns (content, content_format), or {"error": ...} for a missing file, a path
+    that isn't a regular file, an unreadable or non-UTF-8 file, or an extension with
+    no inferable format. content_format=None infers it from the extension.
+    format_overridable says whether the calling tool takes a content_format
+    parameter, so the error only suggests one when it exists.
+
+    Reads the file, so callers run it via asyncio.to_thread."""
+    try:
+        path = check_read(local_path)
+    except LocalFileAccessError as e:
+        return {"error": str(e)}
+    if not path.exists():
+        return {"error": f"File not found: {local_path}"}
+    if not path.is_file():
+        return {"error": f"Not a regular file: {local_path}"}
+    if content_format is None:
+        # The caller's own suffix, not the resolved one: a symlink keeps its link name.
+        ext = Path(local_path).suffix.lower()
+        inferred = _SOURCE_FILE_FORMATS.get(ext)
+        if inferred is None:
+            hint = ", or pass content_format explicitly." if format_overridable else ""
+            return {"error": f"Unsupported file extension '{ext}'. Use .md or .html/.htm{hint}"}
+        content_format = inferred
+    try:
+        content = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as e:
+        return {"error": f"File is not valid UTF-8: {local_path} ({e.reason} at byte {e.start})"}
+    except OSError as e:
+        return {"error": f"Could not read file {local_path}: {e.strerror or e}"}
+    return content, content_format
+
+
+# A bound on the backup copy (all attempts), since it runs shielded from
+# cancellation and a cancel waits for shielded work. Measured at 2.5-4 s for a
+# 20 KB doc; a doc with many images takes longer.
+_BACKUP_COPY_TIMEOUT = 60
+
+# A 429 on the copy is retried this many times, with exponential backoff. A 429
+# means Drive ran nothing; a 5xx isn't retried, since the copy may already exist
+# and a retry would make another one.
+_BACKUP_COPY_RATE_LIMIT_RETRIES = 3
+
+
+def _no_backup_reason(e: BaseException) -> str | None:
+    """Why a failed backup copy lets the replace go ahead without one, or None if
+    the failure must stop it (#1018). Decided by Drive's error reason, not the
+    status: rateLimitExceeded and userRateLimitExceeded are 403s too, and they
+    stop it. insufficientFilePermissions is what Drive returns when the caller can
+    edit the doc but not add a file to its folder (measured live, 2026-10-14).
+    teamDriveFileLimitExceeded and numChildrenInNonRootLimitExceeded are a Shared
+    Drive's and a My Drive folder's item limits (documented reasons; they can't be
+    produced in QA)."""
+    if is_storage_quota_error(e):
+        # Worded for both causes: a service account with no storage, and a user
+        # whose destination is full (#1009).
+        return "there's no Drive storage quota left for the copy"
+    if http_error_has_reason(e, 403, "insufficientFilePermissions"):
+        return "this account can't add a file to the document's folder"
+    if http_error_has_reason(e, 403, "teamDriveFileLimitExceeded"):
+        return "the document's Shared Drive is at its item limit"
+    if http_error_has_reason(e, 403, "numChildrenInNonRootLimitExceeded"):
+        return "the document's folder is at its item limit"
+    return None
+
+
+def _opt_in_no_backup_reason(e: BaseException) -> str | None:
+    """Why a failed backup copy lets the replace go ahead without one only when the
+    caller passed allow_no_backup=True, or None (#1035). cannotCopyFile is what a
+    writer gets when downloadRestrictions' restrictedForWriters is set (measured
+    live, 2026-10-14); the same writer also gets cannotExportFile, so the backup is
+    never made another way. It isn't worded as the owner's choice, since a Shared
+    Drive doc has no owner (PR #1042 QA round 1). activeItemCreationLimitExceeded is
+    the account's item-creation cap (a documented reason; it can't be produced in
+    QA)."""
+    if http_error_has_reason(e, 403, "cannotCopyFile"):
+        return "the document's sharing settings don't allow this account to copy it"
+    if http_error_has_reason(e, 403, "activeItemCreationLimitExceeded"):
+        return "this account is at its limit for creating Drive items"
+    return None
+
+
+async def _can_edit(drive_service, doc_id: str) -> bool | None:
+    """The doc's capabilities.canEdit for this account, or None if it can't be
+    read. On None the caller goes on as if it could edit: a clear it can't make
+    gets a 4xx, which still leaves the doc unchanged."""
+    try:
+        file = await execute_in_thread(
+            drive_service.files()
+            .get(fileId=doc_id, fields="capabilities(canEdit)", supportsAllDrives=True)
+            .execute,
+            drive_service,
+        )
+    except Exception as e:
+        logger.debug("Couldn't read doc %s's capabilities: %s", doc_id, e)
+        return None
+    can_edit = file.get("capabilities", {}).get("canEdit")
+    return can_edit if isinstance(can_edit, bool) else None
+
+
+def _describe(e: BaseException) -> str:
+    """str(e), or the exception's type name when that's empty (a TimeoutError)."""
+    return str(e) or type(e).__name__
+
+
+async def _copy_for_backup(drive_service, doc_id: str, name: str) -> dict[str, Any]:
+    """files.copy of `doc_id` named `name`, next to the source. Retries a 429
+    only, within _BACKUP_COPY_TIMEOUT for every attempt together."""
+    request = drive_service.files().copy(
+        fileId=doc_id,
+        body={"name": name},
+        fields="id,name,parents,capabilities(canDelete)",
+        supportsAllDrives=True,
+    )
+    with anyio.fail_after(_BACKUP_COPY_TIMEOUT):
+        for attempt in range(_BACKUP_COPY_RATE_LIMIT_RETRIES + 1):
+            try:
+                return await execute_in_thread(request.execute, drive_service)
+            except HttpError as e:
+                if int(e.resp.status) != 429 or attempt == _BACKUP_COPY_RATE_LIMIT_RETRIES:
+                    raise
+            await anyio.sleep(2**attempt)
+    raise AssertionError("unreachable")
+
+
+def _image_folder(folder_id: str | None, doc_parents: list[str] | None) -> str | None:
+    """The folder a local image in a doc's content is uploaded to (#1139): folder_id
+    (the caller's, else the server's default), else the doc's own folder, so a
+    server with no default folder still has somewhere to put it. None only when the
+    doc's folder isn't known either (a file shared with this account from a folder
+    it can't see)."""
+    return folder_id or (doc_parents[0] if doc_parents else None)
+
+
+async def _doc_parents(drive_service, doc_id: str) -> tuple[list[str] | None, Exception | None]:
+    """The doc's parent folders as Drive reports them, for _image_folder, and None;
+    or (None, the exception) when the lookup fails, so the caller can refuse with the
+    documented {"error", "docId"} instead of raising (#1232 QA round 1), as _can_edit
+    does for its own Drive read. _doc_unreachable says which failures are about the
+    doc itself rather than its folder."""
+    try:
+        metadata = await execute_in_thread(
+            drive_service.files()
+            .get(fileId=doc_id, fields="parents", supportsAllDrives=True)
+            .execute,
+            drive_service,
+        )
+    except Exception as e:
+        return None, e
+    return metadata.get("parents"), None
+
+
+_RATE_LIMIT_REASONS = ("rateLimitExceeded", "userRateLimitExceeded")
+
+
+def _doc_unreachable(e: Exception) -> bool:
+    """True when a Drive read of the doc failed because the doc isn't there or this
+    account can't read it: a 404, or a 403 that isn't a rate limit. That's the doc's
+    problem, not a missing folder, so the replace reports it as such; it's the first
+    read of the doc when the folder lookup runs (PR #1310 QA round 2)."""
+    if not isinstance(e, HttpError):
+        return False
+    if e.resp.status == 404:
+        return True
+    return e.resp.status == 403 and not any(
+        http_error_has_reason(e, 403, reason) for reason in _RATE_LIMIT_REASONS
+    )
+
+
+async def _create_doc_file(
+    lc: SpreadsheetContext, file_body: dict[str, Any], target_folder_id: str | None
+) -> dict[str, Any]:
+    """Drive files.create for create_doc / create_doc_from_file. The folder is
+    marked dirty right after the create, not after the content step: the Doc is in
+    the folder from here on, however the content step ends (PR #1029 QA round 1).
+    That includes a create that fails after Drive applied it, and a cancelled one
+    that lands after the call unwinds (#907, #1030)."""
+    drive_service = lc.drive_service
+    request = drive_service.files().create(
+        supportsAllDrives=True,
+        body=file_body,
+        fields="id, name, parents, webViewLink",
+    )
+    invalidate = _FolderInvalidation(lc, target_folder_id)
+    with invalidating(invalidate):
+        doc = await execute_in_thread(request.execute, drive_service)
+        invalidate.found(doc.get("parents"))
+    return doc
+
+
+async def _create_doc_with_content(
+    lc: SpreadsheetContext,
+    title: str,
+    content: str | None,
+    content_format: str,
+    target_folder_id: str | None,
+    *,
+    autolink_urls: bool,
+    revoke_sharing: bool,
+    auto_downscale: bool,
+    source_dir: Path | None = None,
+) -> dict[str, Any]:
+    """create_doc's body: creates the Doc, then writes `content` through
+    _apply_doc_content. Shared with upload_file's Markdown-to-Doc path (#1102), so
+    that tool renders Markdown with our converter rather than Drive's HTML import,
+    and with create_doc_from_file, which passes the file's folder as `source_dir`
+    for a relative image path (#1121).
+
+    Returns create_doc's response: docId, title, folder, web_link, and
+    AppliedContent's response_fields (images, dropped_links); {"error"} when the
+    create hits the storage quota or the content can't be converted (nothing is
+    created then); and {"error", "docId"} plus those fields when the content step
+    fails after the create."""
+    converted = None
+    if content:
+        try:
+            converted = await _convert_in_thread(content, content_format, autolink_urls)
+        except Exception as e:
+            return {"error": _conversion_error_text(e, "no document was created")}
+
+    drive_service = lc.drive_service
+    file_body: dict[str, Any] = {
+        "name": title,
+        "mimeType": _GOOGLE_DOC_MIME,
+    }
+    if target_folder_id:
+        file_body["parents"] = [target_folder_id]
+
+    try:
+        doc = await _create_doc_file(lc, file_body, target_folder_id)
+    except HttpError as e:
+        if is_storage_quota_error(e):
+            return {"error": _quota_error_text(drive_service)}
+        raise
+
+    doc_id = doc.get("id")
+    parents = doc.get("parents")
+    logger.debug(
+        "Doc created with ID: %s%s",
+        doc_id,
+        f" in folder {target_folder_id}" if target_folder_id else " in root",
+    )
+
+    applied = AppliedContent()
+    if converted is not None:
+        try:
+            applied = await _apply_doc_content(
+                lc,
+                doc_id,
+                converted,
+                target_folder_id=_image_folder(target_folder_id, parents),
+                revoke_sharing=revoke_sharing,
+                auto_downscale=auto_downscale,
+                source_dir=source_dir,
+            )
+        except DocEditError as e:
+            return _doc_edit_failure_result(e, doc_id)
+
+    result: dict[str, Any] = {
+        "docId": doc_id,
+        "title": doc.get("name", title),
+        "folder": parents[0] if parents else "root",
+        "web_link": doc.get("webViewLink"),
+    }
+    result.update(applied.response_fields())
+    return result
+
+
+async def _doc_end_index(docs_service, doc_id: str) -> tuple[dict[str, Any], int]:
+    """The doc and its body's endIndex (2 for an empty doc)."""
+    doc = await execute_in_thread(
+        docs_service.documents().get(documentId=doc_id).execute,
+        docs_service,
+    )
+    body_content = doc.get("body", {}).get("content", [])
+    return doc, body_content[-1].get("endIndex", 2) if body_content else 2
+
+
+async def _replace_doc_content(
+    lc: SpreadsheetContext,
+    doc_id: str,
+    content: str,
+    content_format: str,
+    *,
+    autolink_urls: bool,
+    revoke_sharing: bool,
+    auto_downscale: bool,
+    allow_no_backup: bool,
+    folder_id: str | None = None,
+    source_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Shared body for write_doc_content / update_doc_from_file (#341): clears an
+    existing doc's content, then replaces it via _apply_doc_content. Extracted so
+    the clear-then-insert mechanism (including the same-batch insertText
+    style-inheritance quirk below) has exactly one implementation instead of two
+    copies that could drift out of sync.
+
+    The flags are keyword-only (#567), here and in _apply_doc_content: as
+    positional bools, swapping two at a call site would type-check and silently do
+    the wrong thing.
+
+    A doc with content is copied with Drive before the clear (#878), and the copy
+    is deleted once the new content is in. If anything after the copy fails or is
+    cancelled, the copy is kept and a failure result names it as "backupId". Drive's
+    revision history can't serve this: Docs merges the revision current before the
+    clear into the clear's own revision at once, so its ID is a 404 straight away
+    (measured live; see docs/design/doc-replace-backup.md). A failed copy leaves the
+    doc untouched and returns an error, except for the reasons _no_backup_reason
+    accepts (storage quota, no right to add to the doc's folder, a full Shared
+    Drive; #1018): a caller who can edit the doc could write it before #878, so it
+    replaces without a backup, and both a success and a failure say so. The reasons
+    _opt_in_no_backup_reason accepts (sharing settings block copying, the
+    account's item-creation cap) do the same only with allow_no_backup=True, and
+    otherwise refuse with an error that names the flag (#1035). An account that
+    can't edit the doc is refused for that instead, whatever the flag says.
+
+    The doc is unchanged, and the copy removed, only when a step before the clear
+    fails or the clear gets a 4xx. A clear that fails any other way (a 5xx, a
+    timeout, a transport error) may have landed, so the copy is kept and the error
+    says the content may have been cleared (PR #1017 QA round 1).
+
+    The content is converted first, before the doc is read, copied, or cleared, so
+    a conversion that raises or is cancelled leaves the doc as it was (#1240).
+
+    A local image is uploaded to folder_id, else the server's default folder, else
+    the doc's own folder (#1139). The doc's folder is looked up only when it's
+    needed: when the content has a local image this server would upload
+    (_uploadable_local_image: the access policy allows reading it and it's a file).
+    When none of the three is known, or the lookup fails, the call refuses before
+    the doc is touched, since the replace would otherwise drop every such image. A
+    local image that can't be read anyway (a missing file, LOCAL_FILE_ACCESS=off)
+    doesn't cause the refusal: a folder wouldn't help it, and it's written as its alt
+    text (#1232 QA round 1). source_dir is the folder of the file the content was
+    read from, for a relative image path (#1121).
+    """
+    try:
+        converted = await _convert_in_thread(content, content_format, autolink_urls)
+    except Exception as e:
+        return {
+            "error": _conversion_error_text(e, "the document was left unchanged"),
+            "docId": doc_id,
+        }
+
+    docs_service = lc.docs_service
+    drive_service = lc.drive_service
+    doc_cache = lc.doc_cache
+
+    image_folder = folder_id or lc.folder_id
+    if image_folder is None and await asyncio.to_thread(
+        lambda: any(_uploadable_local_image(img.src, source_dir) for img in converted.images)
+    ):
+        parents, parents_error = await _doc_parents(drive_service, doc_id)
+        if parents_error is not None and _doc_unreachable(parents_error):
+            return {
+                "error": (
+                    f"Couldn't read the document (it doesn't exist, or this account "
+                    f"can't open it), so it was left unchanged: {_describe(parents_error)}"
+                ),
+                "docId": doc_id,
+            }
+        image_folder = _image_folder(None, parents)
+        if image_folder is None:
+            reason = (
+                f"looking up the document's own folder failed ({_describe(parents_error)})"
+                if parents_error is not None
+                else "this account can't see the document's own folder"
+            )
+            return {
+                "error": (
+                    f"The content has a local image, but there's no Drive folder to upload "
+                    f"it to: no folder_id was passed, the server has no default folder, and "
+                    f"{reason}. Pass folder_id. The document was left unchanged."
+                ),
+                "docId": doc_id,
+            }
+    doc, end_index = await _doc_end_index(docs_service, doc_id)
+    own_spacing = _own_paragraph_spacing_fields(doc)
+    if own_spacing:
+        converted.requests = without_paragraph_gaps(
+            converted.requests, converted.table_gaps, own_spacing
+        )
+
+    backup: dict[str, Any] = {}
+    no_backup_reason: str | None = None
+    opt_in_reason: str | None = None
+    if end_index > 2:
+        backup_name = f"{doc.get('title') or doc_id} (backup before replace)"
+        # Shielded, so a cancellation can't land after Drive made the copy but
+        # before its ID is recorded (the PR #877 rule); bounded inside by
+        # _BACKUP_COPY_TIMEOUT.
+        # The copy lands next to the doc, so that folder's listing changes too,
+        # even when the copy fails after Drive made it (#1030).
+        backup_folders = _FolderInvalidation(lc)
+        with anyio.CancelScope(shield=True):
+            try:
+                with invalidating(backup_folders):
+                    backup = await _copy_for_backup(drive_service, doc_id, backup_name)
+                    backup_folders.found(backup.get("parents"))
+            except Exception as e:
+                no_backup_reason = _no_backup_reason(e)
+                opt_in_reason = _opt_in_no_backup_reason(e)
+                if no_backup_reason is None and opt_in_reason is None:
+                    error = (
+                        f"Couldn't back up the document before replacing its content, "
+                        f"so it was left unchanged: {_describe(e)}"
+                    )
+                    if not _was_rejected(e):
+                        # Drive may have made the copy and lost the response.
+                        error += (
+                            f". A copy named {backup_name!r} may still have been created "
+                            f"next to the document; check for it and delete it"
+                        )
+                    return {"error": error, "docId": doc_id}
+                if no_backup_reason is not None:
+                    logger.warning(
+                        "Replacing doc %s without a backup: %s", doc_id, no_backup_reason
+                    )
+
+        if opt_in_reason is not None:
+            # Outside the shield: nothing was created, so a cancel here loses
+            # nothing. A reader gets cannotCopyFile too (copyRequiresWriterPermission),
+            # and the flag can't help it, so it's told the real problem (PR #1042 QA
+            # round 1).
+            if await _can_edit(drive_service, doc_id) is False:
+                return {
+                    "error": (
+                        f"This account can't edit the document, so it was left unchanged "
+                        f"(Drive also refused the backup copy: {opt_in_reason})."
+                    ),
+                    "docId": doc_id,
+                }
+            if not allow_no_backup:
+                return {
+                    "error": (
+                        f"Couldn't back up the document before replacing its content "
+                        f"({opt_in_reason}), so it was left unchanged. To replace it "
+                        f"without a backup, retry with allow_no_backup=True. Its previous "
+                        f"content then can't be recovered with export_revision: Docs "
+                        f"merges the revision from before the replace into the "
+                        f"replace's own."
+                    ),
+                    "docId": doc_id,
+                }
+            no_backup_reason = opt_in_reason
+            logger.warning("Replacing doc %s without a backup: %s", doc_id, no_backup_reason)
+
+        # Re-read after the copy, which takes seconds: a concurrent edit meanwhile
+        # would otherwise survive the clear (the doc grew) or make it fail (it
+        # shrank).
+        try:
+            _, end_index = await _doc_end_index(docs_service, doc_id)
+        except BaseException as e:
+            return await _unchanged_result(lc, backup, doc_id, e)
+
+    def _failed(e: BaseException, cleared: str) -> dict[str, Any]:
+        """The result for a failure once the clear was sent; `cleared` is "yes",
+        "maybe", or "no" (the doc was empty by the time the clear would run)."""
+        doc_cache.mark_dirty(doc_id)
+        if not isinstance(e, Exception):
+            if backup.get("id"):
+                logger.warning(
+                    "Replacing doc %s was cancelled; kept its backup copy %s", doc_id, backup["id"]
+                )
+            raise e
+        if isinstance(e, DocEditError):
+            result = _doc_edit_failure_result(e, doc_id)
+        else:
+            result = {"error": f"doc edit failed: {_describe(e)}", "docId": doc_id}
+        state = {
+            "yes": "The document's previous content was cleared first",
+            "maybe": "The document's previous content may have been cleared",
+        }.get(cleared)
+        if backup.get("id"):
+            if state:
+                result["error"] += (
+                    f". {state}; a full copy of it is kept as {backup['name']!r} (backupId)."
+                )
+            else:
+                result["error"] += (
+                    f". A full copy of the document from before this call is kept as "
+                    f"{backup['name']!r} (backupId)."
+                )
+            result["backupId"] = backup["id"]
+        elif no_backup_reason and state:
+            result["error"] += (
+                f". {state} and couldn't be backed up ({no_backup_reason}), so the "
+                f"document may be empty or partly written."
+            )
+        return result
+
+    if end_index > 2:
+        # The document's final paragraph mark can't be deleted by the Docs API (only
+        # everything before it), so an explicit textStyle override left there by prior
+        # content — e.g. the font_size:1 collapse applied to a blank paragraph before a
+        # table, see _build_blank_para_before_table_collapses in emitter.py — would
+        # otherwise survive this "clear" and can leak into newly-inserted content below.
+        # Its paragraph style survives the same way: a doc ending in a heading made every
+        # new paragraph that heading, and a table's placeholder with it (PR #1201 QA
+        # round 1). Reset both before deleting, while the original index range is still
+        # valid; bullets first, since deleteParagraphBullets adds indent.
+        final_mark = {"startIndex": end_index - 1, "endIndex": end_index}
+        clear_requests = [
+            {"updateTextStyle": {"range": final_mark, "textStyle": {}, "fields": "*"}},
+            {"deleteParagraphBullets": {"range": final_mark}},
+            {
+                "updateParagraphStyle": {
+                    "range": final_mark,
+                    "paragraphStyle": {"namedStyleType": "NORMAL_TEXT"},
+                    "fields": "*",
+                }
+            },
+            {"deleteContentRange": {"range": {"startIndex": 1, "endIndex": end_index - 1}}},
+        ]
+        # Sent as its own batchUpdate, not combined with the insert below: live testing
+        # showed the Docs API resolves a same-batch insertText's inherited formatting
+        # from a pre-batch snapshot, so contamination survived even after the clear
+        # request above ran earlier in that same batch. A separate call forces the
+        # insert to see the already-cleared document state.
+        try:
+            # A cancelled call's clear can still land after it returns (#907).
+            with after_abandoned_calls(lambda: doc_cache.mark_dirty(doc_id)):
+                await execute_in_thread(
+                    docs_service.documents()
+                    .batchUpdate(documentId=doc_id, body={"requests": clear_requests})
+                    .execute,
+                    docs_service,
+                )
+        except BaseException as e:
+            if _was_rejected(e):
+                return await _unchanged_result(lc, backup, doc_id, e)
+            return _failed(e, "maybe")
+        cleared = "yes"
+    else:
+        cleared = "no"
+
+    lifecycle = ImageShareLifecycle(lc, doc_id, revoke_sharing=revoke_sharing)
+    try:
+        applied = await _apply_doc_content(
+            lc,
+            doc_id,
+            converted,
+            target_folder_id=image_folder,
+            revoke_sharing=revoke_sharing,
+            auto_downscale=auto_downscale,
+            lifecycle=lifecycle,
+            source_dir=source_dir,
+        )
+    except BaseException as e:
+        if lifecycle.edit_completed and not isinstance(e, Exception):
+            # Cancelled during the image-share revoke, after the new content had
+            # fully landed (PR #1029 QA round 1): the doc was replaced, so the
+            # backup isn't needed.
+            warning = await _discard_backup(lc, backup)
+            if warning:
+                logger.warning(
+                    "Replacing doc %s was cancelled after it finished: %s", doc_id, warning
+                )
+            raise
+        return _failed(e, cleared)
+    # _apply_doc_content's lifecycle already marked the doc dirty, before the link
+    # lookup below, which can still raise with the doc already replaced (PR #1017
+    # QA round 2).
+
+    no_backup_warning = (
+        f"The document's previous content was replaced without a backup copy ({no_backup_reason})."
+        if no_backup_reason and cleared == "yes"
+        else None
+    )
+
+    # The backup's removal and the link lookup are independent, so they run
+    # together. The removal catches its own errors; a lookup error is re-raised
+    # after the removal finishes.
+    warning: str | None = None
+    metadata: dict[str, Any] = {}
+    lookup_error: Exception | None = None
+
+    async def _remove_backup() -> None:
+        nonlocal warning
+        warning = await _discard_backup(lc, backup)
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(_remove_backup)
+        try:
+            metadata = await execute_in_thread(
+                drive_service.files()
+                .get(fileId=doc_id, fields="webViewLink", supportsAllDrives=True)
+                .execute,
+                drive_service,
+            )
+        except Exception as e:
+            lookup_error = e
+    if lookup_error is not None:
+        if no_backup_warning:
+            # The caller must still learn the old content is gone; the lookup
+            # error alone wouldn't say so (PR #1034 QA round 1).
+            raise RuntimeError(
+                f"{no_backup_warning} The new content was written, but looking up "
+                f"the document's link failed: {_describe(lookup_error)}"
+            ) from lookup_error
+        raise lookup_error
+
+    logger.debug("Replaced content in doc %s", doc_id)
+    result: dict[str, Any] = {"docId": doc_id, "web_link": metadata.get("webViewLink")}
+    result.update(applied.response_fields())
+    if warning:
+        result["warning"] = warning
+    elif no_backup_warning:
+        result["warning"] = no_backup_warning
+    return result
+
+
+async def _unchanged_result(
+    lc: SpreadsheetContext, backup: dict[str, Any], doc_id: str, e: BaseException
+) -> dict[str, Any]:
+    """_replace_doc_content's result when it stopped before changing the doc: the
+    backup isn't needed, so it's removed. A cancellation is re-raised after."""
+    warning = await _discard_backup(lc, backup)
+    if not isinstance(e, Exception):
+        raise e
+    result: dict[str, Any] = {
+        "error": f"Couldn't clear the document, so it was left unchanged: {_describe(e)}",
+        "docId": doc_id,
+    }
+    if warning:
+        result["warning"] = warning
+    return result
+
+
+async def _discard_backup(lc: SpreadsheetContext, backup: dict[str, Any]) -> str | None:
+    """Remove _replace_doc_content's backup copy, if one was made. Shielded, so a
+    cancellation doesn't leave the copy behind. Returns a warning for the caller's
+    result if the removal failed, else None."""
+    if not backup.get("id"):
+        return None
+    with anyio.CancelScope(shield=True):
+        cleanup_error = await _discard_temp_doc(
+            lc.drive_service,
+            backup["id"],
+            backup.get("capabilities", {}).get("canDelete", True),
+        )
+    # A listing read while the copy existed still shows it; a failed removal may
+    # have landed too (#1030).
+    _FolderInvalidation(lc, *backup.get("parents", []))()
+    if not cleanup_error:
+        return None
+    return (
+        f"Couldn't remove the backup copy {backup['id']} made before replacing "
+        f"the content; delete it manually ({cleanup_error})."
+    )
+
+
+# dropped_links "reason" values (#1180).
+_DROPPED_NO_SCHEME = "no_scheme"
+_DROPPED_NO_MATCHING_HEADING = "no_matching_heading"
+
+
+@dataclass
+class AppliedContent:
+    """What _apply_doc_content reports back for the calling tool's response.
+
+    images is the per-image outcome list (None if the content had no images).
+    dropped_links lists each link written as plain text instead (#1180), as
+    {"url", "reason"}: "no_scheme" for a target the Docs API can't store
+    (emitter._storable_link_url), "no_matching_heading" for a "#slug" anchor
+    _resolve_heading_anchors found no heading for."""
+
+    images: list[dict[str, Any]] | None = None
+    dropped_links: list[dict[str, str]] = field(default_factory=list)
+
+    def response_fields(self) -> dict[str, Any]:
+        fields: dict[str, Any] = {}
+        if self.images is not None:
+            fields["images"] = self.images
+        if self.dropped_links:
+            fields["dropped_links"] = self.dropped_links
+        return fields
+
+
+class DocEditError(Exception):
+    """_apply_doc_content's doc edit raised after its images were resolved (#789).
+    Carries what the edit had to report so far as an AppliedContent: the per-image
+    outcome list, which would otherwise be lost with the exception, so the calling
+    tool can return it alongside the error the way insert_local_images does, and
+    the dropped links (#1180), since text can land before the failure (a split
+    image retry commits its prefix, and the anchor pass runs after the body and
+    tables are written). The original exception is chained as __cause__."""
+
+    def __init__(self, cause: Exception, applied: AppliedContent):
+        super().__init__(f"doc edit failed: {cause}")
+        self.applied = applied
+
+
+def _doc_edit_failure_result(e: DocEditError, doc_id: str) -> dict[str, Any]:
+    """The tool response for a DocEditError: the error, the doc's ID (the doc
+    exists, possibly partly written), and the same fields a success reports
+    (AppliedContent.response_fields), so every file ID an image step created or
+    shared, and every dropped link, reaches the caller."""
+    result: dict[str, Any] = {"error": str(e), "docId": doc_id}
+    result.update(e.applied.response_fields())
+    return result
+
+
+async def _apply_doc_content(
+    lc: SpreadsheetContext,
+    doc_id: str,
+    converted: ConvertedContent,
+    *,
+    target_folder_id: str | None,
+    revoke_sharing: bool,
+    auto_downscale: bool = False,
+    lifecycle: ImageShareLifecycle | None = None,
+    source_dir: Path | None = None,
+) -> AppliedContent:
+    """Shared content-insertion body for create_doc / create_doc_from_file /
+    write_doc_content (#333): takes the content already converted by
+    _convert_doc_content (the caller converts before it creates or clears the doc,
+    #1240), resolves any markdown/HTML
+    images to fetchable URIs (uploading + temporarily sharing local paths and
+    drive: references, matching insert_local_images's own lifecycle), runs the
+    phase-1 batchUpdate, fills tables, resolves heading anchors, and finally
+    best-effort revokes each image's temporary share (revoke_sharing=True, the
+    default) once the doc edit is over — revoking any earlier would break the
+    embed, since Docs fetches the image at insertion time, not upload time. The
+    revoke runs whether the edit succeeded, raised, or was cancelled (#789), and
+    both the image-resolution phase and the revoke are shielded from cancellation
+    so a share that was granted is always known and always revoked. A failed edit
+    raises DocEditError carrying the outcome list (the original exception chained
+    as its cause); a cancellation propagates as-is. Either way the touched file IDs
+    are also logged as a warning. That lifecycle, and the doc and folder cache
+    invalidation that goes with it, is images.ImageShareLifecycle's (#908), shared
+    with insert_local_images. A caller that needs to know how far a cancelled call
+    got passes its own `lifecycle` (built for this doc_id and revoke_sharing) and
+    reads its edit_completed afterward.
+
+    auto_downscale (#400) and source_dir (#1121, the folder of the file the content
+    was read from) are passed straight through to _resolve_image_source for each
+    image — see that function's own docstring for the per-source-kind behavior and
+    the http(s) scope boundary.
+
+    An image that doesn't resolve, or that Docs can't fetch at the embed step (an
+    SVG badge, an unreachable URL), is written as its fallback text instead, with its
+    link (emitter.image_fallback_requests, #1099), and its outcome entry reports that
+    text as fallback_text once it has landed.
+
+    Returns an AppliedContent for the caller to fold into its own response
+    (response_fields()): the links written as plain text (#1180), and the per-image
+    outcome list (None if the content had no images at all) — each entry has src, plus either
+    fileId + shared (+ revoke_error if a revoke attempt failed, + downscaled if
+    auto_downscale resized it, + already_shared if the file was link-shared before
+    this call, so its link was left in place) on success, or error
+    on failure (also carrying fileId if the underlying Drive file was already
+    created/found before a subsequent sharing failure — #649). Mirrors
+    insert_local_images's own outcome shape for consistency.
+    """
+    dropped_links = [
+        {"url": url, "reason": _DROPPED_NO_SCHEME} for url in converted.unstorable_urls
+    ]
+    # Filled by the anchor pass before it sends its write, so a write that raises
+    # after it may have landed still reports the anchors it strips.
+    stripped_anchors: list[str] = []
+
+    images = converted.images
+    docs_service = lc.docs_service
+    drive_service = lc.drive_service
+    # The lifecycle records, for the shielded revoke and the warning log: in
+    # .shares, the (outcome_entry, file_id, permission_id) of each image this call
+    # shared, revoked once the doc edit below is over, whether it succeeded or
+    # raised (#789) — a retry-removed image (see below) stays there, since it was
+    # still uploaded and shared; in .created_file_ids, the files this call itself
+    # created (a local upload, or a drive: source's resized copy), as opposed to a
+    # caller's pre-existing drive: file, which the failed-edit warning must never
+    # present as an orphan (PR #877 QA round 1).
+    if lifecycle is None:
+        lifecycle = ImageShareLifecycle(lc, doc_id, revoke_sharing=revoke_sharing)
+    image_outcomes = lifecycle.outcomes
+    # All keyed by id(img) — the only value guaranteed unique per image.
+    # Neither a resolved URI nor a computed document position is safe to key on:
+    # two images can resolve to the identical URI (the same picture used twice),
+    # and two images with no separating content can land at the identical
+    # position (PR #502 review round 1, finding #2) — either would make a
+    # same-key lookup below silently pick the wrong image's outcome entry.
+    # entry_by_id holds every image's outcome entry, resolved or not.
+    entry_by_id: dict[int, dict[str, Any]] = {}
+    real_uri_by_id: dict[int, str] = {}
+    image_by_id = {id(img): img for img in images}
+    # The fallback text written in place of images that aren't embedded (#1099),
+    # shared by the body below and the table fill (CellImages).
+    fallbacks = ImageFallbacks()
+
+    if images:
+        results = await lifecycle.resolve(
+            _resolve_image_source(
+                drive_service, img.src, target_folder_id, auto_downscale, source_dir
+            )
+            for img in images
+        )
+        for img, result in zip(images, results, strict=True):
+            entry: dict[str, Any] = {"src": img.src}
+            entry_by_id[id(img)] = entry
+            if isinstance(result, BaseException):
+                entry["error"] = str(result)
+            # record_image_outcome also surfaces a created-but-unshared orphan's
+            # file_id (#649), so the caller isn't left with no record of it.
+            elif record_image_outcome(entry, result):
+                real_uri_by_id[id(img)] = result["uri"]
+                file_id = result.get("file_id")
+                permission_id = result.get("permission_id")
+                if file_id and permission_id:
+                    entry["shared"] = True
+                    lifecycle.shares.append((entry, file_id, permission_id))
+                elif result.get("already_shared"):
+                    # Public before this call: still shared, and never revoked —
+                    # that link isn't this call's to remove (PR #842 QA round 1).
+                    entry["shared"] = True
+            file_id = entry.get("fileId")
+            if file_id and (
+                image_source_kind(img.src) != IMAGE_SOURCE_DRIVE
+                or file_id != img.src[len("drive:") :]
+            ):
+                lifecycle.created_file_ids.add(file_id)
+            image_outcomes.append(entry)
+
+    # Everything from here to the revoke can raise (the content batchUpdate, a
+    # non-image retry failure, fill_tables, anchor resolution) or be cancelled, and
+    # by now every local-path/drive: image above is already shared
+    # anyone:reader. So the lifecycle revokes on every exit, not only after success
+    # (#789): revoking after a failed edit is harmless, since a doc that did embed
+    # an image holds its own copy and one that didn't never needed the share.
+    # The resolved cell images and the fill that places them (#1073), filled in once the
+    # edit has built its requests. A resolved cell image was uploaded and shared, so one
+    # that never landed would otherwise read as embedded, whichever way the edit ends.
+    cell_uris: dict[int, str] = {}
+    cell_images: CellImages | None = None
+
+    def _record_fallbacks() -> None:
+        # Body and cell fallbacks alike, once their batch has landed.
+        for img_id, text in fallbacks.shown_texts().items():
+            entry_by_id[img_id]["fallback_text"] = text
+
+    def _mark_unplaced_cell_images(reason: str) -> None:
+        _record_fallbacks()
+        embedded = cell_images.embedded if cell_images is not None else set()
+        for img_id in cell_uris.keys() - embedded:
+            entry_by_id[img_id].setdefault("error", f"not embedded: {reason}")
+
+    def _applied() -> AppliedContent:
+        anchor_drops = [
+            {"url": anchor, "reason": _DROPPED_NO_MATCHING_HEADING}
+            for anchor in dict.fromkeys(stripped_anchors)
+        ]
+        return AppliedContent(
+            images=image_outcomes or None, dropped_links=dropped_links + anchor_drops
+        )
+
+    try:
+        async with lifecycle.edit():
+            image_links = converted.image_links
+            tables = converted.tables
+
+            # Swap each resolved image's placeholder URI for the real one, recording
+            # which image produced that exact request *object* (by its own id()) so the
+            # retry below can trace a failure back to the right image without relying
+            # on URI or position, both of which two images can share (see the comment
+            # above). An unresolved image's request is replaced by its fallback text
+            # (#1099), and its link request goes, since the fallback carries the link:
+            # in the descending-position tail, text at the image's position moves no
+            # request still to come, just as dropping it wouldn't (ConvertedContent).
+            # An image in a heading gets no fallback text, so its request is just
+            # dropped (emitter.heading_image_ids).
+            # The retry's list copies and slices copy references, not the dicts, so
+            # id() still matches — deep-copying any of them would silently break this
+            # lookup.
+            placeholder_to_img_id = {
+                placeholder: img_id for img_id, placeholder in converted.placeholder_uris.items()
+            }
+            request_id_to_img_id: dict[int, int] = {}
+            unresolved_img_by_request: dict[int, int] = {}
+            unresolved_link_ids: set[int] = set()
+            for req in converted.requests:
+                inline = req.get("insertInlineImage")
+                if inline is None:
+                    continue
+                img_id = placeholder_to_img_id.get(inline["uri"])
+                if img_id is None:
+                    continue
+                if img_id in real_uri_by_id:
+                    request_id_to_img_id[id(req)] = img_id
+                    inline["uri"] = real_uri_by_id[img_id]
+                else:
+                    unresolved_img_by_request[id(req)] = img_id
+                    link = image_links.get(id(req))
+                    if link is not None:
+                        unresolved_link_ids.add(id(link))
+            content_requests: list[dict] = []
+            for req in converted.requests:
+                if id(req) in unresolved_link_ids:
+                    continue
+                img_id = unresolved_img_by_request.get(id(req))
+                if img_id is None:
+                    content_requests.append(req)
+                elif img_id not in converted.heading_image_ids:
+                    position = req["insertInlineImage"]["location"]["index"]
+                    content_requests.extend(fallbacks.requests(image_by_id[img_id], position))
+
+            async def _batch_update(requests: list[dict]) -> None:
+                await execute_in_thread(
+                    docs_service.documents()
+                    .batchUpdate(documentId=doc_id, body={"requests": requests})
+                    .execute,
+                    docs_service,
+                )
+
+            # Table cells are filled after phase 1, from live indices (#1073). The fill
+            # gets its own copy of the cell images' URIs, and reports back only through
+            # on_dropped and its embedded set.
+            cell_uris.update(
+                (id(leaf), real_uri_by_id[id(leaf)])
+                for table in tables
+                for leaf in iter_cell_leaves(table)
+                if id(leaf) in real_uri_by_id
+            )
+
+            def _cell_image_dropped(image: Image, e: Exception) -> None:
+                entry = entry_by_id.get(id(image))
+                if entry is not None:
+                    # The index reader below returns None for anything else.
+                    assert isinstance(e, HttpError)
+                    _record_embed_failure(entry, e)
+
+            cell_images = CellImages(
+                dict(cell_uris),
+                _batch_update,
+                lambda e: (
+                    _failed_insert_image_request_index(e) if isinstance(e, HttpError) else None
+                ),
+                _cell_image_dropped,
+                fallbacks,
+            )
+
+            if content_requests:
+                # A resolved image's URI is only proven *reachable to us*, not necessarily
+                # fetchable by Google's own (unauthenticated, separate-network-path)
+                # image-fetching service at insertion time — confirmed live (#333 QA,
+                # TC-DOC102 Case 8's deliberately unreachable URL): a single bad
+                # insertInlineImage request makes the Docs API reject the *entire*
+                # batchUpdate, silently losing every other request in the same call
+                # (text, styles, tables, and every other image) even though only one
+                # request was actually invalid. Since a rejected batchUpdate executes
+                # nothing at all, the remaining requests' positions are untouched by a
+                # failed attempt — so a bad request can simply be stripped and the
+                # exact same list retried, with no position recomputation needed.
+                # Google's own error message gives the failing request's index
+                # directly ("Invalid requests[N].insertInlineImage: ..."), which is
+                # what makes this retry possible without re-deriving that index
+                # some other way.
+                #
+                # Only the first failing image is named per error (confirmed live), so K
+                # bad images need K retries. Resending the whole document each time would
+                # be K+1 full-size round trips (#510). So: the first retry (K=1, the common
+                # case) is still one atomic call of the whole remaining list. Only if that
+                # names a *second* bad image does the list split: everything ahead of
+                # ast_to_requests's trailing descending-position insertTable/
+                # insertInlineImage pass (the "prefix": text, styles, bullets) is sent once
+                # on its own, then only that small tail is retried per further bad image.
+                # That boundary is the only safe split point: every prefix request must run
+                # before any positional insert, while within the tail each insert lands at
+                # or before every insert already applied, so dropping one never shifts the
+                # rest. The loop itself is batch_retry.send_dropping_failed_images, shared
+                # with the table fill (#1073), which splits its batches differently.
+                #
+                # Residual partial-write window (K>=2 only): once the prefix has committed,
+                # a tail retry failing for any *non*-image reason raises with the text
+                # already in the doc but no tables or images (and fill_tables never runs).
+                # Every path through K<=1 stays all-or-nothing.
+                #
+                # A dropped image's error is recorded on its outcome entry as it's dropped.
+                # If a later call raises instead, those entries are kept: the raise
+                # becomes a DocEditError carrying the whole outcome list (#789), so an
+                # image dropped before the failure still reports its own error too.
+
+                def _drop_failed_image(requests: list[dict], e: Exception) -> int | None:
+                    """Replace the insertInlineImage request `e` names in `requests`
+                    (the batch that raised `e`) with its image's fallback text
+                    (#1099), or pop it for an image in a heading, drop its link
+                    request if the image was linked (#977), record the failure on
+                    its image's outcome entry, and return the index it was at. None
+                    if `e` isn't an image-fetch failure, so the caller re-raises."""
+                    if not isinstance(e, HttpError):
+                        return None
+                    bad_index = _failed_insert_image_request_index(e)
+                    if bad_index is None or bad_index >= len(requests):
+                        return None
+                    bad_request = requests[bad_index]
+                    if "insertInlineImage" not in bad_request:
+                        return None
+                    img_id = request_id_to_img_id.get(id(bad_request))
+                    if img_id is None or img_id in converted.heading_image_ids:
+                        requests.pop(bad_index)
+                    else:
+                        # At the image's own position, in the descending tail, so no
+                        # request after it moves (see the placeholder swap above).
+                        position = bad_request["insertInlineImage"]["location"]["index"]
+                        requests[bad_index : bad_index + 1] = fallbacks.requests(
+                            image_by_id[img_id], position
+                        )
+                    # Left in place, the link would land on whatever character now
+                    # sits at the image's position. Matched by identity: the list
+                    # holds the same dict objects ast_to_requests recorded.
+                    link = image_links.get(id(bad_request))
+                    if link is not None:
+                        link_index = next(i for i, r in enumerate(requests) if r is link)
+                        requests.pop(link_index)
+                    entry = entry_by_id.get(img_id) if img_id is not None else None
+                    if entry is not None:
+                        _record_embed_failure(entry, e)
+                    return bad_index
+
+                def _body_split_point(remaining: list[dict], _index: int) -> int:
+                    tail_start = _positional_insert_tail_start(
+                        remaining, image_links, fallbacks.request_ids
+                    )
+                    # Fail-safe: split only if every image request really is in the
+                    # tail. If ast_to_requests ever emits something after its
+                    # positional-insert pass, the boundary scan comes up short —
+                    # fall back to whole-list retries rather than committing an
+                    # image-bearing prefix whose image failures couldn't be retried.
+                    if any("insertInlineImage" in r for r in remaining[:tail_start]):
+                        return 0
+                    return tail_start
+
+                content_requests = await send_dropping_failed_images(
+                    content_requests,
+                    _batch_update,
+                    _drop_failed_image,
+                    _body_split_point,
+                    fallbacks.applied,
+                )
+            await fill_tables(docs_service, doc_id, tables, cell_images)
+            _mark_unplaced_cell_images("its table cell wasn't found in the document")
+            if _has_pending_anchor_links(content_requests, tables):
+                await _resolve_heading_anchors(docs_service, doc_id, stripped_out=stripped_anchors)
+    except Exception as e:
+        # The body batch or the fill can fail with some cell images placed (a split
+        # batch lands its head first) or none. A cancellation isn't caught: its last
+        # batch still runs to completion and may place images after this point.
+        _mark_unplaced_cell_images("the doc edit failed before it was placed")
+        # The outcome list rides on the error so the calling tool can return it; a
+        # raise alone would lose every file ID (#789). The lifecycle has already
+        # revoked the shares and logged the touched files.
+        raise DocEditError(e, _applied()) from e
+    return _applied()
+
+
+def _table_has_pending_anchor_link(table: Table) -> bool:
+    """True if any cell in `table` (recursing into nested tables) carries a
+    Run or Image with a same-document '#slug' link_url. Tested on the stripped
+    target, which is what the emitter stores, so " #slug" counts (PR #1272)."""
+    return any(
+        leaf.link_url is not None and leaf.link_url.strip().startswith("#")
+        for leaf in iter_cell_leaves(table)
+    )
+
+
+def _has_pending_anchor_links(requests: list[dict], tables: list[Table]) -> bool:
+    """True if any updateTextStyle request in `requests` sets a same-document
+    '#slug' hyperlink, or any not-yet-filled table cell carries one — the
+    leftover shape a converted GitHub/GitLab-style heading-anchor link takes
+    before resolution. Used to skip the anchor-resolution pass (an extra
+    documents().get() + batchUpdate) entirely for the common case of content
+    with no such links. `tables` must be checked separately from `requests`:
+    fill_tables() builds and executes its own requests for table cell content
+    after this function is called, so a table-only anchor link is otherwise
+    invisible to this guard."""
+    if any(
+        req.get("updateTextStyle", {})
+        .get("textStyle", {})
+        .get("link", {})
+        .get("url", "")
+        .startswith("#")
+        for req in requests
+    ):
+        return True
+    return any(_table_has_pending_anchor_link(t) for t in tables)
+
+
+def _walk_headings_and_anchor_runs(
+    content: list[dict[str, Any]],
+) -> tuple[list[tuple[str, str]], list[tuple[str, int, int]]]:
+    """Recursively walk document body content, including table cells,
+    collecting (heading_text, heading_id) pairs and (anchor_url, start, end)
+    runs for any run or inline image whose link_url starts with '#'.
+
+    Mirrors _collect_doc_paragraphs's two correctness properties: it recurses
+    into table cells (a heading or an anchor link living inside a table cell
+    is otherwise invisible), and it carries the running offset forward when a
+    ParagraphElement's own startIndex is absent rather than dropping that
+    element — the Docs API omits startIndex on a document's very first
+    element (observed, not merely a defensive guess; see
+    _collect_doc_paragraphs's own docstring for the same note)."""
+    headings: list[tuple[str, str]] = []
+    anchor_runs: list[tuple[str, int, int]] = []
+
+    for elem in content:
+        if "paragraph" in elem:
+            para = elem["paragraph"]
+            pstyle = para.get("paragraphStyle", {})
+            is_heading = pstyle.get("namedStyleType", "NORMAL_TEXT") != "NORMAL_TEXT"
+            heading_id = pstyle.get("headingId")
+
+            offset = elem.get("startIndex", 1)
+            text_parts: list[str] = []
+            for pe in para.get("elements", []):
+                start = pe.get("startIndex")
+                if start is not None:
+                    offset = start
+                run_start = offset
+                tr = pe.get("textRun")
+                if tr and tr.get("content"):
+                    run_text = tr["content"]
+                    text_parts.append(run_text)
+                    for ch in run_text:
+                        offset += utf16_len(ch)
+                    link_url = tr.get("textStyle", {}).get("link", {}).get("url", "")
+                    if link_url.startswith("#"):
+                        anchor_runs.append((link_url, run_start, offset))
+                else:
+                    end = pe.get("endIndex")
+                    if end is not None:
+                        offset = end
+                    # A linked image carries its link on the inlineObjectElement's
+                    # own textStyle (#977).
+                    link_url = (
+                        pe.get("inlineObjectElement", {})
+                        .get("textStyle", {})
+                        .get("link", {})
+                        .get("url", "")
+                    )
+                    if link_url.startswith("#") and end is not None:
+                        anchor_runs.append((link_url, run_start, end))
+
+            if is_heading and heading_id:
+                # A list item's stand-in (#1118) has its number in the heading's text.
+                text = "".join(text_parts)
+                text = text[literal_marker_length(para, text) :]
+                headings.append((text.strip(), heading_id))
+        elif "table" in elem:
+            for row in elem["table"].get("tableRows", []):
+                for cell in row.get("tableCells", []):
+                    sub_headings, sub_anchor_runs = _walk_headings_and_anchor_runs(
+                        cell.get("content", [])
+                    )
+                    headings.extend(sub_headings)
+                    anchor_runs.extend(sub_anchor_runs)
+
+    return headings, anchor_runs
+
+
+async def _resolve_heading_anchors(
+    docs_service, doc_id: str, *, stripped_out: list[str] | None = None
+) -> dict[str, Any]:
+    """Rewrite same-document '#slug' hyperlinks left over from markdown/HTML
+    conversion (GitHub/GitLab-style heading anchors, issue #409) into working
+    Docs heading-jump links, or strip them to plain text when no heading
+    matches with reasonable confidence — a dead-looking link is bad, but a
+    link silently pointing at the wrong section is worse.
+
+    Runs as a second pass after the doc's content already exists: the target
+    heading's headingId is generated server-side and isn't knowable until
+    the heading paragraph has actually been created. Returns a summary dict,
+    whose "stripped" anchors _apply_doc_content reports as dropped links (#1180);
+    matched and unmatched links are both handled here, nothing propagates as an error.
+    The stripped anchors also go into `stripped_out` before the write is sent, so a
+    caller still has them if that write raises after it landed (a timeout).
+    """
+    doc = await execute_in_thread(
+        docs_service.documents().get(documentId=doc_id).execute,
+        docs_service,
+    )
+
+    heading_pairs, anchor_runs = _walk_headings_and_anchor_runs(
+        doc.get("body", {}).get("content", [])
+    )
+    heading_texts = [text for text, _ in heading_pairs]
+    heading_ids = [heading_id for _, heading_id in heading_pairs]
+
+    if not anchor_runs:
+        return {"resolved": [], "stripped": []}
+
+    resolved: list[dict[str, str]] = []
+    stripped: list[str] = []
+    requests: list[dict[str, Any]] = []
+    # heading_texts is the same for every anchor in this document — compute
+    # each slugify scheme's full slug list once and reuse it per anchor,
+    # rather than paying that cost again for every anchor (issue #454).
+    scheme_slugs = compute_scheme_slugs(heading_texts)
+    for anchor, start, end in anchor_runs:
+        match_idx = resolve_heading_anchor(anchor, heading_texts, scheme_slugs)
+        text_style: dict[str, Any] = {}
+        fields: list[str] = []
+        if match_idx is not None:
+            heading_url = (
+                f"https://docs.google.com/document/d/{doc_id}"
+                f"/edit?tab=t.0#heading={heading_ids[match_idx]}"
+            )
+            _add_or_clear_field(text_style, fields, "link", {"url": heading_url})
+            resolved.append({"anchor": anchor, "heading": heading_texts[match_idx]})
+        else:
+            # _add_or_clear_field(..., None) omits "link" from textStyle while
+            # still naming it in fields — see that helper's own docstring
+            # (#408/#448) for why an empty textStyle here is correct, not a
+            # bug, and the single place this "omit but mask" contract lives.
+            _add_or_clear_field(text_style, fields, "link", None)
+            stripped.append(anchor)
+        requests.append(
+            {
+                "updateTextStyle": {
+                    "range": {"startIndex": start, "endIndex": end},
+                    "textStyle": text_style,
+                    "fields": ",".join(fields),
+                }
+            }
+        )
+
+    if stripped_out is not None:
+        stripped_out.extend(stripped)
+    await execute_in_thread(
+        docs_service.documents()
+        .batchUpdate(documentId=doc_id, body={"requests": requests})
+        .execute,
+        docs_service,
+    )
+
+    return {"resolved": resolved, "stripped": stripped}
+
+
+def register(tool):
+    @tool(annotations=ToolAnnotations(title="Create Document", destructiveHint=True))
+    async def create_doc(
+        title: str,
+        content: str | None = None,
+        folder_id: str | None = None,
+        content_format: str = "html",
+        autolink_urls: bool = True,
+        revoke_sharing: bool = True,
+        auto_downscale: bool = False,
+        ctx: Context = None,
+    ) -> dict[str, Any]:
+        """
+        Create a new Google Doc, optionally with initial content.
+
+        Content is interpreted as HTML by default. Pass content_format='markdown' to supply
+        Markdown instead (headings, bold, italic, lists, links, tables, fenced code blocks,
+        task list items, and images are all supported). Each table is inserted where it
+        appears in the content. A table nested inside a table cell needs HTML content;
+        Markdown has no syntax for one. In HTML, a line break inside a tag's text is a
+        space, as a browser shows it: use <p> or <br> (or Markdown) for line structure.
+        Plain text with no tags at all keeps each line as its own paragraph.
+
+        Images: a markdown "![alt](src)" (or an HTML <img src=...>) is embedded inline.
+        `src` may be a local filesystem path (uploaded to Drive automatically), a
+        "drive:<file_id>" reference to an already-uploaded file, or a public http(s) URL
+        (used directly). A local-path or drive: image is temporarily shared anyone-with-
+        link/reader — required, since the Docs backend fetches inline images as an
+        anonymous HTTP request — then, by default, that share is revoked again once the
+        image is actually embedded (revoke_sharing=False leaves it shared instead; see
+        insert_local_images for the same tradeoff). Images inside table cells, nested
+        tables included, are embedded the same way. A local-path image is uploaded to
+        folder_id, else the server's default folder, else the new doc's own folder.
+        Per-image outcomes (including any resolution or sharing failure) are returned
+        under "images" when the content had any.
+
+        An image that can't be embedded (Docs can't fetch it, e.g. an SVG badge or an
+        unreachable URL, or its source couldn't be resolved) is written as its alt
+        text instead, keeping its link, or as its file name when the alt is empty. Its
+        "images" entry then has an "error" and a "fallback_text" with that text. In a
+        heading it's left out instead, so the heading's text, and a "#slug" link to
+        it, stay as written; its entry has only the "error". A data: URI image can't
+        be embedded (Docs takes an image only by URL).
+
+        A local-path or drive: image over Google Docs' ~25-megapixel or ~50MB
+        inline-image limit fails with a clear error naming the limit it exceeds and
+        its actual dimensions or file size, before any upload/share happens — set
+        auto_downscale=True to resize it instead (see that arg's own docs). A public http(s) image can't be pre-validated this way; an
+        oversized one instead fails at the embed step with a rewritten error explaining
+        the likely cause.
+
+        Args:
+            title: The title of the new document
+            content: Optional content for the document body
+            folder_id: Optional Google Drive folder ID where the document should be created.
+                      If not provided, creates in the root of My Drive.
+            content_format: 'html' (default) or 'markdown'
+            autolink_urls: When content_format='markdown', whether a bare http(s)://
+                URL, www. address or email address (not already wrapped in a Markdown
+                link or angle brackets) becomes a real hyperlink, as in GitHub Markdown
+                (default True). Set False to leave them as plain text; to suppress just
+                one instead of the whole call, wrap it in backticks.
+            revoke_sharing: Whether a local-path/drive: image's temporary anyone:reader
+                share is revoked again after it's embedded (default True). An
+                image file that was already link-shared before the call keeps its
+                link and is reported with already_shared: true.
+            auto_downscale: Resize an oversized local-path/drive: image instead of
+                failing it (default False). A drive: source gets a new " (resized)"
+                copy created alongside the original (left untouched); a local-path
+                source uploads the resized bytes directly instead of the original file.
+                No effect on a public http(s) image source (see above).
+
+        Returns:
+            Information about the newly created document including its ID and web link.
+            Includes "images" (per-image outcomes) when content contained any images.
+            Includes "dropped_links" when a link was written as plain text instead:
+            a list of {"url", "reason"}, where reason is "no_scheme" for a target
+            Docs can't store as a link (a relative path such as ./guide.md or
+            /guide.md), or "no_matching_heading" for a "#slug" anchor that no
+            heading matches. A scheme-less target that names a host is linked
+            over https instead: //host/x as https://host/x, www.host as
+            https://www.host.
+            If the content can't be converted, returns {"error"} and creates no doc.
+            If writing the content fails after the doc was created, returns
+            {"error", "docId", "images", "dropped_links"} instead, with any temporary image share
+            already revoked.
+
+        Note:
+            Requires OAuth or ADC auth. Service accounts cannot create files in personal
+            Drive (no storage quota). Works on Shared Drives regardless of auth method.
+            Workaround for service accounts: create the file manually in Drive, then use
+            write_doc_content to populate it. Check server://auth-status for your current
+            auth method.
+        """
+        lc = ctx.request_context.lifespan_context
+        return await _create_doc_with_content(
+            lc,
+            title,
+            content,
+            content_format,
+            folder_id or lc.folder_id,
+            autolink_urls=autolink_urls,
+            revoke_sharing=revoke_sharing,
+            auto_downscale=auto_downscale,
+        )
+
+    @tool(
+        annotations=ToolAnnotations(title="Create Document from File", destructiveHint=True),
+        local_only=True,
+    )
+    async def create_doc_from_file(
+        local_path: str,
+        title: str | None = None,
+        folder_id: str | None = None,
+        autolink_urls: bool = True,
+        revoke_sharing: bool = True,
+        auto_downscale: bool = False,
+        ctx: Context = None,
+    ) -> dict[str, Any]:
+        """
+        Create a Google Doc from a local .md or .html file.
+        Not available when the server runs with LOCAL_FILE_ACCESS=off.
+
+        The file format is inferred from the extension: .md files are parsed as
+        Markdown, .html / .htm files as HTML. The document title defaults to the
+        filename without extension if not supplied.
+
+        Images referenced from the file (markdown "![alt](src)" or HTML <img src=...>)
+        are embedded inline the same way create_doc's own content_format='markdown'
+        path handles them — see that tool's docstring for the src conventions, the
+        revoke_sharing tradeoff, the auto_downscale size-limit behavior, and the
+        alt-text fallback. A relative local image path is relative to the file's own
+        folder, as in a README.
+
+        For .md files specifically, upload_local_file(convert=True) is a Drive-native
+        alternative: one API call using Drive's own import converter, versus this
+        tool's local parse-and-rebuild pipeline. This tool supports more Markdown
+        features (tables, nested lists, task items, fenced code blocks, inline
+        images) at the cost of more Docs API calls; Drive's importer is a single
+        call but its fidelity is whatever Drive's own converter does.
+
+        Args:
+            local_path: Absolute or relative path to the local file.
+            title: Document title. Defaults to the filename stem.
+            folder_id: Optional Google Drive folder ID for the doc and its local images.
+                Defaults to the server's default folder, else the root of My Drive.
+            autolink_urls: For .md files, whether a bare http(s):// URL, www. address
+                or email address becomes a real hyperlink (default True). Set False to
+                leave them as plain text; to suppress just one, wrap it in backticks
+                instead. No effect on .html files.
+            revoke_sharing: Whether a local-path/drive: image's temporary anyone:reader
+                share is revoked again after it's embedded (default True). An
+                image file that was already link-shared before the call keeps its
+                link and is reported with already_shared: true.
+            auto_downscale: Resize an oversized local-path/drive: image instead of
+                failing it (default False) — see create_doc's own docstring.
+
+        Returns:
+            Information about the newly created document including its ID and web link.
+            Includes "images" (per-image outcomes) when the file contained any images.
+            Includes "dropped_links" when a link was written as plain text instead
+            (see create_doc).
+            If the content can't be converted, returns {"error"} and creates no doc.
+            If writing the content fails after the doc was created, returns
+            {"error", "docId", "images", "dropped_links"} instead, with any temporary image share
+            already revoked.
+
+        Note:
+            Requires OAuth or ADC auth. Service accounts cannot create files in personal
+            Drive (no storage quota). Check server://auth-status for your current auth method.
+        """
+        source = await asyncio.to_thread(
+            _read_doc_source_file, local_path, None, format_overridable=False
+        )
+        if isinstance(source, dict):
+            return source
+        content, content_format = source
+        lc = ctx.request_context.lifespan_context
+        # The same body as create_doc, which converts before it creates (#1240).
+        return await _create_doc_with_content(
+            lc,
+            title or Path(local_path).stem,
+            content,
+            content_format,
+            folder_id or lc.folder_id,
+            autolink_urls=autolink_urls,
+            revoke_sharing=revoke_sharing,
+            auto_downscale=auto_downscale,
+            source_dir=Path(local_path).parent,
+        )
+
+    @tool(annotations=ToolAnnotations(title="Get Document Content", readOnlyHint=True))
+    async def get_doc_content(
+        file_id: str, local_path: str | None = None, ctx: Context = None
+    ) -> dict[str, Any]:
+        """
+        Get the plain text content of a Google Doc.
+
+        Args:
+            file_id: The Google Drive file ID of the document.
+            local_path: Optional local filesystem path (file or directory) to write the
+                result to instead of returning it inline. Bypasses the response-size cap.
+                A path ending in '/' is a directory, created if missing. A file in place
+                of a parent directory, or at a path ending in '/', raises ValueError; an
+                existing file at a plain file path is replaced.
+                Same caveat as download_file/download_folder: this path is resolved on the
+                *server's* filesystem, not the caller's.
+
+        Returns:
+            Dictionary with the document's text content and metadata. Results are
+            cached; call refresh_cache(doc_id=file_id) to invalidate, or
+            refresh_cache() to clear all caches. Raises ValueError if the response
+            exceeds a safety cap (see MAX_TOOL_RESPONSE_CHARS in docs/configuration.md
+            for the configured default) and local_path is not set. If local_path is set, returns
+            {local_path, id, bytes_written} instead.
+        """
+        if local_path:
+            # Before any fetch, so a refused destination costs no API call (#796).
+            check_write(local_path)
+        lc = ctx.request_context.lifespan_context
+        drive_service = lc.drive_service
+        doc_cache = lc.doc_cache
+
+        # When validation is on, fetch full metadata (not just modifiedTime) up
+        # front: it's the same call cost as the lightweight helper, and reusing it
+        # on a cache miss avoids a second, redundant files().get() for the same
+        # fields.
+        metadata = None
+        current_mtime = None
+        if CACHE_VALIDATE_MODIFIED_TIME:
+            metadata = await execute_in_thread(
+                drive_service.files()
+                .get(
+                    fileId=file_id,
+                    fields="id, name, modifiedTime, webViewLink",
+                    supportsAllDrives=True,
+                )
+                .execute,
+                drive_service,
+            )
+            current_mtime = metadata.get("modifiedTime")
+
+        result = doc_cache.get(file_id, current_modified_time=current_mtime)
+        if result is None:
+            # After the cache read, not before it: get() marks a stale row dirty
+            # itself, which would also cancel this call's own store. Before the
+            # export, so an edit's mark_dirty landing during it stops the
+            # pre-edit text being stored over it (#1032).
+            epoch = doc_cache.snapshot_epoch()
+            if metadata is None:
+                metadata = await execute_in_thread(
+                    drive_service.files()
+                    .get(
+                        fileId=file_id,
+                        fields="id, name, modifiedTime, webViewLink",
+                        supportsAllDrives=True,
+                    )
+                    .execute,
+                    drive_service,
+                )
+
+            content = await execute_in_thread(
+                drive_service.files().export(fileId=file_id, mimeType="text/plain").execute,
+                drive_service,
+            )
+
+            result = {
+                "id": metadata["id"],
+                "name": metadata["name"],
+                "modified_time": metadata.get("modifiedTime"),
+                "web_link": metadata.get("webViewLink"),
+                "content": content.decode("utf-8") if isinstance(content, bytes) else content,
+            }
+            doc_cache.store(file_id, result, epoch=epoch)
+
+        if local_path:
+            return await write_capped_result_to_disk(
+                result,
+                local_path,
+                default_filename=f"{file_id}_content.json",
+                manifest_extra={"id": file_id},
+            )
+
+        enforce_response_size_cap(result, tool_name="get_doc_content")
+        return result
+
+    @tool(annotations=ToolAnnotations(title="Write Document Content", destructiveHint=True))
+    async def write_doc_content(
+        doc_id: str,
+        content: str,
+        content_format: str = "html",
+        autolink_urls: bool = True,
+        revoke_sharing: bool = True,
+        auto_downscale: bool = False,
+        allow_no_backup: bool = False,
+        folder_id: str | None = None,
+        ctx: Context = None,
+    ) -> dict[str, Any]:
+        """
+        Replace the full content of an existing Google Doc.
+
+        Content is interpreted as HTML by default. Pass content_format='markdown' to supply
+        Markdown instead. Headings, paragraphs, lists, links, tables, fenced code blocks,
+        task list items, and images are all supported. Each table is inserted where it
+        appears in the content. In HTML, a line break inside a tag's text is a space, as a
+        browser shows it: use <p> or <br> (or Markdown) for line structure. Plain text with
+        no tags at all keeps each line as its own paragraph. Use this to populate a doc
+        created manually in Drive (bypassing
+        service account storage quota limits).
+
+        Images are embedded inline the same way create_doc's own content_format='markdown'
+        path handles them — see that tool's docstring for the src conventions, the
+        revoke_sharing tradeoff, the auto_downscale size-limit behavior, and the
+        alt-text fallback. A local-path image is uploaded to folder_id, else the
+        server's default folder, else the doc's own folder. If the content has a
+        local-path image this server can read and none of those is known (or the
+        doc's folder can't be looked up), the call returns an error and leaves the
+        doc unchanged. A local-path image it can't read (a missing file, or one
+        LOCAL_FILE_ACCESS refuses) doesn't stop the call: it's written as its alt
+        text, like any image that can't be embedded. A relative path that doesn't
+        exist as written is also tried percent-decoded ("my%20pic.png").
+
+        Args:
+            doc_id: The Google Doc file ID.
+            content: Content to write into the document body.
+            content_format: 'html' (default) or 'markdown'
+            autolink_urls: When content_format='markdown', whether a bare http(s):// URL,
+                www. address or email address becomes a real hyperlink (default True). Set
+                False to leave them as plain text; to suppress just one, wrap it in
+                backticks instead.
+            revoke_sharing: Whether a local-path/drive: image's temporary anyone:reader
+                share is revoked again after it's embedded (default True). An
+                image file that was already link-shared before the call keeps its
+                link and is reported with already_shared: true.
+            auto_downscale: Resize an oversized local-path/drive: image instead of
+                failing it (default False) — see create_doc's own docstring.
+            allow_no_backup: Replace the content even when Drive refuses the backup
+                copy (below) because the doc's sharing settings don't allow this
+                account to copy it, or the account is at its item-creation limit
+                (default False: the call refuses and leaves the doc unchanged). It
+                has no effect when the account can't edit the doc.
+            folder_id: Optional Google Drive folder ID to upload local-path images
+                into. Defaults to the server's default folder, else the doc's own
+                folder.
+
+        Returns:
+            Confirmation with the document ID and web link. Includes "images" (per-image
+            outcomes) when content contained any images.
+            Includes "dropped_links" when a link was written as plain text instead
+            (see create_doc).
+            Includes "warning" if the backup copy (below) couldn't be removed, or
+            if the content was replaced without one.
+            Before clearing a doc that has content, a full copy of it is made in Drive,
+            next to the doc, and deleted again once the new content is in. If the copy
+            fails, nothing is changed and an error is returned, except when Drive
+            refuses it for storage quota, because the account can't add a file to the
+            doc's folder, or because the folder or Shared Drive is at its item limit:
+            the replace then goes ahead without a backup. When sharing settings
+            don't allow copying or the account is at its item-creation limit, it
+            goes ahead without a backup only with allow_no_backup=True. If writing the
+            new content fails, returns {"error", "docId", "backupId", "images", "dropped_links"}
+            instead, with any temporary image share already revoked: the doc may be
+            empty or partly written, and backupId is the kept copy of its previous
+            content. When the replace went ahead without a backup there's no
+            backupId, and the error says the previous content couldn't be backed
+            up: it can't be recovered. The content is converted before any of
+            this, so if it can't be converted, the doc is left unchanged and
+            {"error", "docId"} is returned.
+        """
+        lc = ctx.request_context.lifespan_context
+        return await _replace_doc_content(
+            lc,
+            doc_id,
+            content,
+            content_format,
+            autolink_urls=autolink_urls,
+            revoke_sharing=revoke_sharing,
+            auto_downscale=auto_downscale,
+            allow_no_backup=allow_no_backup,
+            folder_id=folder_id,
+        )
+
+    @tool(
+        annotations=ToolAnnotations(title="Update Document from File", destructiveHint=True),
+        local_only=True,
+    )
+    async def update_doc_from_file(
+        doc_id: str,
+        local_path: str,
+        content_format: str | None = None,
+        autolink_urls: bool = True,
+        revoke_sharing: bool = True,
+        auto_downscale: bool = False,
+        allow_no_backup: bool = False,
+        folder_id: str | None = None,
+        ctx: Context = None,
+    ) -> dict[str, Any]:
+        """
+        Replace an existing Google Doc's content in place from a local .md or .html file.
+        Not available when the server runs with LOCAL_FILE_ACCESS=off.
+
+        Reads local_path server-side the same way create_doc_from_file does (file
+        format inferred from extension, or pass content_format to override), then
+        replaces the doc's content the same way write_doc_content does — preserving
+        the doc's ID, URL, permissions, and Drive location. Unlike calling
+        create_doc_from_file again, this never mints a duplicate Doc, and unlike
+        write_doc_content, the caller never has to read the file into its own
+        context — the server reads it directly.
+
+        Images referenced from the file (markdown "![alt](src)" or HTML <img src=...>)
+        are embedded inline the same way create_doc's own content_format='markdown'
+        path handles them — see that tool's docstring for the src conventions, the
+        revoke_sharing tradeoff, the auto_downscale size-limit behavior, and the
+        alt-text fallback. A relative local image path is relative to the file's own
+        folder, as in a README. A local-path image is uploaded to folder_id, else the
+        server's default folder, else the doc's own folder. If the file has a
+        local-path image this server can read and none of those is known (or the
+        doc's folder can't be looked up), the call returns an error and leaves the
+        doc unchanged. A local-path image it can't read (a missing file, or one
+        LOCAL_FILE_ACCESS refuses) doesn't stop the call: it's written as its alt
+        text, like any image that can't be embedded. A relative path that doesn't
+        exist as written is also tried percent-decoded ("my%20pic.png").
+
+        Args:
+            doc_id: The Google Doc file ID to update in place.
+            local_path: Absolute or relative path to the local file.
+            content_format: 'markdown' or 'html'. Defaults to inferring from
+                local_path's extension (.md -> markdown, .html/.htm -> html); pass
+                explicitly to override the extension-based guess.
+            autolink_urls: For markdown content, whether a bare http(s):// URL, www.
+                address or email address becomes a real hyperlink (default True). Set
+                False to leave them as plain text; to suppress just one, wrap it in
+                backticks instead. No effect on HTML content.
+            revoke_sharing: Whether a local-path/drive: image's temporary anyone:reader
+                share is revoked again after it's embedded (default True). An
+                image file that was already link-shared before the call keeps its
+                link and is reported with already_shared: true.
+            auto_downscale: Resize an oversized local-path/drive: image instead of
+                failing it (default False) — see create_doc's own docstring.
+            allow_no_backup: Replace the content even when Drive refuses the backup
+                copy (below) because the doc's sharing settings don't allow this
+                account to copy it, or the account is at its item-creation limit
+                (default False: the call refuses and leaves the doc unchanged). It
+                has no effect when the account can't edit the doc.
+            folder_id: Optional Google Drive folder ID to upload local-path images
+                into. Defaults to the server's default folder, else the doc's own
+                folder.
+
+        Returns:
+            Confirmation with the document ID and web link. Includes "images" (per-image
+            outcomes) when the file contained any images.
+            Includes "dropped_links" when a link was written as plain text instead
+            (see create_doc).
+            Includes "warning" if the backup copy (below) couldn't be removed, or
+            if the content was replaced without one.
+            Before clearing a doc that has content, a full copy of it is made in Drive,
+            next to the doc, and deleted again once the new content is in. If the copy
+            fails, nothing is changed and an error is returned, except when Drive
+            refuses it for storage quota, because the account can't add a file to the
+            doc's folder, or because the folder or Shared Drive is at its item limit:
+            the replace then goes ahead without a backup. When sharing settings
+            don't allow copying or the account is at its item-creation limit, it
+            goes ahead without a backup only with allow_no_backup=True. If writing the
+            new content fails, returns {"error", "docId", "backupId", "images", "dropped_links"}
+            instead, with any temporary image share already revoked: the doc may be
+            empty or partly written, and backupId is the kept copy of its previous
+            content. When the replace went ahead without a backup there's no
+            backupId, and the error says the previous content couldn't be backed
+            up: it can't be recovered. The content is converted before any of
+            this, so if it can't be converted, the doc is left unchanged and
+            {"error", "docId"} is returned.
+        """
+        source = await asyncio.to_thread(
+            _read_doc_source_file, local_path, content_format, format_overridable=True
+        )
+        if isinstance(source, dict):
+            return source
+        content, content_format = source
+
+        lc = ctx.request_context.lifespan_context
+        return await _replace_doc_content(
+            lc,
+            doc_id,
+            content,
+            content_format,
+            autolink_urls=autolink_urls,
+            revoke_sharing=revoke_sharing,
+            auto_downscale=auto_downscale,
+            allow_no_backup=allow_no_backup,
+            folder_id=folder_id,
+            source_dir=Path(local_path).parent,
+        )
+
+    @tool(annotations=ToolAnnotations(title="Get Document Structure", readOnlyHint=True))
+    async def get_doc_structure(doc_id: str, ctx: Context = None) -> dict[str, Any]:
+        """
+        Return the full structural map of a Google Doc body with element indices.
+
+        Every batchUpdate operation (insert, delete, style, table) requires knowing
+        the startIndex and endIndex of the target element. This tool exposes those
+        indices alongside paragraph styles, text run formatting, and table cell positions.
+
+        Args:
+            doc_id: The Google Doc file ID.
+
+        Returns:
+            Dictionary with docId, title, and an elements list. Each element has:
+            - type: "paragraph" | "table" | "sectionBreak" | "tableOfContents"
+            - startIndex, endIndex
+            Paragraphs also include namedStyleType, text, headingId (Google's internal
+            ID for this heading, present only when namedStyleType is HEADING_1..6 —
+            e.g. "h.abc123"; null otherwise), a runs list (each run has text,
+            bold, italic, underline, strikethrough, font_size, link_url; an
+            inline image is a run with type "inlineObject", its inlineObjectId,
+            and its own startIndex/endIndex, and empty text), and
+            bullet (null for a non-list paragraph; otherwise {listId,
+            nestingLevel} — nestingLevel is 0 for a top-level list item, absent
+            from the raw API response in that case, normalized to 0 here so
+            every list paragraph reports a level). Use this to detect a
+            markdown-to-Doc conversion that flattened an intended nested list —
+            sibling paragraphs that should differ in depth but share
+            the same nestingLevel — then fix it with create_paragraph_bullets.
+            Tables include rows, columns, and a cells list (each cell has row, col,
+            startIndex, endIndex, paragraphStartIndex, text).
+
+        Note:
+            headingId is the piece needed to build a working in-doc jump link: set
+            link_url via style_doc_range to
+            f"https://docs.google.com/document/d/{doc_id}/edit?tab=t.0#heading={heading_id}"
+            — an ordinary URL, no special Link-object field required. Confirmed live
+            2026-07-24 (issue #409).
+        """
+        lc = ctx.request_context.lifespan_context
+        try:
+            doc = await execute_in_thread(
+                lc.docs_service.documents().get(documentId=doc_id).execute,
+                lc.docs_service,
+            )
+        except Exception as e:
+            return {"error": str(e)}
+
+        elements = []
+        for elem in doc.get("body", {}).get("content", []):
+            if "paragraph" in elem:
+                para = elem["paragraph"]
+                pstyle = para.get("paragraphStyle", {})
+                named_style = pstyle.get("namedStyleType", "NORMAL_TEXT")
+                # The API only ever populates headingId for a paragraph the Docs UI
+                # would offer as a "Headings & bookmarks" link target (HEADING_1..6,
+                # and TITLE/SUBTITLE) — no client-side filtering needed here.
+                heading_id = pstyle.get("headingId")
+                bullet = para.get("bullet")
+                bullet_info = (
+                    {
+                        "listId": bullet.get("listId"),
+                        "nestingLevel": bullet.get("nestingLevel", 0),
+                    }
+                    if bullet
+                    else None
+                )
+                runs = []
+                for pe in para.get("elements", []):
+                    if "inlineObjectElement" in pe:
+                        # #1070: an inline image occupies one index but has no text.
+                        # Report it with its own index so edits can target it.
+                        ioe = pe["inlineObjectElement"]
+                        runs.append(
+                            {
+                                "type": "inlineObject",
+                                "inlineObjectId": ioe.get("inlineObjectId"),
+                                "startIndex": pe.get("startIndex", 0),
+                                "endIndex": pe.get("endIndex", 0),
+                                "text": "",
+                                "bold": None,
+                                "italic": None,
+                                "underline": None,
+                                "strikethrough": None,
+                                "font_size": None,
+                                "link_url": None,
+                            }
+                        )
+                        continue
+                    tr = pe.get("textRun")
+                    if not tr:
+                        continue
+                    ts = tr.get("textStyle", {})
+                    runs.append(
+                        {
+                            "text": decode_code_run_text(tr.get("content", ""), ts),
+                            "bold": ts.get("bold"),
+                            "italic": ts.get("italic"),
+                            "underline": ts.get("underline"),
+                            "strikethrough": ts.get("strikethrough"),
+                            "font_size": ts["fontSize"].get("magnitude")
+                            if "fontSize" in ts
+                            else None,
+                            "link_url": ts["link"].get("url") if "link" in ts else None,
+                        }
+                    )
+                elements.append(
+                    {
+                        "type": "paragraph",
+                        "startIndex": elem.get("startIndex", 0),
+                        "endIndex": elem.get("endIndex", 0),
+                        "namedStyleType": named_style,
+                        "headingId": heading_id,
+                        "bullet": bullet_info,
+                        "text": "".join(r["text"] for r in runs),
+                        "runs": runs,
+                    }
+                )
+            elif "table" in elem:
+                table = elem["table"]
+                cells = []
+                for r, row in enumerate(table.get("tableRows", [])):
+                    for c, cell in enumerate(row.get("tableCells", [])):
+                        content = cell.get("content", [])
+                        para_start = content[0].get("startIndex") if content else None
+                        cell_text = "".join(
+                            decode_code_run_text(
+                                pe.get("textRun", {}).get("content", ""),
+                                pe.get("textRun", {}).get("textStyle", {}),
+                            )
+                            for ce in content
+                            if "paragraph" in ce
+                            for pe in ce["paragraph"].get("elements", [])
+                        )
+                        cells.append(
+                            {
+                                "row": r,
+                                "col": c,
+                                "startIndex": cell.get("startIndex"),
+                                "endIndex": cell.get("endIndex"),
+                                "paragraphStartIndex": para_start,
+                                "text": cell_text.strip(),
+                            }
+                        )
+                elements.append(
+                    {
+                        "type": "table",
+                        "startIndex": elem.get("startIndex", 0),
+                        "endIndex": elem.get("endIndex", 0),
+                        "rows": table.get("rows", 0),
+                        "columns": table.get("columns", 0),
+                        "cells": cells,
+                    }
+                )
+            elif "sectionBreak" in elem:
+                elements.append(
+                    {
+                        "type": "sectionBreak",
+                        "startIndex": elem.get("startIndex", 0),
+                        "endIndex": elem.get("endIndex", 0),
+                    }
+                )
+            elif "tableOfContents" in elem:
+                elements.append(
+                    {
+                        "type": "tableOfContents",
+                        "startIndex": elem.get("startIndex", 0),
+                        "endIndex": elem.get("endIndex", 0),
+                    }
+                )
+
+        logger.debug("get_doc_structure: %d elements in doc %s", len(elements), doc_id)
+        return {
+            "docId": doc.get("documentId"),
+            "title": doc.get("title"),
+            "elements": elements,
+        }
+
+    @tool(annotations=ToolAnnotations(title="Find in Document", readOnlyHint=True))
+    async def find_in_doc(
+        doc_id: str,
+        query: str,
+        regex: bool = False,
+        case_sensitive: bool = False,
+        max_results: int = 50,
+        local_path: str | None = None,
+        ctx: Context = None,
+    ) -> list[dict[str, Any]] | dict[str, Any]:
+        """
+        Search a Google Doc's text and return match locations as document
+        character offsets.
+
+        Matches feed directly into style_doc_range's ranges — e.g. to link up
+        bare URLs already sitting in a doc: find_in_doc(doc_id,
+        query=r'https?://[^\\s<>"]+(?<![.,;:!?)])', regex=True), then
+        style_doc_range with link_url per match. The trailing negative
+        lookbehind keeps a URL followed by sentence punctuation (or an
+        unmatched closing paren) from swallowing it into the link.
+
+        Args:
+            doc_id: The Google Doc file ID.
+            query: Text to search for. Interpreted literally by default; pass
+                regex=True to treat it as a Python regular expression.
+            regex: Whether query is a regular expression (default False).
+            case_sensitive: Whether the search is case-sensitive (default False).
+            max_results: Maximum number of matches to return (default 50).
+            local_path: Optional local filesystem path (file or directory) to write the
+                result to instead of returning it inline. Bypasses the response-size cap.
+                A path ending in '/' is a directory, created if missing. A file in place
+                of a parent directory, or at a path ending in '/', raises ValueError; an
+                existing file at a plain file path is replaced.
+                Same caveat as download_file/download_folder: this path is resolved on the
+                *server's* filesystem, not the caller's.
+
+        Returns:
+            List of matches, each with start_index/end_index (document offsets
+            usable directly as a style_doc_range range), matched_text, and
+            context (the containing paragraph's full text). Searches paragraph
+            text in the document body, including table cells; headers,
+            footers, and footnotes are not searched. A zero-length regex match
+            (e.g. "x*" with no "x" present) is skipped. Returns {"error": ...}
+            if query is an invalid regex, or if the Docs API call itself fails
+            (e.g. doc_id doesn't exist). max_results bounds match count, not
+            response size — matched context can still be large. Raises
+            ValueError if the response exceeds a safety cap (see
+            MAX_TOOL_RESPONSE_CHARS in docs/configuration.md for the configured
+            default) and local_path is not set — lower max_results, or pass local_path. If
+            local_path is set, returns {local_path, doc_id, query, match_count,
+            bytes_written} instead.
+        """
+        if local_path:
+            # Before any fetch, so a refused destination costs no API call (#796).
+            check_write(local_path)
+        lc = ctx.request_context.lifespan_context
+        docs_service = lc.docs_service
+
+        flags = 0 if case_sensitive else re.IGNORECASE
+        try:
+            pattern = re.compile(query, flags) if regex else re.compile(re.escape(query), flags)
+        except re.error as e:
+            return {"error": f"Invalid regex: {e}"}
+
+        try:
+            doc = await execute_in_thread(
+                docs_service.documents().get(documentId=doc_id).execute,
+                docs_service,
+            )
+        except Exception as e:
+            return {"error": str(e)}
+
+        results: list[dict[str, Any]] = []
+        for para_text, para_indices in _collect_doc_paragraphs(
+            doc.get("body", {}).get("content", [])
+        ):
+            if len(results) >= max_results:
+                break
+            for m in pattern.finditer(para_text):
+                if len(results) >= max_results:
+                    break
+                start_char, end_char = m.start(), m.end()
+                if start_char == end_char:
+                    continue
+                results.append(
+                    {
+                        "start_index": para_indices[start_char],
+                        "end_index": para_indices[end_char - 1]
+                        + utf16_len(para_text[end_char - 1]),
+                        "matched_text": para_text[start_char:end_char],
+                        "context": para_text.rstrip("\n"),
+                    }
+                )
+
+        if local_path:
+            return await write_capped_result_to_disk(
+                results,
+                local_path,
+                default_filename="find_in_doc_results.json",
+                manifest_extra={
+                    "doc_id": doc_id,
+                    "query": query,
+                    "match_count": len(results),
+                },
+            )
+
+        enforce_response_size_cap(results, tool_name="find_in_doc")
+        return results

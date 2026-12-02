@@ -1,0 +1,12 @@
+//! Health observations, live problems and the platform event history.
+
+pub(crate) mod current_instance;
+pub(crate) mod event_history;
+pub(crate) mod failing_locations;
+pub(crate) mod failing_sinks;
+pub(crate) mod failing_syncs;
+pub(crate) mod observations;
+pub(crate) mod pool_cap_warnings;
+pub(crate) mod problems;
+pub(crate) mod recent_health;
+pub(crate) mod skipped_events;

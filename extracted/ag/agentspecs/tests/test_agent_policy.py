@@ -18,8 +18,11 @@ AGENTS_DIR = Path(__file__).resolve().parent.parent / "agentspecs" / "agents"
 
 
 def _agents():
+    """Every agent that extends none: one that extends another inherits what is checked here."""
     for path in sorted(AGENTS_DIR.glob("*.yaml")):
-        yield path.name, yaml.safe_load(path.read_text()) or {}
+        spec = yaml.safe_load(path.read_text()) or {}
+        if not spec.get("extends"):
+            yield path.name, spec
 
 
 def test_every_agents_policy_holds():
@@ -28,16 +31,16 @@ def test_every_agents_policy_holds():
             assert policies.agent_policy_problems(agent["policy"]) == [], name
 
 
-#: Agents that name the exact hosts they reach instead of ``*`` (the user, 15 November 2026: the
-#: Accountant and Terra join the Steward; the Belgian Federal Assistant, 29 November 2026, reads
-#: every Belgian source through the gateway).
+#: Agents that name the exact hosts they reach instead of ``*`` (the Steward, the
+#: Accountant, Terra, and the Belgian Federal Assistant, which reads every Belgian source
+#: through the gateway).
 EXACT_EGRESS = {"steward-aws.yaml", "accountant.yaml", "terra.yaml", "belgian-federal.yaml"}
-#: Agents that reach the web only: any public address on 80 and 443 (the user, 15 November 2026).
+#: Agents that reach the web only: any public address on 80 and 443.
 WEB_EGRESS = {"marketer.yaml", "shopper.yaml", "traveller.yaml"}
 
 
 def test_datalayers_catalogue_agents_reach_any_public_address():
-    """Decided by the user, 8 November 2026: our agents allow * for egress.
+    """Our agents allow * for egress.
 
     Except those of ``EXACT_EGRESS``, which name every host they reach.
     """
@@ -62,12 +65,14 @@ def test_an_exact_egress_agent_names_hosts_on_443_and_no_wildcard(name):
     assert egress and not any("*" in entry for entry in egress), egress
     assert all(entry.endswith(":443") for entry in egress), egress
     assert {"run1.datalayer.run:443", "core1.datalayer.run:443"} <= set(egress)
-    # The tokenizer file every runtime fetches (the user, 15 November 2026).
+    # The tokenizer file every runtime fetches.
     assert "openaipublic.blob.core.windows.net:443" in egress
 
 
 def test_the_accountant_reaches_its_odoo_through_the_gateway_and_terra_nasa():
-    accountant = yaml.safe_load((AGENTS_DIR / "accountant.yaml").read_text())["policy"]["shield"]["egress"]
+    accountant = yaml.safe_load((AGENTS_DIR / "accountant.yaml").read_text())["policy"]["shield"][
+        "egress"
+    ]
     assert "mcp.datalayer.run:443" in accountant
     assert not any("odoo" in entry for entry in accountant)
     terra = yaml.safe_load((AGENTS_DIR / "terra.yaml").read_text())["policy"]["shield"]["egress"]
@@ -145,7 +150,9 @@ def test_the_firewall_schema_is_agent_shields_own_verbatim():
         return tuple(int(piece) for piece in version.split(".")[:3])
 
     if parts(installed) < parts(policies.SHIELD_FIREWALL_SCHEMA_SOURCE_VERSION):
-        pytest.skip(f"the carried firewall schema is agent-shield {policies.SHIELD_FIREWALL_SCHEMA_SOURCE_VERSION}'s")
+        pytest.skip(
+            f"the carried firewall schema is agent-shield {policies.SHIELD_FIREWALL_SCHEMA_SOURCE_VERSION}'s"
+        )
     carried = json.loads(policies.SHIELD_FIREWALL_SCHEMA_PATH.read_text())
     assert carried == firewall.firewall_json_schema()
     # And every agent's rules are ones the package's own model takes.

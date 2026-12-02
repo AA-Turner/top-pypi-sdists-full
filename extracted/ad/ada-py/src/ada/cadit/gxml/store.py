@@ -1,0 +1,175 @@
+import pathlib
+
+from ada import Part
+from ada.cadit.gxml.read.helpers import (
+    apply_mass_density_factors,
+    yield_plate_elems_to_plate,
+)
+from ada.cadit.gxml.read.read_bcs import get_boundary_conditions
+from ada.cadit.gxml.read.read_beams import el_to_beam
+from ada.cadit.gxml.read.read_equipment import get_equipment
+from ada.cadit.gxml.read.read_joints import get_joints
+from ada.cadit.gxml.read.read_loads import get_loads
+from ada.cadit.gxml.read.read_masses import get_masses
+from ada.cadit.gxml.read.read_materials import get_materials
+from ada.cadit.gxml.read.read_sections import get_sections
+from ada.cadit.gxml.read.read_sets import get_sets
+from ada.cadit.gxml.sat_helpers import write_xml_sat_text_to_file
+from ada.cadit.gxml.xml_parse import read_genie_xml_root
+from ada.cadit.sat.store import SatReaderFactory
+from ada.config import Config, logger
+
+#: The property table, not ``.//thickness``: a meshed workspace also records the thicknesses its
+#: mesh used as ``<thickness thickness_ref=".." id=".."/>`` under ``create_mesh/mirror_model``,
+#: with no ``name`` and no value (see ``read_sections.SECTIONS_PATH``).
+THICKNESSES_PATH = "./model/structure_domain/properties/thicknesses/thickness"
+
+#: The faces GeniE's ``<hole>`` concepts cut out of their plates (``<interior>``; the
+#: ``<boundary>`` names the edge around them).
+HOLE_INTERIOR_FACES_PATH = "./model/structure_domain/structures/structure/hole/interior//face"
+
+
+class GxmlStore:
+    def __init__(self, xml_path: pathlib.Path):
+        if isinstance(xml_path, str):
+            xml_path = pathlib.Path(xml_path).resolve().absolute()
+
+        self.sat_file = xml_path.with_suffix(".sat")
+
+        if not self.sat_file.exists():
+            logger.info("SAT file does not exist. Creating SAT file")
+            write_xml_sat_text_to_file(xml_file=xml_path, out_file=self.sat_file)
+        elif self.sat_file.exists() and self.sat_file.lstat().st_ctime < xml_path.lstat().st_ctime:
+            logger.info("XML file is newer than SAT file. Updating SAT file")
+            write_xml_sat_text_to_file(xml_file=xml_path, out_file=self.sat_file)
+
+        self.xml_root = read_genie_xml_root(xml_path)
+        self.sat_factory = SatReaderFactory(self.sat_file)
+
+        model = self.xml_root.find(".//model")
+        p = Part(model.attrib["name"])
+        self.p = p
+        p._sections = get_sections(self.xml_root, p)
+        p._materials = get_materials(self.xml_root, p)
+
+    def iter_geometry_from_xml(self):
+        yield from self.iter_beams_from_xml()
+        yield from self.iter_plates_from_xml()
+
+    def iter_beams_from_xml(self):
+        from .read.read_hinges import get_hinges
+
+        p = self.p
+        resolver = self.sat_factory.get_named_edge_curve
+        hinges = get_hinges(self.xml_root)
+
+        for bm in self.xml_root.iterfind(".//straight_beam"):
+            yield from el_to_beam(bm, p, hinges=hinges)
+
+        for curved_bm in self.xml_root.iterfind(".//curved_beam"):
+            yield from el_to_beam(curved_bm, p, edge_curve_resolver=resolver, hinges=hinges)
+
+    def iter_plate_shell_elem(self):
+        for fp in self.xml_root.iterfind(".//flat_plate"):
+            yield fp
+
+        for fp in self.xml_root.iterfind(".//curved_shell"):
+            yield fp
+
+    def iter_plates_from_xml(self):
+        # Always-build flat-polygon dict (planar fallback). This is
+        # what gets attached to a PlateCurved as ``_flat_fallback_pts``
+        # so a downstream OCC tessellation failure can degrade
+        # gracefully to a flat plate instead of dropping the plate
+        # entirely. Without this, the recent SAT exppc surface/curve
+        # peel work caused a regression: faces that previously failed
+        # advanced-face conversion (and therefore rendered flat via
+        # ``Plate.from_3d_points``) now succeed advanced-face but
+        # then fail the strict ``p-curve update incomplete`` guard
+        # in surfaces.py — vanishing from output instead of falling
+        # back.
+        # ``edge_curves_d`` carries the analytic arc segments (circle/ellipse plate boundaries) parallel
+        # to the corner points, so the flat-plate build can keep them analytic instead of the reader
+        # sampling them into straight outline points. Keyed by face name, same as ``flat_d``.
+        flat_d = {}
+        edge_curves_d = {}
+        for name, points, edge_curves in self.sat_factory.iter_flat_plates():
+            flat_d[name] = points
+            if edge_curves:
+                edge_curves_d[name] = edge_curves
+        sat_d = dict(flat_d)
+        if Config().gxml_import_advanced_faces is True:
+            sat_faces = {name: geom for name, geom in self.sat_factory.iter_curved_face()}
+            sat_d.update(sat_faces)
+
+        thick_map = dict()
+        for thickn in self.xml_root.iterfind(THICKNESSES_PATH):
+            res = thickn.find(".//constant_thickness")
+            thick_map[thickn.attrib["name"]] = float(res.attrib["th"])
+
+        # A GeniE hole is a concept of its own over a face of the plate's sheet: the plate
+        # names the disc inside the hole as one of its faces (GeniE's own ``area`` of a 4 x 3
+        # plate with a 0.8 m round hole is 12), and the hole names that disc as its interior
+        # and the edge around it as its boundary. adapy has no hole concept, so the hole is
+        # made geometry instead: the disc is not the plate's, and the face around it keeps the
+        # hole as an inner loop.
+        hole_faces = {f.attrib["face_ref"] for f in self.xml_root.iterfind(HOLE_INTERIOR_FACES_PATH)}
+
+        resolver = self.sat_factory.get_named_face_normal
+        for fp in self.xml_root.iterfind(".//flat_plate"):
+            yield from yield_plate_elems_to_plate(
+                fp,
+                self.p,
+                sat_d,
+                thick_map,
+                flat_fallback_d=flat_d,
+                face_normal_resolver=resolver,
+                edge_curves_d=edge_curves_d,
+                excluded_faces=hole_faces,
+            )
+
+        for fp in self.xml_root.iterfind(".//curved_shell"):
+            yield from yield_plate_elems_to_plate(
+                fp,
+                self.p,
+                sat_d,
+                thick_map,
+                flat_fallback_d=flat_d,
+                face_normal_resolver=resolver,
+                edge_curves_d=edge_curves_d,
+                excluded_faces=hole_faces,
+            )
+
+    def to_part(self, extract_joints=False) -> Part:
+        from ada.api.containers import Beams, Plates
+
+        p = self.p
+        p._plates = Plates(self.iter_plates_from_xml(), parent=p)
+        p._beams = Beams(self.iter_beams_from_xml(), parent=p)
+
+        for bm in p.beams:
+            p.nodes.add(bm.n1)
+            p.nodes.add(bm.n2)
+        p._groups = get_sets(self.xml_root, p)
+        if extract_joints is True:
+            p._connections = get_joints(self.xml_root, p)
+
+        get_boundary_conditions(self.xml_root, p, edge_curve_resolver=self.sat_factory.get_named_edge_curve)
+        get_masses(self.xml_root, p)
+        # after the plates: a surface load names its plate
+        get_loads(self.xml_root, p)
+        get_equipment(self.xml_root, p)
+
+        all_plates = len(p.plates)
+        all_beams = len(p.beams)
+        all_joints = len(p.connections)
+
+        apply_mass_density_factors(self.xml_root, p)
+
+        # everything no reader above looks at, named (unread.py)
+        from .read.unread import report_unread
+
+        report_unread(self.xml_root)
+
+        logger.info(f"Finished importing Genie XML (beams={all_beams}, plates={all_plates}, joints={all_joints})")
+        return p

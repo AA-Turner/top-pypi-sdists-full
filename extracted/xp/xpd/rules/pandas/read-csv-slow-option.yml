@@ -1,0 +1,73 @@
+id: read-csv-slow-option
+language: python
+severity: warning
+message: engine="python" reads the file on one thread and in Python. Drop it unless an option needs it.
+rule:
+  kind: keyword_argument
+  all:
+    - follows: { regex: '^,$' }
+    - has: { field: name, regex: ^engine$ }
+    - has: { field: value, regex: '^["'']python["'']$' }
+  inside:
+    kind: argument_list
+    inside: { kind: call, has: { field: function, regex: '(^|\.)(read_csv|read_table)$' } }
+    not:
+      has:
+        kind: keyword_argument
+        any:
+          - has: { field: name, regex: ^skipfooter$ }
+          - all:
+              - has: { field: name, regex: ^(sep|delimiter)$ }
+              - has: { field: value, regex: '^r?["''](..+)["'']$' }
+              - not: { has: { field: value, regex: '^r?["'']\\s\+["'']$' } }
+fix:
+  template: ''
+  expandStart: { regex: ',' }
+metadata: { fix: unsafe }
+---
+id: read-csv-slow-option
+language: python
+severity: warning
+message: engine="python" reads the file on one thread and in Python. Drop it unless an option needs it.
+rule:
+  kind: keyword_argument
+  all:
+    - not: { follows: { regex: '^,$' } }
+    - has: { field: name, regex: ^engine$ }
+    - has: { field: value, regex: '^["'']python["'']$' }
+  inside:
+    kind: argument_list
+    inside: { kind: call, has: { field: function, regex: '(^|\.)(read_csv|read_table)$' } }
+    not:
+      has:
+        kind: keyword_argument
+        any:
+          - has: { field: name, regex: ^skipfooter$ }
+          - all:
+              - has: { field: name, regex: ^(sep|delimiter)$ }
+              - has: { field: value, regex: '^r?["''](..+)["'']$' }
+              - not: { has: { field: value, regex: '^r?["'']\\s\+["'']$' } }
+---
+id: read-csv-slow-option
+language: python
+severity: warning
+message: low_memory=False reads the whole file before it infers types, which turns off reading on several threads. Pass dtype= for the columns that need it instead.
+rule:
+  kind: keyword_argument
+  all:
+    - has: { field: name, regex: ^low_memory$ }
+    - has: { field: value, regex: ^False$ }
+  inside:
+    kind: argument_list
+    inside: { kind: call, has: { field: function, regex: '(^|\.)(read_csv|read_table)$' } }
+---
+id: read-csv-slow-option
+language: python
+severity: warning
+message: sep=None makes read_csv guess the separator with the Python engine, which reads one row at a time. Name the separator.
+rule:
+  pattern: $PD.read_csv($$$A)
+  has: { field: arguments, has: { kind: keyword_argument, regex: '^(sep|delimiter)\s*=\s*None$' } }
+constraints:
+  PD: { regex: '^(pd|pandas)$' }
+

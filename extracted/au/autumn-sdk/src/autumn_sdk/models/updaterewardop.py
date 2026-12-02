@@ -83,12 +83,55 @@ class UpdateRewardCouponPromoCodeRequest(BaseModel):
         return m
 
 
+class CouponAddPromoCodeTypedDict(TypedDict):
+    code: str
+    global_max_redemption: NotRequired[Nullable[int]]
+    first_time_transaction: NotRequired[Nullable[bool]]
+
+
+class CouponAddPromoCode(BaseModel):
+    code: str
+
+    global_max_redemption: OptionalNullable[int] = UNSET
+
+    first_time_transaction: OptionalNullable[bool] = UNSET
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["global_max_redemption", "first_time_transaction"])
+        nullable_fields = set(["global_max_redemption", "first_time_transaction"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
 class UpdateRewardCouponRequestTypedDict(TypedDict):
     name: NotRequired[str]
     plan_ids: NotRequired[Nullable[List[str]]]
     r"""Plan IDs must be unique. Null applies the coupon to all plans."""
     promo_codes: NotRequired[List[UpdateRewardCouponPromoCodeRequestTypedDict]]
     r"""Replaces the existing promo codes when provided."""
+    add_promo_codes: NotRequired[List[CouponAddPromoCodeTypedDict]]
+    r"""Adds these promo codes and keeps the existing ones. Cannot be combined with promo_codes."""
+    remove_promo_codes: NotRequired[List[str]]
+    r"""Removes these promo codes and keeps the others. Cannot be combined with promo_codes."""
 
 
 class UpdateRewardCouponRequest(BaseModel):
@@ -100,9 +143,17 @@ class UpdateRewardCouponRequest(BaseModel):
     promo_codes: Optional[List[UpdateRewardCouponPromoCodeRequest]] = None
     r"""Replaces the existing promo codes when provided."""
 
+    add_promo_codes: Optional[List[CouponAddPromoCode]] = None
+    r"""Adds these promo codes and keeps the existing ones. Cannot be combined with promo_codes."""
+
+    remove_promo_codes: Optional[List[str]] = None
+    r"""Removes these promo codes and keeps the others. Cannot be combined with promo_codes."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["name", "plan_ids", "promo_codes"])
+        optional_fields = set(
+            ["name", "plan_ids", "promo_codes", "add_promo_codes", "remove_promo_codes"]
+        )
         nullable_fields = set(["plan_ids"])
         serialized = handler(self)
         m = {}
@@ -205,12 +256,41 @@ class UpdateRewardFeatureGrantPromoCodeRequest(BaseModel):
         return m
 
 
+class FeatureGrantAddPromoCodeTypedDict(TypedDict):
+    code: str
+    max_uses: Nullable[int]
+
+
+class FeatureGrantAddPromoCode(BaseModel):
+    code: str
+
+    max_uses: Nullable[int]
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                m[k] = val
+
+        return m
+
+
 class UpdateRewardFeatureGrantRequestTypedDict(TypedDict):
     name: NotRequired[str]
     grants: NotRequired[List[UpdateRewardGrantRequestTypedDict]]
     r"""Replaces the existing grants when provided."""
     promo_codes: NotRequired[List[UpdateRewardFeatureGrantPromoCodeRequestTypedDict]]
     r"""Replaces the existing promo codes when provided."""
+    add_promo_codes: NotRequired[List[FeatureGrantAddPromoCodeTypedDict]]
+    r"""Adds these promo codes and keeps the existing ones. Cannot be combined with promo_codes."""
+    remove_promo_codes: NotRequired[List[str]]
+    r"""Removes these promo codes and keeps the others. Cannot be combined with promo_codes."""
 
 
 class UpdateRewardFeatureGrantRequest(BaseModel):
@@ -222,9 +302,17 @@ class UpdateRewardFeatureGrantRequest(BaseModel):
     promo_codes: Optional[List[UpdateRewardFeatureGrantPromoCodeRequest]] = None
     r"""Replaces the existing promo codes when provided."""
 
+    add_promo_codes: Optional[List[FeatureGrantAddPromoCode]] = None
+    r"""Adds these promo codes and keeps the existing ones. Cannot be combined with promo_codes."""
+
+    remove_promo_codes: Optional[List[str]] = None
+    r"""Removes these promo codes and keeps the others. Cannot be combined with promo_codes."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["name", "grants", "promo_codes"])
+        optional_fields = set(
+            ["name", "grants", "promo_codes", "add_promo_codes", "remove_promo_codes"]
+        )
         serialized = handler(self)
         m = {}
 

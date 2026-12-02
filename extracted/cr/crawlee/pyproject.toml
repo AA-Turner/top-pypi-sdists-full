@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "crawlee"
-version = "1.11.4"
+version = "1.11.5"
 description = "Crawlee for Python"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

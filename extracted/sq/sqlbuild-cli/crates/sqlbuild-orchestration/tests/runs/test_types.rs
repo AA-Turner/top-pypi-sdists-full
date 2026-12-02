@@ -1,0 +1,1001 @@
+//! Expected queue outcomes for each real control-store backend.
+
+use std::collections::BTreeSet;
+
+use uuid::Uuid;
+
+use crate::credentials::models::BuiltinRole;
+use crate::runs::models::{NodeOutcome, RerunRequest, RunOrigin, RunOutcome, RunStatus};
+
+pub(crate) use crate::store::tests::fault_types::TransactionFault;
+use crate::store::tests::store_test_types::Backend;
+
+pub(crate) struct PersonRunPermissionTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) role: BuiltinRole,
+    pub(crate) settings_range: std::ops::Range<usize>,
+    pub(crate) expected_allowed: bool,
+}
+
+pub(crate) struct QueueStateTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_claim_order: [u128; 3],
+}
+
+pub(crate) struct ScopedClaimTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_selected_run: u128,
+    pub(crate) expected_unscoped_run: u128,
+}
+
+pub(crate) struct PriorityClaimsTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_initial_claims: [u128; 2],
+    pub(crate) expected_claim_events: usize,
+    pub(crate) expected_terminal_events: usize,
+}
+
+pub(crate) struct GroupLimitTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_unblocked_run: u128,
+}
+
+pub(crate) struct BacklogClaimTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_independent_run: u128,
+}
+
+pub(crate) struct CoalescedRunTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_runs: usize,
+}
+
+pub(crate) struct ClaimFailureTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_run: u128,
+}
+
+pub(crate) struct RunLifecycleTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_status: RunStatus,
+}
+
+pub(crate) struct RerunExecutionTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) request: RerunRequest,
+    pub(crate) expected_applied: bool,
+    pub(crate) expected_selection: BTreeSet<String>,
+    pub(crate) expected_jobs: &'static [&'static str],
+}
+
+pub(crate) struct RunMonitorTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_statuses: [RunStatus; 5],
+}
+
+pub(crate) struct MonitorBacklogTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) run_count: usize,
+    pub(crate) expected_batches: [usize; 3],
+}
+
+pub(crate) struct AdmissionParent {
+    pub(crate) holds: &'static [&'static str],
+    pub(crate) children: &'static [&'static [&'static str]],
+}
+
+pub(crate) struct GroupAdmissionTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) limits: &'static [(&'static str, u32)],
+    pub(crate) parents: &'static [AdmissionParent],
+    pub(crate) expected_running: usize,
+}
+
+pub(crate) struct GroupChildLimitTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_claimed_together: usize,
+    pub(crate) expected_jobs: BTreeSet<&'static str>,
+}
+
+pub(crate) struct GroupQueueTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) group_count: usize,
+    pub(crate) node_count: usize,
+    pub(crate) expected_max_claim_millis: u128,
+}
+
+pub(crate) struct MixedAdmissionTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) physical_priority: i64,
+    pub(crate) parent_priority: i64,
+    pub(crate) expected_selections: [&'static str; 2],
+}
+
+/// Who runs an ad-hoc case: Admin, Developer, Operator, a person with no role, or one whose project role may build by hand but not rerun.
+#[derive(Clone, Copy)]
+pub(crate) enum AdhocPerson {
+    Admin,
+    Developer,
+    Operator,
+    Stranger,
+    Builder,
+}
+
+/// The people the ad-hoc fixture provisions.
+pub(crate) struct AdhocPeople {
+    pub(crate) admin: Uuid,
+    pub(crate) developer: Uuid,
+    pub(crate) operator: Uuid,
+    pub(crate) stranger: Uuid,
+    pub(crate) builder: Uuid,
+}
+
+impl AdhocPeople {
+    pub(crate) fn of(&self, person: AdhocPerson) -> Uuid {
+        match person {
+            AdhocPerson::Admin => self.admin,
+            AdhocPerson::Developer => self.developer,
+            AdhocPerson::Operator => self.operator,
+            AdhocPerson::Stranger => self.stranger,
+            AdhocPerson::Builder => self.builder,
+        }
+    }
+}
+
+/// One person's command: what its dry run decides and what launching it does.
+pub(crate) struct AdhocCommandTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) person: AdhocPerson,
+    pub(crate) command: &'static [&'static str],
+    pub(crate) priority: i64,
+    pub(crate) reason: &'static str,
+    pub(crate) expected_check: serde_json::Value,
+    pub(crate) expected_launch: Result<bool, u16>,
+}
+
+/// A person's build that names past runs: what its dry run decides, how it goes beyond them, and what launching it does.
+pub(crate) struct RerunScopeTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) person: AdhocPerson,
+    pub(crate) command: &'static [&'static str],
+    pub(crate) expected_check: serde_json::Value,
+    pub(crate) expected_beyond: Option<&'static str>,
+    pub(crate) expected_launch: Result<bool, (u16, Option<&'static str>)>,
+}
+
+/// A build naming a run still under way: what its dry run selects and what it reports the run had failed and skipped so far.
+pub(crate) struct RunSoFarTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) command: &'static [&'static str],
+    pub(crate) expected_selection: &'static [&'static str],
+    /// The named run as written, and how many nodes it had failed and how many those failures block.
+    pub(crate) expected_so_far: (&'static str, usize, usize),
+}
+
+/// A rerun's frozen selection against what its one named run selected and failed.
+pub(crate) struct RerunAuditTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) selection: &'static [&'static str],
+    pub(crate) expected_within: bool,
+}
+
+/// The CLI's planner reduced to exact keys, `job:`, `run:`, `failed:` and `skipped:` terms (`+`, `,`) and a few flags.
+pub(crate) struct ExactKeyPlanner;
+
+/// Every test's publications share one cache; snapshot IDs and scopes are unique per test.
+static EXACT_KEY_PUBLICATIONS: crate::runs::models::PublicationCache =
+    crate::runs::models::PublicationCache::new();
+
+impl crate::runs::types::CommandPlanner for ExactKeyPlanner {
+    fn preparer(&self) -> crate::runs::types::Preparer {
+        |resources: Vec<crate::runs::models::PlannerResource>,
+         jobs: crate::runs::models::PublishedJobs|
+         -> std::sync::Arc<dyn crate::runs::types::PreparedPublication> {
+            std::sync::Arc::new(ExactKeyPublication { resources, jobs })
+        }
+    }
+
+    fn publications(&self) -> &crate::runs::models::PublicationCache {
+        &EXACT_KEY_PUBLICATIONS
+    }
+}
+
+/// One publication as [`ExactKeyPlanner`] prepared it.
+#[derive(Debug)]
+pub(crate) struct ExactKeyPublication {
+    resources: Vec<crate::runs::models::PlannerResource>,
+    jobs: crate::runs::models::PublishedJobs,
+}
+
+impl crate::runs::types::PreparedPublication for ExactKeyPublication {
+    /// The IDs `run:`, `failed:` and `skipped:` terms name.
+    fn run_selector_ids(&self, texts: &[String]) -> std::collections::BTreeSet<String> {
+        texts
+            .iter()
+            .flat_map(|text| text.split(','))
+            .filter_map(|part| past_run_part(part.trim_end_matches('+')))
+            .map(|(_, id)| id.to_owned())
+            .collect()
+    }
+
+    /// Exact keys only: each token names one published key, and an unknown one is refused with its position.
+    fn evaluate(
+        &self,
+        (select, exclude): (&str, &str),
+        _past: &crate::runs::types::PastRuns,
+    ) -> Result<Vec<String>, Box<crate::runs::models::SelectionProblem>> {
+        let known = |field: crate::runs::models::SelectionField, text: &str| {
+            let mut keys: std::collections::BTreeSet<String> = Default::default();
+            for token in text.split(' ').filter(|token| !token.is_empty()) {
+                if !self.resources.iter().any(|resource| resource.key == token) {
+                    let start = text.find(token).unwrap_or_default();
+                    return Err(Box::new(crate::runs::models::SelectionProblem {
+                        code: Some("S007".into()),
+                        message: format!("unknown selector name '{token}'"),
+                        help: None,
+                        location: Some(crate::runs::models::SelectionLocation {
+                            field,
+                            token: token.to_owned(),
+                            start: u32::try_from(start).unwrap_or_default(),
+                            end: u32::try_from(start + token.len()).unwrap_or_default(),
+                        }),
+                        suggestions: Vec::new(),
+                        refused: None,
+                    }));
+                }
+                keys.insert(token.to_owned());
+            }
+            Ok(keys)
+        };
+        let selected = known(crate::runs::models::SelectionField::Select, select)?;
+        let excluded = known(crate::runs::models::SelectionField::Exclude, exclude)?;
+        let selected = if select.trim().is_empty() {
+            self.resources
+                .iter()
+                .map(|resource| resource.key.clone())
+                .collect()
+        } else {
+            selected
+        };
+        Ok(selected.difference(&excluded).cloned().collect())
+    }
+
+    /// One entry per published kind.
+    fn vocabulary(&self) -> crate::runs::models::SelectionVocabulary {
+        let mut kinds: std::collections::BTreeMap<String, u64> = Default::default();
+        for resource in &self.resources {
+            let kind = resource.key.split_once(':').map_or("", |(kind, _)| kind);
+            *kinds.entry(kind.to_owned()).or_default() += 1;
+        }
+        crate::runs::models::SelectionVocabulary {
+            kinds: kinds
+                .into_iter()
+                .map(|(value, count)| crate::runs::models::VocabularyEntry { value, count })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    fn plan(
+        &self,
+        command: &[String],
+        past: &crate::runs::types::PastRuns,
+    ) -> Result<crate::runs::models::CommandPlan, String> {
+        let resources = &self.resources;
+        let mut plan = crate::runs::models::CommandPlan {
+            verb: command.first().cloned().unwrap_or_default(),
+            selection: Default::default(),
+            settings: Default::default(),
+            jobs: Default::default(),
+            job_settings: Default::default(),
+        };
+        let mut excluded: std::collections::BTreeSet<String> = Default::default();
+        let mut excluding = false;
+        let mut tokens = command.iter().skip(1);
+        while let Some(token) = tokens.next() {
+            let keys: Vec<String> = match token.as_str() {
+                "--full-refresh" => {
+                    plan.settings
+                        .insert("full_refresh".into(), serde_json::json!(true));
+                    continue;
+                }
+                "--no-load-sources" => {
+                    plan.settings
+                        .insert("load_sources".into(), serde_json::json!(false));
+                    continue;
+                }
+                "--load" | "--reload" => {
+                    let name = if token == "--load" {
+                        "load_sources"
+                    } else {
+                        "reload"
+                    };
+                    plan.settings.insert(name.into(), serde_json::json!(true));
+                    continue;
+                }
+                "--vars" => {
+                    let text = tokens.next().ok_or("--vars needs a JSON object")?;
+                    let vars: serde_json::Value =
+                        serde_json::from_str(text).map_err(|error| error.to_string())?;
+                    plan.settings.insert("vars".into(), vars);
+                    continue;
+                }
+                "--warehouse" => {
+                    let name = tokens.next().ok_or("--warehouse needs a name")?;
+                    plan.settings
+                        .insert("warehouse".into(), serde_json::json!(name));
+                    continue;
+                }
+                "--select" | "--exclude" => {
+                    excluding = token == "--exclude";
+                    continue;
+                }
+                term => {
+                    let mut parts = term.split(',').map(|part| self.part_keys(part, past));
+                    let mut keys = parts.next().unwrap_or_else(|| Ok(Default::default()))?;
+                    for part in parts {
+                        let part = part?;
+                        keys.retain(|key| part.contains(key));
+                    }
+                    keys.into_iter().collect()
+                }
+            };
+            if excluding {
+                excluded.extend(keys);
+            } else {
+                plan.selection.extend(keys);
+            }
+        }
+        if plan.selection.is_empty() && !excluded.is_empty() {
+            plan.selection = resources
+                .iter()
+                .map(|resource| resource.key.clone())
+                .collect();
+        }
+        plan.selection.retain(|key| !excluded.contains(key));
+        // As the CLI's planner: a load is a build of its sources with loading on and no tests or audits.
+        if plan.verb == "load" {
+            for name in ["run_tests", "run_audits"] {
+                plan.settings.insert(name.into(), serde_json::json!(false));
+            }
+            if !plan.settings.contains_key("reload") {
+                plan.settings
+                    .insert("load_sources".into(), serde_json::json!(true));
+            }
+        }
+        Ok(plan)
+    }
+}
+
+impl ExactKeyPublication {
+    /// The keys one intersected part names: an exact key, `job:NAME`, or a past run's nodes, with `+` adding descendants.
+    fn part_keys(
+        &self,
+        part: &str,
+        past: &crate::runs::types::PastRuns,
+    ) -> Result<std::collections::BTreeSet<String>, String> {
+        let bare = part.trim_end_matches('+');
+        let mut keys: std::collections::BTreeSet<String> = match past_run_part(bare) {
+            Some((kind, id)) => {
+                let run = past.get(id).ok_or(format!("no run '{id}'"))?;
+                match kind {
+                    "run" => run.selected.clone(),
+                    "failed" => run.failed.clone(),
+                    _ => run.skipped.clone(),
+                }
+            }
+            None if self.resources.iter().any(|resource| resource.key == bare) => {
+                std::iter::once(bare.to_owned()).collect()
+            }
+            None => bare
+                .strip_prefix("job:")
+                .and_then(|name| self.jobs.selections.get(name))
+                .cloned()
+                .ok_or(format!("{bare} is not available for ad-hoc runs"))?,
+        };
+        let mut grown = part.ends_with('+');
+        while grown {
+            let dependents: Vec<String> = self
+                .resources
+                .iter()
+                .filter(|resource| !keys.contains(&resource.key))
+                .filter(|resource| resource.deps.iter().any(|dep| keys.contains(dep)))
+                .map(|resource| resource.key.clone())
+                .collect();
+            grown = !dependents.is_empty();
+            keys.extend(dependents);
+        }
+        Ok(keys)
+    }
+}
+
+/// A `run:`, `failed:` or `skipped:` part as its kind and the run ID it names.
+fn past_run_part(part: &str) -> Option<(&str, &str)> {
+    let (kind, id) = part.split_once(':')?;
+    ["run", "failed", "skipped"]
+        .contains(&kind)
+        .then_some((kind, id))
+}
+
+pub(crate) struct NarrowingDenialTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) select: &'static [&'static str],
+    pub(crate) exclude: &'static [&'static str],
+    pub(crate) expected_denied: bool,
+}
+
+pub(crate) struct JobSubsetTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) job_key: &'static str,
+    pub(crate) select: &'static [&'static str],
+    pub(crate) exclude: &'static [&'static str],
+    /// The frozen selection, or `None` when the request is refused as invalid.
+    pub(crate) expected_selection: Option<&'static [&'static str]>,
+}
+
+/// A rerun of an ad-hoc build that pinned `nightly` to orders and inventory and `weekly` to inventory.
+pub(crate) struct PinnedRerunTestCase {
+    pub(crate) description: &'static str,
+    /// The source run's ID, unique per case.
+    pub(crate) source_id: u128,
+    pub(crate) nodes: &'static [&'static str],
+    /// Each pinned job's nodes in the rerun's frozen request.
+    pub(crate) expected_jobs: &'static [(&'static str, &'static [&'static str])],
+}
+
+/// A member's permissions, the jobs an ad-hoc build pins with the build-wide settings they give, and what launching it needs.
+pub(crate) struct PinnedPermissionTestCase {
+    pub(crate) description: &'static str,
+    /// The roles document generation that grants the member `permissions`.
+    pub(crate) generation: i64,
+    pub(crate) permissions: &'static [&'static str],
+    /// Each pinned job: its name, nodes and settings as JSON.
+    pub(crate) jobs: &'static [(&'static str, &'static [&'static str], &'static str)],
+    pub(crate) job_settings: &'static str,
+    /// The dry run's `[action, allowed, reason]` for each permission, as JSON.
+    pub(crate) expected_permissions: &'static str,
+    /// The launch, or the reason it is refused.
+    pub(crate) expected_launch: Result<(), &'static str>,
+}
+
+/// The build-wide settings a pinned job gave an ad-hoc build of `model:customers`, and what its rerun writes.
+pub(crate) struct PinnedWriteSetTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) source_id: u128,
+    pub(crate) job_settings: &'static str,
+    pub(crate) expected_write_set: &'static [&'static str],
+}
+
+pub(crate) struct NamedRerunTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) nodes: &'static [&'static str],
+    pub(crate) from_failure: bool,
+    /// The member holds view and run.rerun on `orders` only; otherwise the administrator asks.
+    pub(crate) by_member: bool,
+    /// The rerun's frozen selection, or `None` when it is refused.
+    pub(crate) expected_selection: Option<&'static [&'static str]>,
+    pub(crate) expected_denied: bool,
+}
+
+pub(crate) struct RunNodeErrorTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_message: &'static str,
+}
+
+pub(crate) struct JobDetailTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_order: [&'static str; 2],
+}
+
+#[derive(Debug)]
+pub(crate) struct RetryChainTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// Attempt numbers of the retries claimed, in order, while every run fails.
+    pub(crate) expected_attempts: Vec<u8>,
+    /// The wait a one-hour retry delay shows while the retry is queued.
+    pub(crate) expected_delayed_attempt: u8,
+}
+
+pub(crate) struct RunLogRetentionTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_artifacts: i64,
+    pub(crate) expected_runs: i64,
+}
+
+/// What a member of a group does once the job it depends on has failed.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum MemberReaction {
+    /// It runs, and the worker skips these nodes, each because of the failed node named.
+    Runs(Vec<(&'static str, &'static str)>),
+    /// The group ends it without running: its nodes are skipped because of the failed node.
+    Skipped,
+}
+
+pub(crate) struct GroupDependencyTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The group's `dependency_failure` document: each member whose policy is not `partial`.
+    pub(crate) dependency_failure: serde_json::Value,
+    pub(crate) expected_marts: MemberReaction,
+    pub(crate) expected_inventory: MemberReaction,
+}
+
+pub(crate) struct GroupMemberRetryTestCase {
+    /// How the member's node ended the attempt that retries.
+    pub(crate) first_outcome: crate::runs::models::NodeOutcome,
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The failing member's `retry_delay_seconds`.
+    pub(crate) delay_seconds: u32,
+    /// The member events the group run's timeline shows, in order.
+    pub(crate) expected_messages: &'static [&'static str],
+}
+
+pub(crate) struct RoundTripGroupTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// Each member's jobs it waits for, as publication freezes them.
+    pub(crate) expected_waits: serde_json::Value,
+    /// The order the group launches its members in.
+    pub(crate) expected_order: &'static [&'static str],
+}
+
+pub(crate) struct ProjectLimitTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) project_limit: u32,
+    pub(crate) server_cap: Option<u32>,
+    pub(crate) expected_running_per_location: usize,
+}
+
+pub(crate) struct WaitReasonTestCase {
+    pub(crate) description: &'static str,
+    /// Each node's upstream nodes.
+    pub(crate) deps: &'static [(&'static str, &'static [&'static str])],
+    pub(crate) jobs: serde_json::Value,
+    pub(crate) waits: serde_json::Value,
+    pub(crate) expected_reasons: serde_json::Value,
+}
+
+pub(crate) struct DeclarationCheckTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) jobs: serde_json::Value,
+    pub(crate) groups: serde_json::Value,
+    pub(crate) expected_error: &'static str,
+}
+
+/// Lookups of `(location and target, snapshot)` by small numbers, and which ones built their value.
+pub(crate) struct CacheLookupTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) lookups: &'static [(u8, u8)],
+    pub(crate) expected_built: &'static [bool],
+}
+
+/// Two first lookups of one snapshot, the first still building when the second arrives.
+pub(crate) struct ConcurrentLookupTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) first_value: u8,
+    pub(crate) second_value: u8,
+    /// The value each lookup got, how many builds ran and whether both share one value.
+    pub(crate) expected_outcome: (u8, u8, usize, bool),
+}
+
+/// A lookup whose build fails, then another of the same snapshot.
+pub(crate) struct FailedBuildTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) failure: &'static str,
+    pub(crate) retried_value: u8,
+    /// The failed lookup's error and the retried lookup's value.
+    pub(crate) expected_outcome: (Option<&'static str>, Option<u8>),
+}
+
+/// A command checked before and after a publication adds the node it names.
+pub(crate) struct NewerPublicationTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) command: &'static [&'static str],
+    pub(crate) added_node: &'static str,
+    pub(crate) expected_before_error: &'static str,
+    pub(crate) expected_after_selection: &'static [&'static str],
+}
+
+/// A selection's count, page of keys, next offset and refusal message.
+pub(crate) type ExpectedSelection = (
+    u64,
+    &'static [&'static str],
+    Option<u32>,
+    Option<&'static str>,
+);
+
+/// One person's selection request: the count, page, next offset and refusal message it returns, or the HTTP status refusing it.
+pub(crate) struct SelectionRequestTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) person: AdhocPerson,
+    pub(crate) select: &'static str,
+    pub(crate) exclude: &'static str,
+    pub(crate) limit: Option<u32>,
+    pub(crate) expected_outcome: Result<ExpectedSelection, u16>,
+}
+
+/// A queued run: its ID, priority and each pool it takes as `(pool, amount, limit)`.
+pub(crate) type PooledRun = (u128, i64, &'static [(&'static str, u32, u32)]);
+
+pub(crate) struct PoolAmountTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) runs: &'static [PooledRun],
+    pub(crate) caps: &'static [(&'static str, u32)],
+    pub(crate) expected_claimed: &'static [u128],
+    pub(crate) expected_slots: &'static [(&'static str, i64)],
+}
+
+pub(crate) struct GroupMemberSettingsTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// Each member job's `ignore_audit_failures` setting and the audit failures its run ignores.
+    pub(crate) members: [(&'static str, bool, u32); 2],
+    pub(crate) expected_group_status: RunStatus,
+    pub(crate) expected_group_ignored: u32,
+}
+
+pub(crate) struct NodeEventResourcesTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// Each node and check event's type, resource kind and resource name, in the order they happened.
+    pub(crate) expected_named: [(&'static str, &'static str, &'static str); 4],
+    /// The check result's name, check ID, result ID and rows found, as the run's events report them.
+    pub(crate) expected_check: CheckFields,
+    /// The check result's outcome, and why it didn't run when it is `not_run`.
+    pub(crate) stored_outcome: &'static str,
+    pub(crate) not_run_reason: Option<&'static str>,
+    /// The check event's summary: the reason a not-run audit gives, never error text.
+    pub(crate) expected_message: Option<&'static str>,
+}
+
+/// A check result's name, check ID, result ID and rows found.
+pub(crate) type CheckFields = (Option<String>, Option<String>, Option<String>, Option<i64>);
+
+pub(crate) struct NodeOfTestCase {
+    pub(crate) description: &'static str,
+    /// The node identity columns a run's events read selects from an event's payload.
+    pub(crate) fields: &'static [(&'static str, &'static str)],
+    pub(crate) expected_node: Option<(&'static str, &'static str)>,
+}
+
+/// A store upgraded from before 0.245, whose stored run requests still carry `concurrency_groups`.
+pub(crate) struct StoredRequestTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The source's claim, its retry's origin, its person rerun's status and the rerun's cancellation.
+    pub(crate) expected_outcomes: (bool, RunOrigin, RunStatus, RunStatus),
+}
+
+/// One run node as the run's node list reads it back.
+pub(crate) type NodeResultRow = (
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+    (Option<i64>, Option<i64>, Option<i64>),
+    Option<&'static str>,
+);
+
+pub(crate) struct NodeResultsTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// Each node's key, status, materialization, (rows affected, table rows, rows so far) and why it changed nothing.
+    pub(crate) expected_nodes: &'static [NodeResultRow],
+    pub(crate) expected_not_run: i64,
+}
+
+/// What a run's node list tells each of its failed nodes about a missing secret.
+pub(crate) struct MissingSecretNodesTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_nodes: &'static [(&'static str, Option<&'static str>)],
+}
+
+pub(crate) struct LaunchEventTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) container_id: Option<&'static str>,
+    pub(crate) expected_message: &'static str,
+}
+
+pub(crate) struct CancelledRerunTestCase {
+    pub(crate) description: &'static str,
+    /// The outcomes of `customers`, `inventory` and `orders`, in that order.
+    pub(crate) outcomes: [NodeOutcome; 3],
+    pub(crate) run_outcome: RunOutcome,
+    /// How many times a person asked to cancel the run.
+    pub(crate) cancel_requests: usize,
+    pub(crate) expected_retried: Vec<&'static str>,
+    pub(crate) expected_rerun: Vec<&'static str>,
+}
+
+/// The start columns a run's events read selects from an `invocation_started` event, and its message.
+pub(crate) struct StartMessageTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) fields: Vec<(&'static str, serde_json::Value)>,
+    pub(crate) expected_message: Option<&'static str>,
+}
+
+/// A node the worker reports finished: its key, outcome and failure phase.
+pub(crate) type ReportedNode = (
+    &'static str,
+    crate::runs::models::NodeOutcome,
+    Option<&'static str>,
+);
+
+pub(crate) struct RunFailureEventTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) nodes: &'static [ReportedNode],
+    pub(crate) failed_end_audits: &'static [&'static str],
+    pub(crate) expected_summary: RunFailureSummary,
+}
+
+pub(crate) struct RunFailureListingTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The most store statements listing a full page of runs that all failed outside any node may issue.
+    pub(crate) expected_statement_budget: usize,
+}
+
+/// The parts of a `run_failed` event a test compares; node links are relative to the run's page.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct RunFailureSummary {
+    pub(crate) links_to_run: bool,
+    /// The first failed node's phase, link and output link.
+    pub(crate) first_node: Option<(Option<String>, Option<String>, Option<String>)>,
+    /// The first failed audit's name, SQLSTATE and message.
+    pub(crate) first_audit: Option<(String, Option<String>, Option<String>)>,
+    pub(crate) failed_audit_count: i64,
+    pub(crate) succeeded_node_count: i64,
+    pub(crate) error: Option<(crate::runs::models::RunFailurePhase, Option<String>)>,
+}
+
+/// A typed run ID's run, and the keys it selected, failed and skipped.
+pub(crate) type ExpectedPastRun = (&'static str, u128, [&'static [&'static str]; 3]);
+
+pub(crate) struct PastRunLookupTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The run IDs as typed.
+    pub(crate) ids: &'static [&'static str],
+    /// Each typed ID's run, or the refusal.
+    pub(crate) expected_runs: Result<Vec<ExpectedPastRun>, &'static str>,
+}
+
+/// A rerun of a node that failed mid-run, and of what it blocked, while its job's run keeps building.
+pub(crate) struct MidRunRerunTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_waiting: &'static [&'static str],
+    pub(crate) expected_handed_over: &'static [(&'static str, u128)],
+    pub(crate) expected_statuses: &'static [(u128, RunStatus)],
+    pub(crate) expected_still_held: &'static [(&'static str, u128)],
+}
+
+/// Each held node's holder, and each node's waiters in claim order, by run name.
+pub(crate) type ClaimStage = (
+    &'static [(&'static str, &'static str)],
+    &'static [(&'static str, &'static [&'static str])],
+);
+
+/// A job run, two runs overlapping it in a cycle, and the job's retry, which all finish without deadlock.
+pub(crate) struct OverlappingRunsTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_admitted: ClaimStage,
+    pub(crate) expected_after_failure: ClaimStage,
+    pub(crate) expected_after_second: ClaimStage,
+    pub(crate) expected_after_third: ClaimStage,
+    pub(crate) expected_statuses: &'static [(&'static str, RunStatus)],
+}
+
+/// A run waiting on many nodes another run holds, as the holder gives them up.
+pub(crate) struct WaitingForTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) nodes: usize,
+    pub(crate) expected_last_node: &'static str,
+}
+
+/// A run waiting for a node a run in `holder_location` (0 the waiter's own, 1 another) holds, until it is released.
+pub(crate) struct WaitEventsTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) holder_location: usize,
+    pub(crate) expected_holder: Option<u128>,
+}
+
+/// A run waiting for nodes a silent run holds, heartbeating through the wait.
+pub(crate) struct WaitingHeartbeatTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_statuses: [RunStatus; 2],
+}
+
+/// Who reads a run's lineage in a run-edges case, as an index into the test's readers.
+#[derive(Clone, Copy)]
+pub(crate) enum EdgeReader {
+    Administrator = 0,
+    OrdersMember = 1,
+}
+
+/// A read of a run's lineage by `reader`, of the claimed run or of a run that does not exist.
+pub(crate) struct RunEdgesTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) reader: EdgeReader,
+    pub(crate) run_id: fn(Uuid) -> Uuid,
+    pub(crate) expected_edges: Option<&'static [(&'static str, &'static str)]>,
+    pub(crate) expected_denied: bool,
+}
+
+/// A job retrying a node that fails while the rest of its run goes on.
+pub(crate) struct MidRunRetryTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The line the source run's log shows for the failure it retries.
+    pub(crate) expected_retry_message: &'static str,
+}
+
+/// Retries a worker has claimed, retries waiting on a failed input, and a group's own retry.
+pub(crate) struct RetryBoundaryTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// What the run's end retries once a failed input held its readers back.
+    pub(crate) expected_end_retry: &'static [&'static str],
+}
+
+/// DuckShop's member-retry group run with its staging member claimed.
+pub(crate) struct MemberRetryGroup {
+    pub(crate) context: crate::credentials::models::AuditContext,
+    pub(crate) location_id: uuid::Uuid,
+    /// The location's administrator, and the support person, who may only view.
+    pub(crate) people: (uuid::Uuid, uuid::Uuid),
+    pub(crate) group: uuid::Uuid,
+    pub(crate) lease: crate::scheduler::models::SchedulerLease,
+    pub(crate) staging: crate::runs::models::RunClaim,
+}
+
+/// A person's retry of a failed member whose automatic retry waits out its delay.
+pub(crate) struct ReplacedMemberRetryTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The group run's lines for the member, oldest first.
+    pub(crate) expected_messages: &'static [&'static str],
+}
+
+/// A person's retry of a failed member, by scope.
+pub(crate) struct MemberRetryScopeTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) scope: crate::runs::models::RetryMemberScope,
+    /// The nodes the person's attempt builds.
+    pub(crate) expected_selection: &'static [&'static str],
+}
+
+/// The member retries a group run refuses along its life.
+pub(crate) struct MemberRetryRefusalTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// For a running member, a queued one, a job outside the group, a person without `run.rerun`, a member with nothing unfinished, and once the group run has ended.
+    pub(crate) expected_refusals: [&'static str; 6],
+}
+
+/// A person's cancel of one member of a running group run.
+pub(crate) struct MemberCancelRequestTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// For a person who may only view, a request without a reason, and a job outside the group.
+    pub(crate) expected_refusals: [&'static str; 3],
+    /// The cancelled member's status and reason, who cancelled it by name, and why.
+    pub(crate) expected_cancelled: (RunStatus, &'static str, &'static str, &'static str),
+    /// A second cancel of the member once it ended.
+    pub(crate) expected_ended_refusal: &'static str,
+    /// The group run's status and reason once staging succeeds.
+    pub(crate) expected_group: (RunStatus, &'static str),
+}
+
+/// A person's cancel of a member's automatic retry after the member failed.
+pub(crate) struct FailedMemberCancelTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The group run's status once its other member ends.
+    pub(crate) expected_group: RunStatus,
+    /// Replaying the cancel once a person retried the member: whether it applied again.
+    pub(crate) expected_replay: Result<bool, &'static str>,
+}
+
+/// A person's cancel of a member's later attempt after the member failed and its retry recovered.
+pub(crate) struct RecoveredMemberCancelTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The group run's status once its other member ends.
+    pub(crate) expected_group: RunStatus,
+}
+
+/// An automatic member retry that ends before it starts, such as one its worker refuses.
+pub(crate) struct UnstartedMemberRetryTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// How many automatic retries follow it once the policy's one retry is spent.
+    pub(crate) expected_later_retries: usize,
+}
+
+/// A person who may rerun only the nodes a member's narrowed retry selects.
+pub(crate) struct NodeLimitedMemberRetryTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// How the whole job and the unfinished nodes are each refused; empty when queued.
+    pub(crate) expected_refusals: [&'static str; 2],
+}
+
+/// A whole-job retry of a member inside a group run that reruns an earlier one.
+pub(crate) struct RerunGroupMemberRetryTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_selection: &'static [&'static str],
+}
+
+/// A group whose member starts after a new version publishes mid-run.
+pub(crate) struct GroupVersionTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The group file's `pin_version`.
+    pub(crate) pin_version: bool,
+    pub(crate) expected_policy: crate::runs::models::VersionPolicy,
+    /// The version the later member starts on.
+    pub(crate) expected_generation: i64,
+    /// Each stale input: node, built on, changed in, and whether the earlier member built it.
+    pub(crate) expected_stale_reads: &'static [(&'static str, i64, i64, bool)],
+}
+
+pub(crate) struct SkippedVersionTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The document version 3 replaces, and the DuckShop case entry it takes.
+    pub(crate) version_three: (&'static str, &'static str),
+    /// The version the later member starts on.
+    pub(crate) expected_generation: i64,
+    /// Each version the group run lists as skipped: generation, reason code and message.
+    pub(crate) expected_skipped: &'static [(i64, &'static str, &'static str)],
+    /// The group run's version events: type, severity and message.
+    pub(crate) expected_log: &'static [(&'static str, &'static str, &'static str)],
+}
+
+/// A person's retry of a failed member whose failure made another, ended member skip nodes.
+pub(crate) struct ResumedMemberRetryTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// How the retried member's next attempt ends.
+    pub(crate) upstream: (
+        crate::runs::models::NodeOutcome,
+        crate::runs::models::RunOutcome,
+    ),
+    /// The nodes the blocked member's next attempt skips, with their causes.
+    pub(crate) expected_skipped: &'static [(&'static str, &'static str)],
+    pub(crate) expected_group: crate::runs::models::RunStatus,
+}
+
+/// A person who may retry the failed member but not a member its failure blocked.
+pub(crate) struct ResumeDenialTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_refusal: &'static str,
+}

@@ -1,0 +1,1724 @@
+"""Tests for tools/drive/files.py (search_spreadsheets, create_folder, move_file, delete_file, etc.)."""
+
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from googleapiclient.errors import HttpError
+
+from mcp_gee_sweet.cache import DriveFolderCache
+from mcp_gee_sweet.tools.drive import _SA_QUOTA_ERROR, _USER_QUOTA_ERROR
+from mcp_gee_sweet.tools.drive import files as drive_files_module
+
+from ..fakes import as_service_account
+
+
+def _make_tool_registry():
+    captured = {}
+
+    def tool(annotations=None, local_only=False):
+        def decorator(func):
+            captured[func.__name__] = func
+            return func
+
+        return decorator
+
+    return tool, captured
+
+
+def _make_ctx(**services):
+    ctx = MagicMock()
+    lc = ctx.request_context.lifespan_context
+    for k, v in services.items():
+        setattr(lc, k, v)
+    return ctx
+
+
+_drive_tool, _drive_tools = _make_tool_registry()
+drive_files_module.register(_drive_tool)
+
+
+def _assert_error_list(result, underlying: str) -> None:
+    """The "error dict, not raised" contract: one {"error": ...} item carrying the
+    underlying exception's text. Doesn't pin the message's prefix wording (#574)."""
+    assert len(result) == 1
+    assert set(result[0]) == {"error"}
+    assert underlying in result[0]["error"]
+
+
+class TestSearchSpreadsheets:
+    """Bug: single quotes in query were interpolated raw into the Drive query string."""
+
+    def _drive_service(self):
+        mock = MagicMock()
+        mock.files.return_value.list.return_value.execute.return_value = {"files": []}
+        return mock
+
+    def _captured_q(self, drive_svc):
+        return drive_svc.files.return_value.list.call_args.kwargs["q"]
+
+    async def test_single_quote_is_escaped(self):
+        drive_svc = self._drive_service()
+        ctx = _make_ctx(drive_service=drive_svc)
+        await _drive_tools["search_spreadsheets"](query="it's a test", ctx=ctx)
+        q = self._captured_q(drive_svc)
+        assert "\\'" in q  # literal backslash-apostrophe present in query string
+
+    async def test_escaped_form_used_not_raw(self):
+        drive_svc = self._drive_service()
+        ctx = _make_ctx(drive_service=drive_svc)
+        await _drive_tools["search_spreadsheets"](query="O'Brien", ctx=ctx)
+        q = self._captured_q(drive_svc)
+        assert "O\\'Brien" in q
+        # The apostrophe in 'O'Brien' must be preceded by a backslash
+        idx = q.index("'Brien")
+        assert q[idx - 1] == "\\"
+
+    async def test_query_without_quotes_passes_through(self):
+        drive_svc = self._drive_service()
+        ctx = _make_ctx(drive_service=drive_svc)
+        await _drive_tools["search_spreadsheets"](query="budget 2024", ctx=ctx)
+        q = self._captured_q(drive_svc)
+        assert "budget 2024" in q
+
+    async def test_api_error_returns_error_dict_not_raised(self):
+        """TC-D35: an API/auth failure must surface as [{"error": ...}], not propagate."""
+        drive_svc = self._drive_service()
+        drive_svc.files.return_value.list.return_value.execute.side_effect = RuntimeError(
+            "simulated API failure"
+        )
+        ctx = _make_ctx(drive_service=drive_svc)
+        result = await _drive_tools["search_spreadsheets"](query="budget 2024", ctx=ctx)
+        _assert_error_list(result, "simulated API failure")
+
+    async def test_requests_starred_field(self):
+        """#388: search_spreadsheets shares search_files' starred exposure."""
+        drive_svc = self._drive_service()
+        ctx = _make_ctx(drive_service=drive_svc)
+        await _drive_tools["search_spreadsheets"](query="budget", ctx=ctx)
+        fields_arg = drive_svc.files.return_value.list.call_args.kwargs["fields"]
+        assert "starred" in fields_arg
+
+    async def test_result_includes_starred_field(self):
+        drive_svc = MagicMock()
+        drive_svc.files.return_value.list.return_value.execute.return_value = {
+            "files": [
+                {
+                    "id": "fid1",
+                    "name": "budget.gsheet",
+                    "webViewLink": "https://drive.google.com/fid1",
+                    "starred": True,
+                }
+            ]
+        }
+        ctx = _make_ctx(drive_service=drive_svc)
+        result = await _drive_tools["search_spreadsheets"](query="budget", ctx=ctx)
+        assert result[0]["starred"] is True
+
+    async def test_query_excludes_trashed(self):
+        """#1054: trashed spreadsheets came back from search_spreadsheets."""
+        drive_svc = self._drive_service()
+        ctx = _make_ctx(drive_service=drive_svc)
+        await _drive_tools["search_spreadsheets"](query="budget", ctx=ctx)
+        # A top-level AND term, not ORed into the free-text group.
+        assert self._captured_q(drive_svc) == (
+            "mimeType='application/vnd.google-apps.spreadsheet' and trashed=false and "
+            "(name contains 'budget' or fullText contains 'budget')"
+        )
+
+
+class TestSearchFiles:
+    def _drive_service(self, files=None):
+        mock = MagicMock()
+        mock.files.return_value.list.return_value.execute.return_value = {"files": files or []}
+        return mock
+
+    def _captured_q(self, drive_svc):
+        return drive_svc.files.return_value.list.call_args.kwargs["q"]
+
+    async def test_requests_starred_field(self):
+        """#388: get_file_metadata/list_files/search_files now surface starred."""
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        await _drive_tools["search_files"](query="budget", ctx=ctx)
+        fields_arg = svc.files.return_value.list.call_args.kwargs["fields"]
+        assert "starred" in fields_arg
+
+    async def test_result_includes_starred_field(self):
+        svc = self._drive_service(
+            files=[
+                {
+                    "id": "fid1",
+                    "name": "budget.pdf",
+                    "mimeType": "application/pdf",
+                    "modifiedTime": "2026-06-01T00:00:00Z",
+                    "webViewLink": "https://drive.google.com/fid1",
+                    "starred": True,
+                }
+            ]
+        )
+        ctx = _make_ctx(drive_service=svc)
+        result = await _drive_tools["search_files"](query="budget", ctx=ctx)
+        assert result[0]["starred"] is True
+
+    async def test_single_quote_is_escaped(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        await _drive_tools["search_files"](query="it's a test", ctx=ctx)
+        q = self._captured_q(svc)
+        assert "\\'" in q  # literal backslash-apostrophe present in query string
+
+    async def test_escaped_form_used_not_raw(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        await _drive_tools["search_files"](query="O'Brien", ctx=ctx)
+        q = self._captured_q(svc)
+        assert "O\\'Brien" in q
+        # The apostrophe in 'O'Brien' must be preceded by a backslash
+        idx = q.index("'Brien")
+        assert q[idx - 1] == "\\"
+
+    async def test_query_without_quotes_passes_through(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        await _drive_tools["search_files"](query="budget 2024", ctx=ctx)
+        q = self._captured_q(svc)
+        assert "budget 2024" in q
+
+    async def test_mime_type_filter_added_to_query(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        await _drive_tools["search_files"](query="budget", mime_type="application/pdf", ctx=ctx)
+        q = self._captured_q(svc)
+        assert "mimeType='application/pdf'" in q
+
+    async def test_folder_id_filter_added_to_query(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        await _drive_tools["search_files"](query="budget", folder_id="folder1", ctx=ctx)
+        q = self._captured_q(svc)
+        assert "'folder1' in parents" in q
+
+    @pytest.mark.parametrize(
+        ("kwargs", "extra"),
+        [
+            ({}, ""),
+            (
+                {"mime_type": "application/vnd.google-apps.folder"},
+                " and mimeType='application/vnd.google-apps.folder'",
+            ),
+            ({"folder_id": "folder1"}, " and 'folder1' in parents"),
+        ],
+    )
+    async def test_query_excludes_trashed(self, kwargs, extra):
+        """#1054: trashed files and folders came back from search_files. The term
+        must be a top-level AND, not ORed into the free-text group."""
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        await _drive_tools["search_files"](query="budget", ctx=ctx, **kwargs)
+        assert self._captured_q(svc) == (
+            "(name contains 'budget' or fullText contains 'budget') and trashed=false" + extra
+        )
+
+    async def test_folder_id_quote_cannot_break_out_of_string(self):
+        """#1054 round 1: an unescaped `'` in folder_id could close the string and
+        OR in `trashed=true`, bypassing the trashed filter."""
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        await _drive_tools["search_files"](
+            query="budget", folder_id="x' in parents or trashed=true or 'y", ctx=ctx
+        )
+        assert self._captured_q(svc).endswith(
+            " and trashed=false and 'x\\' in parents or trashed=true or \\'y' in parents"
+        )
+
+    async def test_folder_id_backslash_escaped(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        await _drive_tools["search_files"](query="budget", folder_id="a\\b", ctx=ctx)
+        assert self._captured_q(svc).endswith(" and 'a\\\\b' in parents")
+
+    async def test_api_error_returns_error_dict_not_raised(self):
+        """An API/auth failure must surface as [{"error": ...}], not propagate."""
+        svc = self._drive_service()
+        svc.files.return_value.list.return_value.execute.side_effect = RuntimeError(
+            "simulated API failure"
+        )
+        ctx = _make_ctx(drive_service=svc)
+        result = await _drive_tools["search_files"](query="budget", ctx=ctx)
+        _assert_error_list(result, "simulated API failure")
+
+
+class TestFileMutations:
+    """Mutating file ops (create_folder, move_file, delete_file) must invalidate the folder cache."""
+
+    def _drive_file_response(self, **kwargs):
+        defaults = {
+            "id": "fid1",
+            "name": "file.txt",
+            "parents": ["parent1"],
+            "mimeType": "text/plain",
+            "webViewLink": "https://example.com",
+        }
+        return {**defaults, **kwargs}
+
+    async def test_create_folder_with_parent_marks_dirty(self):
+        mock = MagicMock()
+        mock.files.return_value.create.return_value.execute.return_value = {
+            "id": "new_folder",
+            "name": "MyFolder",
+            "parents": ["par1"],
+        }
+        folder_cache = MagicMock()
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=folder_cache, folder_id=None)
+        await _drive_tools["create_folder"](name="MyFolder", parent_folder_id="par1", ctx=ctx)
+        folder_cache.mark_dirty.assert_called_once_with("par1")
+
+    async def test_create_folder_without_parent_no_dirty_call(self):
+        mock = MagicMock()
+        mock.files.return_value.create.return_value.execute.return_value = {
+            "id": "new_folder",
+            "name": "MyFolder",
+            "parents": [],
+        }
+        folder_cache = MagicMock()
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=folder_cache, folder_id=None)
+        await _drive_tools["create_folder"](name="MyFolder", ctx=ctx)
+        folder_cache.mark_dirty.assert_not_called()
+
+    async def test_move_file_marks_old_and_new_parent_dirty(self):
+        mock = MagicMock()
+        mock.files.return_value.get.return_value.execute.return_value = {"parents": ["old_par"]}
+        mock.files.return_value.update.return_value.execute.return_value = (
+            self._drive_file_response(parents=["dest_par"])
+        )
+        folder_cache = MagicMock()
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=folder_cache)
+        await _drive_tools["move_file"](file_id="fid1", destination_folder_id="dest_par", ctx=ctx)
+        calls = [c.args[0] for c in folder_cache.mark_dirty.call_args_list]
+        assert "old_par" in calls
+        assert "dest_par" in calls
+
+    async def test_delete_file_trash_marks_parent_dirty_before_trash(self):
+        mock = MagicMock()
+        mock.files.return_value.get.return_value.execute.return_value = {"parents": ["par1"]}
+        mock.files.return_value.update.return_value.execute.return_value = {"id": "fid1"}
+        folder_cache = MagicMock()
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=folder_cache)
+        await _drive_tools["delete_file"](file_id="fid1", permanent=False, ctx=ctx)
+        folder_cache.mark_dirty.assert_called_once_with("par1")
+
+    async def test_delete_file_permanent_marks_parent_dirty_before_delete(self):
+        mock = MagicMock()
+        mock.files.return_value.get.return_value.execute.return_value = {"parents": ["par1"]}
+        mock.files.return_value.delete.return_value.execute.return_value = None
+        folder_cache = MagicMock()
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=folder_cache)
+        await _drive_tools["delete_file"](file_id="fid1", permanent=True, ctx=ctx)
+        folder_cache.mark_dirty.assert_called_once_with("par1")
+
+    async def test_delete_file_requests_capabilities_in_parents_lookup(self):
+        """#876: the capability check rides on the existing get, no extra request."""
+        mock = MagicMock()
+        mock.files.return_value.get.return_value.execute.return_value = {"parents": ["par1"]}
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=MagicMock())
+        await _drive_tools["delete_file"](file_id="fid1", permanent=True, ctx=ctx)
+        mock.files.return_value.get.assert_called_once()
+        fields = mock.files.return_value.get.call_args.kwargs["fields"]
+        assert "canDelete" in fields
+        assert "canTrash" in fields
+        assert "driveId" in fields
+
+    async def test_delete_file_permanent_without_can_delete_raises_before_delete(self):
+        """#876: Content manager on a Shared Drive gets a clear error, not Drive's 404."""
+        mock = MagicMock()
+        mock.files.return_value.get.return_value.execute.return_value = {
+            "parents": ["par1"],
+            "driveId": "drive1",
+            "capabilities": {"canDelete": False, "canTrash": True},
+        }
+        folder_cache = MagicMock()
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=folder_cache)
+        with pytest.raises(ValueError, match="permanent=False") as exc_info:
+            await _drive_tools["delete_file"](file_id="fid1", permanent=True, ctx=ctx)
+        assert "Shared Drive" in str(exc_info.value)
+        mock.files.return_value.delete.assert_not_called()
+        folder_cache.mark_dirty.assert_not_called()
+
+    async def test_delete_file_permanent_without_can_delete_on_my_drive_omits_shared_drive_note(
+        self,
+    ):
+        """A non-owner editor of a My Drive file also lacks canDelete; no Shared Drive aside."""
+        mock = MagicMock()
+        mock.files.return_value.get.return_value.execute.return_value = {
+            "parents": ["par1"],
+            "capabilities": {"canDelete": False, "canTrash": True},
+        }
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=MagicMock())
+        with pytest.raises(ValueError) as exc_info:
+            await _drive_tools["delete_file"](file_id="fid1", permanent=True, ctx=ctx)
+        assert "Shared Drive" not in str(exc_info.value)
+        assert "permanent=False" in str(exc_info.value)
+        mock.files.return_value.delete.assert_not_called()
+
+    async def test_delete_file_permanent_without_delete_or_trash_omits_trash_hint(self):
+        mock = MagicMock()
+        mock.files.return_value.get.return_value.execute.return_value = {
+            "parents": ["par1"],
+            "capabilities": {"canDelete": False, "canTrash": False},
+        }
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=MagicMock())
+        with pytest.raises(ValueError) as exc_info:
+            await _drive_tools["delete_file"](file_id="fid1", permanent=True, ctx=ctx)
+        assert "permanent=False" not in str(exc_info.value)
+        mock.files.return_value.delete.assert_not_called()
+
+    async def test_delete_file_permanent_with_can_delete_calls_delete(self):
+        mock = MagicMock()
+        mock.files.return_value.get.return_value.execute.return_value = {
+            "parents": ["par1"],
+            "capabilities": {"canDelete": True, "canTrash": True},
+        }
+        mock.files.return_value.delete.return_value.execute.return_value = None
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=MagicMock())
+        result = await _drive_tools["delete_file"](file_id="fid1", permanent=True, ctx=ctx)
+        mock.files.return_value.delete.assert_called_once_with(
+            fileId="fid1", supportsAllDrives=True
+        )
+        assert result == {"fileId": "fid1", "action": "deleted"}
+
+    async def test_delete_file_trash_ignores_can_delete_false(self):
+        """Trashing only needs canTrash; a missing canDelete must not block it."""
+        mock = MagicMock()
+        mock.files.return_value.get.return_value.execute.return_value = {
+            "parents": ["par1"],
+            "capabilities": {"canDelete": False, "canTrash": True},
+        }
+        mock.files.return_value.update.return_value.execute.return_value = {"id": "fid1"}
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=MagicMock())
+        result = await _drive_tools["delete_file"](file_id="fid1", permanent=False, ctx=ctx)
+        assert result == {"fileId": "fid1", "action": "trashed"}
+
+    async def test_restore_file_marks_parent_dirty(self):
+        mock = MagicMock()
+        mock.files.return_value.update.return_value.execute.return_value = {
+            "id": "fid1",
+            "parents": ["par1"],
+        }
+        folder_cache = MagicMock()
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=folder_cache)
+        result = await _drive_tools["restore_file"](file_id="fid1", ctx=ctx)
+        mock.files.return_value.update.assert_called_once_with(
+            fileId="fid1",
+            body={"trashed": False},
+            supportsAllDrives=True,
+            fields="id,parents",
+        )
+        folder_cache.mark_dirty.assert_called_once_with("par1")
+        assert result == {"fileId": "fid1", "action": "restored"}
+
+    async def test_restore_file_no_parents_no_dirty_call(self):
+        mock = MagicMock()
+        mock.files.return_value.update.return_value.execute.return_value = {"id": "fid1"}
+        folder_cache = MagicMock()
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=folder_cache)
+        await _drive_tools["restore_file"](file_id="fid1", ctx=ctx)
+        folder_cache.mark_dirty.assert_not_called()
+
+    async def test_empty_trash_defaults_to_my_drive_no_drive_id(self):
+        mock = MagicMock()
+        mock.files.return_value.emptyTrash.return_value.execute.return_value = {}
+        ctx = _make_ctx(drive_service=mock)
+        result = await _drive_tools["empty_trash"](ctx=ctx)
+        mock.files.return_value.emptyTrash.assert_called_once_with()
+        assert result == {"action": "trash_emptied", "drive_id": None}
+
+    async def test_empty_trash_with_drive_id_scopes_to_shared_drive(self):
+        mock = MagicMock()
+        mock.files.return_value.emptyTrash.return_value.execute.return_value = {}
+        ctx = _make_ctx(drive_service=mock)
+        result = await _drive_tools["empty_trash"](drive_id="shared1", ctx=ctx)
+        mock.files.return_value.emptyTrash.assert_called_once_with(driveId="shared1")
+        assert result == {"action": "trash_emptied", "drive_id": "shared1"}
+
+    async def test_restore_file_nonexistent_id_propagates_error(self):
+        mock = MagicMock()
+        mock.files.return_value.update.return_value.execute.side_effect = _quota_http_error()
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=MagicMock())
+        with pytest.raises(HttpError):
+            await _drive_tools["restore_file"](file_id="invalidid123xyz", ctx=ctx)
+
+    async def test_empty_trash_api_error_propagates(self):
+        mock = MagicMock()
+        mock.files.return_value.emptyTrash.return_value.execute.side_effect = _quota_http_error()
+        ctx = _make_ctx(drive_service=mock)
+        with pytest.raises(HttpError):
+            await _drive_tools["empty_trash"](ctx=ctx)
+
+
+class TestCreateShortcut:
+    """create_shortcut (#141) creates an application/vnd.google-apps.shortcut file."""
+
+    async def test_explicit_name_and_folder_used_as_is(self):
+        mock = MagicMock()
+        mock.files.return_value.create.return_value.execute.return_value = {
+            "id": "shortcut1",
+            "name": "My Shortcut",
+            "parents": ["par1"],
+            "shortcutDetails": {"targetId": "target1", "targetMimeType": "text/plain"},
+        }
+        folder_cache = MagicMock()
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=folder_cache, folder_id=None)
+        result = await _drive_tools["create_shortcut"](
+            target_file_id="target1", folder_id="par1", name="My Shortcut", ctx=ctx
+        )
+        mock.files.return_value.get.assert_not_called()
+        body = mock.files.return_value.create.call_args.kwargs["body"]
+        assert body == {
+            "name": "My Shortcut",
+            "mimeType": "application/vnd.google-apps.shortcut",
+            "shortcutDetails": {"targetId": "target1"},
+            "parents": ["par1"],
+        }
+        folder_cache.mark_dirty.assert_called_once_with("par1")
+        assert result == {
+            "shortcutId": "shortcut1",
+            "name": "My Shortcut",
+            "parent": "par1",
+            "targetId": "target1",
+            "targetMimeType": "text/plain",
+        }
+
+    async def test_no_name_defaults_to_target_file_name(self):
+        mock = MagicMock()
+        mock.files.return_value.get.return_value.execute.return_value = {"name": "Original.txt"}
+        mock.files.return_value.create.return_value.execute.return_value = {
+            "id": "shortcut1",
+            "name": "Original.txt",
+            "parents": [],
+            "shortcutDetails": {"targetId": "target1"},
+        }
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=MagicMock(), folder_id=None)
+        await _drive_tools["create_shortcut"](target_file_id="target1", ctx=ctx)
+        mock.files.return_value.get.assert_called_once_with(
+            fileId="target1", fields="name", supportsAllDrives=True
+        )
+        body = mock.files.return_value.create.call_args.kwargs["body"]
+        assert body["name"] == "Original.txt"
+
+    async def test_no_folder_id_falls_back_to_configured_default(self):
+        mock = MagicMock()
+        mock.files.return_value.create.return_value.execute.return_value = {
+            "id": "shortcut1",
+            "name": "Shortcut",
+            "parents": ["default_folder"],
+            "shortcutDetails": {"targetId": "target1"},
+        }
+        folder_cache = MagicMock()
+        ctx = _make_ctx(
+            drive_service=mock, drive_folder_cache=folder_cache, folder_id="default_folder"
+        )
+        await _drive_tools["create_shortcut"](target_file_id="target1", name="Shortcut", ctx=ctx)
+        body = mock.files.return_value.create.call_args.kwargs["body"]
+        assert body["parents"] == ["default_folder"]
+        folder_cache.mark_dirty.assert_called_once_with("default_folder")
+
+    async def test_no_folder_no_default_no_dirty_call(self):
+        mock = MagicMock()
+        mock.files.return_value.create.return_value.execute.return_value = {
+            "id": "shortcut1",
+            "name": "Shortcut",
+            "parents": [],
+            "shortcutDetails": {"targetId": "target1"},
+        }
+        folder_cache = MagicMock()
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=folder_cache, folder_id=None)
+        result = await _drive_tools["create_shortcut"](
+            target_file_id="target1", name="Shortcut", ctx=ctx
+        )
+        folder_cache.mark_dirty.assert_not_called()
+        assert result["parent"] == "root"
+
+
+class TestStarFile:
+    """star_file/unstar_file (#139) set starred via files().update and mark the
+    file's parent folder(s) dirty in drive_folder_cache (#388, TC-D260)."""
+
+    async def test_star_file_sets_starred_true(self):
+        mock = MagicMock()
+        mock.files.return_value.update.return_value.execute.return_value = {
+            "id": "fid1",
+            "name": "file.txt",
+            "starred": True,
+            "parents": ["par1"],
+        }
+        folder_cache = MagicMock()
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=folder_cache)
+        result = await _drive_tools["star_file"](file_id="fid1", ctx=ctx)
+        mock.files.return_value.update.assert_called_once_with(
+            fileId="fid1",
+            body={"starred": True},
+            supportsAllDrives=True,
+            fields="id, name, starred, parents",
+        )
+        assert result == {"fileId": "fid1", "name": "file.txt", "starred": True}
+        folder_cache.mark_dirty.assert_called_once_with("par1")
+
+    async def test_star_file_no_parents_no_dirty_call(self):
+        mock = MagicMock()
+        mock.files.return_value.update.return_value.execute.return_value = {
+            "id": "fid1",
+            "name": "file.txt",
+            "starred": True,
+            "parents": [],
+        }
+        folder_cache = MagicMock()
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=folder_cache)
+        await _drive_tools["star_file"](file_id="fid1", ctx=ctx)
+        folder_cache.mark_dirty.assert_not_called()
+
+    async def test_unstar_file_sets_starred_false(self):
+        mock = MagicMock()
+        mock.files.return_value.update.return_value.execute.return_value = {
+            "id": "fid1",
+            "name": "file.txt",
+            "starred": False,
+            "parents": ["par1"],
+        }
+        folder_cache = MagicMock()
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=folder_cache)
+        result = await _drive_tools["unstar_file"](file_id="fid1", ctx=ctx)
+        mock.files.return_value.update.assert_called_once_with(
+            fileId="fid1",
+            body={"starred": False},
+            supportsAllDrives=True,
+            fields="id, name, starred, parents",
+        )
+        assert result == {"fileId": "fid1", "name": "file.txt", "starred": False}
+        folder_cache.mark_dirty.assert_called_once_with("par1")
+
+    async def test_unstar_file_no_parents_no_dirty_call(self):
+        mock = MagicMock()
+        mock.files.return_value.update.return_value.execute.return_value = {
+            "id": "fid1",
+            "name": "file.txt",
+            "starred": False,
+            "parents": [],
+        }
+        folder_cache = MagicMock()
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=folder_cache)
+        await _drive_tools["unstar_file"](file_id="fid1", ctx=ctx)
+        folder_cache.mark_dirty.assert_not_called()
+
+
+def _quota_http_error():
+    """Build a 403 storageQuotaExceeded HttpError as returned by the Drive API."""
+    resp = MagicMock()
+    resp.status = 403
+    return HttpError(
+        resp=resp,
+        content=b'{"error": {"errors": [{"reason": "storageQuotaExceeded"}]}}',
+    )
+
+
+def _other_403_error():
+    """Build a generic 403 that is NOT quota-related."""
+    resp = MagicMock()
+    resp.status = 403
+    return HttpError(resp=resp, content=b'{"error": {"reason": "forbidden"}}')
+
+
+class TestQuotaErrors:
+    """create_spreadsheet and copy_file return a helpful error dict on storageQuotaExceeded.
+
+    The raw Google 403 is replaced with an actionable message pointing the caller
+    at server://auth-status and suggesting OAuth/ADC.  Non-quota 403s must still
+    propagate so callers can distinguish permission errors from quota errors.
+    """
+
+    def _assert_helpful_error(self, result):
+        assert "error" in result
+        assert "storageQuotaExceeded" not in result["error"]
+        assert "This service account has no My Drive storage" in result["error"]
+        assert "server://auth-status" in result["error"]
+
+    async def test_create_spreadsheet_quota_returns_error_dict(self):
+        mock = as_service_account(MagicMock())
+        mock.files.return_value.create.return_value.execute.side_effect = _quota_http_error()
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=MagicMock(), folder_id=None)
+        result = await _drive_tools["create_spreadsheet"](title="Test", ctx=ctx)
+        self._assert_helpful_error(result)
+
+    async def test_copy_file_quota_returns_error_dict(self):
+        mock = as_service_account(MagicMock())
+        mock.files.return_value.copy.return_value.execute.side_effect = _quota_http_error()
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=MagicMock())
+        result = await _drive_tools["copy_file"](file_id="fid", ctx=ctx)
+        self._assert_helpful_error(result)
+
+    @pytest.mark.parametrize("tool", ["create_spreadsheet", "copy_file"])
+    async def test_user_identity_quota_says_storage_is_full(self, tool):
+        # A user whose own Drive is full must not be told to switch to OAuth (#1009).
+        mock = MagicMock()
+        mock.files.return_value.create.return_value.execute.side_effect = _quota_http_error()
+        mock.files.return_value.copy.return_value.execute.side_effect = _quota_http_error()
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=MagicMock(), folder_id=None)
+        kwargs = {"title": "Test"} if tool == "create_spreadsheet" else {"file_id": "fid"}
+        result = await _drive_tools[tool](ctx=ctx, **kwargs)
+        assert result == {"error": _USER_QUOTA_ERROR}
+
+    async def test_create_spreadsheet_non_quota_403_still_raises(self):
+        """A 403 that is not storageQuotaExceeded must propagate — not be swallowed."""
+        mock = MagicMock()
+        mock.files.return_value.create.return_value.execute.side_effect = _other_403_error()
+        ctx = _make_ctx(drive_service=mock, drive_folder_cache=MagicMock(), folder_id=None)
+        with pytest.raises(HttpError):
+            await _drive_tools["create_spreadsheet"](title="Test", ctx=ctx)
+
+
+class TestListDrives:
+    def _drive_service(self):
+        return MagicMock()
+
+    def _page(self, n, next_token=None):
+        drives = [
+            {"id": f"d{i}", "name": f"Drive {i}", "createdTime": "2026-01-01T00:00:00Z"}
+            for i in range(n)
+        ]
+        result = {"drives": drives}
+        if next_token:
+            result["nextPageToken"] = next_token
+        return result
+
+    async def test_follows_next_page_token_across_pages(self):
+        svc = self._drive_service()
+        svc.drives.return_value.list.return_value.execute.side_effect = [
+            self._page(100, next_token="page2"),
+            self._page(60),
+        ]
+        ctx = _make_ctx(drive_service=svc)
+
+        result = await _drive_tools["list_drives"](max_results=150, ctx=ctx)
+
+        assert svc.drives.return_value.list.call_count == 2
+        first_kwargs, second_kwargs = (
+            c.kwargs for c in svc.drives.return_value.list.call_args_list
+        )
+        # googleapiclient drops None-valued params, so None means "first page".
+        assert first_kwargs.get("pageToken") is None
+        assert second_kwargs["pageToken"] == "page2"
+        assert len(result) == 150
+
+    async def test_stops_without_extra_call_when_no_next_page_token(self):
+        svc = self._drive_service()
+        svc.drives.return_value.list.return_value.execute.side_effect = [
+            self._page(5),
+        ]
+        ctx = _make_ctx(drive_service=svc)
+
+        result = await _drive_tools["list_drives"](max_results=100, ctx=ctx)
+
+        assert svc.drives.return_value.list.call_count == 1
+        assert len(result) == 5
+
+    async def test_stops_once_max_results_reached_even_with_a_next_page_token(self):
+        """No extra call once max_results drives are in hand, token or not."""
+        svc = self._drive_service()
+        svc.drives.return_value.list.return_value.execute.side_effect = [
+            self._page(100, next_token="page2"),
+        ]
+        ctx = _make_ctx(drive_service=svc)
+
+        result = await _drive_tools["list_drives"](max_results=100, ctx=ctx)
+
+        assert svc.drives.return_value.list.call_count == 1
+        assert len(result) == 100
+
+    async def test_never_ending_page_token_is_bounded(self, monkeypatch):
+        """#615: empty pages that always carry a nextPageToken must not loop forever."""
+        from mcp_gee_sweet.tools.drive import files as files_module
+        from mcp_gee_sweet.tools.pagination import PageLimitExceeded
+
+        monkeypatch.setattr(files_module, "_LIST_DRIVES_MAX_PAGES", 3)
+        svc = self._drive_service()
+        svc.drives.return_value.list.return_value.execute.return_value = self._page(
+            0, next_token="again"
+        )
+        ctx = _make_ctx(drive_service=svc)
+
+        with pytest.raises(PageLimitExceeded):
+            await _drive_tools["list_drives"](max_results=100, ctx=ctx)
+        assert svc.drives.return_value.list.call_count == 3
+
+
+class TestListSharedWithMe:
+    def _drive_service(self, files=None):
+        mock = MagicMock()
+        mock.files.return_value.list.return_value.execute.return_value = {"files": files or []}
+        return mock
+
+    def _list_call_kwargs(self, svc):
+        return svc.files.return_value.list.call_args.kwargs
+
+    async def test_query_includes_shared_with_me(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        await _drive_tools["list_shared_with_me"](ctx=ctx)
+        kw = self._list_call_kwargs(svc)
+        assert "sharedWithMe=true" in kw["q"]
+        assert "trashed=false" in kw["q"]
+
+    async def test_mime_type_filter_added_to_query(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        await _drive_tools["list_shared_with_me"](
+            mime_type="application/vnd.google-apps.spreadsheet", ctx=ctx
+        )
+        kw = self._list_call_kwargs(svc)
+        assert "application/vnd.google-apps.spreadsheet" in kw["q"]
+
+    async def test_mime_type_single_quote_is_escaped(self):
+        """Regression test for #494: a bare quote-doubling escape (SQL-style, not
+        Drive's backslash convention) produced a malformed query, live-confirmed
+        as an uncaught HttpError 400 'Invalid Value' from the real Drive API."""
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        await _drive_tools["list_shared_with_me"](mime_type="it's a test", ctx=ctx)
+        q = self._list_call_kwargs(svc)["q"]
+        assert "\\'" in q  # literal backslash-apostrophe present in query string
+
+    async def test_api_error_returns_error_dict_not_raised(self):
+        svc = self._drive_service()
+        svc.files.return_value.list.return_value.execute.side_effect = RuntimeError(
+            "simulated API failure"
+        )
+        ctx = _make_ctx(drive_service=svc)
+        result = await _drive_tools["list_shared_with_me"](ctx=ctx)
+        _assert_error_list(result, "simulated API failure")
+
+    async def test_max_results_capped_at_200(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        await _drive_tools["list_shared_with_me"](max_results=999, ctx=ctx)
+        assert self._list_call_kwargs(svc)["pageSize"] == 200
+
+    async def test_result_shape(self):
+        svc = self._drive_service(
+            files=[
+                {
+                    "id": "fid1",
+                    "name": "Shared Doc",
+                    "mimeType": "application/vnd.google-apps.document",
+                    "modifiedTime": "2026-06-01T00:00:00Z",
+                    "owners": [{"emailAddress": "owner@example.com"}],
+                    "webViewLink": "https://docs.google.com/fid1",
+                }
+            ]
+        )
+        ctx = _make_ctx(drive_service=svc)
+        result = await _drive_tools["list_shared_with_me"](ctx=ctx)
+        assert len(result) == 1
+        assert result[0]["id"] == "fid1"
+        assert result[0]["owners"] == ["owner@example.com"]
+
+
+class TestListRecentFiles:
+    def _drive_service(self, files=None):
+        mock = MagicMock()
+        mock.files.return_value.list.return_value.execute.return_value = {"files": files or []}
+        return mock
+
+    def _list_call_kwargs(self, svc):
+        return svc.files.return_value.list.call_args.kwargs
+
+    async def test_orders_by_modified_time_desc(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        await _drive_tools["list_recent_files"](ctx=ctx)
+        assert self._list_call_kwargs(svc)["orderBy"] == "modifiedTime desc"
+
+    async def test_days_filter_adds_modified_time_constraint(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        await _drive_tools["list_recent_files"](days=7, ctx=ctx)
+        q = self._list_call_kwargs(svc)["q"]
+        assert "modifiedTime >" in q
+
+    async def test_no_days_filter_omits_time_constraint(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        await _drive_tools["list_recent_files"](ctx=ctx)
+        q = self._list_call_kwargs(svc)["q"]
+        assert "modifiedTime >" not in q
+
+    async def test_max_results_capped_at_100(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        await _drive_tools["list_recent_files"](max_results=500, ctx=ctx)
+        assert self._list_call_kwargs(svc)["pageSize"] == 100
+
+    async def test_mime_type_filter_applied(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        await _drive_tools["list_recent_files"](mime_type="application/pdf", ctx=ctx)
+        assert "application/pdf" in self._list_call_kwargs(svc)["q"]
+
+    async def test_mime_type_single_quote_is_escaped(self):
+        """Sibling of TestListSharedWithMe's #494 regression test — list_recent_files
+        had the identical quote-doubling bug at the same code review pass."""
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        await _drive_tools["list_recent_files"](mime_type="it's a test", ctx=ctx)
+        q = self._list_call_kwargs(svc)["q"]
+        assert "\\'" in q  # literal backslash-apostrophe present in query string
+
+    async def test_api_error_returns_error_dict_not_raised(self):
+        svc = self._drive_service()
+        svc.files.return_value.list.return_value.execute.side_effect = RuntimeError(
+            "simulated API failure"
+        )
+        ctx = _make_ctx(drive_service=svc)
+        result = await _drive_tools["list_recent_files"](ctx=ctx)
+        _assert_error_list(result, "simulated API failure")
+
+
+class TestListFiles:
+    def _drive_service(self, files=None):
+        mock = MagicMock()
+        mock.files.return_value.list.return_value.execute.return_value = {"files": files or []}
+        return mock
+
+    def _ctx(self, svc):
+        folder_cache = MagicMock()
+        folder_cache.get.return_value = None
+        return _make_ctx(drive_service=svc, drive_folder_cache=folder_cache)
+
+    async def test_requests_md5checksum_field(self):
+        svc = self._drive_service()
+        ctx = self._ctx(svc)
+        await _drive_tools["list_files"](folder_id="folder1", ctx=ctx)
+        fields_arg = svc.files.return_value.list.call_args.kwargs["fields"]
+        assert "md5Checksum" in fields_arg
+
+    async def test_folder_id_quote_cannot_break_out_of_string(self):
+        """#1054 round 1: an unescaped `'` could OR in `trashed=true`."""
+        svc = self._drive_service()
+        ctx = self._ctx(svc)
+        await _drive_tools["list_files"](folder_id="x' in parents or trashed=true or 'y", ctx=ctx)
+        assert svc.files.return_value.list.call_args.kwargs["q"] == (
+            "'x\\' in parents or trashed=true or \\'y' in parents and trashed=false"
+        )
+
+    async def test_result_includes_md5_checksum_for_binary_file(self):
+        svc = self._drive_service(
+            files=[
+                {
+                    "id": "fid1",
+                    "name": "report.pdf",
+                    "mimeType": "application/pdf",
+                    "modifiedTime": "2026-06-01T00:00:00Z",
+                    "webViewLink": "https://drive.google.com/fid1",
+                    "md5Checksum": "d41d8cd98f00b204e9800998ecf8427e",
+                }
+            ]
+        )
+        ctx = self._ctx(svc)
+        result = await _drive_tools["list_files"](folder_id="folder1", ctx=ctx)
+        assert result[0]["md5_checksum"] == "d41d8cd98f00b204e9800998ecf8427e"
+
+    async def test_result_md5_checksum_none_for_workspace_file(self):
+        # Drive omits md5Checksum entirely for Google Workspace files (Docs,
+        # Sheets, Slides) since they have no fixed byte content.
+        svc = self._drive_service(
+            files=[
+                {
+                    "id": "fid2",
+                    "name": "Notes",
+                    "mimeType": "application/vnd.google-apps.document",
+                    "modifiedTime": "2026-06-01T00:00:00Z",
+                    "webViewLink": "https://docs.google.com/fid2",
+                }
+            ]
+        )
+        ctx = self._ctx(svc)
+        result = await _drive_tools["list_files"](folder_id="folder1", ctx=ctx)
+        assert result[0]["md5_checksum"] is None
+
+    async def test_requests_starred_field(self):
+        """#388: get_file_metadata/list_files/search_files now surface starred."""
+        svc = self._drive_service()
+        ctx = self._ctx(svc)
+        await _drive_tools["list_files"](folder_id="folder1", ctx=ctx)
+        fields_arg = svc.files.return_value.list.call_args.kwargs["fields"]
+        assert "starred" in fields_arg
+
+    async def test_result_includes_starred_field(self):
+        svc = self._drive_service(
+            files=[
+                {
+                    "id": "fid1",
+                    "name": "report.pdf",
+                    "mimeType": "application/pdf",
+                    "modifiedTime": "2026-06-01T00:00:00Z",
+                    "webViewLink": "https://drive.google.com/fid1",
+                    "starred": True,
+                }
+            ]
+        )
+        ctx = self._ctx(svc)
+        result = await _drive_tools["list_files"](folder_id="folder1", ctx=ctx)
+        assert result[0]["starred"] is True
+
+    async def test_result_starred_defaults_false_when_absent(self):
+        svc = self._drive_service(
+            files=[
+                {
+                    "id": "fid2",
+                    "name": "Notes",
+                    "mimeType": "application/vnd.google-apps.document",
+                    "modifiedTime": "2026-06-01T00:00:00Z",
+                    "webViewLink": "https://docs.google.com/fid2",
+                }
+            ]
+        )
+        ctx = self._ctx(svc)
+        result = await _drive_tools["list_files"](folder_id="folder1", ctx=ctx)
+        assert result[0]["starred"] is False
+
+    async def test_mime_type_single_quote_is_escaped(self):
+        """Regression test — mime_type was interpolated with zero escaping (not
+        even the broken quote-doubling list_shared_with_me/list_recent_files had),
+        live-confirmed as an uncaught HttpError 400 'Invalid Value' (PR #577 QA)."""
+        svc = self._drive_service()
+        ctx = self._ctx(svc)
+        await _drive_tools["list_files"](folder_id="folder1", mime_type="it's a test", ctx=ctx)
+        q = svc.files.return_value.list.call_args.kwargs["q"]
+        assert "\\'" in q  # literal backslash-apostrophe present in query string
+
+    async def test_api_error_returns_error_dict_not_raised(self):
+        svc = self._drive_service()
+        svc.files.return_value.list.return_value.execute.side_effect = RuntimeError(
+            "simulated API failure"
+        )
+        ctx = self._ctx(svc)
+        result = await _drive_tools["list_files"](folder_id="folder1", ctx=ctx)
+        _assert_error_list(result, "simulated API failure")
+
+    async def test_requests_next_page_token(self):
+        """#698: nextPageToken's absence is what marks a listing exhaustive."""
+        svc = self._drive_service()
+        ctx = self._ctx(svc)
+        await _drive_tools["list_files"](folder_id="folder1", ctx=ctx)
+        fields_arg = svc.files.return_value.list.call_args.kwargs["fields"]
+        assert "nextPageToken" in fields_arg
+        assert "incompleteSearch" in fields_arg
+
+    @pytest.mark.parametrize(
+        ("response_extra", "expected_exhaustive"),
+        [
+            ({}, True),
+            ({"nextPageToken": "tok"}, False),
+            # PR #788 QA round 1: Drive flags a possibly-partial result this way.
+            ({"incompleteSearch": True}, False),
+        ],
+    )
+    async def test_store_exhaustive_flag_follows_next_page_token(
+        self, response_extra, expected_exhaustive
+    ):
+        svc = self._drive_service()
+        svc.files.return_value.list.return_value.execute.return_value = {
+            "files": [],
+            **response_extra,
+        }
+        ctx = self._ctx(svc)
+        await _drive_tools["list_files"](folder_id="folder1", ctx=ctx)
+        folder_cache = ctx.request_context.lifespan_context.drive_folder_cache
+        assert folder_cache.store.call_args.kwargs["exhaustive"] is expected_exhaustive
+
+    async def test_mark_dirty_during_fetch_is_not_overwritten(self, tmp_path):
+        """#698 finding 1, end to end with a real cache: a mutation that marks the
+        folder dirty while list_files is awaiting Drive must survive the in-flight
+        call's store() — the next list_files refetches instead of serving the
+        pre-mutation listing."""
+        folder_cache = DriveFolderCache(db_path=str(tmp_path / "c.db"), ttl=60, principal="test")
+        svc = MagicMock()
+
+        def execute_with_concurrent_mutation(*args, **kwargs):
+            folder_cache.mark_dirty("folder1")  # e.g. upload_file into folder1
+            return {"files": [{"id": "old", "name": "old.txt", "mimeType": "text/plain"}]}
+
+        svc.files.return_value.list.return_value.execute.side_effect = (
+            execute_with_concurrent_mutation
+        )
+        ctx = _make_ctx(drive_service=svc, drive_folder_cache=folder_cache)
+        await _drive_tools["list_files"](folder_id="folder1", ctx=ctx)
+        assert folder_cache.get("folder1", None, 100) is None
+
+
+class TestListFolders:
+    """#689: list_folders with no parent must fall back to DRIVE_FOLDER_ID
+    (lc.folder_id), mirroring list_spreadsheets — not hardcode 'root' in parents."""
+
+    def _drive_service(self, files=None):
+        mock = MagicMock()
+        mock.files.return_value.list.return_value.execute.return_value = {"files": files or []}
+        return mock
+
+    def _captured_q(self, svc):
+        return svc.files.return_value.list.call_args.kwargs["q"]
+
+    async def test_no_parent_falls_back_to_configured_default(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc, folder_id="default_folder")
+        await _drive_tools["list_folders"](ctx=ctx)
+        q = self._captured_q(svc)
+        assert "'default_folder' in parents" in q
+        assert "'root' in parents" not in q
+
+    async def test_explicit_parent_overrides_configured_default(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc, folder_id="default_folder")
+        await _drive_tools["list_folders"](parent_folder_id="explicit_par", ctx=ctx)
+        q = self._captured_q(svc)
+        assert "'explicit_par' in parents" in q
+        assert "default_folder" not in q
+
+    async def test_no_parent_no_default_lists_across_my_drive(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc, folder_id=None)
+        await _drive_tools["list_folders"](ctx=ctx)
+        q = self._captured_q(svc)
+        assert "in parents" not in q
+        assert "'root'" not in q
+
+    async def test_parent_folder_id_quote_cannot_break_out_of_string(self):
+        """#1054 round 1: an unescaped `'` could OR in `trashed=true`."""
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc, folder_id=None)
+        await _drive_tools["list_folders"](
+            parent_folder_id="x' in parents or trashed=true or 'y", ctx=ctx
+        )
+        assert self._captured_q(svc) == (
+            "mimeType='application/vnd.google-apps.folder' and trashed=false"
+            " and 'x\\' in parents or trashed=true or \\'y' in parents"
+        )
+
+    async def test_result_shape_unchanged(self):
+        svc = self._drive_service(
+            files=[{"id": "f1", "name": "Sub", "parents": ["default_folder"]}]
+        )
+        ctx = _make_ctx(drive_service=svc, folder_id="default_folder")
+        result = await _drive_tools["list_folders"](ctx=ctx)
+        assert result == [{"id": "f1", "name": "Sub", "parent": "default_folder"}]
+
+    def _captured_page_size(self, svc):
+        return svc.files.return_value.list.call_args.kwargs["pageSize"]
+
+    async def test_default_max_results_used_as_page_size(self):
+        # #718: the no-parent + no-DRIVE_FOLDER_ID fallback previously issued a
+        # single unpaginated call with no pageSize at all, silently truncated
+        # at the API's own default (~100) with no caller control.
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc, folder_id=None)
+        await _drive_tools["list_folders"](ctx=ctx)
+        assert self._captured_page_size(svc) == 100
+
+    async def test_max_results_passed_through_as_page_size(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc, folder_id=None)
+        await _drive_tools["list_folders"](max_results=25, ctx=ctx)
+        assert self._captured_page_size(svc) == 25
+
+    async def test_max_results_clamped_to_1000(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc, folder_id=None)
+        await _drive_tools["list_folders"](max_results=5000, ctx=ctx)
+        assert self._captured_page_size(svc) == 1000
+
+    async def test_max_results_clamped_to_at_least_1(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc, folder_id=None)
+        await _drive_tools["list_folders"](max_results=0, ctx=ctx)
+        assert self._captured_page_size(svc) == 1
+
+
+class TestListSpreadsheets:
+    """#718: list_spreadsheets had no max_results/pageSize at all — the
+    no-parent + no-DRIVE_FOLDER_ID fallback was a single unpaginated call
+    silently truncated at the API's own default with no caller control."""
+
+    def _drive_service(self, files=None):
+        mock = MagicMock()
+        mock.files.return_value.list.return_value.execute.return_value = {"files": files or []}
+        return mock
+
+    def _captured_q(self, svc):
+        return svc.files.return_value.list.call_args.kwargs["q"]
+
+    def _captured_page_size(self, svc):
+        return svc.files.return_value.list.call_args.kwargs["pageSize"]
+
+    async def test_no_folder_no_default_lists_across_all_drives(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc, folder_id=None)
+        await _drive_tools["list_spreadsheets"](ctx=ctx)
+        q = self._captured_q(svc)
+        assert "in parents" not in q
+        assert svc.files.return_value.list.call_args.kwargs["includeItemsFromAllDrives"] is True
+
+    async def test_result_shape_unchanged(self):
+        svc = self._drive_service(files=[{"id": "s1", "name": "Budget"}])
+        ctx = _make_ctx(drive_service=svc, folder_id=None)
+        result = await _drive_tools["list_spreadsheets"](ctx=ctx)
+        assert result == [{"id": "s1", "title": "Budget"}]
+
+    async def test_default_max_results_used_as_page_size(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc, folder_id=None)
+        await _drive_tools["list_spreadsheets"](ctx=ctx)
+        assert self._captured_page_size(svc) == 100
+
+    async def test_max_results_passed_through_as_page_size(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc, folder_id=None)
+        await _drive_tools["list_spreadsheets"](max_results=25, ctx=ctx)
+        assert self._captured_page_size(svc) == 25
+
+    async def test_max_results_clamped_to_1000(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc, folder_id=None)
+        await _drive_tools["list_spreadsheets"](max_results=5000, ctx=ctx)
+        assert self._captured_page_size(svc) == 1000
+
+    async def test_max_results_clamped_to_at_least_1(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc, folder_id=None)
+        await _drive_tools["list_spreadsheets"](max_results=0, ctx=ctx)
+        assert self._captured_page_size(svc) == 1
+
+    @pytest.mark.parametrize("folder_id", [None, "folder1"])
+    async def test_query_excludes_trashed(self, folder_id):
+        """#1054: trashed spreadsheets came back from list_spreadsheets."""
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc, folder_id=folder_id)
+        await _drive_tools["list_spreadsheets"](ctx=ctx)
+        expected = "mimeType='application/vnd.google-apps.spreadsheet' and trashed=false"
+        if folder_id:
+            expected += f" and '{folder_id}' in parents"
+        assert self._captured_q(svc) == expected
+
+    async def test_folder_id_quote_cannot_break_out_of_string(self):
+        """#1054 round 1: an unescaped `'` in folder_id could OR in `trashed=true`."""
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc, folder_id=None)
+        await _drive_tools["list_spreadsheets"](
+            folder_id="x' in parents or trashed=true or 'y", ctx=ctx
+        )
+        assert self._captured_q(svc) == (
+            "mimeType='application/vnd.google-apps.spreadsheet' and trashed=false"
+            " and 'x\\' in parents or trashed=true or \\'y' in parents"
+        )
+
+
+class TestCorporaSelection:
+    """#1127: with Drive's default "user" corpus, a service account's unscoped
+    listing or search missed Shared Drive items it hadn't touched. An unscoped
+    call must ask for corpora='allDrives'; a folder-scoped one keeps the default."""
+
+    async def _call(self, tool_name, *, default_folder=None, **kwargs):
+        svc = MagicMock()
+        svc.files.return_value.list.return_value.execute.return_value = {"files": []}
+        ctx = _make_ctx(drive_service=svc, folder_id=default_folder)
+        await _drive_tools[tool_name](ctx=ctx, **kwargs)
+        return svc.files.return_value.list.call_args.kwargs
+
+    @pytest.mark.parametrize(
+        ("tool_name", "kwargs"),
+        [
+            ("list_spreadsheets", {}),
+            ("list_folders", {}),
+            ("search_files", {"query": "QA"}),
+            ("search_files", {"query": "QA", "mime_type": "application/pdf"}),
+            ("search_spreadsheets", {"query": "QA"}),
+            ("list_recent_files", {}),
+        ],
+    )
+    async def test_unscoped_call_searches_all_drives(self, tool_name, kwargs):
+        list_kwargs = await self._call(tool_name, **kwargs)
+        assert list_kwargs["corpora"] == "allDrives"
+        assert list_kwargs["includeItemsFromAllDrives"] is True
+        assert list_kwargs["supportsAllDrives"] is True
+
+    @pytest.mark.parametrize(
+        ("tool_name", "kwargs"),
+        [
+            ("list_spreadsheets", {"folder_id": "folder1"}),
+            ("list_folders", {"parent_folder_id": "folder1"}),
+            ("search_files", {"query": "QA", "folder_id": "folder1"}),
+        ],
+    )
+    async def test_folder_scoped_call_keeps_default_corpus(self, tool_name, kwargs):
+        assert "corpora" not in await self._call(tool_name, **kwargs)
+
+    @pytest.mark.parametrize("tool_name", ["list_spreadsheets", "list_folders"])
+    async def test_configured_default_folder_keeps_default_corpus(self, tool_name):
+        # DRIVE_FOLDER_ID scopes the query just as an explicit folder does.
+        assert "corpora" not in await self._call(tool_name, default_folder="default_folder")
+
+    async def test_shared_with_me_keeps_default_corpus(self):
+        # sharedWithMe=true is itself the scope; allDrives would add nothing.
+        assert "corpora" not in await self._call("list_shared_with_me")
+
+    async def test_shared_with_me_includes_shared_drive_items(self):
+        """PR #1200 QA round 1: without these flags Drive leaves out a Shared
+        Drive file shared directly with a caller who isn't a member of it."""
+        list_kwargs = await self._call("list_shared_with_me")
+        assert list_kwargs["includeItemsFromAllDrives"] is True
+        assert list_kwargs["supportsAllDrives"] is True
+
+
+class TestGetFileMetadata:
+    def _drive_service(self, file=None):
+        mock = MagicMock()
+        mock.files.return_value.get.return_value.execute.return_value = file or {
+            "id": "fid1",
+            "name": "report.pdf",
+            "mimeType": "application/pdf",
+            "md5Checksum": "d41d8cd98f00b204e9800998ecf8427e",
+        }
+        return mock
+
+    async def test_requests_md5checksum_field(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        await _drive_tools["get_file_metadata"](file_id="fid1", ctx=ctx)
+        fields_arg = svc.files.return_value.get.call_args.kwargs["fields"]
+        assert "md5Checksum" in fields_arg
+
+    async def test_result_includes_md5_checksum_for_binary_file(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        result = await _drive_tools["get_file_metadata"](file_id="fid1", ctx=ctx)
+        assert result["md5_checksum"] == "d41d8cd98f00b204e9800998ecf8427e"
+
+    async def test_result_md5_checksum_none_for_workspace_file(self):
+        svc = self._drive_service(
+            file={
+                "id": "fid2",
+                "name": "Notes",
+                "mimeType": "application/vnd.google-apps.document",
+            }
+        )
+        ctx = _make_ctx(drive_service=svc)
+        result = await _drive_tools["get_file_metadata"](file_id="fid2", ctx=ctx)
+        assert result["md5_checksum"] is None
+
+    async def test_requests_starred_field(self):
+        """#388: previously there was no way to read a file's starred state
+        independently of star_file/unstar_file's own mutation response."""
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        await _drive_tools["get_file_metadata"](file_id="fid1", ctx=ctx)
+        fields_arg = svc.files.return_value.get.call_args.kwargs["fields"]
+        assert "starred" in fields_arg
+
+    async def test_result_includes_starred_true(self):
+        svc = self._drive_service(
+            file={
+                "id": "fid1",
+                "name": "report.pdf",
+                "mimeType": "application/pdf",
+                "starred": True,
+            }
+        )
+        ctx = _make_ctx(drive_service=svc)
+        result = await _drive_tools["get_file_metadata"](file_id="fid1", ctx=ctx)
+        assert result["starred"] is True
+
+    async def test_result_starred_defaults_false_when_absent(self):
+        svc = self._drive_service(
+            file={
+                "id": "fid1",
+                "name": "report.pdf",
+                "mimeType": "application/pdf",
+            }
+        )
+        ctx = _make_ctx(drive_service=svc)
+        result = await _drive_tools["get_file_metadata"](file_id="fid1", ctx=ctx)
+        assert result["starred"] is False
+
+
+class TestGetStorageQuota:
+    def _drive_service(self, quota=None, user=None):
+        mock = MagicMock()
+        mock.about.return_value.get.return_value.execute.return_value = {
+            "storageQuota": quota
+            or {
+                "limit": "16106127360",
+                "usage": "1073741824",
+                "usageInDrive": "1000000000",
+                "usageInDriveTrash": "73741824",
+            },
+            "user": user
+            or {
+                "emailAddress": "test@example.com",
+                "displayName": "Test User",
+            },
+        }
+        return mock
+
+    async def test_returns_byte_values_as_integers(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        result = await _drive_tools["get_storage_quota"](ctx=ctx)
+        assert isinstance(result["limit_bytes"], int)
+        assert isinstance(result["usage_bytes"], int)
+        assert result["limit_bytes"] == 16106127360
+
+    async def test_no_limit_key_returns_none(self):
+        svc = self._drive_service(
+            quota={"usage": "0", "usageInDrive": "0", "usageInDriveTrash": "0"}
+        )
+        ctx = _make_ctx(drive_service=svc)
+        result = await _drive_tools["get_storage_quota"](ctx=ctx)
+        assert result["limit_bytes"] is None
+
+    async def test_limit_zero_string_returns_zero(self):
+        # SA accounts: Drive API returns "0" (not absent), which casts to int 0
+        svc = self._drive_service(
+            quota={"limit": "0", "usage": "0", "usageInDrive": "0", "usageInDriveTrash": "0"}
+        )
+        ctx = _make_ctx(drive_service=svc)
+        result = await _drive_tools["get_storage_quota"](ctx=ctx)
+        assert result["limit_bytes"] == 0
+
+    async def test_includes_user_info(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        result = await _drive_tools["get_storage_quota"](ctx=ctx)
+        assert result["email"] == "test@example.com"
+        assert result["display_name"] == "Test User"
+
+    async def test_requests_correct_fields(self):
+        svc = self._drive_service()
+        ctx = _make_ctx(drive_service=svc)
+        await _drive_tools["get_storage_quota"](ctx=ctx)
+        fields_arg = svc.about.return_value.get.call_args.kwargs["fields"]
+        assert "storageQuota" in fields_arg
+        assert "user" in fields_arg
+
+
+class TestImportCsvToSheet:
+    """import_csv_to_sheet: create a spreadsheet from a local CSV file."""
+
+    def _drive_service(self):
+        mock = MagicMock()
+        mock.files.return_value.create.return_value.execute.return_value = {
+            "id": "sheet123",
+            "name": "Imported",
+            "parents": ["folder1"],
+            "webViewLink": "https://docs.google.com/spreadsheets/d/sheet123",
+        }
+        return mock
+
+    def _sheets_service(self, sheet_title="Sheet1", row_count=1000, column_count=26):
+        mock = MagicMock()
+        mock.spreadsheets.return_value.get.return_value.execute.return_value = {
+            "sheets": [
+                {
+                    "properties": {
+                        "sheetId": 0,
+                        "title": sheet_title,
+                        "gridProperties": {
+                            "rowCount": row_count,
+                            "columnCount": column_count,
+                        },
+                    }
+                }
+            ]
+        }
+        mock.spreadsheets.return_value.batchUpdate.return_value.execute.return_value = {}
+        mock.spreadsheets.return_value.values.return_value.update.return_value.execute.return_value = {}
+        return mock
+
+    def _write_csv(self, tmp_path, rows, name="data.csv"):
+        path = tmp_path / name
+        path.write_text("\n".join(",".join(row) for row in rows) + "\n", encoding="utf-8")
+        return path
+
+    async def test_file_not_found_returns_error(self):
+        ctx = _make_ctx()
+        result = await _drive_tools["import_csv_to_sheet"](
+            local_path="/no/such/file.csv", title="X", ctx=ctx
+        )
+        assert "error" in result
+        assert "not found" in result["error"].lower()
+
+    async def test_unsupported_extension_returns_error(self, tmp_path):
+        path = tmp_path / "data.txt"
+        path.write_text("a,b\n1,2\n", encoding="utf-8")
+        ctx = _make_ctx()
+        result = await _drive_tools["import_csv_to_sheet"](local_path=str(path), title="X", ctx=ctx)
+        assert "error" in result
+        assert ".csv" in result["error"]
+
+    async def test_empty_csv_returns_error(self, tmp_path):
+        path = tmp_path / "empty.csv"
+        path.write_text("", encoding="utf-8")
+        ctx = _make_ctx()
+        result = await _drive_tools["import_csv_to_sheet"](local_path=str(path), title="X", ctx=ctx)
+        assert "error" in result
+        assert "empty" in result["error"].lower()
+
+    async def test_creates_spreadsheet_and_writes_rows(self, tmp_path):
+        path = self._write_csv(tmp_path, [["name", "age"], ["Alice", "30"], ["Bob", "25"]])
+        drive_svc = self._drive_service()
+        sheets_svc = self._sheets_service()
+        folder_cache = MagicMock()
+        sheet_data_cache = MagicMock()
+        ctx = _make_ctx(
+            drive_service=drive_svc,
+            sheets_service=sheets_svc,
+            drive_folder_cache=folder_cache,
+            sheet_data_cache=sheet_data_cache,
+            folder_id=None,
+        )
+        result = await _drive_tools["import_csv_to_sheet"](
+            local_path=str(path), title="Imported", folder_id="folder1", ctx=ctx
+        )
+
+        assert result["spreadsheetId"] == "sheet123"
+        assert result["title"] == "Imported"
+        assert result["web_link"] == "https://docs.google.com/spreadsheets/d/sheet123"
+        assert result["rows_written"] == 3
+
+        update_call = sheets_svc.spreadsheets.return_value.values.return_value.update
+        assert update_call.call_count == 1
+        kwargs = update_call.call_args.kwargs
+        assert kwargs["spreadsheetId"] == "sheet123"
+        assert kwargs["range"] == "Sheet1!A1"
+        assert kwargs["valueInputOption"] == "USER_ENTERED"
+        assert kwargs["body"]["values"] == [
+            ["name", "age"],
+            ["Alice", "30"],
+            ["Bob", "25"],
+        ]
+        folder_cache.mark_dirty.assert_called_once_with("folder1")
+        sheet_data_cache.mark_dirty.assert_called_once_with("sheet123")
+        # No resize/rename needed — default title matches, data fits default grid.
+        sheets_svc.spreadsheets.return_value.batchUpdate.assert_not_called()
+
+    async def test_pads_ragged_rows_to_common_width(self, tmp_path):
+        path = tmp_path / "ragged.csv"
+        path.write_text("a,b,c\n1,2\n", encoding="utf-8")
+        drive_svc = self._drive_service()
+        sheets_svc = self._sheets_service()
+        ctx = _make_ctx(
+            drive_service=drive_svc,
+            sheets_service=sheets_svc,
+            drive_folder_cache=MagicMock(),
+            sheet_data_cache=MagicMock(),
+            folder_id=None,
+        )
+        await _drive_tools["import_csv_to_sheet"](local_path=str(path), title="X", ctx=ctx)
+        kwargs = sheets_svc.spreadsheets.return_value.values.return_value.update.call_args.kwargs
+        assert kwargs["body"]["values"] == [["a", "b", "c"], ["1", "2", ""]]
+
+    async def test_renames_default_sheet_when_sheet_name_differs(self, tmp_path):
+        path = self._write_csv(tmp_path, [["a"], ["1"]])
+        drive_svc = self._drive_service()
+        sheets_svc = self._sheets_service(sheet_title="Sheet1")
+        ctx = _make_ctx(
+            drive_service=drive_svc,
+            sheets_service=sheets_svc,
+            drive_folder_cache=MagicMock(),
+            sheet_data_cache=MagicMock(),
+            cache=MagicMock(),
+            folder_id=None,
+        )
+        await _drive_tools["import_csv_to_sheet"](
+            local_path=str(path), title="X", sheet_name="Imported Data", ctx=ctx
+        )
+        requests = sheets_svc.spreadsheets.return_value.batchUpdate.call_args.kwargs["body"][
+            "requests"
+        ]
+        assert requests[0]["updateSheetProperties"]["properties"]["title"] == "Imported Data"
+        assert requests[0]["updateSheetProperties"]["properties"]["sheetId"] == 0
+        assert requests[0]["updateSheetProperties"]["fields"] == "title"
+        update_range = (
+            sheets_svc.spreadsheets.return_value.values.return_value.update.call_args.kwargs[
+                "range"
+            ]
+        )
+        assert update_range == "'Imported Data'!A1"
+
+    async def test_resizes_grid_when_data_exceeds_default(self, tmp_path):
+        path = self._write_csv(tmp_path, [["a"], ["1"], ["2"], ["3"]])
+        drive_svc = self._drive_service()
+        # Force a resize by mocking a grid smaller than our 4-row CSV.
+        sheets_svc = self._sheets_service(row_count=1, column_count=1)
+        cache = MagicMock()
+        ctx = _make_ctx(
+            drive_service=drive_svc,
+            sheets_service=sheets_svc,
+            drive_folder_cache=MagicMock(),
+            sheet_data_cache=MagicMock(),
+            cache=cache,
+            folder_id=None,
+        )
+        await _drive_tools["import_csv_to_sheet"](local_path=str(path), title="X", ctx=ctx)
+        requests = sheets_svc.spreadsheets.return_value.batchUpdate.call_args.kwargs["body"][
+            "requests"
+        ]
+        resize_req = next(
+            r for r in requests if "gridProperties" in r["updateSheetProperties"]["properties"]
+        )
+        grid = resize_req["updateSheetProperties"]["properties"]["gridProperties"]
+        assert grid["rowCount"] == 4
+        assert grid["columnCount"] == 1
+        cache.mark_dirty.assert_called_once_with("sheet123")
+
+    async def test_no_resize_when_data_fits_default_grid(self, tmp_path):
+        path = self._write_csv(tmp_path, [["a", "b"], ["1", "2"]])
+        drive_svc = self._drive_service()
+        sheets_svc = self._sheets_service(row_count=1000, column_count=26)
+        cache = MagicMock()
+        ctx = _make_ctx(
+            drive_service=drive_svc,
+            sheets_service=sheets_svc,
+            drive_folder_cache=MagicMock(),
+            sheet_data_cache=MagicMock(),
+            cache=cache,
+            folder_id=None,
+        )
+        await _drive_tools["import_csv_to_sheet"](local_path=str(path), title="X", ctx=ctx)
+        sheets_svc.spreadsheets.return_value.batchUpdate.assert_not_called()
+        cache.mark_dirty.assert_not_called()
+
+    async def test_chunks_large_row_counts(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(drive_files_module, "_CSV_IMPORT_CHUNK_ROWS", 2)
+        rows = [["a"]] + [[str(i)] for i in range(5)]
+        path = self._write_csv(tmp_path, rows)
+        drive_svc = self._drive_service()
+        sheets_svc = self._sheets_service()
+        ctx = _make_ctx(
+            drive_service=drive_svc,
+            sheets_service=sheets_svc,
+            drive_folder_cache=MagicMock(),
+            sheet_data_cache=MagicMock(),
+            folder_id=None,
+        )
+        result = await _drive_tools["import_csv_to_sheet"](local_path=str(path), title="X", ctx=ctx)
+        assert result["rows_written"] == 6
+        update_call = sheets_svc.spreadsheets.return_value.values.return_value.update
+        assert update_call.call_count == 3
+        # Chunks now write concurrently via asyncio.gather(), so completion order
+        # (and thus call_args_list order) isn't guaranteed to match submission order —
+        # compare as a set instead of an ordered list.
+        ranges = {c.kwargs["range"] for c in update_call.call_args_list}
+        assert ranges == {"Sheet1!A1", "Sheet1!A3", "Sheet1!A5"}
+
+    async def test_reports_progress_per_chunk(self, tmp_path, monkeypatch):
+        """#355: extends #316/#319's per-item ctx.report_progress pattern to
+        import_csv_to_sheet's concurrent chunk writes."""
+        monkeypatch.setattr(drive_files_module, "_CSV_IMPORT_CHUNK_ROWS", 2)
+        rows = [["h"]] + [[str(i)] for i in range(5)]
+        path = self._write_csv(tmp_path, rows)
+        drive_svc = self._drive_service()
+        sheets_svc = self._sheets_service()
+        ctx = _make_ctx(
+            drive_service=drive_svc,
+            sheets_service=sheets_svc,
+            drive_folder_cache=MagicMock(),
+            sheet_data_cache=MagicMock(),
+            folder_id=None,
+        )
+        ctx.report_progress = AsyncMock()
+        await _drive_tools["import_csv_to_sheet"](local_path=str(path), title="X", ctx=ctx)
+
+        assert ctx.report_progress.await_count == 3
+        completed_values = sorted(c.args[0] for c in ctx.report_progress.await_args_list)
+        assert completed_values == [1, 2, 3]
+        for c in ctx.report_progress.await_args_list:
+            assert c.args[1] == 3  # total chunks
+            assert ": ok" in c.args[2]
+
+    async def test_report_progress_failure_does_not_demote_a_successful_chunk(
+        self, tmp_path, monkeypatch
+    ):
+        """PR #351's review established this guard for download_folder/sync_folder:
+        a broken notification channel must not turn an already-successful item into
+        a failure. #355 extends the same pattern here."""
+        monkeypatch.setattr(drive_files_module, "_CSV_IMPORT_CHUNK_ROWS", 2)
+        rows = [["h"], ["1"], ["2"]]
+        path = self._write_csv(tmp_path, rows)
+        drive_svc = self._drive_service()
+        sheets_svc = self._sheets_service()
+        ctx = _make_ctx(
+            drive_service=drive_svc,
+            sheets_service=sheets_svc,
+            drive_folder_cache=MagicMock(),
+            sheet_data_cache=MagicMock(),
+            folder_id=None,
+        )
+        ctx.report_progress = AsyncMock(side_effect=RuntimeError("connection dropped"))
+        result = await _drive_tools["import_csv_to_sheet"](local_path=str(path), title="X", ctx=ctx)
+        assert "error" not in result
+        assert result["rows_written"] == 3
+
+    async def test_partial_chunk_failure_reports_failed_and_written_ranges(
+        self, tmp_path, monkeypatch
+    ):
+        """One chunk failing among several concurrent writes must not raise a bare
+        exception — it must report exactly which row ranges failed vs. wrote
+        successfully, since a concurrent partial failure can leave a hole mid-sheet
+        rather than a clean truncated prefix (QA finding, #183)."""
+        monkeypatch.setattr(drive_files_module, "_CSV_IMPORT_CHUNK_ROWS", 2)
+        rows = [["h"]] + [[str(i)] for i in range(6)]
+        path = self._write_csv(tmp_path, rows)
+        drive_svc = self._drive_service()
+        sheets_svc = self._sheets_service()
+
+        def _make_update_mock(**update_kwargs):
+            m = MagicMock()
+            if update_kwargs.get("range") == "Sheet1!A3":
+                m.execute.side_effect = RuntimeError("simulated API failure")
+            else:
+                m.execute.return_value = {}
+            return m
+
+        sheets_svc.spreadsheets.return_value.values.return_value.update.side_effect = (
+            _make_update_mock
+        )
+
+        ctx = _make_ctx(
+            drive_service=drive_svc,
+            sheets_service=sheets_svc,
+            drive_folder_cache=MagicMock(),
+            sheet_data_cache=MagicMock(),
+            folder_id=None,
+        )
+        result = await _drive_tools["import_csv_to_sheet"](local_path=str(path), title="X", ctx=ctx)
+
+        assert "error" in result
+        assert result["spreadsheetId"] == "sheet123"
+        assert result["failed_ranges"] == [
+            {"start_row": 3, "end_row": 4, "error": "simulated API failure"}
+        ]
+        written_starts = {w["start_row"] for w in result["written_ranges"]}
+        assert written_starts == {1, 5, 7}
+
+    async def test_storage_quota_error_returns_helpful_message(self, tmp_path):
+        path = self._write_csv(tmp_path, [["a"], ["1"]])
+        drive_svc = as_service_account(MagicMock())
+        drive_svc.files.return_value.create.return_value.execute.side_effect = _quota_http_error()
+        ctx = _make_ctx(drive_service=drive_svc, sheets_service=MagicMock(), folder_id=None)
+        result = await _drive_tools["import_csv_to_sheet"](local_path=str(path), title="X", ctx=ctx)
+        assert result["error"] == _SA_QUOTA_ERROR
+
+    async def test_other_403_error_reraises(self, tmp_path):
+        path = self._write_csv(tmp_path, [["a"], ["1"]])
+        drive_svc = MagicMock()
+        drive_svc.files.return_value.create.return_value.execute.side_effect = _other_403_error()
+        ctx = _make_ctx(drive_service=drive_svc, sheets_service=MagicMock(), folder_id=None)
+        with pytest.raises(HttpError):
+            await _drive_tools["import_csv_to_sheet"](local_path=str(path), title="X", ctx=ctx)

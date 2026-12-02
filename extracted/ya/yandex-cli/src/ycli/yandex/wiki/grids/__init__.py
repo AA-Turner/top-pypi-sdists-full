@@ -1,1 +1,0 @@
-"""Wiki /grids resource package."""

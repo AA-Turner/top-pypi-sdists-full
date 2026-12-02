@@ -1,4 +1,7 @@
 from __future__ import annotations
+
+import time
+
 import punq
 
 from teddy_executor.core.domain.models.config_schema import DEFAULT_APP_CONFIG
@@ -11,6 +14,7 @@ def register_infrastructure(container: punq.Container) -> None:
         IEnvironmentInspector,
         IFileSystemManager,
         ILlmClient,
+        IPdfExtractor,
         IRepoTreeGenerator,
         IShellExecutor,
         ISystemEnvironment,
@@ -48,7 +52,12 @@ def register_infrastructure(container: punq.Container) -> None:
         SystemEnvironmentInspector,
     )
     from teddy_executor.adapters.outbound.system_time_adapter import SystemTimeAdapter
+    from teddy_executor.adapters.outbound.pypdf_extractor import PypdfExtractor
+    from teddy_executor.adapters.outbound.web_content_cache_adapter import (
+        WebContentCacheAdapter,
+    )
     from teddy_executor.adapters.outbound.web_scraper_adapter import WebScraperAdapter
+    from teddy_executor.core.ports.outbound import IWebContentCache
     from teddy_executor.adapters.outbound.web_searcher_adapter import WebSearcherAdapter
     from teddy_executor.adapters.outbound.yaml_config_adapter import YamlConfigAdapter
 
@@ -101,9 +110,19 @@ def register_infrastructure(container: punq.Container) -> None:
         scope=punq.Scope.transient,
     )
 
+    container.register(IPdfExtractor, PypdfExtractor, scope=punq.Scope.transient)
+
+    container.register(
+        IWebContentCache,
+        WebContentCacheAdapter,
+        scope=punq.Scope.transient,
+    )
     container.register(
         IWebScraper,
-        factory=lambda: WebScraperAdapter(container.resolve(IConfigService)),
+        factory=lambda: WebScraperAdapter(
+            config_service=container.resolve(IConfigService),
+            pdf_extractor=container.resolve(IPdfExtractor),
+        ),
         scope=punq.Scope.transient,
     )
 
@@ -140,6 +159,10 @@ def register_infrastructure(container: punq.Container) -> None:
             config_service=container.resolve(IConfigService),
             hydrator=container.resolve(IOpenRouterHydrator),
             time_service=container.resolve(ITimeService),
+            # The retry budget measures a window of elapsed monotonic time, so
+            # the composition root states the production clock explicitly
+            # instead of leaving the adapter to fall back to one.
+            monotonic=time.monotonic,
         ),
         scope=punq.Scope.transient,
     )

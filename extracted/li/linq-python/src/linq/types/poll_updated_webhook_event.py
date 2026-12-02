@@ -22,10 +22,9 @@ class DataAddedOption(BaseModel):
 
     creator_handle: ChatHandle
     """
-    The participant who added this option (poll creator for the initial options;
-    whoever added later ones). On a poll.updated this differs from the event's
-    `sender_handle` whenever a remote participant added the option. Null when
-    unknown.
+    The participant who added this option: the poll creator for the options the poll
+    was created with, whoever added it for later ones. On a poll.updated it matches
+    the event's `sender_handle`.
     """
 
     option_id: str
@@ -58,17 +57,45 @@ class Data(BaseModel):
     """Chat info for poll webhook events."""
 
     direction: Literal["inbound", "outbound"]
+    """
+    Who added the option(s): `outbound` if your line did, `inbound` if another
+    participant did. It describes the add, not the poll, so adding an option to a
+    participant's poll is `outbound`.
+    """
 
     message_id: str
 
     sender_handle: ChatHandle
-    """Your line — the one that received or sent this update.
-
-    Always present. On an inbound update this is NOT who added the option: use
-    `added_options[].creator_handle` for that, which will be the remote participant.
+    """
+    The participant who added the option(s): your line if you added them, otherwise
+    the participant who did. Independent of who created the poll. Always present.
     """
 
     service: str
+
+    device_first_seen_at: Optional[datetime] = None
+    """
+    When the sending device was first seen for this sender (this item's time for a
+    newly seen device). Absent for SMS/RCS, for items from your own line, and when
+    the device could not be identified.
+    """
+
+    device_id: Optional[str] = None
+    """
+    An opaque identifier for the sending device, stable per device and the same
+    across messages, edits, reactions and poll votes from it. Pair it with
+    `device_status` to tell a sender's devices apart, including after a new device
+    has become `known`. Absent for SMS/RCS, for items from your own line, and when
+    the device could not be identified.
+    """
+
+    device_status: Optional[Literal["first_contact", "known", "new"]] = None
+    """The device a sender used, relative to devices we've seen from them before.
+
+    `first_contact` = their first device (first message we've seen from this
+    sender); `known` = a device we've seen before; `new` = a device we have NOT seen
+    for a sender who already had one (the account/SIM-takeover signal).
+    """
 
     zero_retention: Optional[bool] = None
     """True when zero-day-retention applies to this update.

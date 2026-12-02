@@ -1,23 +1,64 @@
+spec:
+  inputs:
+    ci_image_tag:
+      description: Tag of the CI images to use.
+      type: string
+      default: "v3.3"
+    windows:
+      description: >-
+        [topic only] automatically start windows job.
+        Same as --pushvars ci.variable=WINDOWS=true/false
+      type: boolean
+      default: false
+    nightly:
+      description: >-
+        [branch only] automatically start all nightly build job.
+        Same as --pushvars ci.variable=NIGHTLY=true/false
+      type: boolean
+      default: false
+    linux_wheel:
+      description: >-
+        [topic only] automatically start extra linux wheel job.
+        Same as --pushvars ci.variable=LINUX_WHEEL=true/false
+      type: boolean
+      default: false
+    pycompat:
+      description: >-
+        [topic only] automatically start python compatibility job.
+        Same as --pushvars ci.variable=PYCOMPAT=true/false
+      type: boolean
+      default: false
+    rpm:
+      description: >-
+        [topic only] automatically start rpm job.
+        Same as --pushvars ci.variable=RPM=true/false
+      type: boolean
+      default: false
+---
+
 # Don't run pipelines on branch "merge", since we're fast-forward only.
 # Gitlab sees a new branch (since e.g. `topic/stable/my-topic` becomes
 # `branch/stable`), but the hash hasn't changed. There is no reason to
 # re-run the CI in our case, since we haven't built up any specific automation.
 # Right now it's just wasted CI and developer time.
-# One can still run the pipeline manually via the web interface,
-# like in the case of releases, to make *extra* sure that the actual branch
-# has succeeded.
+# One can still run the pipeline manually via the web interface to make
+# *extra* sure that the actual branch has succeeded.
+# Pushing a protected (release) tag does start a pipeline; pushes of
+# unprotected tags are ignored.
 workflow:
   rules:
-    - if: ($CI_COMMIT_BRANCH =~ /^branch\/.*/ || $CI_COMMIT_TAG) && $CI_PIPELINE_SOURCE !~ "/web|schedule/"
+    - if: ($CI_COMMIT_BRANCH =~ /^branch\/.*/ || ($CI_COMMIT_TAG && $CI_COMMIT_REF_PROTECTED != "true")) && $CI_PIPELINE_SOURCE !~ "/web|schedule/"
       when: never
     - if: ($CI_COMMIT_BRANCH =~ /^branch\/.*/ || $CI_COMMIT_TAG) && $CI_COMMIT_REF_PROTECTED == "true"
       when: always
       variables:
-        WHEEL_MACOS_TAG: "macos-wheel"
-        WHEEL_WINDOWS_TAG: "windows-wheel"
+        WHEEL_MACOS_TAG: "macos-vm-wheel"
+        WHEEL_WINDOWS_TAG: "windows-wheel-docker"
+        WHEEL_LINUX_TAG: "linux-wheel"
+        WHEEL_LINUX_ARM64_TAG: "linux-wheel-arm64"
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: never
-    - if: $CI_PIPELINE_SOURCE == "push"
+    - if: $CI_PIPELINE_SOURCE =~ /^(push|web)$/
       when: always
     - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
       when: never
@@ -45,15 +86,51 @@ variables:
     # Instead of the two following lines:
     RE_BRANCH: '/^branch/.+$/'
     RE_TOPIC: '/^topic/.+/.+$/'
-    WHEEL_MACOS_TAG: "macos"
-    WHEEL_WINDOWS_TAG: "windows"
+    WHEEL_MACOS_TAG: "macos-vm"
+    WHEEL_WINDOWS_TAG: "windows-docker"
+    # The x86 Linux wheels (x86_64 and i686) run on untagged runners outside of
+    # protected branches, an empty tag keeps them untagged.
+    WHEEL_LINUX_TAG: ""
+    WHEEL_LINUX_ARM64_TAG: "arm64"
     PYTHON: python
-    HG_CI_REG: "registry.heptapod.net/mercurial/ci-images"
-    HG_CI_IMAGE_TAG: "v3.3"
-    # a directory dedicated to creating files and temporary clone
-    # with shell runner, its content is not cleaned from one call to the next,
-    # so plan for it.
-    TMP_WORK_DIR: "${CI_PROJECT_DIR}/../.."
+    # With the port, as Heptapod spells its registry ($CI_REGISTRY) and so the
+    # images of ci-images: the macOS runners cache their VM images by name.
+    HG_CI_REG: "registry.heptapod.net:443/mercurial/ci-images"
+    HG_CI_IMAGE_TAG: "$[[ inputs.ci_image_tag ]]"
+    # On topics, the Windows builds need to be manually triggered.
+    # This variable allow for triggering it on push, to make windows related
+    # work smoother.
+    #
+    #   hg push --pushvars ci.variable=WINDOWS=true
+    #
+    # Its default comes from the `windows` input.
+    WINDOWS: "$[[ inputs.windows ]]"
+    # On branches and tags, the nightly build waits for the schedule or for
+    # manual trigger.
+    #
+    #   hg push --pushvars ci.variable=NIGHTLY=true
+    #
+    # Its default comes from the `nightly` input.
+    NIGHTLY: "$[[ inputs.nightly ]]"
+    # On topics, the extra Linux wheels wait for a manual trigger.
+    #
+    #   hg push --pushvars ci.variable=LINUX_WHEEL=true
+    #
+    # Its default comes from the `linux_wheel` input.
+    LINUX_WHEEL: "$[[ inputs.linux_wheel ]]"
+    # On topics, the tests against the other Python versions wait for a manual
+    # trigger.
+    #
+    #   hg push --pushvars ci.variable=PYCOMPAT=true
+    #
+    # Its default comes from the `pycompat` input.
+    PYCOMPAT: "$[[ inputs.pycompat ]]"
+    # On topics, the RPM build waits for a manual trigger.
+    #
+    #   hg push --pushvars ci.variable=RPM=true
+    #
+    # Its default comes from the `rpm` input.
+    RPM: "$[[ inputs.rpm ]]"
 
 .all:
   # help changing all job at once when debugging
@@ -92,6 +169,10 @@ trigger-nightly-build:
   rules:
     - if: ($CI_COMMIT_BRANCH =~ $RE_BRANCH || $CI_COMMIT_TAG)  && $CI_PIPELINE_SOURCE == "schedule"
       when: always
+    - if: ($CI_COMMIT_BRANCH =~ $RE_BRANCH || $CI_COMMIT_TAG) && $NIGHTLY == "true"
+      when: always
+    - if: $CI_COMMIT_TAG && $CI_PIPELINE_SOURCE == "push"
+      when: always
     - if: ($CI_COMMIT_BRANCH =~ $RE_BRANCH || $CI_COMMIT_TAG)
       when: manual
       allow_failure: true
@@ -116,11 +197,21 @@ trigger-nightly-build:
           - cp312-cp312
           - cp313-cp313
           - cp314-cp314
+          - cp315-cp315
   script:
     - PLATFORM=`/opt/python/cp313-cp313/bin/python -c 'import sys; print(sys.platform)'`
     - echo $WHEEL_TYPE
     - test -n "$WHEEL_TYPE"
     - echo $FLAVOR
+    # The release tags come with the `stable` branch, which the checkout may
+    # lack: on protected refs, pull it so that the wheels get the right version.
+    # The checkout does not keep the job token: pass it, for private projects.
+    - >-
+      if [ "$CI_COMMIT_REF_PROTECTED" == "true" ]; then
+      hg pull -r stable
+      --config "auth.ci.prefix=$CI_SERVER_URL"
+      --config auth.ci.username=gitlab-ci-token
+      --config "auth.ci.password=$CI_JOB_TOKEN"; fi
     - mkdir -p wheels/$PLATFORM/$WHEEL_TYPE/$BUILD_PY_ID
     - contrib/build-one-linux-wheel.sh $BUILD_PY_ID wheels/$PLATFORM/$WHEEL_TYPE/$BUILD_PY_ID $WHEEL_TYPE
   artifacts:
@@ -128,19 +219,17 @@ trigger-nightly-build:
       - wheels/
     expire_in: 1 week
 
-.wheel-trigger:
+trigger-wheel-linux:
   extends: .trigger
   stage: build
   rules:
   - if: ($CI_COMMIT_BRANCH =~ $RE_BRANCH || $CI_COMMIT_TAG)
     when: never
+  - if: $CI_COMMIT_BRANCH =~ $RE_TOPIC && $LINUX_WHEEL == "true"
+    when: always
   - if: $CI_COMMIT_BRANCH =~ $RE_TOPIC
     when: manual
     allow_failure: true
-
-
-trigger-wheel-linux:
-  extends: .wheel-trigger
 
 .extra-wheel:
   extends: .build-wheel
@@ -158,6 +247,8 @@ build-c-wheel-libc:
   variables:
     ARCH: "x86_64"
     WHEEL_TYPE: "c"
+  tags:
+    - $WHEEL_LINUX_TAG
 
 build-rust-wheel-libc:
   extends: .build-wheel
@@ -165,30 +256,54 @@ build-rust-wheel-libc:
     ARCH: "x86_64"
     WHEEL_TYPE: "rust"
     CI_CLEVER_CLOUD_FLAVOR: "M"
+  parallel:
+    matrix:
+      - BUILD_PY_ID:
+        - cp39-cp39
+        - cp311-cp311
+        - cp310-cp310
+        - cp312-cp312
+        - cp313-cp313
+        - cp314-cp314
 
 build-c-wheel-musl:
   extends: .extra-wheel
   variables:
     ARCH: "x86_64-musl"
     WHEEL_TYPE: "c"
+  tags:
+    - $WHEEL_LINUX_TAG
 
 build-rust-wheel-musl:
   extends: .extra-wheel
   variables:
     ARCH: "x86_64-musl"
     WHEEL_TYPE: "rust"
+  parallel:
+    matrix:
+      - BUILD_PY_ID:
+        - cp39-cp39
+        - cp311-cp311
+        - cp310-cp310
+        - cp312-cp312
+        - cp313-cp313
+        - cp314-cp314
 
 build-c-wheel-i686-libc:
   extends: .extra-wheel
   variables:
     ARCH: "i686"
     WHEEL_TYPE: "c"
+  tags:
+    - $WHEEL_LINUX_TAG
 
 build-c-wheel-i686-musl:
   extends: .extra-wheel
   variables:
     ARCH: "i686-musl"
     WHEEL_TYPE: "c"
+  tags:
+    - $WHEEL_LINUX_TAG
 
 build-c-wheel-arm64-libc:
   extends: .extra-wheel
@@ -196,7 +311,7 @@ build-c-wheel-arm64-libc:
     ARCH: "arm64"
     WHEEL_TYPE: "c"
   tags:
-    - arm64
+    - $WHEEL_LINUX_ARM64_TAG
 
 build-c-wheel-arm64-musl:
   extends: .extra-wheel
@@ -204,7 +319,47 @@ build-c-wheel-arm64-musl:
     ARCH: "arm64-musl"
     WHEEL_TYPE: "c"
   tags:
-    - arm64
+    - $WHEEL_LINUX_ARM64_TAG
+
+trigger-rpm-rockylinux:
+  extends: .trigger
+  stage: build
+  rules:
+  - if: ($CI_COMMIT_BRANCH =~ $RE_BRANCH || $CI_COMMIT_TAG)
+    when: never
+  - if: $CI_COMMIT_BRANCH =~ $RE_TOPIC && $RPM == "true"
+    when: always
+  - if: $CI_COMMIT_BRANCH =~ $RE_TOPIC
+    when: manual
+    allow_failure: true
+
+build-rpm-rockylinux:
+  image: registry.heptapod.net:443/mercurial/ci-images/hg-rocky${RHELVERSION}-rpm-build:v3.3
+  stage: build
+  variables:
+    FF_DISABLE_UMASK_FOR_DOCKER_EXECUTOR: true
+    RPMBUILDDIR: $CI_PROJECT_DIR/rpm/$RHELVERSION
+    PYTHONVERSION: "python3.12"
+  parallel:
+    matrix:
+      - RHELVERSION: ["8", "9", "10"]
+  when: on_success
+  needs:
+  rules:
+  - if: ($CI_COMMIT_BRANCH =~ $RE_BRANCH || $CI_COMMIT_TAG)
+    needs:
+      - trigger-nightly-build
+  - if: $CI_COMMIT_BRANCH =~ $RE_TOPIC
+    needs:
+      - trigger-rpm-rockylinux
+  script:
+    - mkdir -p $RPMBUILDDIR
+    - hg log -r . -T '{node}\n{tag}\n{date|shortdate}'
+    - contrib/packaging/buildrpm --rpmbuilddir $RPMBUILDDIR --python $PYTHONVERSION
+  artifacts:
+    paths:
+      - "$RPMBUILDDIR/RPMS/x86_64/mercurial-[0-9]*.rpm"
+    expire_in: 1 week
 
 .runtests:
     extends: .all
@@ -221,7 +376,6 @@ build-c-wheel-arm64-musl:
     before_script:
       - echo "python used, $PYTHON"
       - for tool in $SHOW_VERSION_OF ; do echo '#' version of $tool; $tool --version; done
-      - ls -1 tests/test-check-*.* tests/test-contrib-check-*.t > "${TMP_WORK_DIR}"/check-tests.txt
     script:
         - echo "$TEST_HGTESTS_ALLOW_NETIO"
         - echo "$RUNTEST_ARGS"
@@ -246,7 +400,7 @@ build-c-wheel-arm64-musl:
              if [[ -n "$FLAVOR"  ]] && [[ "$FLAVOR" != "--rust" ]]; then
                echo disabling flavor '"'$FLAVOR'"' as this is currently incompatible with '"--hg-wheel"';
                FLAVOR="";
-             fi
+             fi;
           else
             echo installing from source;
           fi;
@@ -256,10 +410,11 @@ build-c-wheel-arm64-musl:
             echo "sharding... $SHARDING_ARGS";
           fi
         - echo HGTESTS_ALLOW_NETIO="$TEST_HGTESTS_ALLOW_NETIO" "$PYTHON" tests/run-tests.py
-            --color=always --tail-report $PORT_ARG $WHEEL_ARG $FLAVOR $SHARDING_ARGS $FILTER $RUNTEST_ARGS;
+            --color=always --progress-mode line --tail-report $PORT_ARG $WHEEL_ARG $FLAVOR $SHARDING_ARGS $FILTER $RUNTEST_ARGS;
         - HGTESTS_ALLOW_NETIO="$TEST_HGTESTS_ALLOW_NETIO"
           "$PYTHON" tests/run-tests.py
             --color=always
+            --progress-mode line
             --tail-report
             $PORT_ARG
             $WHEEL_ARG
@@ -275,7 +430,8 @@ checks:
     variables:
         SHOW_VERSION_OF: "$PYTHON black clang-format"
         RUNTEST_ARGS: "--time --pure --forbid-skip"
-        FILTER: "--test-list ${TMP_WORK_DIR}/check-tests.txt"
+        # the shell running run-tests.py expands the glob
+        FILTER: "tests/test-check-*.t"
         CI_CLEVER_CLOUD_FLAVOR: S
 
 rust-cargo-test:
@@ -293,7 +449,7 @@ rust-cargo-test:
   extends: .runtests
   parallel: 10
   variables:
-      FILTER: "--blacklist ${TMP_WORK_DIR}/check-tests.txt"
+      FILTER: "--exclude glob:test-check-*.t"
       TEST_HGTESTS_ALLOW_NETIO: "1"
       CI_CLEVER_CLOUD_FLAVOR: "M"
 
@@ -371,6 +527,8 @@ trigger-pycompat:
     when: on_success
     needs:
       - trigger-nightly-build
+  - if: $CI_COMMIT_BRANCH =~ $RE_TOPIC && $PYCOMPAT == "true"
+    when: always
   - if: $CI_COMMIT_BRANCH =~ $RE_TOPIC
     when: manual
     allow_failure: true
@@ -493,6 +651,18 @@ test-3.13-c:
           matrix:
             - BUILD_PY_ID: "cp313-cp313"
 
+test-3.13-rust:
+    extends: .test-rust-pycompat
+    image: "$HG_CI_REG/hg-core-test-py313:$HG_CI_IMAGE_TAG"
+    needs:
+      - trigger-pycompat
+      - job: build-rust-wheel-libc
+        parallel:
+          matrix:
+            - BUILD_PY_ID: "cp313-cp313"
+    variables:
+        PYTHON: python3.13
+
 test-3.14-c:
     extends: .test-c-pycompat
     image: "$HG_CI_REG/hg-core-test-py314:$HG_CI_IMAGE_TAG"
@@ -506,18 +676,6 @@ test-3.14-c:
           matrix:
             - BUILD_PY_ID: "cp314-cp314"
 
-test-3.13-rust:
-    extends: .test-rust-pycompat
-    image: "$HG_CI_REG/hg-core-test-py313:$HG_CI_IMAGE_TAG"
-    needs:
-      - trigger-pycompat
-      - job: build-rust-wheel-libc
-        parallel:
-          matrix:
-            - BUILD_PY_ID: "cp313-cp313"
-    variables:
-        PYTHON: python3.13
-
 test-3.14-rust:
     extends: .test-rust-pycompat
     image: "$HG_CI_REG/hg-core-test-py314:$HG_CI_IMAGE_TAG"
@@ -530,6 +688,102 @@ test-3.14-rust:
     variables:
         PYTHON: python3.14
         SETUPTOOLS_SCM_PRETEND_VERSION_FOR_MERCURIAL: "9.9.9"
+
+test-3.15-c:
+    extends: .test-c-pycompat
+    image: "$HG_CI_REG/hg-core-test-py315:$HG_CI_IMAGE_TAG"
+    variables:
+        PYTHON: python3.15
+        SETUPTOOLS_SCM_PRETEND_VERSION_FOR_MERCURIAL: "9.9.9"
+    needs:
+      - job: trigger-pycompat
+      - job: build-c-wheel-libc
+        parallel:
+          matrix:
+            - BUILD_PY_ID: "cp315-cp315"
+
+test-install-rpm-rockylinux:
+  image: rockylinux/rockylinux:${RHELVERSION}
+  stage: tests
+  variables:
+    GIT_STRATEGY: none
+    RPMBUILDDIR: $CI_PROJECT_DIR/rpm/$RHELVERSION
+  parallel:
+    matrix:
+      - RHELVERSION: ["8", "9", "10"]
+  needs:
+    - job: build-rpm-rockylinux
+      parallel:
+        matrix:
+          - RHELVERSION: ['$[[ matrix.RHELVERSION ]]']
+  script:
+    - rpm=$(ls -1 $RPMBUILDDIR/RPMS/x86_64/mercurial-*.rpm)
+    - yum install -y $rpm
+    - hg version
+    - hg debuginstall
+
+.test-run-rpm-rockylinux:
+  extends: .runtests-no-check
+  image: registry.heptapod.net:443/mercurial/ci-images/hg-rocky${RHELVERSION}-rpm-test:v3.3
+  stage: platform-compat
+  variables:
+    PYTHON: python3.12
+    RUNTEST_ARGS: "--with-hg /usr/bin/hg --rust"
+    RPMBUILDDIR: $CI_PROJECT_DIR/rpm/$RHELVERSION
+    FILTER: "--exclude glob:test-check-*.t --exclude glob:test-contrib-check-*.t --exclude test-install.t --exclude test-run-tests.t"
+  before_script:
+    - rpm=$(ls -1 $RPMBUILDDIR/RPMS/x86_64/mercurial-*.rpm)
+    - sudo yum install -y -q $rpm
+    - echo "python used, $PYTHON"
+    - for tool in $SHOW_VERSION_OF ; do echo '#' version of $tool; $tool --version; done
+
+test-run-rpm-rocky8:
+  extends: .test-run-rpm-rockylinux
+  variables:
+    RHELVERSION: "8"
+  needs:
+    # For the RPM artifact
+    - job: build-rpm-rockylinux
+      parallel:
+        matrix:
+          - RHELVERSION: "8"
+    # Make sure RPM installs correctly
+    - job: test-install-rpm-rockylinux
+      parallel:
+        matrix:
+          - RHELVERSION: "8"
+
+test-run-rpm-rocky9:
+  extends: .test-run-rpm-rockylinux
+  variables:
+    RHELVERSION: "9"
+  needs:
+    # For the RPM artifact
+    - job: build-rpm-rockylinux
+      parallel:
+        matrix:
+          - RHELVERSION: "9"
+    # Make sure RPM installs correctly
+    - job: test-install-rpm-rockylinux
+      parallel:
+        matrix:
+          - RHELVERSION: "9"
+
+test-run-rpm-rocky10:
+  extends: .test-run-rpm-rockylinux
+  variables:
+    RHELVERSION: "10"
+  needs:
+    # For the RPM artifact
+    - job: build-rpm-rockylinux
+      parallel:
+        matrix:
+          - RHELVERSION: "10"
+    # Make sure RPM installs correctly
+    - job: test-install-rpm-rockylinux
+      parallel:
+        matrix:
+          - RHELVERSION: "10"
 
 check-pytype:
     extends: .all
@@ -555,38 +809,41 @@ check-pytype:
       - if  [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ]; then rm -rf pytype-cache; mv .pytype pytype-cache; fi
 
 # `sh.exe --login` sets a couple of extra environment variables that are defined
-# in the MinGW shell, but switches CWD to /home/$username.  The previous value
-# is stored in OLDPWD.  Of the added variables, MSYSTEM is crucial to running
+# in the MinGW shell.  Of the added variables, MSYSTEM is crucial to running
 # run-tests.py- it is needed to make run-tests.py generate a `python3` script
 # that satisfies the various shebang lines and delegates to `py -3`.
 
 .windows:
     extends: .all
-    when: manual  # we don't have any Windows runners anymore at the moment
     tags:
-      - windows
-    variables:
-        PYTHON: C:/hgdev/python39-x64/python.exe
+      - windows-docker
 
 # a dummy job that only serve to trigger the wider windows build
-trigger-wheel-windows:
+#
+# It runs on the Windows runners, so that it does not wait for a Linux one, in
+# the smallest Windows image: the base of the other Windows images.
+trigger-windows-build:
   extends: .trigger
+  image: "$HG_CI_REG/windows-tiny:$HG_CI_IMAGE_TAG"
   tags:
-    - windows
+    - windows-docker
   stage: build
   rules:
   - if: ($CI_COMMIT_BRANCH =~ $RE_BRANCH || $CI_COMMIT_TAG)
     when: never
+  - if: $CI_COMMIT_BRANCH =~ $RE_TOPIC && $WINDOWS == "true"
+    when: always
   - if: $CI_COMMIT_BRANCH =~ $RE_TOPIC
     when: manual
     allow_failure: true
 
 build-c-wheel-windows:
     extends: .windows
+    image: "$HG_CI_REG/windows-core-wheel:$HG_CI_IMAGE_TAG"
     tags:
       - $WHEEL_WINDOWS_TAG
     stage: build
-    # wait for someone to click on "trigger-wheel-windows"
+    # wait for someone to click on "trigger-windows-build"
     when: on_success
     needs:
     rules:
@@ -595,15 +852,20 @@ build-c-wheel-windows:
         - trigger-nightly-build
     - if: $CI_COMMIT_BRANCH =~ $RE_TOPIC
       needs:
-        - "trigger-wheel-windows"
+        - "trigger-windows-build"
     script:
         - echo "Entering script section"
-        - echo "python used, $Env:PYTHON"
-        - Invoke-Expression "$Env:PYTHON -V"
         - echo "$Env:RUNTEST_ARGS"
         - echo "$Env:TMP"
         - echo "$Env:TEMP"
-        - if ( $CI_COMMIT_REF_PROTECTED -eq 'true' ) { hg pull -r stable }
+        # The checkout does not keep the job token: pass it, for private
+        # projects.
+        - >-
+          if ( $CI_COMMIT_REF_PROTECTED -eq 'true' ) {
+          hg pull -r stable
+          --config "auth.ci.prefix=$Env:CI_SERVER_URL"
+          --config auth.ci.username=gitlab-ci-token
+          --config "auth.ci.password=$Env:CI_JOB_TOKEN" }
         - "cibuildwheel.exe --output-dir wheels/win32"
     artifacts:
       paths:
@@ -619,6 +881,7 @@ build-c-wheel-windows:
           - "cp312-*"
           - "cp313-*"
           - "cp314-*"
+          - "cp315-*"
           CIBW_ARCHS:
           - "AMD64"
           - "x86"
@@ -627,12 +890,62 @@ build-c-wheel-windows:
           - "cp312-*"
           - "cp313-*"
           - "cp314-*"
+          - "cp315-*"
           CIBW_ARCHS:
           - "ARM64"
+
+# build the Inno Setup `.exe` or the WiX `.msi` installer, one job per installer
+# and architecture
+build-installer-windows:
+    extends: .windows
+    # build the installers in docker, on the Windows runners using the
+    # docker-windows executor
+    image: "$HG_CI_REG/windows-core-installer:$HG_CI_IMAGE_TAG"
+    tags:
+      - $WHEEL_WINDOWS_TAG
+    stage: build
+    when: on_success
+    needs:
+    rules:
+    - if: ($CI_COMMIT_BRANCH =~ $RE_BRANCH || $CI_COMMIT_TAG)
+      needs:
+        - trigger-nightly-build
+    - if: $CI_COMMIT_BRANCH =~ $RE_TOPIC
+      needs:
+        - "trigger-windows-build"
+    script:
+        - echo "Entering script section"
+        - echo "python used, $Env:PYTHON"
+        # The release tags come with the `stable` branch, which the checkout
+        # may lack: on protected refs, pull it so that the installers get the
+        # right version. The checkout does not keep the job token: pass it, for
+        # private projects.
+        - >-
+          if ( $CI_COMMIT_REF_PROTECTED -eq 'true' ) {
+          hg pull -r stable
+          --config "auth.ci.prefix=$Env:CI_SERVER_URL"
+          --config auth.ci.username=gitlab-ci-token
+          --config "auth.ci.password=$Env:CI_JOB_TOKEN" }
+        - '& $Env:PYTHON contrib/packaging/packaging.py $Env:INSTALLER --pyoxidizer-target $Env:PYOXIDIZER_TARGET'
+    artifacts:
+      paths:
+        - dist/*.exe
+        - dist/*.msi
+      expire_in: 1 week
+    parallel:
+      matrix:
+        - INSTALLER:
+          - "inno"
+          - "wix"
+          PYOXIDIZER_TARGET:
+          - "i686-pc-windows-msvc"
+          - "x86_64-pc-windows-msvc"
 
 
 .windows-runtests:
     extends: .windows
+    # run in docker, on the Windows runners using the docker-windows executor
+    image: "$HG_CI_REG/windows-hg-core-test:$HG_CI_IMAGE_TAG"
     stage: platform-compat
     # the UX for manual parallel jobs is quite awful, and the job que depends
     # upon are manual anyway, so we can make this start automatically once the
@@ -650,36 +963,35 @@ build-c-wheel-windows:
         - echo "$Env:RUNTEST_ARGS"
         - echo "$Env:TMP"
         - echo "$Env:TEMP"
-        - C:/hgdev/MinGW/msys/1.0/bin/sh.exe
-          --login -c 'sleep 5
-            && cd "$OLDPWD"
-            && ls -1 tests/test-check-*.* > "${TMP_WORK_DIR}"/check-tests.txt'
-        # This test is hanging the worker and not that important, so lets skip
-        # it for now
-        - C:/hgdev/MinGW/msys/1.0/bin/sh.exe -c 'cd "$OLDPWD" 
-          && echo tests/test-clonebundles-autogen.t > $TMP_WORK_DIR/windows-skip.txt'
+        # The command given to sh.exe contains no double quotes: PowerShell
+        # before 7.3, like the Windows PowerShell 5.1 of Windows, does not
+        # escape them in the arguments of native programs, and they get lost
+        # on the way.  Running the jobs with PowerShell 7.3 or later would lift
+        # that constraint.
+        #
         # we immediately run with --retest in case of error as the windows test
         # are so flaky.
         - C:/hgdev/MinGW/msys/1.0/bin/sh.exe
-          --login -c 'cd "$OLDPWD"
-            && HGTESTS_ALLOW_NETIO="$TEST_HGTESTS_ALLOW_NETIO"
+          --login -c 'HGTESTS_ALLOW_NETIO=$TEST_HGTESTS_ALLOW_NETIO
                $PYTHON tests/run-tests.py
                --color=always
+               --progress-mode line
                --tail-report
                $WHEEL_ARG
                $FLAVOR
-               --port `expr 19051 + 1009 "*" $CI_CONCURRENT_ID`
+               --port $((19051 + 1009 * CI_CONCURRENT_ID))
                --shard-index $CI_NODE_INDEX --shard-total $CI_NODE_TOTAL
                $FILTER
                $RUNTEST_ARGS
-            || HGTESTS_ALLOW_NETIO="$TEST_HGTESTS_ALLOW_NETIO"
+            || HGTESTS_ALLOW_NETIO=$TEST_HGTESTS_ALLOW_NETIO
                $PYTHON tests/run-tests.py
                --retest
                --color=always
+               --progress-mode line
                --tail-report
                $WHEEL_ARG
                $FLAVOR
-               --port `expr 19051 + 1009 "*" $CI_CONCURRENT_ID`
+               --port $((19051 + 1009 * CI_CONCURRENT_ID))
                $FILTER
                $RUNTEST_ARGS;
           '
@@ -688,7 +1000,9 @@ build-c-wheel-windows:
       WHEEL_ARG: ""
       RUNTEST_ARGS: ""
       FLAVOR: ""
-      FILTER: "--blacklist ${TMP_WORK_DIR}/check-tests.txt --blacklist ${TMP_WORK_DIR}/windows-skip.txt"
+      # test-clonebundles-autogen.t is hanging the worker and not that
+      # important, so lets skip it for now
+      FILTER: "--exclude glob:test-check-*.t --exclude test-clonebundles-autogen.t"
 
 windows:
     extends: .windows-runtests
@@ -702,23 +1016,34 @@ windows:
             - CIBW_BUILD: "cp39-*"
               CIBW_ARCHS: "AMD64"
 
-windows-pyox:
+# test the hg.exe shipped in the MSI installer
+windows-msi:
     extends: .windows-runtests
-    when: manual
     variables:
         RUNTEST_ARGS: ""
-        WHEEL_ARG: ""
-        FLAVOR: "--pyoxidized"
+        FLAVOR: "--pyoxidized --hg-msi dist/mercurial-*-x64.msi"
+    needs:
+      - job: build-installer-windows
+        parallel:
+          matrix:
+            - INSTALLER: "wix"
+              PYOXIDIZER_TARGET: "x86_64-pc-windows-msvc"
 
 macos:
     extends: .test-c
     stage: platform-compat
-    # run the test in multiple shard to help spread the load between concurrent
-    # MR as the macos runner is a shell runner there is not startup overhead
-    # for tests.
+    # a throwaway macOS VM
+    image: "$HG_CI_REG/macos-test:$HG_CI_IMAGE_TAG"
+
+    # Run the test in multiple shard to help spread the load between concurrent
+    # MR.
+    #
+    # This sharding was very cheap for Mac OS Shell runner, however with the
+    # runner using VM it might take longer so future investigation will be in order.
     parallel: 10
+
     tags:
-      - macos
+      - macos-vm
     variables:
         WHEEL_TYPE: "c"
     needs:
@@ -738,6 +1063,7 @@ build-c-wheel-macos:
         - trigger-nightly-build
     - if: $CI_COMMIT_BRANCH =~ $RE_TOPIC
     stage: build
+    image: "$HG_CI_REG/macos-wheel:$HG_CI_IMAGE_TAG"
     variables:
     tags:
       - $WHEEL_MACOS_TAG
@@ -745,7 +1071,13 @@ build-c-wheel-macos:
       - sh -c 'which "$PYTHON"'
       - sh -c '"$PYTHON" -V'
       - sh -c 'which cibuildwheel'
-      - if [ "$CI_COMMIT_REF_PROTECTED" == "true" ]; then hg pull -r stable; fi
+      # The checkout does not keep the job token: pass it, for private projects.
+      - >-
+        if [ "$CI_COMMIT_REF_PROTECTED" == "true" ]; then
+        hg pull -r stable
+        --config "auth.ci.prefix=$CI_SERVER_URL"
+        --config auth.ci.username=gitlab-ci-token
+        --config "auth.ci.password=$CI_JOB_TOKEN"; fi
       - PLATFORM=`$PYTHON -c 'import sys; print(sys.platform)'`
       - rm -rf tmp-wheels
       - cibuildwheel --output-dir tmp-wheels/
@@ -821,6 +1153,11 @@ test-result-linux-py-c:
     - test-3.14-c
     - test-3.14-rust
 
+test-result-linux-py-d:
+  extends: .sink
+  needs:
+    - test-3.15-c
+
 test-result-macos:
   extends: .sink
   needs:
@@ -830,9 +1167,12 @@ test-result-windows:
   extends: .sink
   needs:
     - windows
+    - windows-msi
 
 wheel-result-linux:
   extends: .sink
+  tags:
+    - $WHEEL_LINUX_TAG
   needs:
     - build-c-wheel-libc
     - build-c-wheel-musl
@@ -847,6 +1187,7 @@ wheel-result-linux:
 
 wheel-result-windows:
   extends: .sink
+  image: "$HG_CI_REG/windows-tiny:$HG_CI_IMAGE_TAG"
   tags:
     - $WHEEL_WINDOWS_TAG
   needs:
@@ -874,10 +1215,12 @@ upload-wheel-nightly:
     - wheel-result-linux
     - wheel-result-windows
     - build-c-wheel-macos
+    - build-installer-windows
     - test-result-linux-main
     - test-result-linux-py-a
     - test-result-linux-py-b
     - test-result-linux-py-c
+    - test-result-linux-py-d
     - test-result-macos
     - test-result-windows
   # It would be nice to be able to restrict that a bit to protected branch only
@@ -892,8 +1235,11 @@ upload-wheel-nightly:
       --skip-existing
       wheels/*/*/*/*.whl
       wheels/*/*.whl
-  # make all wheels available in one place
+  # make all wheels available in one place, with the Windows installers, which
+  # are not uploaded anywhere yet
   artifacts:
       paths:
         - wheels
+        - dist/*.exe
+        - dist/*.msi
       expire_in: 1 week

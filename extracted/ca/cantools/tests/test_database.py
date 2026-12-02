@@ -5,6 +5,7 @@ import os
 import pickle
 import re
 import shutil
+import tempfile
 import timeit
 import unittest.mock
 import warnings
@@ -13,14 +14,17 @@ from io import StringIO
 from pathlib import Path
 from xml.etree import ElementTree
 
-import textparser  # type: ignore
+import pytest
 from parameterized import parameterized  # type: ignore
 
 import cantools.autosar
 import cantools.database
 from cantools.database import Message, Signal
+from cantools.database.can.formats import arxml, dbc, kcd, sym
 from cantools.database.can.formats.dbc import dbc_loader
 from cantools.database.can.formats.dbc.dbc_writer import LongNamesConverter
+from cantools.database.conversion import BaseConversion
+from cantools.database.diagnostics.formats import cdd
 from cantools.database.errors import (
     DecodeError,
     EncodeError,
@@ -1886,6 +1890,27 @@ BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","J1939PG";
         self.assertEqual(db.version, None)
         self.assertEqual(db.nodes, [])
 
+    def test_kcd_document_comment(self):
+        db = cantools.database.load_file('tests/files/kcd/tester.kcd')
+        self.assertEqual(db.comment, '\n    Simulator.\n  ')
+        self.assertEqual(db.version, '1.0')
+
+        db.comment = 'Vehicle A & B\r\nRevision <2>'
+        output = db.as_kcd_string()
+        document = ElementTree.fromstring(output).find('{*}Document')
+        self.assertEqual(document.text, db.comment)
+        self.assertEqual(document.get('version'), '1.0')
+        self.assertEqual(cantools.database.load_string(output, 'kcd').comment,
+                         db.comment)
+
+    def test_kcd_blank_document_preserves_existing_comment(self):
+        db = cantools.database.Database(comment='Original')
+        db.add_kcd_file('tests/files/kcd/signal_range.kcd')
+        self.assertEqual(db.comment, 'Original')
+        db.add_kcd_string('<NetworkDefinition xmlns="http://kayak.2codeornot2code.org/1.0">'
+                          '<Document>&#160;</Document></NetworkDefinition>')
+        self.assertEqual(db.comment, '\xa0')
+
     def test_auto_message_length_kcd(self):
         db = cantools.database.load_file(
             'tests/files/kcd/auto_message_length.kcd')
@@ -2299,6 +2324,69 @@ BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","J1939PG";
             self.assertEqual(reloaded_message.decode(data),
                              message.decode(data))
 
+    def test_as_sym_string_same_signal_name_in_several_messages(self):
+        # {SIGNALS} holds one definition per name. Signals that share a
+        # name but not a definition must keep their own, not the first one.
+        def speed(**kwargs):
+            return Signal(name='Speed', start=8, length=8, **kwargs)
+
+        messages = [
+            Message(frame_id=0x100, name='Plain', length=8,
+                    signals=[speed()]),
+            Message(frame_id=0x101, name='SamePlain', length=8,
+                    signals=[speed()]),
+            Message(frame_id=0x102, name='Scaled', length=8,
+                    signals=[speed(conversion=BaseConversion.factory(
+                        scale=0.5, offset=-10), minimum=-10, maximum=117.5,
+                        unit='km/h', comment='scaled speed', spn=84)]),
+            Message(frame_id=0x103, name='Short', length=8,
+                    signals=[Signal(name='Speed', start=20, length=4,
+                                    is_signed=True)]),
+            Message(frame_id=0x104, name='BigEndian', length=8,
+                    signals=[Signal(name='Speed', start=15, length=16,
+                                    byte_order='big_endian')]),
+            Message(frame_id=0x105, name='Choices', length=8,
+                    signals=[speed(conversion=BaseConversion.factory(
+                        scale=1, offset=0, choices={0: 'Off', 1: 'On'}))]),
+            Message(frame_id=0x106, name='OtherChoices', length=8,
+                    signals=[speed(conversion=BaseConversion.factory(
+                        scale=1, offset=0, choices={0: 'Stop', 1: 'Go'}))]),
+            Message(frame_id=0x107, name='SameChoices', length=8,
+                    signals=[speed(conversion=BaseConversion.factory(
+                        scale=1, offset=0, choices={0: 'Off', 1: 'On'}))]),
+        ]
+        db = cantools.database.Database(messages=messages)
+
+        sym = db.as_sym_string()
+        self.assertEqual(sym.count('Sig="Speed" unsigned 8'), 1)
+        self.assertEqual(sym.count('Enum='), 2)
+
+        reloaded = cantools.database.load_string(sym, 'sym')
+        for message in messages:
+            with self.subTest(message=message.name):
+                signal = message.get_signal_by_name('Speed')
+                reloaded_signal = reloaded.get_message_by_name(
+                    message.name).get_signal_by_name('Speed')
+
+                for attribute in ['start', 'length', 'byte_order', 'is_signed',
+                                  'scale', 'offset', 'minimum', 'maximum',
+                                  'unit', 'comment', 'spn', 'choices']:
+                    self.assertEqual(getattr(reloaded_signal, attribute),
+                                     getattr(signal, attribute), attribute)
+
+    def test_as_sym_string_kcd_same_signal_name_in_several_messages(self):
+        db = cantools.database.load_file('tests/files/kcd/signal_range.kcd')
+
+        reloaded = cantools.database.load_string(db.as_sym_string(), 'sym')
+        for message in db.messages:
+            signal = message.get_signal_by_name('Signal1')
+            reloaded_signal = reloaded.get_message_by_name(
+                message.name).get_signal_by_name('Signal1')
+            self.assertEqual(
+                (reloaded_signal.scale, reloaded_signal.offset,
+                 reloaded_signal.minimum, reloaded_signal.maximum),
+                (signal.scale, signal.offset, signal.minimum, signal.maximum))
+
     def test_signal_types_6_0_sym(self):
         db = cantools.database.load_file('tests/files/sym/signal-types-6.0.sym')
 
@@ -2671,7 +2759,7 @@ BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","J1939PG";
     def test_add_bad_sym_string(self):
         db = cantools.database.Database()
 
-        with self.assertRaises(textparser.ParseError) as cm:
+        with self.assertRaises(ParseError) as cm:
             db.add_sym_string('FormatVersion=6.0\n'
                               'Foo="Jopp"')
 
@@ -3020,10 +3108,299 @@ BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","J1939PG";
     def test_add_bad_kcd_string(self):
         db = cantools.database.Database()
 
-        with self.assertRaises(ElementTree.ParseError) as cm:
+        with self.assertRaises(ParseError) as cm:
             db.add_kcd_string('not xml')
 
         self.assertEqual(str(cm.exception), 'syntax error: line 1, column 0')
+
+    def test_malformed_string_raises_parse_error(self):
+        cases = [
+            ('dbc', dbc_loader.load_string, 'abc',
+             'Invalid syntax at line 1, column 1: ">>!<<abc"'),
+            ('kcd', kcd.load_string, 'not xml',
+             'syntax error: line 1, column 0'),
+            ('kcd', kcd.load_string, '<WrongRootElement/>',
+             ('Expected root element tag '
+              '{http://kayak.2codeornot2code.org/1.0}NetworkDefinition, but '
+              'got WrongRootElement.')),
+            ('sym', sym.load_string, 'FormatVersion=6.0\nFoo="Jopp"',
+             'Invalid syntax at line 2, column 1: ">>!<<Foo="Jopp""'),
+            ('arxml', arxml.load_string, 'not xml',
+             'syntax error: line 1, column 0'),
+            ('arxml', arxml.load_string, '<AUTOSAR/>',
+             "No XML namespace specified or illegal root tag name 'AUTOSAR'"),
+            ('cdd', cdd.load_string, 'not xml',
+             'syntax error: line 1, column 0'),
+            ('cdd', cdd.load_string, '<ROOT/>',
+             'Could not find ECUDOC root element!'),
+        ]
+
+        for fmt, load, string, message in cases:
+            with self.subTest(fmt=fmt, string=string):
+                with self.assertRaises(ParseError) as cm:
+                    load(string)
+
+                self.assertNotIsInstance(cm.exception, ValueError)
+                self.assertEqual(str(cm.exception), message)
+
+                with self.assertRaises(UnsupportedDatabaseFormatError) as cm:
+                    cantools.database.load_string(string, database_format=fmt)
+
+                self.assertIsInstance(getattr(cm.exception, f'e_{fmt}'),
+                                      ParseError)
+                self.assertEqual(str(cm.exception),
+                                 f'{fmt.upper()}: "{message}"')
+
+    def test_load_string_probing(self):
+        with self.assertRaises(UnsupportedDatabaseFormatError) as cm:
+            cantools.database.load_string('abc')
+
+        for e in [cm.exception.e_arxml,
+                  cm.exception.e_dbc,
+                  cm.exception.e_kcd,
+                  cm.exception.e_sym,
+                  cm.exception.e_cdd]:
+            self.assertIsInstance(e, ParseError)
+
+        unsupported = '<AUTOSAR xmlns="http://autosar.org/2.1.DAI.0"/>'
+
+        with (unittest.mock.patch.object(dbc, 'load_string',
+                                         wraps=dbc.load_string) as load_dbc,
+              self.assertRaises(NotImplementedError) as cm):
+            cantools.database.load_string(unsupported)
+
+        self.assertEqual(str(cm.exception),
+                         'This class only supports AUTOSAR versions 3 and 4')
+        load_dbc.assert_not_called()
+
+        with self.assertRaises(NotImplementedError):
+            cantools.database.load_string(unsupported, database_format='arxml')
+
+        kcd_string = (
+            '<NetworkDefinition xmlns="http://kayak.2codeornot2code.org/1.0">'
+            '<Bus name="B"><Message id="0x1" name="M">'
+            '<Signal name="S" offset="0" length="8"/>'
+            '</Message></Bus></NetworkDefinition>')
+        bug = ('DBC: "RuntimeError: boom" '
+               '(this is a bug in cantools that ought to be fixed)')
+
+        with unittest.mock.patch.object(dbc, 'load_string',
+                                        side_effect=RuntimeError('boom')):
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter('always')
+                db = cantools.database.load_string(kcd_string)
+
+            self.assertEqual(db.messages[0].name, 'M')
+            reported = [str(w.message) for w in caught
+                        if 'does not say whether' in str(w.message)]
+            self.assertEqual(len(reported), 1)
+            self.assertIn('probing for dbc raised RuntimeError', reported[0])
+            self.assertIn('boom', reported[0])
+
+            with self.assertRaises(UnsupportedDatabaseFormatError) as cm:
+                cantools.database.load_string('abc')
+
+            self.assertIsInstance(cm.exception.e_dbc, RuntimeError)
+            self.assertIsInstance(cm.exception.e_kcd, ParseError)
+            self.assertIn(bug, str(cm.exception))
+
+            with self.assertRaises(UnsupportedDatabaseFormatError) as cm:
+                cantools.database.load_string('abc', database_format='dbc')
+
+            self.assertEqual(str(cm.exception), bug)
+            self.assertIsInstance(cm.exception.__cause__, RuntimeError)
+
+    @pytest.mark.loader_may_raise
+    def test_load_string_sort_signals_exception(self):
+        sentinel = TypeError('raised by sort_signals')
+
+        def sort_signals(signals):
+            raise sentinel
+
+        with self.assertRaises(UnsupportedDatabaseFormatError) as cm:
+            cantools.database.load_string(
+                'VERSION "1"\nBO_ 1 M: 8 N\n SG_ S : 0|8@1+ (1,0) [0|0] "" N\n',
+                sort_signals=sort_signals)
+
+        self.assertIs(cm.exception.e_dbc, sentinel)
+        self.assertIn('DBC: "TypeError: raised by sort_signals" '
+                      '(this is a bug in cantools that ought to be fixed)',
+                      str(cm.exception))
+
+    def test_malformed_content_raises_parse_error(self):
+        kcd_string = (
+            '<NetworkDefinition xmlns="http://kayak.2codeornot2code.org/1.0">'
+            '<Node id="1" name="N"/>'
+            '<Bus name="B"><Message id="0x1" name="M">'
+            '<Signal name="S" offset="0" length="8">'
+            '<LabelSet><Label name="L" value="1"/></LabelSet>'
+            '</Signal></Message></Bus></NetworkDefinition>')
+        sym_string = ('FormatVersion=6.0 // Do not edit this line!\n'
+                      '{SIGNALS}\n'
+                      'Sig=S unsigned 8\n'
+                      '{SENDRECEIVE}\n'
+                      '[M]\n'
+                      'ID=001h\n'
+                      'Sig=S 0\n')
+        sym_multiplexed_string = ('FormatVersion=6.0 // Do not edit this line!\n'
+                                  '{SENDRECEIVE}\n'
+                                  '[M]\n'
+                                  'ID=001h\n'
+                                  'Len=4\n'
+                                  'Mux=A 0,8 1\n'
+                                  'Var=X unsigned 8,1\n'
+                                  '[M]\n'
+                                  'Len=8.5\n'
+                                  'Mux=B 0,8 2\n'
+                                  'Var=Y unsigned 8,1\n')
+        dbc_string = ('VERSION "1"\n'
+                      'BO_ 1 M: 8 N\n'
+                      ' SG_ S : 0|8@1+ (1,0) [0|0] "" N\n')
+        cdd_string = (
+            '<CANDELA><ECUDOC>'
+            '<DATATYPES><IDENT id="t"><NAME><TUV>T</TUV></NAME>'
+            '<CVALUETYPE bl="8" bo="21"/></IDENT></DATATYPES>'
+            '<ECU><VAR><DIAGCLASS><DIAGINST id="d"><SIMPLECOMPCONT>'
+            '<DATAOBJ id="x" dtref="t"><QUAL>Q</QUAL></DATAOBJ>'
+            '</SIMPLECOMPCONT><STATICVALUE v="1"/><QUAL>D</QUAL>'
+            '</DIAGINST></DIAGCLASS></VAR></ECU>'
+            '</ECUDOC></CANDELA>')
+
+        with open('tests/files/arxml/system-4.2.arxml', encoding='utf-8') as fin:
+            arxml_string = fin.read()
+
+        with open('tests/files/arxml/ecu-extract-4.2.arxml',
+                  encoding='utf-8') as fin:
+            ecu_extract_string = fin.read()
+
+        for load, string in [(kcd.load_string, kcd_string),
+                             (sym.load_string, sym_string),
+                             (dbc.load_string, dbc_string),
+                             (cdd.load_string, cdd_string)]:
+            load(string)
+
+        cases = [
+            ('kcd', kcd.load_string,
+             kcd_string.replace('length="8"', 'length=""'),
+             ("Expected an integer for attribute 'length' of Signal 'S', "
+              "but got ''.")),
+            ('kcd', kcd.load_string,
+             kcd_string.replace('value="1"', 'value="x"'),
+             ("Expected an integer for attribute 'value' of Label 'L', "
+              "but got 'x'.")),
+            ('kcd', kcd.load_string,
+             kcd_string.replace(' offset="0"', ''),
+             "Missing attribute 'offset' of Signal 'S'."),
+            ('sym', sym.load_string,
+             sym_string.replace('Sig=S 0', 'Sig=U 0'),
+             "Signal 'U' is not defined."),
+            ('sym', sym.load_string,
+             sym_string.replace('unsigned 8', 'unsigned 8.5'),
+             ("Expected an integer for the length of signal 'S', "
+              "but got '8.5'.")),
+            ('sym', sym.load_string,
+             sym_multiplexed_string,
+             ("Expected an integer for the length of message 'M', "
+              "but got '8.5'.")),
+            ('dbc', dbc.load_string,
+             dbc_string.replace('BO_ 1 M', 'BO_ 1.5 M'),
+             "Expected an integer for the frame id of BO_ M, but got '1.5'."),
+            ('dbc', dbc.load_string,
+             dbc_string + 'BA_ "Nope" BO_ 1 1;\n',
+             "Attribute 'Nope' is not defined."),
+            ('dbc', dbc.load_string,
+             dbc_string + ('BA_DEF_ BO_ "F" FLOAT 0 10;\n'
+                           'BA_ "F" BO_ 1 "sNaN";\n'),
+             "Expected a number as attribute value, but got 'sNaN'."),
+            ('dbc', dbc.load_string,
+             dbc_string + 'BA_DEF_ "A" INT 0;\n',
+             "Expected a minimum and a maximum for attribute 'A', but got '0'."),
+            ('dbc', dbc.load_string,
+             dbc_string + 'BA_DEF_ "A" FLOAT 1.5;\n',
+             ("Expected a minimum and a maximum for attribute 'A', "
+              "but got '1.5'.")),
+            ('dbc', dbc.load_string,
+             dbc_string + 'BA_DEF_REL_ BU_SG_REL_ "R" INT 0;\n',
+             ("Expected a minimum and a maximum for relation attribute 'R', "
+              "but got '0'.")),
+            ('dbc', dbc.load_string,
+             dbc_string + 'BA_DEF_REL_ BU_BO_REL_ "R" FLOAT 1.5;\n',
+             ("Expected a minimum and a maximum for relation attribute 'R', "
+              "but got '1.5'.")),
+            ('arxml', arxml.load_string,
+             arxml_string.replace('<FRAME-LENGTH>2<', '<FRAME-LENGTH>x<', 1),
+             "Expected a number, but got 'x'"),
+            ('arxml', arxml.load_string,
+             re.sub(r'(ComBitPosition</DEFINITION-REF>\s*<VALUE>)4',
+                    r'\1x',
+                    ecu_extract_string,
+                    count=1),
+             ("Expected an integer for parameter 'ComBitPosition', "
+              "but got 'x'.")),
+            ('cdd', cdd.load_string,
+             cdd_string.replace('bl="8"', 'bl="x"'),
+             ("Expected an integer for attribute 'bl' of CVALUETYPE in data "
+              "type T, but got 'x'.")),
+            ('cdd', cdd.load_string,
+             cdd_string.replace('dtref="t"', 'dtref="u"'),
+             'Could not find data type u referenced by data with id=x!'),
+        ]
+
+        for fmt, load, string, message in cases:
+            with self.subTest(fmt=fmt, message=message):
+                with self.assertRaises(ParseError) as cm:
+                    load(string)
+
+                self.assertEqual(str(cm.exception), message)
+
+                with self.assertRaises(UnsupportedDatabaseFormatError) as cm:
+                    cantools.database.load_string(string)
+
+                self.assertIsInstance(getattr(cm.exception, f'e_{fmt}'),
+                                      ParseError)
+                self.assertNotIn('bug in cantools', str(cm.exception))
+
+    def test_dbc_attribute_definition_ignores_extra_bounds(self):
+        db = dbc.load_string('VERSION "1"\n'
+                             'BO_ 1 M: 8 N\n'
+                             ' SG_ S : 0|8@1+ (1,0) [0|0] "" N\n'
+                             'BA_DEF_ "I" INT 0 1 2;\n'
+                             'BA_DEF_REL_ BU_SG_REL_ "R" INT 0 1 2;\n')
+
+        definition = db.dbc.attribute_definitions['I']
+        self.assertEqual(definition.minimum, 0)
+        self.assertEqual(definition.maximum, 1)
+
+        definition = db.dbc.relation_attribute_definitions['R']
+        self.assertEqual(definition.minimum, 0)
+        self.assertEqual(definition.maximum, 1)
+
+    def test_files_raise_only_parse_error(self):
+        encodings = {'.dbc': 'cp1252', '.sym': 'cp1252', '.cdd': 'iso-8859-1'}
+
+        for path in sorted(Path('tests/files').rglob('*')):
+            if not path.is_file():
+                continue
+
+            with open(path,
+                      encoding=encodings.get(path.suffix, 'utf-8'),
+                      errors='replace') as fin:
+                string = fin.read()
+
+            for database_format in ['arxml', 'dbc', 'kcd', 'sym', 'cdd', None]:
+                for strict in [True, False]:
+                    with self.subTest(file=str(path),
+                                      database_format=database_format,
+                                      strict=strict):
+                        try:
+                            cantools.database.load_string(
+                                string,
+                                database_format=database_format,
+                                strict=strict)
+                        except NotImplementedError:
+                            pass
+                        except UnsupportedDatabaseFormatError as e:
+                            self.assertNotIn('bug in cantools', str(e))
 
     def test_bus(self):
         bus = cantools.database.Bus('foo')
@@ -3036,7 +3413,7 @@ BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","J1939PG";
         self.assertEqual(cantools.database.can.formats.utils.num('1'), 1)
         self.assertEqual(cantools.database.can.formats.utils.num('1.0'), 1.0)
 
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ParseError):
             cantools.database.can.formats.utils.num('x')
 
     def test_timing(self):
@@ -3406,7 +3783,7 @@ BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","J1939PG";
 
     def test_dbc_parse_error_messages(self):
         # No valid entry.
-        with self.assertRaises(textparser.ParseError) as cm:
+        with self.assertRaises(ParseError) as cm:
 
             dbc_loader.load_string('abc')
 
@@ -3415,7 +3792,7 @@ BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","J1939PG";
             'Invalid syntax at line 1, column 1: ">>!<<abc"')
 
         # Bad message frame id.
-        with self.assertRaises(textparser.ParseError) as cm:
+        with self.assertRaises(ParseError) as cm:
             dbc_loader.load_string('VERSION "1.0"\n'
                                    'BO_ dssd\n')
 
@@ -3424,7 +3801,7 @@ BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","J1939PG";
             'Invalid syntax at line 2, column 5: "BO_ >>!<<dssd"')
 
         # Bad entry key.
-        with self.assertRaises(textparser.ParseError) as cm:
+        with self.assertRaises(ParseError) as cm:
             dbc_loader.load_string('VERSION "1.0"\n'
                                    'dd\n')
 
@@ -3433,7 +3810,7 @@ BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","J1939PG";
             'Invalid syntax at line 2, column 1: ">>!<<dd"')
 
         # Missing colon in message.
-        with self.assertRaises(textparser.ParseError) as cm:
+        with self.assertRaises(ParseError) as cm:
             dbc_loader.load_string('VERSION "1.0"\n'
                                    'BO_ 546 EMV_Stati 8 EMV_Statusmeldungen\n')
 
@@ -3443,7 +3820,7 @@ BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","J1939PG";
             '>>!<<8 EMV_Statusmeldungen"')
 
         # Missing frame id in message comment.
-        with self.assertRaises(textparser.ParseError) as cm:
+        with self.assertRaises(ParseError) as cm:
             dbc_loader.load_string('CM_ BO_ "Foo.";')
 
         self.assertEqual(
@@ -3693,6 +4070,47 @@ BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","J1939PG";
 
         self.assertEqual(str(cm.exception),
                          'expected multiplexer id 8, but got 7')
+
+    def test_multiplex_allow_unknown_mux(self):
+        db = cantools.database.load_file('tests/files/dbc/multiplex_choices.dbc',
+                                   prune_choices=False)
+        message_1 = db.messages[0]
+        data = b'\x1f\xff\x73\xfe\xff\xff\xff\xff'
+
+        # Only the multiplexer and the signals that do not depend on it
+        # are decoded.
+        decoded = message_1.decode(data, allow_unknown_mux=True)
+        self.assertEqual(set(decoded),
+                         {signal.name for signal in message_1.signals
+                          if signal.multiplexer_ids is None})
+        self.assertEqual(decoded['Multiplexor'], 7)
+
+        self.assertEqual(db.decode_message(message_1.frame_id,
+                                           data,
+                                           allow_unknown_mux=True),
+                         decoded)
+        self.assertEqual(message_1.decode_simple(data,
+                                                 allow_unknown_mux=True),
+                         decoded)
+
+        # Without the option the unknown multiplexer id is still an error.
+        with self.assertRaises(cantools.database.DecodeError):
+            db.decode_message(message_1.frame_id, data)
+
+    def test_multiplex_allow_unknown_mux_extended(self):
+        db = cantools.database.load_file('tests/files/dbc/multiplex_2.dbc')
+        message = db.get_message_by_name('Extended')
+
+        # S0 = 0 and S1 = 0 are known, S6 = 0 is not.
+        decoded = message.decode(b'\x00\x00\x00\x00\x00\x00\x00\x00',
+                                 allow_unknown_mux=True)
+        self.assertEqual(sorted(decoded), ['S0', 'S1', 'S2', 'S3', 'S6'])
+
+        # The nested multiplexer S1 = 1 is unknown, S6 = 1 is known.
+        decoded = message.decode(b'\x10\x00\x00\x00\x01\x00\x00\x00',
+                                 allow_unknown_mux=True)
+        self.assertEqual(sorted(decoded), ['S0', 'S1', 'S6', 'S7'])
+        self.assertEqual(decoded['S1'], 1)
 
     def test_multiplex_dump(self):
         db = cantools.database.load_file('tests/files/dbc/test_multiplex_dump.dbc')
@@ -5129,7 +5547,7 @@ BO_ 287 Message01: 1 Vector__XXX
             'ARXML: "Unrecognized XML namespace \'http://autosar.org/schema/argh4.0\'"')
 
         root = ElementTree.parse('tests/files/arxml/system-illegal-namespace-4.2.arxml').getroot()
-        with self.assertRaises(ValueError) as cm:
+        with self.assertRaises(ParseError) as cm:
             cantools.database.can.formats.arxml.SystemLoader(root, strict=False)
 
         self.assertEqual(
@@ -5145,7 +5563,7 @@ BO_ 287 Message01: 1 Vector__XXX
             'ARXML: "No XML namespace specified or illegal root tag name \'{http://autosar.org/schema/r4.0}AUTOSARGH\'"')
 
         root = ElementTree.parse('tests/files/arxml/system-illegal-root-4.2.arxml').getroot()
-        with self.assertRaises(ValueError) as cm:
+        with self.assertRaises(ParseError) as cm:
             cantools.database.can.formats.arxml.SystemLoader(root, strict=False)
 
         self.assertEqual(
@@ -5159,6 +5577,22 @@ BO_ 287 Message01: 1 Vector__XXX
         self.assertEqual(
             str(cm.exception),
             'ARXML: "Could not parse AUTOSAR version \'4.2.2.1.0\'"')
+
+    def test_arxml_global_comment(self):
+        db = cantools.database.load_file('tests/files/arxml/system-4.2.arxml')
+        self.assertEqual(db.comment, 'Global system comment.')
+        self.assertEqual(db.comments, {'FOR-ALL': 'Global system comment.',
+                                       'DE': 'Globaler Systemkommentar.'})
+
+        db = cantools.database.load_file('tests/files/arxml/system-3.2.3.arxml')
+        self.assertIsNone(db.comment)
+
+    def test_unsupported_autosar_version_arxml(self):
+        with self.assertRaises(NotImplementedError) as cm:
+            arxml.load_string('<AUTOSAR xmlns="http://autosar.org/2.1.DAI.0"/>')
+
+        self.assertEqual(str(cm.exception),
+                         'This class only supports AUTOSAR versions 3 and 4')
 
     def test_arxml_version(self):
         root = ElementTree.parse('tests/files/arxml/system-4.2.arxml').getroot()
@@ -5335,7 +5769,7 @@ BO_ 287 Message01: 1 Vector__XXX
         self.assertEqual(message_1.send_type, None)
         self.assertEqual(message_1.cycle_time, 500)
         self.assertEqual(len(message_1.signals), 6)
-        self.assertEqual(message_1.comments["EN"], 'The lonely frame description')
+        self.assertEqual(message_1.comments[None], 'The lonely frame description')
         self.assertEqual(message_1.bus_name, 'Network')
         self.assertTrue(message_1.dbc is None)
         self.assertTrue(message_1.autosar is not None)
@@ -6001,7 +6435,7 @@ BO_ 287 Message01: 1 Vector__XXX
         loader = cantools.database.can.formats.arxml.SystemLoader(root, strict=True)
 
         # a base node must always be specified
-        with self.assertRaises(ValueError) as cm:
+        with self.assertRaises(ParseError) as cm:
             loader._get_arxml_children(None, ["AR-PACKAGES", "*AR-PACKAGE"])
         self.assertEqual(str(cm.exception), "Cannot retrieve a child element of a non-existing node!")
 
@@ -6034,7 +6468,7 @@ BO_ 287 Message01: 1 Vector__XXX
                          ])
 
         # test unique location specifier if child nodes exist
-        with self.assertRaises(ValueError) as cm:
+        with self.assertRaises(ParseError) as cm:
             loader._get_arxml_children(loader._root, ["AR-PACKAGES", "AR-PACKAGE"])
         self.assertEqual(str(cm.exception),
                          "Encountered a a non-unique child node of type AR-PACKAGE which ought to be unique")
@@ -6045,7 +6479,7 @@ BO_ 287 Message01: 1 Vector__XXX
         self.assertEqual(foo, bar)
 
         # test non-unique location while assuming that it is unique
-        with self.assertRaises(ValueError) as cm:
+        with self.assertRaises(ParseError) as cm:
             loader._get_unique_arxml_child(loader._root, ["AR-PACKAGES", "*AR-PACKAGE"])
         self.assertEqual(str(cm.exception), "['AR-PACKAGES', '*AR-PACKAGE'] does not resolve into a unique node")
 
@@ -6773,20 +7207,83 @@ BO_ 287 Message01: 1 Vector__XXX
             db,
             'tests/files/dbc/issue_184_extended_mux_cascaded_dumped.dbc')
 
-    def test_bus_comment(self):
+    def test_database_comment(self):
         filename = 'tests/files/dbc/bus_comment.dbc'
         db = cantools.database.load_file(filename)
-        self.assertEqual(db.buses[0].comment, 'SpecialRelease')
+        self.assertEqual(db.comment, 'SpecialRelease')
+        self.assertIsNone(db.buses[0].comment)
         self.assert_dbc_dump(db, filename)
 
-    def test_bus_comment_bare(self):
-        # bus comment without a DBName attribute, and concatenation behaviour of
-        # comments
+    @parameterized.expand([
+        ('build', 'Generated from revision abc123'),
+        ('quoted', 'Build "release"; revision abc123'),
+        ('path', r'Generated on C:\build\agent'),
+        ('multiline', 'Revision abc123\r\nBuild 42'),
+        ('unicode', 'Generated by André'),
+        ('empty', ''),
+    ])
+    def test_dbc_database_comment_round_trip(self, _name, comment):
+        db = cantools.database.Database(comment=comment)
+        dumped = db.as_dbc_string()
+        loaded = cantools.database.load_string(dumped, database_format='dbc')
+        self.assertEqual(loaded.comment, comment)
+        self.assertEqual(loaded.buses, [])
+        self.assertEqual(db.comment, comment)
+        self.assertEqual(db.buses, [])
+        self.assertEqual(loaded.as_dbc_string(), dumped)
+
+    def test_database_comment_set_and_clear(self):
+        db = cantools.database.Database()
+        self.assertIsNone(db.comment)
+        original = db.as_dbc_string()
+        db.comment = 'Build 42'
+        dumped = db.as_dbc_string()
+        self.assertIn('CM_ "Build 42";', dumped)
+        self.assertEqual(cantools.database.load_string(dumped, 'dbc').comment,
+                         'Build 42')
+        db.comment = None
+        self.assertEqual(db.as_dbc_string(), original)
+        self.assertIsNone(cantools.database.load_string(original, 'dbc').comment)
+
+    def test_dbc_database_and_node_comments_are_separate(self):
+        db = cantools.database.load_string(
+            'VERSION ""\nBU_: ECU\n'
+            'CM_ "Build 42";\nCM_ BU_ ECU "Node documentation";\n', 'dbc')
+        self.assertEqual(db.comment, 'Build 42')
+        self.assertEqual(db.nodes[0].comment, 'Node documentation')
+        self.assertEqual(db.buses, [])
+        reloaded = cantools.database.load_string(db.as_dbc_string(), 'dbc')
+        self.assertEqual(reloaded.comment, 'Build 42')
+        self.assertEqual(reloaded.nodes[0].comment, 'Node documentation')
+
+    def test_dump_file_with_database_comment(self):
+        db = cantools.database.Database(comment='Build 42')
+        with tempfile.TemporaryDirectory() as directory:
+            filename = Path(directory) / 'build.dbc'
+            cantools.database.dump_file(db, filename)
+            self.assertEqual(filename.read_bytes(),
+                             db.as_dbc_string().encode('cp1252'))
+            self.assertEqual(cantools.database.load_file(filename).comment,
+                             'Build 42')
+
+    def test_database_comment_bare(self):
+        # Global comments do not create a synthetic bus. Preserve CANdb++
+        # concatenation of multiple unqualified CM_ entries.
         filename = 'tests/files/dbc/bus_comment_bare.dbc'
         expected = 'tests/files/dbc/bus_comment_bare_out.dbc'
         db = cantools.database.load_file(filename)
-        self.assertEqual(db.buses[0].comment, 'Comment1Comment2')
+        self.assertEqual(db.comment, 'Comment1Comment2')
+        self.assertEqual(db.buses, [])
         self.assert_dbc_dump(db, expected)
+
+    def test_database_comment_import(self):
+        db = cantools.database.Database(comment='Original')
+        db.add_dbc_string('VERSION ""\nBU_:\n')
+        self.assertEqual(db.comment, 'Original')
+        db.add_dbc_string('VERSION ""\nBU_:\nCM_ "Incoming";\n')
+        self.assertEqual(db.comment, 'Incoming')
+        db.add_dbc_string('VERSION ""\nBU_:\nCM_ "";\n')
+        self.assertEqual(db.comment, '')
 
     def test_relation_attributes(self):
         filename = 'tests/files/dbc/relation_attributes.dbc'
@@ -6820,6 +7317,45 @@ BO_ 287 Message01: 1 Vector__XXX
         self.assertEqual(definition.type_name, 'STRING')
         self.assertEqual(definition.default_value, 'MyVar')
         self.assert_dbc_dump(db, filename)
+
+    def test_database_comment_reparses_legacy_cache(self):
+        filename = 'tests/files/dbc/bus_comment.dbc'
+        legacy = cantools.database.load_file(filename)
+        del legacy._comments
+        legacy.buses[:] = [cantools.database.Bus('Network_A',
+                                                 comment='SpecialRelease')]
+        # Exact pre-migration cache key: objects stored here have global
+        # comments on Bus and no Database._comments field.
+        legacy_key = ('dbc', 'cp1252', None, False, True,
+                      cantools.database.utils.sort_signals_by_start_bit,
+                      filename, os.path.getmtime(filename))
+        with cantools.database.diskcache.Cache(self.cache_dir) as cache:
+            cache[legacy_key] = legacy
+        with unittest.mock.patch.object(cantools.database, 'load',
+                                         wraps=cantools.database.load) as load:
+            db = cantools.database.load_file(filename, cache_dir=self.cache_dir)
+            self.assertEqual(db.comment, 'SpecialRelease')
+            self.assertIsNone(db.buses[0].comment)
+            self.assertIn('CM_ "SpecialRelease";', db.as_dbc_string())
+            cached = cantools.database.load_file(filename, cache_dir=self.cache_dir)
+            self.assertEqual(cached.comment, 'SpecialRelease')
+            self.assertEqual(load.call_count, 1)
+
+    def test_kcd_document_comment_reparses_legacy_cache(self):
+        filename = 'tests/files/kcd/tester.kcd'
+        legacy = cantools.database.load_file(filename)
+        legacy.comment = None
+        legacy_key = ('kcd', 'utf-8', None, False, True,
+                      cantools.database.utils.sort_signals_by_start_bit,
+                      filename, os.path.getmtime(filename), 'database-comments')
+        with cantools.database.diskcache.Cache(self.cache_dir) as cache:
+            cache[legacy_key] = legacy
+        with unittest.mock.patch.object(cantools.database, 'load',
+                                        wraps=cantools.database.load) as load:
+            for _ in range(2):
+                db = cantools.database.load_file(filename, cache_dir=self.cache_dir)
+                self.assertEqual(db.comment, '\n    Simulator.\n  ')
+            self.assertEqual(load.call_count, 1)
 
     def test_cache_prune_choices(self):
         filename = 'tests/files/dbc/socialledge.dbc'
@@ -7170,6 +7706,78 @@ BO_ 287 Message01: 1 Vector__XXX
             'dbc')
 
         self.assertIn('BA_ "VFrameFormat" BO_ 291 2;', db.as_dbc_string())
+
+    def test_fd_dbc_dump_with_classic_frame_format_choices(self):
+        # A DBC whose "VFrameFormat" enumeration has no CAN FD choices
+        # (e.g. the classic CANdb++ template) must still keep CAN FD frames.
+        for loaded_choices, bus_type in (
+                (['StandardCAN', 'ExtendedCAN', 'reserved', 'J1939PG'], 'CAN'),
+                (['StandardCAN', 'ExtendedCAN', 'reserved', 'J1939PG'], 'CAN FD'),
+                (['StandardCAN', 'ExtendedCAN', 'J1939PG'], 'CAN')):
+            with self.subTest(loaded_choices=loaded_choices, bus_type=bus_type):
+                db = cantools.database.load_string(
+                    'VERSION ""\n'
+                    'NS_ :\n'
+                    'BS_:\n'
+                    'BU_: N\n'
+                    'BO_ 291 M1: 8 N\n'
+                    ' SG_ S : 0|8@1+ (1,0) [0|0] "" N\n'
+                    'BO_ 2147484196 M2: 8 N\n'
+                    ' SG_ S : 0|8@1+ (1,0) [0|0] "" N\n'
+                    'BA_DEF_ "BusType" STRING ;\n'
+                    'BA_DEF_ BO_ "VFrameFormat" ENUM '
+                    + ','.join(f'"{choice}"' for choice in loaded_choices) + ';\n'
+                    'BA_DEF_DEF_ "BusType" "";\n'
+                    'BA_DEF_DEF_ "VFrameFormat" "StandardCAN";\n'
+                    f'BA_ "BusType" "{bus_type}";\n'
+                    'BA_ "VFrameFormat" BO_ 2147484196 1;\n',
+                    'dbc')
+                for message in db.messages:
+                    message.is_fd = True
+
+                dumped = cantools.database.load_string(db.as_dbc_string(), 'dbc')
+
+                for message in dumped.messages:
+                    self.assertTrue(message.is_fd, message.name)
+                choices = dumped.dbc.attribute_definitions['VFrameFormat'].choices
+                self.assertEqual(choices[:len(loaded_choices)], loaded_choices)
+                self.assertEqual(choices[14:], ['StandardCAN_FD', 'ExtendedCAN_FD'])
+                self.assertEqual(choices.count('J1939PG'), 1)
+
+    def test_fd_dbc_dump_with_integer_frame_format_range(self):
+        # An integer "VFrameFormat" definition whose range ends before the
+        # CAN FD indices must be widened, or the written values lie outside
+        # the file's own definition.
+        for loaded_range, written_range in (('0 3', '0 15'),
+                                            ('1 3', '1 15'),
+                                            ('0 15', '0 15'),
+                                            ('0 20', '0 20')):
+            with self.subTest(loaded_range=loaded_range):
+                db = cantools.database.load_string(
+                    'VERSION ""\n'
+                    'NS_ :\n'
+                    'BS_:\n'
+                    'BU_: N\n'
+                    'BO_ 291 M1: 8 N\n'
+                    ' SG_ S : 0|8@1+ (1,0) [0|0] "" N\n'
+                    'BO_ 2147484196 M2: 8 N\n'
+                    ' SG_ S : 0|8@1+ (1,0) [0|0] "" N\n'
+                    f'BA_DEF_ BO_ "VFrameFormat" INT {loaded_range};\n'
+                    'BA_DEF_DEF_ "VFrameFormat" 1;\n'
+                    'BA_ "VFrameFormat" BO_ 2147484196 1;\n',
+                    'dbc')
+                for message in db.messages:
+                    message.is_fd = True
+
+                dumped = db.as_dbc_string()
+
+                self.assertIn(
+                    f'BA_DEF_ BO_  "VFrameFormat" INT {written_range};',
+                    dumped)
+                self.assertIn('BA_ "VFrameFormat" BO_ 291 14;', dumped)
+                self.assertIn('BA_ "VFrameFormat" BO_ 2147484196 15;', dumped)
+                for message in cantools.database.load_string(dumped, 'dbc').messages:
+                    self.assertTrue(message.is_fd, message.name)
 
     def test_fd_detection(self):
         filename = "tests/files/dbc/fd_test.dbc"

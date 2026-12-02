@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: unstructured_inference
-Version: 1.6.18
+Version: 1.6.19
 Summary: A library for performing inference using trained models.
 Project-URL: Homepage, https://github.com/Unstructured-IO/unstructured-inference
 Author-email: Unstructured Technologies <devops@unstructuredai.io>
@@ -17,8 +17,9 @@ Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
-Requires-Python: <3.14,>=3.11
+Requires-Python: <3.15,>=3.11
 Requires-Dist: accelerate>=1.12.0
 Requires-Dist: huggingface-hub>=0.22.0
 Requires-Dist: matplotlib>=3.10.8
@@ -51,7 +52,7 @@ Description-Content-Type: text/markdown
 The `unstructured-inference` repo contains hosted model inference code for layout parsing models. 
 These models are invoked via API as part of the partitioning bricks in the `unstructured` package.
 
-**Requires Python >=3.11, <3.14.**
+**Requires Python >=3.11, <3.15.**
 
 ## Installation
 

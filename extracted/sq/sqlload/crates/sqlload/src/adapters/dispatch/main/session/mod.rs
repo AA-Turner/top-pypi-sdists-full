@@ -1,0 +1,20 @@
+pub(in crate::adapters) mod _own_destination;
+pub mod check_destination;
+pub mod clean_stage;
+pub mod connect_destination;
+pub mod ddl_guard;
+pub mod drop_stale_staging;
+pub mod execute;
+pub mod execute_ddl;
+pub mod helper_process;
+pub mod layout_drift;
+pub mod live_columns;
+#[cfg(feature = "duckdb")]
+pub mod open_source_bridge;
+pub mod recover_unfinished;
+pub mod single_text;
+pub mod table_destination;
+pub mod table_names;
+pub mod table_shape;
+pub mod text_values;
+pub mod write_problems;

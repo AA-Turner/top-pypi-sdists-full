@@ -38,8 +38,10 @@ from arraylake.compute.types import ServiceType
 from arraylake.config import config as arraylake_config
 from arraylake.config import default_service_uri, default_token
 from arraylake.credentials import (
+    _check_auth_method_is_supported,
     _get_hmac_credentials,
     _is_r2_bucket,
+    _is_web_identity_bucket,
     _use_anonymous_credentials,
     _use_delegated_credentials,
     _use_hmac_credentials,
@@ -288,7 +290,7 @@ class AsyncClient:
         scope: Literal["repo", "bucket", "vcc"],
         org: OrgName,
         identifier: str,
-        platform: Platform,
+        platform: str,
         access: Literal["read", "write"] = "read",
         anonymous: bool,
     ) -> CredentialCacheKey:
@@ -610,7 +612,7 @@ class AsyncClient:
         return await get_or_refresh(key, fetch, use_cache=self._cache_credentials)
 
     async def _get_vcc_credentials_from_repo(
-        self, org: OrgName, repo_name: RepoName, vcc_prefix: BucketPrefix, platform: Platform
+        self, org: OrgName, repo_name: RepoName, vcc_prefix: BucketPrefix, platform: str
     ) -> TempCredentials:
         """Re-fetch one virtual chunk container's credentials through the cache, from the repo's ``bucket-credentials?container=``.
         The server applies the same authorization as the initial open, including cross-org (subscription / exchange) containers."""
@@ -639,7 +641,7 @@ class AsyncClient:
         return vcc_creds.credentials
 
     def _get_icechunk_s3_vcc_credentials_refresh_function(
-        self, org: OrgName, repo_name: RepoName, vcc_prefix: BucketPrefix, platform: Platform
+        self, org: OrgName, repo_name: RepoName, vcc_prefix: BucketPrefix, platform: str
     ) -> icechunk.S3StaticCredentials:
         """Synchronous, no-arg S3 refresh function for a virtual chunk container.
 
@@ -656,7 +658,7 @@ class AsyncClient:
         )
 
     def _get_icechunk_gcs_vcc_credentials_refresh_function(
-        self, org: OrgName, repo_name: RepoName, vcc_prefix: BucketPrefix, platform: Platform
+        self, org: OrgName, repo_name: RepoName, vcc_prefix: BucketPrefix, platform: str
     ) -> icechunk.GcsBearerCredential:
         """Synchronous, no-arg GCS refresh function for a virtual chunk container.
 
@@ -690,7 +692,7 @@ class AsyncClient:
         return None
 
     def _delegated_credential_platform(self, bucket: BucketResponse) -> Platform | None:
-        if bucket.platform == "s3" or _is_r2_bucket(bucket):
+        if bucket.platform == "s3" or _is_r2_bucket(bucket) or _is_web_identity_bucket(bucket):
             return "s3"
         if bucket.platform == "gs":
             return "gs"
@@ -713,6 +715,7 @@ class AsyncClient:
         ``bucket_access`` only applies when ``repo_name`` is None (the bucket-scoped path);
         repo-scoped credential fetches always inherit the caller's permissions on the repo.
         """
+        _check_auth_method_is_supported(bucket)
         if _use_delegated_credentials(bucket):
             platform = self._delegated_credential_platform(bucket)
             if platform == "s3":
@@ -744,6 +747,7 @@ class AsyncClient:
 
         Returns None if delegated credentials are not configured for the bucket.
         """
+        _check_auth_method_is_supported(bucket)
         org = mstore_config.org
         if _use_delegated_credentials(bucket):
             platform = self._delegated_credential_platform(bucket)
@@ -2091,6 +2095,7 @@ class AsyncClient:
             "aws_customer_managed_role",
             "gcp_customer_managed_role",
             "r2_customer_managed_role",
+            "s3_compatible_web_identity",
             "azure_credential_delegation",
             "anonymous",
             "hmac",

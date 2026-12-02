@@ -5,11 +5,8 @@ import json
 import os
 import shelve  # nosec
 import sys
-from builtins import input
 from typing import Any
-from typing import List
-from urllib.parse import parse_qs
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from oic import rndstr
 from oic.oic.provider import secret
@@ -23,7 +20,7 @@ def unpack_redirect_uri(redirect_uris):
     for item in redirect_uris:
         (base, query) = item
         if query:
-            res.append("%s?%s" % (base, query))
+            res.append("{}?{}".format(base, query))
         else:
             res.append(base)
     return res
@@ -126,7 +123,7 @@ class CDB(BaseClientDatabase):
                     self.cdb[str(item["client_id"])] = item
 
     def dump(self, filename):
-        res: List[Any] = []
+        res: list[Any] = []
         for key, val in self.cdb.items():
             if isinstance(val, dict):
                 res.append(val)
@@ -139,9 +136,7 @@ class CDB(BaseClientDatabase):
 
 def run():
     parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "-l", "--list", dest="list", action="store_true", help="List all client_ids"
-    )
+    parser.add_argument("-l", "--list", dest="list", action="store_true", help="List all client_ids")
     parser.add_argument(
         "-d",
         "--delete",
@@ -173,9 +168,7 @@ def run():
         "-r",
         "--replace",
         dest="replace",
-        help=(
-            "Information that should replace what's there about a specific client_id"
-        ),
+        help=("Information that should replace what's there about a specific client_id"),
     )
     parser.add_argument(
         "-I",

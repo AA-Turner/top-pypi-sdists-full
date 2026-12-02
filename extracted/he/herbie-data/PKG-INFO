@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: herbie-data
-Version: 2026.10.0
+Version: 2026.11.0
 Summary: Download numerical weather prediction GRIB2 model data.
 Project-URL: Homepage, https://github.com/blaylockbk/Herbie
 Project-URL: Documentation, https://herbie.readthedocs.io/
@@ -57,13 +57,17 @@ Provides-Extra: extras
 Requires-Dist: cartopy>=0.25.0; extra == 'extras'
 Requires-Dist: matplotlib>=3.10.0; extra == 'extras'
 Requires-Dist: metpy>=1.7.1; extra == 'extras'
+Requires-Dist: narwhals>=1.17.1; extra == 'extras'
 Requires-Dist: scikit-learn>=1.8.0; extra == 'extras'
+Requires-Dist: seaborn>=0.13.2; extra == 'extras'
 Provides-Extra: metpy
 Requires-Dist: metpy>=1.7.1; extra == 'metpy'
 Provides-Extra: plot
 Requires-Dist: cartopy>=0.25.0; extra == 'plot'
 Requires-Dist: matplotlib>=3.10.0; extra == 'plot'
 Requires-Dist: metpy>=1.7.1; extra == 'plot'
+Requires-Dist: narwhals>=1.17.1; extra == 'plot'
+Requires-Dist: seaborn>=0.13.2; extra == 'plot'
 Provides-Extra: pygrib
 Requires-Dist: pygrib>=2.1.8; extra == 'pygrib'
 Provides-Extra: scikit-learn

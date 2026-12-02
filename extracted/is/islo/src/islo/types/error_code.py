@@ -26,6 +26,7 @@ class ErrorCode(enum.StrEnum):
     CACHE_CONFLICT = "CACHE_CONFLICT"
     BILLING_NOT_ALLOWED = "BILLING_NOT_ALLOWED"
     TENANT_SUSPENDED = "TENANT_SUSPENDED"
+    TENANT_DELETED = "TENANT_DELETED"
     RATE_LIMITED = "RATE_LIMITED"
     TIMEOUT = "TIMEOUT"
     GONE = "GONE"
@@ -62,6 +63,7 @@ class ErrorCode(enum.StrEnum):
         cache_conflict: typing.Callable[[], T_Result],
         billing_not_allowed: typing.Callable[[], T_Result],
         tenant_suspended: typing.Callable[[], T_Result],
+        tenant_deleted: typing.Callable[[], T_Result],
         rate_limited: typing.Callable[[], T_Result],
         timeout: typing.Callable[[], T_Result],
         gone: typing.Callable[[], T_Result],
@@ -105,6 +107,8 @@ class ErrorCode(enum.StrEnum):
             return billing_not_allowed()
         if self is ErrorCode.TENANT_SUSPENDED:
             return tenant_suspended()
+        if self is ErrorCode.TENANT_DELETED:
+            return tenant_deleted()
         if self is ErrorCode.RATE_LIMITED:
             return rate_limited()
         if self is ErrorCode.TIMEOUT:

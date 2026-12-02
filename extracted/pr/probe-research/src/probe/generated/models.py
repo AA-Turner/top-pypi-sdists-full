@@ -16,8 +16,19 @@ from .enums import (  # noqa: F401 - re-exported
     AccountStatus,
     AckState,
     Action,
+    ActionKind,
+    ActionStatus,
+    ActorKind,
     AddressKind,
     Action1,
+    Trigger,
+    Scope,
+    Signal,
+    Template,
+    Scopes1Enum,
+    Signals1Enum,
+    Id,
+    Id1,
     AnchorLevel,
     AnswerStyle,
     ArtifactKind,
@@ -73,6 +84,7 @@ from .enums import (  # noqa: F401 - re-exported
     CommandListPart,
     CommandState,
     CommandWriter,
+    State,
     CompanionErrorCode,
     Role1,
     Op,
@@ -85,6 +97,7 @@ from .enums import (  # noqa: F401 - re-exported
     DecisionTargetType,
     DecisionWriter,
     DeletionState,
+    Delivery,
     DeliveryStallCause,
     Role3,
     Decision1,
@@ -93,7 +106,7 @@ from .enums import (  # noqa: F401 - re-exported
     CaptureSource,
     Status1,
     Status2,
-    Agent,
+    Agent1,
     DirectionOutput,
     Status3,
     Kind1,
@@ -117,7 +130,7 @@ from .enums import (  # noqa: F401 - re-exported
     EpisodeState,
     EpisodeStatus,
     ContentType,
-    State1,
+    State2,
     ExampleProfile,
     ExampleStage,
     Kind2,
@@ -126,6 +139,7 @@ from .enums import (  # noqa: F401 - re-exported
     Nonfinite,
     FailureEvidence,
     FailureGap,
+    FailureKind,
     FeedbackKind,
     FieldSource,
     Key,
@@ -148,10 +162,12 @@ from .enums import (  # noqa: F401 - re-exported
     Outcome,
     IndexCorpus,
     InheritedKind,
+    InsightBucket,
     InstallMode,
     Role5,
     IntentEntity,
     Role6,
+    JobPhase,
     JobState,
     KeyDropFailure,
     KeyDropOutcome,
@@ -161,6 +177,8 @@ from .enums import (  # noqa: F401 - re-exported
     SourceReadContractEnum,
     ExitStatus,
     LeftInPlaceKind,
+    LibraryGroup,
+    LibrarySort,
     LineageEntityType,
     LineageRelation,
     LintRule,
@@ -175,7 +193,9 @@ from .enums import (  # noqa: F401 - re-exported
     MaskEvidence,
     MatchRule,
     MatchSource,
+    MessageAnswer,
     MessageCode,
+    MessageLevel,
     MessageSource,
     MessageState,
     ArgumentsType,
@@ -196,6 +216,7 @@ from .enums import (  # noqa: F401 - re-exported
     NodeState,
     NoteKind,
     NoteSource,
+    NoticeSource,
     NoticeSurface,
     OccupantKind,
     OnboardingFlow,
@@ -227,19 +248,31 @@ from .enums import (  # noqa: F401 - re-exported
     PinAnchorKind,
     PinKind,
     PingEvent,
+    PlanLinkRole,
+    PlanRecordKind,
+    PlanRecordVia,
+    PlanStageStatus,
+    PlanState,
+    PlanStatusSource,
+    PlanWriter,
     PodCredential,
     PointBy,
     PointsCheck,
     PointsStore,
     PointsUnavailable,
+    PriceKind,
     Pricing,
     ProjectKind,
+    Relation1,
+    ProjectRowSort,
+    ProjectRowStatus,
     ProjectSetting,
     Content2,
     Job3,
     Source5,
     ProvenanceFormat,
     Content3,
+    QueueStatus,
     Readiness,
     ReadmeState,
     ReadmeUnavailableReason,
@@ -250,7 +283,6 @@ from .enums import (  # noqa: F401 - re-exported
     Reducer,
     RefType,
     ReferenceDirection,
-    ReferenceRelation,
     Refusal,
     Registered,
     Relation,
@@ -258,7 +290,14 @@ from .enums import (  # noqa: F401 - re-exported
     Representation,
     ResourceKind,
     Job4,
+    Pick,
+    Result,
     RollupSource,
+    ActionKind1,
+    TriggerId,
+    TriggerOption,
+    TriggerOptions1Enum,
+    PointReadMode,
     RunCodeState,
     RunCompareState,
     LivenessProtocolEnum,
@@ -278,7 +317,7 @@ from .enums import (  # noqa: F401 - re-exported
     Phase,
     Fn3,
     SchedulerKind,
-    Scope,
+    ScopeModel,
     ScorerKind,
     SearchEntityType,
     SearchRetrieval,
@@ -289,15 +328,21 @@ from .enums import (  # noqa: F401 - re-exported
     Smoothing,
     SourceReadContract1Enum,
     XAxis,
+    Decision2,
     SessionOrder,
     Severity,
+    SignalModel,
     SlowAgainst,
     Fn4,
     SourceKind,
     SourceProvider,
     StageState,
     StintEndReason,
+    StoredDirection,
+    StoredKind,
+    StoredSort,
     StoredState,
+    SubjectKind,
     SummaryDetail,
     SummaryFormat,
     SummaryState,
@@ -305,29 +350,36 @@ from .enums import (  # noqa: F401 - re-exported
     SyncState,
     Role9,
     TailKind,
+    Trend,
     Role10,
     Role11,
     Role12,
+    TemplateModel,
     Tier,
     TimelineState,
     TraceSourceName,
     TranscriptState,
-    Trigger,
+    TriggerInput,
+    TriggerOutput,
     TriggerClass,
     TurnState,
     TurnsSource,
     Fn5,
+    UninstallStatus,
     UpdateLevel,
+    UseProvenance,
     SourceReadContract2Enum,
+    VerdictSource,
     Via,
     VisualsState,
+    WakeStatus,
     WandbSourceState,
     WebSearchCategory,
     WebState,
     Fn6,
     WorkKind,
     WorkloadKind,
-    State3,
+    State4,
     WorkspaceKind,
     WriteMode,
     Lease,
@@ -417,6 +469,109 @@ class AfterHint(BaseModel):
     )
 
 
+class AgentActionsPausedIn(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    paused: bool = Field(..., title='Paused')
+
+
+class AgentActionsPausedOut(BaseModel):
+    paused_at: AwareDatetime | None = Field(..., title='Paused At')
+
+
+class AgentCatalogActionOut(BaseModel):
+    description: str = Field(..., title='Description')
+    is_available: bool = Field(..., title='Is Available')
+    kind: ActionKind
+    label: str = Field(..., title='Label')
+
+
+class Directive(RootModel[str]):
+    root: str = Field(..., max_length=4000, title='Directive')
+
+
+class MaxWakesPerDay(RootModel[int]):
+    root: int = Field(..., ge=1, le=1000, title='Max Wakes Per Day')
+
+
+class Scopes(RootModel[list[Scope]]):
+    root: list[Scope] = Field(..., max_length=5, title='Scopes')
+
+
+class Signals(RootModel[list[Signal]]):
+    root: list[Signal] = Field(..., max_length=8, title='Signals')
+
+
+class WatchUserIds(RootModel[list[UUID]]):
+    root: list[UUID] = Field(..., max_length=50, title='Watch User Ids')
+
+
+class AgentCreateIn(BaseModel):
+    """
+    A template's defaults fill whatever is left out, except the directive: every agent needs its instructions
+    (20+ non-space characters; the template's `instructions` are the starting text). `custom` also needs a trigger
+    and a capability. Always made in dry run.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    directive: Directive | None = Field(None, title='Directive')
+    escalation_user_id: UUID | None = Field(None, title='Escalation User Id')
+    max_wakes_per_day: MaxWakesPerDay | None = Field(None, title='Max Wakes Per Day')
+    name: str = Field(..., title='Name')
+    schedule_minutes: int | None = Field(None, title='Schedule Minutes')
+    scopes: Scopes | None = Field(None, title='Scopes')
+    signals: Signals | None = Field(None, title='Signals')
+    template: Template = Field(..., title='AgentTemplateName')
+    watch_user_ids: WatchUserIds | None = Field(None, title='Watch User Ids')
+
+
+class Scopes1(RootModel[list[Scopes1Enum]]):
+    root: list[Scopes1Enum] = Field(..., max_length=5, title='Scopes')
+
+
+class Signals1(RootModel[list[Signals1Enum]]):
+    root: list[Signals1Enum] = Field(..., max_length=8, title='Signals')
+
+
+class WatchSessionIds(RootModel[list[str]]):
+    root: list[str] = Field(..., max_length=50, title='Watch Session Ids')
+
+
+class AgentPatchIn(BaseModel):
+    """
+    Any of these; what is left out stays. `is_dry_run: false` takes the agent live; `schedule_minutes: null`
+    clears the schedule.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    directive: Directive | None = Field(None, title='Directive')
+    escalation_user_id: UUID | None = Field(None, title='Escalation User Id')
+    is_dry_run: bool | None = Field(None, title='Is Dry Run')
+    is_enabled: bool | None = Field(None, title='Is Enabled')
+    max_wakes_per_day: MaxWakesPerDay | None = Field(None, title='Max Wakes Per Day')
+    name: str | None = Field(None, title='Name')
+    schedule_minutes: int | None = Field(None, title='Schedule Minutes')
+    scopes: Scopes1 | None = Field(None, title='Scopes')
+    signals: Signals1 | None = Field(None, title='Signals')
+    watch_session_ids: WatchSessionIds | None = Field(None, title='Watch Session Ids')
+    watch_user_ids: WatchUserIds | None = Field(None, title='Watch User Ids')
+
+
+class AgentPlaceholderOut(BaseModel):
+    label: str = Field(..., title='Label')
+    name: str = Field(..., title='Name')
+
+
+class AgentScheduleBoundsOut(BaseModel):
+    max: int = Field(..., title='Max')
+    min: int = Field(..., title='Min')
+
+
 class AgentSessionOut(BaseModel):
     """
     A coding-agent session that touched this entity, or something beneath it.
@@ -451,6 +606,13 @@ class AgentSessionsOut(BaseModel):
 
     session_total: int | None = Field(0, title='Session Total')
     sessions: list[AgentSessionOut] | None = Field(None, title='Sessions')
+
+
+class AgentStatsOut(BaseModel):
+    actions_7d_by_status: dict[ActionStatus, int] = Field(
+        ..., title='Actions 7D By Status'
+    )
+    turns_today: int = Field(..., title='Turns Today')
 
 
 class AnchoredMultipartCreate(BaseModel):
@@ -492,7 +654,9 @@ class Artifact(BaseModel):
     credential_findings: list[str] | None = Field(None, title='Credential Findings')
     customer_id: str = Field(..., title='Customer Id')
     dims_hash: str | None = Field(None, title='Dims Hash')
+    display_name: str | None = Field(None, title='Display Name')
     experiment_id: UUID | None = Field(None, title='Experiment Id')
+    file_path: str | None = Field(None, title='File Path')
     id: UUID = Field(..., title='Id')
     is_reference: bool = Field(..., title='Is Reference')
     kind: str = Field(..., title='Kind')
@@ -576,7 +740,9 @@ class ArtifactOut(BaseModel):
     credential_findings: list[str] | None = Field(None, title='Credential Findings')
     customer_id: str = Field(..., title='Customer Id')
     dims_hash: str | None = Field(None, title='Dims Hash')
+    display_name: str | None = Field(None, title='Display Name')
     experiment_id: UUID | None = Field(None, title='Experiment Id')
+    file_path: str | None = Field(None, title='File Path')
     id: UUID = Field(..., title='Id')
     is_reference: bool = Field(..., title='Is Reference')
     kind: str = Field(..., title='Kind')
@@ -815,15 +981,14 @@ class BrowseCursors(BaseModel):
     Per-LEVEL continuation tokens.
 
     Each level that filled its page hands back its own token; resend it as that
-    level's cursor parameter (`cursor` for the primary level, `runs_cursor` /
-    `subprojects_cursor` for the side lists) and ONLY that level is fetched
+    level's cursor parameter (`cursor` for the primary level, `runs_cursor`
+    for the side list) and ONLY that level is fetched
     on the follow-up page. Absent key = that level fit (or was not fetched).
     """
 
     experiments: str | None = Field(None, title='Experiments')
     projects: str | None = Field(None, title='Projects')
     runs: str | None = Field(None, title='Runs')
-    subprojects: str | None = Field(None, title='Subprojects')
 
 
 class BundleCompleted(BaseModel):
@@ -1132,6 +1297,11 @@ class ChatUsageOut(BaseModel):
     total_tokens: int = Field(..., title='Total Tokens')
 
 
+class Check(BaseModel):
+    expected: str = Field(..., title='Expected')
+    got: str = Field(..., title='Got')
+
+
 class Step(RootModel[int]):
     root: int = Field(..., ge=0, title='Step')
 
@@ -1427,6 +1597,46 @@ class CommitRunLink(BaseModel):
     run_id: UUID = Field(..., title='Run Id')
 
 
+class Agent(RootModel[str]):
+    root: str = Field(..., max_length=512, min_length=1, title='Agent')
+
+
+class EnvironmentName(RootModel[str]):
+    root: str = Field(..., max_length=512, min_length=1, title='Environment Name')
+
+
+class EnvironmentRef(RootModel[str]):
+    root: str = Field(..., max_length=512, min_length=1, title='Environment Ref')
+
+
+class EnvironmentVersion(RootModel[str]):
+    root: str = Field(..., max_length=512, min_length=1, title='Environment Version')
+
+
+class Model(RootModel[str]):
+    root: str = Field(..., max_length=512, min_length=1, title='Model')
+
+
+class PhaseSeconds(RootModel[float]):
+    root: float = Field(..., ge=0.0)
+
+
+class PolicyVersion(RootModel[int]):
+    root: int = Field(..., ge=0, title='Policy Version')
+
+
+class RetryNumber(RootModel[int]):
+    root: int = Field(..., ge=0, title='Retry Number')
+
+
+class StopReason(RootModel[str]):
+    root: str = Field(..., max_length=512, min_length=1, title='Stop Reason')
+
+
+class TaskName(RootModel[str]):
+    root: str = Field(..., max_length=512, min_length=1, title='Task Name')
+
+
 class CompanionErrorDetail(BaseModel):
     code: CompanionErrorCode
     message: str = Field(..., title='Message')
@@ -1495,6 +1705,18 @@ class ComputeDirectivesIn(BaseModel):
 
 class ComputeDirectivesOut(BaseModel):
     enabled: bool = Field(..., title='Enabled')
+
+
+class DisplayName(RootModel[str]):
+    root: str = Field(..., max_length=120, title='Display Name')
+
+
+class ComputeNameIn(BaseModel):
+    """
+    A team-set display name, or null to use the reported name.
+    """
+
+    display_name: DisplayName | None = Field(..., title='Display Name')
 
 
 class ComputeStintOut(BaseModel):
@@ -1585,6 +1807,11 @@ class Positions(RootModel[tuple[float, float]]):
     root: tuple[float, float] = Field(..., max_length=2, min_length=2)
 
 
+class ContextUse(BaseModel):
+    limit: int = Field(..., title='Limit')
+    used: int = Field(..., title='Used')
+
+
 class Contributor(BaseModel):
     name: str | None = Field(None, title='Name')
     user_id: UUID = Field(..., title='User Id')
@@ -1653,6 +1880,10 @@ class Composition(RootModel[list[CompositionPartIn]]):
 
 class Description(RootModel[str]):
     root: str = Field(..., max_length=4000, title='Description')
+
+
+class DisplayName1(RootModel[str]):
+    root: str = Field(..., max_length=255, title='Display Name')
 
 
 class Row(RootModel[int]):
@@ -1757,7 +1988,7 @@ class LastShownAgeS(RootModel[float]):
     root: float = Field(..., ge=0.0, title='Last Shown Age S')
 
 
-class State(RootModel[str]):
+class State1(RootModel[str]):
     root: str = Field(..., max_length=32, title='State')
 
 
@@ -1779,7 +2010,7 @@ class DeliveryReceipt(BaseModel):
     missed: int | None = Field(0, ge=0, le=100000, title='Missed')
     posted: int | None = Field(0, ge=0, le=100000, title='Posted')
     shown: int | None = Field(0, ge=0, le=100000, title='Shown')
-    state: State | None = Field(None, title='State')
+    state: State1 | None = Field(None, title='State')
     unshown_since_shown: int | None = Field(
         0, ge=0, le=100000, title='Unshown Since Shown'
     )
@@ -1944,7 +2175,7 @@ class DeviceClientContext(BaseModel):
     and every agent (`tests/unit/accounts/auth/test_device_auth.py` pins it).
     """
 
-    agent: Agent | None = Field(None, title='Agent')
+    agent: Agent1 | None = Field(None, title='Agent')
     install: bool | None = Field(False, title='Install')
     prior_email: PriorEmail | None = Field(None, title='Prior Email')
     prior_team_id: str | None = Field(None, title='Prior Team Id')
@@ -2055,8 +2286,12 @@ class EditCounts(BaseModel):
 
     collisions: int | None = Field(0, title='Collisions')
     config_keys: int | None = Field(0, title='Config Keys')
+    failed_after: int | None = Field(0, title='Failed After')
+    failed_before: int | None = Field(0, title='Failed Before')
     files: int | None = Field(0, title='Files')
     findings: int | None = Field(0, title='Findings')
+    passed_after: int | None = Field(0, title='Passed After')
+    passed_before: int | None = Field(0, title='Passed Before')
     points: int | None = Field(0, title='Points')
     spans: int | None = Field(0, title='Spans')
     written: int | None = Field(0, title='Written')
@@ -2211,42 +2446,6 @@ class MaxNodes(RootModel[int]):
     root: int = Field(..., ge=1, title='Max Nodes')
 
 
-class EnrollmentTokenCreate(BaseModel):
-    """
-    Body of `POST /v1/compute/enrollment-tokens` (`probe compute token create`).
-    """
-
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    expires_in_seconds: int | None = Field(
-        2592000, ge=60, le=31536000, title='Expires In Seconds'
-    )
-    kind: EnrollmentTokenKind
-    labels: dict[str, str] | None = Field(None, max_length=32, title='Labels')
-    max_nodes: MaxNodes | None = Field(None, title='Max Nodes')
-    name: str = Field(..., max_length=128, min_length=1, title='Name')
-    runs_submit_key_id: UUID | None = Field(None, title='Runs Submit Key Id')
-
-
-class EnrollmentTokenCreated(BaseModel):
-    created_at: AwareDatetime = Field(..., title='Created At')
-    created_by: UUID | None = Field(..., title='Created By')
-    expires_at: AwareDatetime = Field(..., title='Expires At')
-    id: UUID = Field(..., title='Id')
-    kind: EnrollmentTokenKind
-    labels: dict[str, str] = Field(..., title='Labels')
-    last_used_at: AwareDatetime | None = Field(..., title='Last Used At')
-    max_nodes: int | None = Field(..., title='Max Nodes')
-    name: str = Field(..., title='Name')
-    nodes_enrolled: int = Field(..., title='Nodes Enrolled')
-    redeemed_at: AwareDatetime | None = Field(..., title='Redeemed At')
-    redeemed_node_id: UUID | None = Field(..., title='Redeemed Node Id')
-    revoked_at: AwareDatetime | None = Field(..., title='Revoked At')
-    token: str = Field(..., title='Token')
-    token_prefix: str = Field(..., title='Token Prefix')
-
-
 class EnrollmentTokenOut(BaseModel):
     created_at: AwareDatetime = Field(..., title='Created At')
     created_by: UUID | None = Field(..., title='Created By')
@@ -2334,7 +2533,7 @@ class EnvironmentTasks(BaseModel):
     train: Train | None = Field(None, title='Train')
 
 
-class EnvironmentVersion(BaseModel):
+class EnvironmentVersionModel(BaseModel):
     created: bool | None = Field(None, title='Created')
     created_at: AwareDatetime = Field(..., title='Created At')
     description: str | None = Field(None, title='Description')
@@ -2384,6 +2583,173 @@ class EpisodeReward(BaseModel):
     mean: float | None = Field(None, title='Mean')
 
 
+class EpisodeRewardPoint(BaseModel):
+    graded: int = Field(..., title='Graded')
+    reported: int = Field(..., title='Reported')
+    reward: float | None = Field(..., title='Reward')
+    step: int = Field(..., title='Step')
+    total: int = Field(..., title='Total')
+    ungraded: int = Field(..., title='Ungraded')
+    unknown: int = Field(..., title='Unknown')
+
+
+class EpisodeTaskGradePoint(BaseModel):
+    failed: int = Field(..., title='Failed')
+    passed: int = Field(..., title='Passed')
+    step: int = Field(..., title='Step')
+
+
+class EpisodeTaskHistory(BaseModel):
+    """
+    One point per captured step, including steps with no verdict for this task.
+    """
+
+    evidence_snapshot: str = Field(..., title='Evidence Snapshot')
+    points: list[EpisodeTaskGradePoint] = Field(..., title='Points')
+
+
+class ErrorOut(BaseModel):
+    message: str = Field(..., title='Message')
+    type: str = Field(..., title='Type')
+
+
+class EvalDataset(BaseModel):
+    """
+    The dataset an eval scores on, as the register resolved it: a pinned ref and the row it names.
+    """
+
+    id: UUID = Field(..., title='Id')
+    ref: str = Field(..., title='Ref')
+    type: str = Field(..., title='Type')
+
+
+class Path(RootModel[str]):
+    root: str = Field(..., max_length=512, title='Path')
+
+
+class Repo(RootModel[str]):
+    root: str = Field(..., max_length=2048, title='Repo')
+
+
+class EvalHarness(BaseModel):
+    """
+    The code that runs the eval: which repo, at which commit, which file, and whether the tree was dirty.
+    """
+
+    commit: str | None = Field(None, title='Commit')
+    dirty: bool | None = Field(None, title='Dirty')
+    path: Path | None = Field(None, title='Path')
+    repo: Repo | None = Field(None, title='Repo')
+
+
+class Dataset(RootModel[str]):
+    root: str = Field(..., max_length=512, title='Dataset')
+
+
+class Scorer1(RootModel[str]):
+    root: str = Field(..., max_length=500, title='Scorer')
+
+
+class EvalIn(BaseModel):
+    """
+    `POST /v1/evals`.
+    """
+
+    dataset: Dataset | None = Field(None, title='Dataset')
+    description: Description | None = Field(None, title='Description')
+    harness: EvalHarness | None = None
+    homepage: Homepage | None = Field(None, title='Homepage')
+    license: License | None = Field(None, title='License')
+    name: str = Field(..., max_length=257, min_length=1, title='Name')
+    prompt_sha256: str | None = Field(None, title='Prompt Sha256')
+    readme: Readme | None = Field(None, title='Readme')
+    scorer: Scorer1 | None = Field(None, title='Scorer')
+    tags: Tags | None = Field(None, title='Tags')
+    title: Title | None = Field(None, title='Title')
+    version: str = Field(..., max_length=128, min_length=1, title='Version')
+
+
+class EvalOut(BaseModel):
+    """
+    One eval version, as every eval read names it.
+    """
+
+    created: bool | None = Field(None, title='Created')
+    created_at: AwareDatetime = Field(..., title='Created At')
+    dataset: EvalDataset | None = None
+    description: str | None = Field(None, title='Description')
+    harness: EvalHarness
+    has_readme: bool | None = Field(False, title='Has Readme')
+    homepage: str | None = Field(None, title='Homepage')
+    id: UUID = Field(..., title='Id')
+    license: str | None = Field(None, title='License')
+    name: str = Field(..., title='Name')
+    prompt_sha256: str | None = Field(None, title='Prompt Sha256')
+    ref: str = Field(..., title='Ref')
+    scorer: str | None = Field(None, title='Scorer')
+    tags: list[str] | None = Field(None, title='Tags')
+    title: str | None = Field(None, title='Title')
+    updated_at: AwareDatetime = Field(..., title='Updated At')
+    version: str = Field(..., title='Version')
+
+
+class EvalRow(BaseModel):
+    """
+    A row of the Evals list: the newest version, plus what the row says of every version.
+    """
+
+    created: bool | None = Field(None, title='Created')
+    created_at: AwareDatetime = Field(..., title='Created At')
+    dataset: EvalDataset | None = None
+    description: str | None = Field(None, title='Description')
+    harness: EvalHarness
+    has_readme: bool | None = Field(False, title='Has Readme')
+    homepage: str | None = Field(None, title='Homepage')
+    id: UUID = Field(..., title='Id')
+    last_updated_at: AwareDatetime = Field(..., title='Last Updated At')
+    license: str | None = Field(None, title='License')
+    name: str = Field(..., title='Name')
+    prompt_sha256: str | None = Field(None, title='Prompt Sha256')
+    ref: str = Field(..., title='Ref')
+    runs_using: int | None = Field(0, title='Runs Using')
+    scorer: str | None = Field(None, title='Scorer')
+    tags: list[str] | None = Field(None, title='Tags')
+    title: str | None = Field(None, title='Title')
+    updated_at: AwareDatetime = Field(..., title='Updated At')
+    version: str = Field(..., title='Version')
+    version_count: int | None = Field(1, title='Version Count')
+
+
+class EvalScore(BaseModel):
+    """
+    A run's final value of one metric, counted for this eval version.
+    """
+
+    key: str = Field(..., title='Key')
+    value: float = Field(..., title='Value')
+
+
+class EvalVersion(BaseModel):
+    created: bool | None = Field(None, title='Created')
+    created_at: AwareDatetime = Field(..., title='Created At')
+    dataset: EvalDataset | None = None
+    description: str | None = Field(None, title='Description')
+    harness: EvalHarness
+    has_readme: bool | None = Field(False, title='Has Readme')
+    homepage: str | None = Field(None, title='Homepage')
+    id: UUID = Field(..., title='Id')
+    license: str | None = Field(None, title='License')
+    name: str = Field(..., title='Name')
+    prompt_sha256: str | None = Field(None, title='Prompt Sha256')
+    ref: str = Field(..., title='Ref')
+    runs_using: int | None = Field(0, title='Runs Using')
+    scorer: str | None = Field(None, title='Scorer')
+    tags: list[str] | None = Field(None, title='Tags')
+    title: str | None = Field(None, title='Title')
+    updated_at: AwareDatetime = Field(..., title='Updated At')
+    version: str = Field(..., title='Version')
+
+
 class EventOut(BaseModel):
     actor: str | None = Field(None, title='Actor')
     created_at: AwareDatetime = Field(..., title='Created At')
@@ -2430,10 +2796,6 @@ class FinishReason1(RootModel[str]):
     root: str = Field(..., max_length=512, min_length=1, title='Finish Reason')
 
 
-class Model(RootModel[str]):
-    root: str = Field(..., max_length=512, min_length=1, title='Model')
-
-
 class NodeId(RootModel[str]):
     root: str = Field(..., max_length=512, min_length=1, title='Node Id')
 
@@ -2459,40 +2821,12 @@ class EvidenceSnapshot(BaseModel):
     watermark: str = Field(..., title='Watermark')
 
 
-class Agent1(RootModel[str]):
+class Agent2(RootModel[str]):
     root: str = Field(..., max_length=512, min_length=1, title='Agent')
-
-
-class EnvironmentName(RootModel[str]):
-    root: str = Field(..., max_length=512, min_length=1, title='Environment Name')
-
-
-class EnvironmentRef(RootModel[str]):
-    root: str = Field(..., max_length=512, min_length=1, title='Environment Ref')
 
 
 class EnvironmentVersion1(RootModel[str]):
     root: str = Field(..., max_length=512, min_length=1, title='Environment Version')
-
-
-class PhaseSeconds(RootModel[float]):
-    root: float = Field(..., ge=0.0)
-
-
-class PolicyVersion(RootModel[int]):
-    root: int = Field(..., ge=0, title='Policy Version')
-
-
-class RetryNumber(RootModel[int]):
-    root: int = Field(..., ge=0, title='Retry Number')
-
-
-class StopReason(RootModel[str]):
-    root: str = Field(..., max_length=512, min_length=1, title='Stop Reason')
-
-
-class TaskName(RootModel[str]):
-    root: str = Field(..., max_length=512, min_length=1, title='Task Name')
 
 
 class CachedInputTokens(RootModel[int]):
@@ -2881,6 +3215,11 @@ class FailureException(BaseModel):
     type: str = Field(..., title='Type')
 
 
+class FailureReasonOut(BaseModel):
+    kind: FailureKind
+    text: str = Field(..., title='Text')
+
+
 class FeedbackAccepted(BaseModel):
     duplicate: bool = Field(..., title='Duplicate')
     id: UUID = Field(..., title='Id')
@@ -2933,6 +3272,64 @@ class GainOut(BaseModel):
     last_delta: float | None = Field(..., title='Last Delta')
 
 
+class OtherItem(RootModel[str]):
+    root: str = Field(..., max_length=256, min_length=1)
+
+
+class RlItem(RootModel[str]):
+    root: str = Field(..., max_length=256, min_length=1)
+
+
+class SftItem(RootModel[str]):
+    root: str = Field(..., max_length=256, min_length=1)
+
+
+class GalleryKeys(BaseModel):
+    other: list[OtherItem] = Field(..., max_length=64, min_length=1, title='Other')
+    rl: list[RlItem] = Field(..., max_length=64, min_length=1, title='Rl')
+    sft: list[SftItem] = Field(..., max_length=64, min_length=1, title='Sft')
+
+
+class GalleryLens(BaseModel):
+    customer_id: str = Field(..., max_length=256, min_length=1, title='Customer Id')
+    workspace_id: str = Field(..., max_length=64, min_length=1, title='Workspace Id')
+
+
+class GalleryOpeningRequest(BaseModel):
+    keys: GalleryKeys
+    max_wait_ms: int | None = Field(2000, ge=1, le=2000, title='Max Wait Ms')
+    saved_lens: GalleryLens | None = None
+    source_read_contract: Literal['coverage-v1'] = Field(
+        ..., title='Source Read Contract'
+    )
+
+
+class GalleryProject(BaseModel):
+    id: UUID = Field(..., title='Id')
+    name: str = Field(..., title='Name')
+
+
+class Key1(RootModel[str]):
+    root: str = Field(..., max_length=256, min_length=1)
+
+
+class GalleryRunKeys(BaseModel):
+    keys: list[Key1] = Field(..., max_length=64, min_length=1, title='Keys')
+    run_id: UUID = Field(..., title='Run Id')
+
+
+class MaxWaitMs(RootModel[int]):
+    root: int = Field(..., ge=1, le=2000, title='Max Wait Ms')
+
+
+class GallerySeriesRequest(BaseModel):
+    max_wait_ms: MaxWaitMs | None = Field(None, title='Max Wait Ms')
+    runs: list[GalleryRunKeys] = Field(..., max_length=12, min_length=1, title='Runs')
+    source_read_contract: Literal['coverage-v1'] = Field(
+        ..., title='Source Read Contract'
+    )
+
+
 class GapOut(BaseModel):
     abs: float = Field(..., title='Abs')
     pct: float | None = Field(
@@ -2968,7 +3365,7 @@ class Code(RootModel[str]):
     root: str = Field(..., max_length=512, title='Code')
 
 
-class State2(RootModel[str]):
+class State3(RootModel[str]):
     root: str = Field(..., max_length=2048, title='State')
 
 
@@ -2991,7 +3388,7 @@ class GitHubInstallationClaim(BaseModel):
 
     code: Code | None = Field(None, title='Code')
     installation_id: int = Field(..., ge=1, title='Installation Id')
-    state: State2 | None = Field(None, title='State')
+    state: State3 | None = Field(None, title='State')
 
 
 class GitHubInstallationOut(BaseModel):
@@ -3253,6 +3650,18 @@ class IdleScanRequest(BaseModel):
     alert_id: int = Field(..., ge=1, title='Alert Id')
 
 
+class IgnoredSeries(BaseModel):
+    """
+    One key's points a write ignored because their steps were already stored with different values.
+    """
+
+    count: int = Field(..., title='Count')
+    first_step: int = Field(..., title='First Step')
+    key: str = Field(..., title='Key')
+    kind: str = Field(..., title='Kind')
+    last_step: int = Field(..., title='Last Step')
+
+
 class ImportAgentSettingsOut(BaseModel):
     settings: dict[str, dict[str, dict[str, str]]] = Field(..., title='Settings')
     version: str = Field(..., title='Version')
@@ -3266,7 +3675,7 @@ class DurationSeconds(RootModel[float]):
     root: float = Field(..., ge=0.0, title='Duration Seconds')
 
 
-class FailureKind(RootModel[str]):
+class FailureKind1(RootModel[str]):
     root: str = Field(..., max_length=64, title='Failure Kind')
 
 
@@ -3298,7 +3707,7 @@ class ImportFailureIn(BaseModel):
     )
     attempt: Attempt | None = Field(None, title='Attempt')
     duration_seconds: DurationSeconds | None = Field(None, title='Duration Seconds')
-    failure_kind: FailureKind | None = Field(None, title='Failure Kind')
+    failure_kind: FailureKind1 | None = Field(None, title='Failure Kind')
     kind: str = Field(..., max_length=32, title='Kind')
     machine: Machine | None = Field(None, title='Machine')
     outcome: Outcome | None = Field('failed', title='Outcome')
@@ -3392,6 +3801,36 @@ class InputMatchOut(BaseModel):
     version: int | None = Field(None, title='Version')
     writer_run_id: UUID | None = Field(None, title='Writer Run Id')
     written_path: str | None = Field(None, title='Written Path')
+
+
+class InsightBucketOut(BaseModel):
+    at: AwareDatetime = Field(..., title='At')
+    busy_gpu_hours: float = Field(..., title='Busy Gpu Hours')
+    estimated_cost_usd: float | None = Field(..., title='Estimated Cost Usd')
+    estimated_idle_cost_usd: float | None = Field(..., title='Estimated Idle Cost Usd')
+    known_gpu_hours: float = Field(..., title='Known Gpu Hours')
+    priced_gpu_hours: float = Field(..., title='Priced Gpu Hours')
+    reported_gpu_hours: float = Field(..., title='Reported Gpu Hours')
+    unpriced_gpu_hours: float = Field(..., title='Unpriced Gpu Hours')
+    unreported_gpu_hours: float = Field(..., title='Unreported Gpu Hours')
+    utilization_percent: float | None = Field(..., title='Utilization Percent')
+
+
+class InsightTotalsOut(BaseModel):
+    """
+    GPU-hours over a span. Utilization is the reported minutes' mean, null when none were reported; money
+    covers priced GPU-hours only (null when none were priced) and unpriced ones are counted, never $0.
+    """
+
+    busy_gpu_hours: float = Field(..., title='Busy Gpu Hours')
+    estimated_cost_usd: float | None = Field(..., title='Estimated Cost Usd')
+    estimated_idle_cost_usd: float | None = Field(..., title='Estimated Idle Cost Usd')
+    known_gpu_hours: float = Field(..., title='Known Gpu Hours')
+    priced_gpu_hours: float = Field(..., title='Priced Gpu Hours')
+    reported_gpu_hours: float = Field(..., title='Reported Gpu Hours')
+    unpriced_gpu_hours: float = Field(..., title='Unpriced Gpu Hours')
+    unreported_gpu_hours: float = Field(..., title='Unreported Gpu Hours')
+    utilization_percent: float | None = Field(..., title='Utilization Percent')
 
 
 class InstallationCaptureOut(BaseModel):
@@ -3933,11 +4372,15 @@ class ResultTokens(RootModel[int]):
     root: int = Field(..., ge=0, title='Result Tokens')
 
 
+class TextChars(RootModel[int]):
+    root: int = Field(..., ge=0, title='Text Chars')
+
+
 class ToolCallId(RootModel[str]):
     root: str = Field(..., max_length=256, title='Tool Call Id')
 
 
-class Id(RootModel[str]):
+class Id2(RootModel[str]):
     root: str = Field(..., max_length=256, title='Id')
 
 
@@ -3953,7 +4396,7 @@ class MessageToolCall(BaseModel):
 
     arguments: str | None = Field('', title='Arguments')
     arguments_type: ArgumentsType | None = Field(None, title='Arguments Type')
-    id: Id | None = Field(None, title='Id')
+    id: Id2 | None = Field(None, title='Id')
     name: str = Field(..., max_length=256, title='Name')
     provider_id: ProviderId | None = Field(None, title='Provider Id')
 
@@ -3998,6 +4441,8 @@ class MetricExportResult(BaseModel):
 
 class MetricInsertResult(BaseModel):
     deduped: int | None = Field(0, title='Deduped')
+    ignored_existing: list[IgnoredSeries] | None = Field(None, title='Ignored Existing')
+    ignored_existing_steps: int | None = Field(0, title='Ignored Existing Steps')
     inserted: int = Field(..., title='Inserted')
     series_count: int | None = Field(None, title='Series Count')
 
@@ -4164,6 +4609,16 @@ class ExpectedRevision(RootModel[int]):
 class MixturePart(BaseModel):
     share: float = Field(..., title='Share')
     target: str = Field(..., max_length=2048, min_length=1, title='Target')
+
+
+class ModelSaid(BaseModel):
+    """
+    The model's last message.
+    """
+
+    command: str | None = Field(None, title='Command')
+    submitted: bool | None = Field(False, title='Submitted')
+    text: str = Field(..., title='Text')
 
 
 class MultipartCreate(BaseModel):
@@ -4685,7 +5140,7 @@ class Position(RootModel[int]):
     root: int = Field(..., ge=0, le=1000, title='Position')
 
 
-class Title1(RootModel[str]):
+class Title2(RootModel[str]):
     root: str = Field(..., max_length=200, min_length=1, title='Title')
 
 
@@ -4722,64 +5177,6 @@ class ConfigItem(RootModel[str]):
 
 class Config(RootModel[list[ConfigItem]]):
     root: list[ConfigItem] = Field(..., max_length=32, title='Config')
-
-
-
-
-class OtherItem(RootModel[str]):
-    root: str = Field(..., max_length=256, min_length=1)
-
-
-class RlItem(RootModel[str]):
-    root: str = Field(..., max_length=256, min_length=1)
-
-
-class SftItem(RootModel[str]):
-    root: str = Field(..., max_length=256, min_length=1)
-
-
-class GalleryKeys(BaseModel):
-    other: list[OtherItem] = Field(..., max_length=64, min_length=1, title='Other')
-    rl: list[RlItem] = Field(..., max_length=64, min_length=1, title='Rl')
-    sft: list[SftItem] = Field(..., max_length=64, min_length=1, title='Sft')
-
-
-class GalleryLens(BaseModel):
-    customer_id: str = Field(..., max_length=256, min_length=1, title='Customer Id')
-    workspace_id: str = Field(..., max_length=64, min_length=1, title='Workspace Id')
-
-
-class GalleryOpeningRequest(BaseModel):
-    keys: GalleryKeys
-    max_wait_ms: int | None = Field(2000, ge=1, le=2000, title='Max Wait Ms')
-    saved_lens: GalleryLens | None = None
-    source_read_contract: Literal['coverage-v1'] = Field(
-        ..., title='Source Read Contract'
-    )
-
-
-class GalleryProject(BaseModel):
-    id: UUID = Field(..., title='Id')
-    name: str = Field(..., title='Name')
-class Key1(RootModel[str]):
-    root: str = Field(..., max_length=256, min_length=1)
-
-
-class GalleryRunKeys(BaseModel):
-    keys: list[Key1] = Field(..., max_length=64, min_length=1, title='Keys')
-    run_id: UUID = Field(..., title='Run Id')
-
-
-class MaxWaitMs(RootModel[int]):
-    root: int = Field(..., ge=1, le=2000, title='Max Wait Ms')
-
-
-class GallerySeriesRequest(BaseModel):
-    max_wait_ms: MaxWaitMs | None = Field(None, title='Max Wait Ms')
-    runs: list[GalleryRunKeys] = Field(..., max_length=12, min_length=1, title='Runs')
-    source_read_contract: Literal['coverage-v1'] = Field(
-        ..., title='Source Read Contract'
-    )
 
 
 class PaneRunsEntry(BaseModel):
@@ -4950,7 +5347,7 @@ class SummaryMd(RootModel[str]):
     root: str = Field(..., max_length=100000, title='Summary Md')
 
 
-class Title2(RootModel[str]):
+class Title3(RootModel[str]):
     root: str = Field(..., max_length=500, min_length=1, title='Title')
 
 
@@ -5052,7 +5449,7 @@ class PaperPatch(BaseModel):
     summary_markdown: str | None = Field(None, title='Summary Markdown')
     summary_md: SummaryMd | None = Field(None, title='Summary Md')
     tags: list[str] | None = Field(None, title='Tags')
-    title: Title2 | None = Field(None, title='Title')
+    title: Title3 | None = Field(None, title='Title')
 
 
 class PaperRelatesToIn(BaseModel):
@@ -5178,6 +5575,17 @@ class Person(BaseModel):
     email: str | None = Field(None, title='Email')
     name: str | None = Field(None, title='Name')
     user_id: UUID = Field(..., title='User Id')
+
+
+class PersonMessageLevelOut(BaseModel):
+    """
+    The caller's own level (null: unset), the team default (null: unset), and the one that applies.
+    """
+
+    effective: MessageLevel
+    level: MessageLevel | None
+    system_default: MessageLevel | None = 'consider'
+    team_default: MessageLevel | None
 
 
 class PickedExperimentOut(BaseModel):
@@ -5320,6 +5728,134 @@ class Refusals(RootModel[str]):
     root: str = Field(..., max_length=1024, min_length=1)
 
 
+class Stage(RootModel[str]):
+    root: str = Field(
+        ...,
+        description="The stage key; null with `assigned` clears the record's stage.",
+        max_length=40,
+        title='Stage',
+    )
+
+
+class Body1(RootModel[str]):
+    root: str = Field(
+        ...,
+        description='Verbatim UTF-8 Markdown, up to 128 KiB; its digest must match source.sha256.',
+        max_length=131072,
+        min_length=1,
+        title='Body',
+    )
+
+
+class Commit(RootModel[str]):
+    root: str = Field(..., max_length=100, title='Commit')
+
+
+class Repo1(RootModel[str]):
+    root: str = Field(..., max_length=300, title='Repo')
+
+
+class PlanSource(BaseModel):
+    """
+    The plan file a save came from.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    commit: Commit | None = Field(None, title='Commit')
+    path: str = Field(
+        ...,
+        description="The file's path in the repo.",
+        max_length=500,
+        min_length=1,
+        title='Path',
+    )
+    repo: Repo1 | None = Field(None, title='Repo')
+    sha256: str = Field(
+        ...,
+        description="The file's content digest.",
+        pattern='^[0-9a-f]{64}$',
+        title='Sha256',
+    )
+
+
+class PlanStageIn(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    criterion: str = Field(
+        ...,
+        description='Its `Done when:` line.',
+        max_length=1000,
+        min_length=1,
+        title='Criterion',
+    )
+    key: str = Field(
+        ...,
+        description="The stage's `Stage:` key: written once, never changed; links and updates name it.",
+        pattern='^[a-z][a-z0-9-]{1,39}$',
+        title='Key',
+    )
+    title: str = Field(
+        ...,
+        description="The step's heading, verbatim.",
+        max_length=200,
+        min_length=1,
+        title='Title',
+    )
+
+
+class PlanStageSummary(BaseModel):
+    id: UUID = Field(..., title='Id')
+    status: PlanStageStatus
+    title: str = Field(..., title='Title')
+
+
+class Criterion(RootModel[str]):
+    root: str = Field(
+        ...,
+        description="With complete: the `Done when` you checked. 409 `plan_criterion_changed` if the stage's is different now.",
+        max_length=1000,
+        title='Criterion',
+    )
+
+
+class PlanStageUpdateCreate(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    criterion: Criterion | None = Field(
+        None,
+        description="With complete: the `Done when` you checked. 409 `plan_criterion_changed` if the stage's is different now.",
+        title='Criterion',
+    )
+    evidence: list[str] | None = Field(
+        None,
+        description='`run:`, `experiment:`, `artifact:` or `checkpoint:` refs, each with an id.',
+        max_length=20,
+        title='Evidence',
+    )
+    note: str | None = Field(
+        '',
+        description='What happened; required for complete.',
+        max_length=2000,
+        title='Note',
+    )
+    status: PlanStageStatus | None = None
+    update_key: str = Field(
+        ...,
+        description='Minted once per update; the same key again answers the stored update.',
+        max_length=200,
+        min_length=1,
+        title='Update Key',
+    )
+
+
+class PlanTimelineSummary(BaseModel):
+    stages: list[PlanStageSummary] = Field(..., title='Stages')
+
+
 class PointConflict(BaseModel):
     """
     One point delivered more than once with values further apart than `CONFLICT_TOLERANCE`.
@@ -5373,6 +5909,27 @@ class PolicyRef(BaseModel):
         'policy', max_length=128, min_length=1, title='Policy Id'
     )
     version: int = Field(..., ge=0, title='Version')
+
+
+class PreemptNoticeIn(BaseModel):
+    """
+    The SDK's cloud preemption notice: evidence on the attempt, not a death (the cause is always `preempted`).
+    """
+
+    ends_by: AwareDatetime | None = Field(None, title='Ends By')
+    noticed_at: AwareDatetime = Field(..., title='Noticed At')
+    session_id: UUID = Field(..., title='Session Id')
+    source: NoticeSource
+    write_epoch: int = Field(..., ge=1, title='Write Epoch')
+
+
+class PreemptNoticeOut(BaseModel):
+    """
+    `recorded`: the attempt has a notice on record, this one or an earlier one (a repeat is harmless).
+    """
+
+    interruption_id: UUID | None = Field(None, title='Interruption Id')
+    recorded: bool = Field(..., title='Recorded')
 
 
 class Slug(RootModel[str]):
@@ -5457,7 +6014,7 @@ class ProjectContributorOut(BaseModel):
     via_project_id: UUID | None = Field(None, title='Via Project Id')
 
 
-class Description2(RootModel[str]):
+class Description3(RootModel[str]):
     root: str = Field(..., max_length=2000, title='Description')
 
 
@@ -5467,10 +6024,6 @@ class Document(RootModel[str]):
 
 class Name9(RootModel[str]):
     root: str = Field(..., max_length=200, min_length=1, title='Name')
-
-
-class PartOfReason(RootModel[str]):
-    root: str = Field(..., max_length=500, title='Part Of Reason')
 
 
 class Name10(RootModel[str]):
@@ -5511,6 +6064,11 @@ class ProjectExperimentCreate(BaseModel):
         ...,
         description='Unique in the tenant, in ONE namespace shared with project slugs. A slug any project or experiment already holds is a 409 naming the holder (`existing`: id, parent_project_id, kind, workspace_id) and a free `suggestion`; the holder is this experiment when `existing.kind` is `experiment` and `existing.parent_project_id` is this project.',
         title='Slug',
+    )
+    stage: str | None = Field(
+        None,
+        description='The project plan stage this experiment serves (its `Stage:` key): the default its runs inherit. Set on a fresh create only; an unknown or retired key sets nothing.',
+        title='Stage',
     )
 
 
@@ -5925,7 +6483,6 @@ class ProjectMutationOut(BaseModel):
     notes_tokens: int | None = Field(None, title='Notes Tokens')
     notes_version: int | None = Field(None, title='Notes Version')
     parent_project_id: UUID | None = Field(None, title='Parent Project Id')
-    part_of: list[UUID] | None = Field(None, title='Part Of')
     read_setting: str | None = Field('inherit', title='Read Setting')
     repo: str | None = Field(None, title='Repo')
     slug: str = Field(..., title='Slug')
@@ -5934,6 +6491,43 @@ class ProjectMutationOut(BaseModel):
     workspace_id: UUID | None = Field(..., title='Workspace Id')
     writable: bool | None = Field(None, title='Writable')
     write_setting: str | None = Field('inherit', title='Write Setting')
+
+
+class ProjectOpeningExperiment(BaseModel):
+    created_at: AwareDatetime = Field(..., title='Created At')
+    id: UUID = Field(..., title='Id')
+    name: str = Field(..., title='Name')
+    project_id: UUID = Field(..., title='Project Id')
+    question: str = Field(..., title='Question')
+    run_count: int = Field(..., title='Run Count')
+    slug: str = Field(..., title='Slug')
+    updated_at: AwareDatetime = Field(..., title='Updated At')
+
+
+class ProjectOpeningExperiments(BaseModel):
+    items: list[ProjectOpeningExperiment] = Field(..., title='Items')
+    limit: int = Field(..., title='Limit')
+    next_offset: int | None = Field(..., title='Next Offset')
+    offset: int = Field(..., title='Offset')
+    total: int = Field(..., title='Total')
+
+
+class ProjectOpeningHeader(BaseModel):
+    """
+    Metadata contains only the small marker used when presenting demo tags.
+    """
+
+    created_at: AwareDatetime = Field(..., title='Created At')
+    customer_id: str = Field(..., title='Customer Id')
+    description: str | None = Field(None, title='Description')
+    id: UUID = Field(..., title='Id')
+    kind: str | None = Field('general', title='Kind')
+    metadata: dict[str, dict[str, bool | str]] = Field(..., title='Metadata')
+    name: str = Field(..., title='Name')
+    slug: str = Field(..., title='Slug')
+    tags: list[str] | None = Field(None, title='Tags')
+    updated_at: AwareDatetime = Field(..., title='Updated At')
+    workspace_id: UUID | None = Field(..., title='Workspace Id')
 
 
 class ProjectOut(BaseModel):
@@ -5953,7 +6547,6 @@ class ProjectOut(BaseModel):
     notes_remaining_tokens: int | None = Field(None, title='Notes Remaining Tokens')
     notes_tokens: int | None = Field(None, title='Notes Tokens')
     parent_project_id: UUID | None = Field(None, title='Parent Project Id')
-    part_of: list[UUID] | None = Field(None, title='Part Of')
     read_setting: str | None = Field('inherit', title='Read Setting')
     repo: str | None = Field(None, title='Repo')
     slug: str = Field(..., title='Slug')
@@ -5998,7 +6591,7 @@ class ProjectPatch(BaseModel):
 
     authored_by: Authorship | None = None
     base_version: int | None = Field(None, title='Base Version')
-    description: Description2 | None = Field(None, title='Description')
+    description: Description3 | None = Field(None, title='Description')
     document: Document2 | None = Field(None, title='Document')
     expected_document: ExpectedDocument1 | None = Field(None, title='Expected Document')
     expected_summary_markdown: str | None = Field(
@@ -6046,18 +6639,19 @@ class ProjectPreview(BaseModel):
     updated_at: AwareDatetime | None = Field(None, title='Updated At')
 
 
-class ProjectSubtreeOut(BaseModel):
+class ProjectReferenceCreate(BaseModel):
     """
-    A project's PARTS (the projects linked `part_of` it, one hop), in
-    one response -- what was every descendant before projects stopped nesting.
-    Rows match `GET /v1/projects`, each serving the project as its
-    `parent_project_id`, so a directory built on the old tree shows them one
-    level deep. Newest first; the order is stable so two responses compare,
-    not because it means anything.
+    The other end of the edge. Direction comes from the ROUTE: the project
+    in the path references the one named here.
     """
 
-    items: list[ProjectOut] = Field(..., title='Items')
-    truncated: bool | None = Field(False, title='Truncated')
+    reason: Reason4 | None = Field(None, title='Reason')
+    relation: Relation1 | None = Field('references', title='Relation')
+    to_project_id: UUID = Field(..., title='To Project Id')
+
+
+class ProjectIds(RootModel[list[UUID]]):
+    root: list[UUID] = Field(..., max_length=2000, title='Project Ids')
 
 
 class ProjectSummaryMarkdownCAS(BaseModel):
@@ -6555,57 +7149,6 @@ class PublicSpanTypeCount(BaseModel):
     span_type: str = Field(..., title='Span Type')
 
 
-class PublicTrialListOut(BaseModel):
-    """
-    One navigation row for a Trial; no generated or evidence payloads.
-    """
-
-    created_at: AwareDatetime = Field(..., title='Created At')
-    description: str | None = Field(None, title='Description')
-    description_customized: bool | None = Field(False, title='Description Customized')
-    ended_at: AwareDatetime | None = Field(None, title='Ended At')
-    id: UUID = Field(..., title='Id')
-    name: str = Field(..., title='Name')
-    name_customized: bool | None = Field(False, title='Name Customized')
-    provider: str | None = Field(None, title='Provider')
-    rollout_span_id: UUID = Field(..., title='Rollout Span Id')
-    run_id: UUID = Field(..., title='Run Id')
-    started_at: AwareDatetime = Field(..., title='Started At')
-    status: str = Field(..., title='Status')
-    step_index: int | None = Field(None, title='Step Index')
-    updated_at: AwareDatetime = Field(..., title='Updated At')
-
-
-class PublicTrialOut(BaseModel):
-    """
-    Published trial fields. A Trial carries no notes at all -- see TrialPatch.
-    """
-
-    attributes: dict[str, Any] | None = Field(None, title='Attributes')
-    created_at: AwareDatetime = Field(..., title='Created At')
-    description: str | None = Field(None, title='Description')
-    description_customized: bool | None = Field(False, title='Description Customized')
-    dimensions: dict[str, Any] | None = Field(None, title='Dimensions')
-    ended_at: AwareDatetime | None = Field(None, title='Ended At')
-    id: UUID = Field(..., title='Id')
-    metadata: dict[str, Any] | None = Field(None, title='Metadata')
-    name: str = Field(..., title='Name')
-    name_customized: bool | None = Field(False, title='Name Customized')
-    provider: str | None = Field(None, title='Provider')
-    rollout_span_id: UUID = Field(..., title='Rollout Span Id')
-    run_id: UUID = Field(..., title='Run Id')
-    started_at: AwareDatetime = Field(..., title='Started At')
-    status: str = Field(..., title='Status')
-    step_index: int | None = Field(None, title='Step Index')
-    summary: dict[str, Any] = Field(
-        ...,
-        description='Deprecated alias for `summary_metrics`; drops one release later.',
-        title='Summary',
-    )
-    summary_metrics: dict[str, Any] | None = Field(None, title='Summary Metrics')
-    updated_at: AwareDatetime = Field(..., title='Updated At')
-
-
 class Publication(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -6655,7 +7198,7 @@ class Sql(RootModel[str]):
 
 
 class Tables(RootModel[list[str]]):
-    root: list[str] = Field(..., max_length=30, min_length=1, title='Tables')
+    root: list[str] = Field(..., max_length=29, min_length=1, title='Tables')
 
 
 class QueueReportAck(BaseModel):
@@ -6673,13 +7216,12 @@ class QueueReportAck(BaseModel):
 
 class RLViews(BaseModel):
     """
-    What a run's samples view, Rollouts tab, Compute timeline and Trials tab can draw. A run that is not `rl`
+    What a run's samples view, Rollouts tab and Compute timeline can draw. A run that is not `rl`
     has only `captured_samples`.
     """
 
     captured_samples: bool | None = Field(False, title='Captured Samples')
     compute_timeline: bool | None = Field(False, title='Compute Timeline')
-    has_trials: bool | None = Field(False, title='Has Trials')
     rollouts: bool | None = Field(False, title='Rollouts')
 
 
@@ -6805,8 +7347,28 @@ class RolloutActivity(BaseModel):
 
     branches: int | None = Field(1, title='Branches')
     tool_calls: int | None = Field(0, title='Tool Calls')
-    tool_errors: int | None = Field(0, title='Tool Errors')
+    tool_errors: int | None = Field(None, title='Tool Errors')
     turns: int | None = Field(0, title='Turns')
+
+
+class RolloutFailure(BaseModel):
+    kind: FailureKind
+    reason: str = Field(..., title='Reason')
+    sample_id: str = Field(..., title='Sample Id')
+
+
+class RolloutSibling(BaseModel):
+    """
+    The passing rollout to compare with.
+    """
+
+    my_response_tokens: int | None = Field(..., title='My Response Tokens')
+    pass_count: int = Field(..., title='Pass Count')
+    pick: Pick = Field(..., title='Pick')
+    response_tokens: int | None = Field(..., title='Response Tokens')
+    sample_id: str = Field(..., title='Sample Id')
+    step: int = Field(..., title='Step')
+    task_id: str = Field(..., title='Task Id')
 
 
 class RolloutUsage(BaseModel):
@@ -6834,6 +7396,70 @@ class Tolerance(RootModel[float]):
 class RollupLevel(BaseModel):
     by: Grouping
     reducer: Reducer
+
+
+class TriggerOptions(RootModel[list[TriggerOption]]):
+    root: list[TriggerOption] = Field(..., max_length=4, title='Trigger Options')
+
+
+class RuleCreateIn(BaseModel):
+    """
+    Always made in test mode (dry run). `message` may only use the trigger's placeholders.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    action_kind: ActionKind1 = Field(..., title='RuleActionKind')
+    message: str = Field(..., title='Message')
+    name: str = Field(..., title='Name')
+    notify_user_id: UUID | None = Field(None, title='Notify User Id')
+    trigger_id: TriggerId = Field(..., title='RuleTriggerId')
+    trigger_options: TriggerOptions | None = Field(None, title='Trigger Options')
+    wait_minutes: int | None = Field(None, title='Wait Minutes')
+    watch_user_ids: WatchUserIds | None = Field(None, title='Watch User Ids')
+
+
+class TriggerOptions1(RootModel[list[TriggerOptions1Enum]]):
+    root: list[TriggerOptions1Enum] = Field(..., max_length=4, title='Trigger Options')
+
+
+class RulePatchIn(BaseModel):
+    """
+    Any of these; what is left out stays. `is_dry_run: false` takes the rule live.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    action_kind: ActionKind1 | None = Field(None, title='Action Kind')
+    is_dry_run: bool | None = Field(None, title='Is Dry Run')
+    is_enabled: bool | None = Field(None, title='Is Enabled')
+    message: str | None = Field(None, title='Message')
+    name: str | None = Field(None, title='Name')
+    notify_user_id: UUID | None = Field(None, title='Notify User Id')
+    trigger_id: TriggerId | None = Field(None, title='Trigger Id')
+    trigger_options: TriggerOptions1 | None = Field(None, title='Trigger Options')
+    wait_minutes: int | None = Field(None, title='Wait Minutes')
+    watch_user_ids: WatchUserIds | None = Field(None, title='Watch User Ids')
+
+
+class RuleStatsOut(BaseModel):
+    actions_7d_by_status: dict[ActionStatus, int] = Field(
+        ..., title='Actions 7D By Status'
+    )
+    fired_7d: int = Field(..., title='Fired 7D')
+
+
+class RuleTemplateOut(BaseModel):
+    action_kind: ActionKind
+    id: str = Field(..., title='Id')
+    message: str = Field(..., title='Message')
+    name: str = Field(..., title='Name')
+    summary: str = Field(..., title='Summary')
+    trigger_id: TriggerId = Field(..., title='RuleTriggerId')
+    trigger_options: list[TriggerOption] = Field(..., title='Trigger Options')
+    wait_minutes: int = Field(..., title='Wait Minutes')
 
 
 class RunAlertOut(BaseModel):
@@ -6870,10 +7496,6 @@ class RunCapabilities(BaseModel):
     kinds: list[CommandKind] | None = Field(None, title='Kinds')
 
 
-class Note4(RootModel[str]):
-    root: str = Field(..., max_length=256, title='Note')
-
-
 class RunChartTitleIn(BaseModel):
     """
     A job can name a recorded metric on its own run.
@@ -6884,6 +7506,10 @@ class RunChartTitleIn(BaseModel):
     )
     metric_key: str = Field(..., title='Metric Key')
     title: str = Field(..., min_length=1, title='Title')
+
+
+class Note4(RootModel[str]):
+    root: str = Field(..., max_length=256, title='Note')
 
 
 class RunCommandAsk(BaseModel):
@@ -7036,6 +7662,20 @@ class RunGroupPatch(BaseModel):
     spec: dict[str, Any] | None = Field(None, title='Spec')
 
 
+class RunInput(BaseModel):
+    """
+    One thing the run used (a stored `consumes` edge), as reproduce reads it
+    (run-config-inputs D5): its ref, how it is known and how firmly it is pinned.
+    """
+
+    declared_paths: list[str] | None = Field(None, title='Declared Paths')
+    pin: str | None = Field(None, title='Pin')
+    provenance: str | None = Field(None, title='Provenance')
+    roles: list[str] | None = Field(None, title='Roles')
+    target: str = Field(..., title='Target')
+    target_kind: str = Field(..., title='Target Kind')
+
+
 class Fingerprint(RootModel[str]):
     root: str = Field(..., max_length=256, title='Fingerprint')
 
@@ -7074,6 +7714,33 @@ class RunInputsWriteOut(BaseModel):
     run_id: UUID = Field(..., title='Run Id')
     stored: int = Field(..., title='Stored')
     truncated: bool | None = Field(False, title='Truncated')
+
+
+class RunInterruptionOut(BaseModel):
+    """
+    A process of the run that died without finishing (app/runs/lifecycle/interruptions/DESIGN.md).
+    """
+
+    cause: str = Field(..., title='Cause')
+    confirmed_at: AwareDatetime | None = Field(None, title='Confirmed At')
+    host: str | None = Field(None, title='Host')
+    id: UUID = Field(..., title='Id')
+    last_heard_at: AwareDatetime | None = Field(None, title='Last Heard At')
+    last_save_step: int | None = Field(None, title='Last Save Step')
+    last_step: int | None = Field(None, title='Last Step')
+    noticed_at: AwareDatetime | None = Field(None, title='Noticed At')
+    reopened_at: AwareDatetime | None = Field(None, title='Reopened At')
+    source: str = Field(..., title='Source')
+    write_epoch: int = Field(..., title='Write Epoch')
+
+
+class RunInterruptionsOut(BaseModel):
+    """
+    How many of the run's processes died without finishing, and the newest.
+    """
+
+    count: int | None = Field(0, title='Count')
+    last: RunInterruptionOut | None = None
 
 
 class RunKeyMetricsOut(BaseModel):
@@ -7245,6 +7912,16 @@ class RunReproduceSummary(BaseModel):
     status: str = Field(..., title='Status')
 
 
+class RunSparklineOut(BaseModel):
+    metric: KeyMetric
+    run_id: UUID = Field(..., title='Run Id')
+    values: list[float] = Field(..., title='Values')
+
+
+class RunSparklinesOut(BaseModel):
+    runs: list[RunSparklineOut] = Field(..., title='Runs')
+
+
 class RunTokenExtendIn(BaseModel):
     ttl_seconds: int = Field(..., ge=1, le=31536000, title='Ttl Seconds')
 
@@ -7272,7 +7949,7 @@ class RunTokenStateOut(BaseModel):
     ttl_seconds: int = Field(..., title='Ttl Seconds')
 
 
-class Signal(RootModel[int]):
+class Signal1(RootModel[int]):
     root: int = Field(..., ge=1, le=128, title='Signal')
 
 
@@ -7283,7 +7960,7 @@ class RunWriterExit(BaseModel):
     """
 
     code: int | None = Field(None, title='Code')
-    signal: Signal | None = Field(None, title='Signal')
+    signal: Signal1 | None = Field(None, title='Signal')
 
 
 class Pid(RootModel[int]):
@@ -7292,13 +7969,8 @@ class Pid(RootModel[int]):
 
 class RunWriterGone(BaseModel):
     """
-    Body of `POST /v1/runs/{id}/writer-gone` (SDK reliability 2.2).
-
-    Sent by something that OUTLIVES the writer -- the SDK's output helper, or
-    the node agent -- the moment it sees the process gone, instead of waiting
-    out the reaper's 900 s window. A hint, never a verdict of its own: the
-    server crashes the run only when this report is the whole story (see the
-    route), and otherwise answers `applied: false` with the reason.
+    Body of `POST /v1/runs/{id}/writer-gone` (SDK reliability 2.2): something that OUTLIVES the writer (the SDK's
+    output helper, the node agent) saw it gone. A hint, never a verdict: the route says when it applies.
     """
 
     exit: RunWriterExit | None = None
@@ -7455,11 +8127,11 @@ class TurnCount(RootModel[int]):
     root: int = Field(..., ge=0, title='Turn Count')
 
 
-class Agent2(RootModel[str]):
+class Agent3(RootModel[str]):
     root: str = Field(..., max_length=256, title='Agent')
 
 
-class EnvironmentName1(RootModel[str]):
+class EnvironmentName2(RootModel[str]):
     root: str = Field(..., max_length=256, title='Environment Name')
 
 
@@ -7690,6 +8362,7 @@ class ScopedUploadRequest(BaseModel):
     )
     content_hash: str = Field(..., title='Content Hash')
     content_type: str | None = Field(None, title='Content Type')
+    meta: dict[str, Any] | None = Field(None, title='Meta')
     name: str = Field(..., title='Name')
     notes: str | None = Field(
         None,
@@ -8121,22 +8794,32 @@ class SessionMessageAckIn(BaseModel):
     state: AckState
 
 
-class SessionMessageConsentIn(BaseModel):
+class Reason8(RootModel[str]):
+    root: str = Field(..., max_length=1000, title='Reason')
+
+
+class RunIds1(RootModel[list[UUID]]):
+    root: list[UUID] = Field(..., max_length=20, title='Run Ids')
+
+
+class SessionMessageAnswerIn(BaseModel):
+    """
+    The session's answer to a Probe compute message (0559).
+    """
+
     model_config = ConfigDict(
         extra='forbid',
     )
-    accept: bool = Field(..., title='Accept')
+    decision: Decision2 = Field(..., title='Decision')
+    reason: Reason8 | None = Field(None, title='Reason')
+    run_ids: RunIds1 | None = Field(None, title='Run Ids')
 
 
-class SessionMessageConsentsOut(BaseModel):
-    """
-    Whom the caller accepts messages from into their own agent sessions. `org_directives`: the
-    team's admins let Probe compute direct every member's agent about GPU jobs (their consent stands
-    in for each person's; the Probe hook then adds its standing line).
-    """
-
-    compute: bool = Field(..., title='Compute')
-    org_directives: bool | None = Field(False, title='Org Directives')
+class SessionMessageAnswerOut(BaseModel):
+    action_id: UUID | None = Field(None, title='Action Id')
+    answered_at: AwareDatetime = Field(..., title='Answered At')
+    decision: Decision2 = Field(..., title='Decision')
+    message_id: UUID = Field(..., title='Message Id')
 
 
 class SessionMessageIn(BaseModel):
@@ -8148,6 +8831,16 @@ class SessionMessageIn(BaseModel):
         extra='forbid',
     )
     body: str = Field(..., max_length=2000, min_length=1, title='Body')
+
+
+class SessionMessageLevelOut(BaseModel):
+    """
+    The level a session's owner's messages follow. `explicit`: the owner set it themselves (not the team's or
+    the system's default); only then does a team supervisor's message follow it too.
+    """
+
+    effective: MessageLevel
+    explicit: bool = Field(..., title='Explicit')
 
 
 class SessionMessageOut(BaseModel):
@@ -8167,6 +8860,7 @@ class SessionMessageOut(BaseModel):
     sender_session_id: str | None = Field(None, title='Sender Session Id')
     session_id: str = Field(..., title='Session Id')
     state: MessageState
+    supervisor_user_id: UUID | None = Field(None, title='Supervisor User Id')
 
 
 class SessionMessageSenderOut(BaseModel):
@@ -8206,6 +8900,7 @@ class SessionMessageSentOut(BaseModel):
     sender_session_id: str | None = Field(None, title='Sender Session Id')
     session_id: str = Field(..., title='Session Id')
     state: MessageState
+    supervisor_user_id: UUID | None = Field(None, title='Supervisor User Id')
 
 
 class SessionMessagesSentOut(BaseModel):
@@ -8352,11 +9047,11 @@ class Citation(RootModel[str]):
     root: str = Field(..., max_length=4000, title='Citation')
 
 
-class Description4(RootModel[str]):
+class Description5(RootModel[str]):
     root: str = Field(..., max_length=4000, title='Description')
 
 
-class Title4(RootModel[str]):
+class Title5(RootModel[str]):
     root: str = Field(..., max_length=500, title='Title')
 
 
@@ -8528,6 +9223,33 @@ class StepCreate(BaseModel):
     write_epoch: WriteEpoch | None = Field(None, title='Write Epoch')
 
 
+class StepIn(BaseModel):
+    """
+    `DatasetRegisterIn.step`: the step that made this version, filed under a project.
+    """
+
+    inputs: list[str] = Field(..., max_length=16, min_length=1, title='Inputs')
+    name: str = Field(..., max_length=200, min_length=1, title='Name')
+    project_id: UUID = Field(..., title='Project Id')
+
+
+class StepOut(BaseModel):
+    """
+    A project step wherever one is shown (CONTRACT §1). `project` is the address a run's
+    producer shows (`address_infos`); None, with the name withheld, when locked or gone.
+    """
+
+    harness: str | None = Field(None, title='Harness')
+    id: UUID = Field(..., title='Id')
+    locked: bool | None = Field(False, title='Locked')
+    name: str = Field(..., title='Name')
+    project: dict[str, Any] | None = Field(None, title='Project')
+    project_deleted: bool | None = Field(False, title='Project Deleted')
+    recorded_at: str | None = Field(None, title='Recorded At')
+    ref: str = Field(..., title='Ref')
+    session_id: str | None = Field(None, title='Session Id')
+
+
 class StintGpu(BaseModel):
     index: int | None = Field(..., title='Index')
     memory_bytes: int | None = Field(..., title='Memory Bytes')
@@ -8625,7 +9347,7 @@ class SubNoteOut(BaseModel):
     updated_at: AwareDatetime = Field(..., title='Updated At')
 
 
-class Body1(RootModel[str]):
+class Body2(RootModel[str]):
     root: str = Field(..., max_length=150000, title='Body')
 
 
@@ -8633,7 +9355,7 @@ class BodyAppend(RootModel[str]):
     root: str = Field(..., max_length=150000, title='Body Append')
 
 
-class Title5(RootModel[str]):
+class Title6(RootModel[str]):
     root: str = Field(..., max_length=120, min_length=1, title='Title')
 
 
@@ -8646,12 +9368,12 @@ class SubNotePatch(BaseModel):
     """
 
     base_version: int | None = Field(None, title='Base Version')
-    body: Body1 | None = Field(None, title='Body')
+    body: Body2 | None = Field(None, title='Body')
     body_append: BodyAppend | None = Field(None, title='Body Append')
     body_edit: NotesEdit | None = None
     force: bool | None = Field(False, title='Force')
     op_key: OpKey | None = Field(None, title='Op Key')
-    title: Title5 | None = Field(None, title='Title')
+    title: Title6 | None = Field(None, title='Title')
 
 
 class SubNoteTitleWrite(BaseModel):
@@ -8664,7 +9386,7 @@ class SubNoteTitleWrite(BaseModel):
     """
 
     base_version: int | None = Field(None, title='Base Version')
-    body: Body1 | None = Field(None, title='Body')
+    body: Body2 | None = Field(None, title='Body')
     body_append: BodyAppend | None = Field(None, title='Body Append')
     body_edit: NotesEdit | None = None
     force: bool | None = Field(False, title='Force')
@@ -8872,7 +9594,7 @@ class TaskIn(BaseModel):
     """
 
     dataset: DatasetRow | None = None
-    description: Description4 | None = Field(None, title='Description')
+    description: Description5 | None = Field(None, title='Description')
     label: Any = None
     name: Name17 | None = Field(None, title='Name')
     prompt: str | None = Field(None, title='Prompt')
@@ -8902,6 +9624,12 @@ class TaskNameChange(BaseModel):
     stable_task_id: StableTaskId | None = Field(None, title='Stable Task Id')
     step: int = Field(..., ge=0, title='Step')
     task_id: str = Field(..., max_length=1024, min_length=1, title='Task Id')
+
+
+class TaskStepResult(BaseModel):
+    passed: int = Field(..., title='Passed')
+    step: int = Field(..., title='Step')
+    total: int = Field(..., title='Total')
 
 
 class TaskTotals(BaseModel):
@@ -8985,6 +9713,15 @@ class TeamMemberRoleUpdate(BaseModel):
     """
 
     role: Role11 = Field(..., title='Role')
+
+
+class TeamMessageLevelOut(BaseModel):
+    """
+    The team default (null: unset, so the system default applies).
+    """
+
+    level: MessageLevel | None
+    system_default: MessageLevel | None = 'consider'
 
 
 class TeamNoteBriefOut(BaseModel):
@@ -9126,6 +9863,29 @@ class TeamOut(BaseModel):
     role: Role12 = Field(..., title='Role')
 
 
+class TeamSupervisorOut(BaseModel):
+    granted_at: AwareDatetime = Field(..., title='Granted At')
+    granted_by: UUID = Field(..., title='Granted By')
+    user_id: UUID = Field(..., title='User Id')
+
+
+class TeamSupervisorsIn(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    user_ids: list[UUID] = Field(..., max_length=50, title='User Ids')
+
+
+class TeamSupervisorsOut(BaseModel):
+    max_supervisors: int = Field(..., title='Max Supervisors')
+    supervisors: list[TeamSupervisorOut] = Field(..., title='Supervisors')
+
+
+class TestCounts(BaseModel):
+    expected: int = Field(..., title='Expected')
+    passed: int = Field(..., title='Passed')
+
+
 class TextPart(BaseModel):
     text: str = Field(..., title='Text')
     type: Literal['text'] = Field(..., title='Type')
@@ -9170,7 +9930,7 @@ class TokenCreate(BaseModel):
 
     expires_at: AwareDatetime | None = Field(None, title='Expires At')
     name: str = Field(..., max_length=120, min_length=1, title='Name')
-    scopes: list[Scope] | None = Field(None, title='Scopes')
+    scopes: list[ScopeModel] | None = Field(None, title='Scopes')
 
 
 class TokenCreated(BaseModel):
@@ -9237,7 +9997,7 @@ class ToolCall(BaseModel):
     type: Literal['function'] = Field('function', title='Type')
 
 
-class Description7(RootModel[str]):
+class Description8(RootModel[str]):
     root: str = Field(..., max_length=4096, title='Description')
 
 
@@ -9247,7 +10007,7 @@ class ToolDefinition(BaseModel):
     arguments' JSON schema.
     """
 
-    description: Description7 | None = Field(None, title='Description')
+    description: Description8 | None = Field(None, title='Description')
     name: str = Field(..., max_length=256, title='Name')
     parameters: dict[str, Any] | None = Field(None, title='Parameters')
 
@@ -9256,6 +10016,13 @@ class ToolMessage(BaseModel):
     content: str | list[TextPart] = Field(..., title='Content')
     role: Literal['tool'] = Field(..., title='Role')
     tool_call_id: str = Field(..., max_length=16384, min_length=1, title='Tool Call Id')
+
+
+class TopReason(BaseModel):
+    count: int = Field(..., title='Count')
+    failed: int = Field(..., title='Failed')
+    kind: FailureKind
+    reason: str = Field(..., title='Reason')
 
 
 class SourceVersion(RootModel[str]):
@@ -9329,86 +10096,6 @@ class TrialFile(BaseModel):
     size_bytes: SizeBytes8 | None = Field(None, title='Size Bytes')
 
 
-class TrialListOut(BaseModel):
-    """
-    Authenticated inventory has the same deliberately bounded row shape.
-    """
-
-    created_at: AwareDatetime = Field(..., title='Created At')
-    description: str | None = Field(None, title='Description')
-    description_customized: bool | None = Field(False, title='Description Customized')
-    ended_at: AwareDatetime | None = Field(None, title='Ended At')
-    id: UUID = Field(..., title='Id')
-    name: str = Field(..., title='Name')
-    name_customized: bool | None = Field(False, title='Name Customized')
-    provider: str | None = Field(None, title='Provider')
-    rollout_span_id: UUID = Field(..., title='Rollout Span Id')
-    run_id: UUID = Field(..., title='Run Id')
-    started_at: AwareDatetime = Field(..., title='Started At')
-    status: str = Field(..., title='Status')
-    step_index: int | None = Field(None, title='Step Index')
-    updated_at: AwareDatetime = Field(..., title='Updated At')
-
-
-class TrialOut(BaseModel):
-    attributes: dict[str, Any] | None = Field(None, title='Attributes')
-    created_at: AwareDatetime = Field(..., title='Created At')
-    customer_id: str = Field(..., title='Customer Id')
-    description: str | None = Field(None, title='Description')
-    description_customized: bool | None = Field(False, title='Description Customized')
-    dimensions: dict[str, Any] | None = Field(None, title='Dimensions')
-    ended_at: AwareDatetime | None = Field(None, title='Ended At')
-    id: UUID = Field(..., title='Id')
-    metadata: dict[str, Any] | None = Field(None, title='Metadata')
-    name: str = Field(..., title='Name')
-    name_customized: bool | None = Field(False, title='Name Customized')
-    provider: str | None = Field(None, title='Provider')
-    rollout_span_id: UUID = Field(..., title='Rollout Span Id')
-    run_id: UUID = Field(..., title='Run Id')
-    started_at: AwareDatetime = Field(..., title='Started At')
-    status: str = Field(..., title='Status')
-    step_index: int | None = Field(None, title='Step Index')
-    summary: dict[str, Any] = Field(
-        ...,
-        description='Deprecated alias for `summary_metrics`; drops one release later.',
-        title='Summary',
-    )
-    summary_metrics: dict[str, Any] | None = Field(None, title='Summary Metrics')
-    updated_at: AwareDatetime = Field(..., title='Updated At')
-
-
-class Description8(RootModel[str]):
-    root: str = Field(..., max_length=2000, title='Description')
-
-
-class Name20(RootModel[str]):
-    root: str = Field(..., min_length=1, title='Name')
-
-
-class TrialPatch(BaseModel):
-    """
-    The authored half of a Trial, and the WHOLE of what anyone may write.
-
-    NO NOTES, unlike every other research entity, and that is a decision rather
-    than an unfinished carrier -- 0135 shipped one and it was removed before
-    anything used it (0 documents across 412 trials).
-
-    A notes document earns its place where a description cannot hold what a later
-    reader must distrust: a run lives for days and accumulates caveats, and
-    destroying its description to record one is the trade notes exist to avoid. A
-    rollout ran once and is immutable afterwards, so "the verifier timed out on
-    this one" IS what this trial is -- the description is its home, and a second
-    free-text field beside it is one place too many to look.
-
-    Volume is the corroborating reason, not the main one: there is one Trial per
-    rollout span, so this is the only entity whose notes tab would multiply with
-    a training run's own scale.
-    """
-
-    description: Description8 | None = Field(None, title='Description')
-    name: Name20 | None = Field(None, title='Name')
-
-
 class TurnToolCall(BaseModel):
     """
     One tool call's stats: what ran, whether it worked, how long it took.
@@ -9416,7 +10103,7 @@ class TurnToolCall(BaseModel):
 
     duration_s: DurationS | None = Field(None, title='Duration S')
     error: Error1 | None = Field(None, title='Error')
-    id: Id | None = Field(None, title='Id')
+    id: Id2 | None = Field(None, title='Id')
     is_ok: bool | None = Field(None, title='Is Ok')
     name: str = Field(..., max_length=256, title='Name')
 
@@ -9464,6 +10151,7 @@ class UninstallOrder(BaseModel):
 class UninstallOut(BaseModel):
     enrollment_tokens_revoked: int = Field(..., title='Enrollment Tokens Revoked')
     left_in_place: list[LeftInPlaceOut] = Field(..., title='Left In Place')
+    order_id: UUID = Field(..., title='Order Id')
     ordered: list[UninstallNodeOut] = Field(..., title='Ordered')
     retired: list[UninstallNodeOut] = Field(..., title='Retired')
     runs_submit_keys_revoked: int | None = Field(0, title='Runs Submit Keys Revoked')
@@ -9632,6 +10320,25 @@ class UpstreamRunOut(BaseModel):
     status: str | None = Field(None, title='Status')
 
 
+class UpstreamStepOut(BaseModel):
+    """
+    A step on a run's upstream walk (CONTRACT §5).
+    """
+
+    depth: int = Field(..., title='Depth')
+    harness: str | None = Field(None, title='Harness')
+    id: UUID = Field(..., title='Id')
+    inputs: list[str] = Field(..., title='Inputs')
+    locked: bool | None = Field(False, title='Locked')
+    name: str = Field(..., title='Name')
+    outputs: list[str] = Field(..., title='Outputs')
+    project: dict[str, Any] | None = Field(None, title='Project')
+    project_deleted: bool | None = Field(False, title='Project Deleted')
+    recorded_at: str | None = Field(None, title='Recorded At')
+    ref: str = Field(..., title='Ref')
+    session_id: str | None = Field(None, title='Session Id')
+
+
 class UsageCaps(BaseModel):
     """
     The two ceilings, in bytes; null = unlimited on this tier.
@@ -9663,12 +10370,20 @@ class UseEvidence(BaseModel):
     session: str = Field(..., max_length=128, min_length=1, title='Session')
 
 
+class DeclaredPath(RootModel[str]):
+    root: str = Field(..., max_length=512, min_length=1, title='Declared Path')
+
+
 class Evidence1(RootModel[list[UseEvidence]]):
     root: list[UseEvidence] = Field(..., max_length=5, title='Evidence')
 
 
 class Mixture(RootModel[list[MixturePart]]):
     root: list[MixturePart] = Field(..., max_length=100, title='Mixture')
+
+
+class Reason9(RootModel[str]):
+    root: str = Field(..., max_length=500, title='Reason')
 
 
 class Target(RootModel[str]):
@@ -9691,13 +10406,13 @@ class UseTargetOut(BaseModel):
     type: str = Field(..., title='Type')
 
 
-class Name21(RootModel[str]):
+class Name20(RootModel[str]):
     root: str = Field(..., max_length=256, title='Name')
 
 
 class UserMessage(BaseModel):
     content: str | list[TextPart] = Field(..., title='Content')
-    name: Name21 | None = Field(None, title='Name')
+    name: Name20 | None = Field(None, title='Name')
     role: Literal['user'] = Field(..., title='Role')
 
 
@@ -9897,7 +10612,7 @@ class VisualsSetOut(BaseModel):
     visuals: list[VisualSetEntryOut] = Field(..., title='Visuals')
 
 
-class Name22(RootModel[str]):
+class Name21(RootModel[str]):
     root: str = Field(..., max_length=120, min_length=1, title='Name')
 
 
@@ -9931,7 +10646,7 @@ class WandbCopyOut(BaseModel):
     representation: Representation | None = None
 
 
-class Name23(RootModel[str]):
+class Name22(RootModel[str]):
     root: str = Field(..., min_length=1, title='Name')
 
 
@@ -9958,7 +10673,7 @@ class WandbRunClaim(BaseModel):
         title='External Id',
     )
     metadata: dict[str, Any] | None = Field(None, title='Metadata')
-    name: Name23 | None = Field(None, title='Name')
+    name: Name22 | None = Field(None, title='Name')
     notes: Notes1 | None = Field(None, title='Notes')
     parent_external_id: ParentExternalId | None = Field(
         None, title='Parent External Id'
@@ -10114,7 +10829,7 @@ class WithoutSectionOut(BaseModel):
     state: VisualsState
 
 
-class Name24(RootModel[str]):
+class Name23(RootModel[str]):
     root: str = Field(..., max_length=120, min_length=1, title='Name')
 
 
@@ -10132,7 +10847,7 @@ class WorkspaceDigestOut(BaseModel):
     model: str | None = Field(None, title='Model')
     prompt_version: str | None = Field(None, title='Prompt Version')
     skip_reason: str | None = Field(None, title='Skip Reason')
-    state: State3 = Field(..., title='State')
+    state: State4 = Field(..., title='State')
     workspace_id: UUID | None = Field(None, title='Workspace Id')
 
 
@@ -10168,7 +10883,7 @@ class WorkspacePatch(BaseModel):
     """
 
     icon: WorkspaceIconEdit | None = None
-    name: Name24 | None = Field(None, title='Name')
+    name: Name23 | None = Field(None, title='Name')
 
 
 class WriteOut(BaseModel):
@@ -10361,6 +11076,104 @@ class AppOverviewsVisualsScopeOut(BaseModel):
     kind: AppOverviewsVisualsScopeKind
 
 
+class ActionAnswerOut(BaseModel):
+    answered_at: AwareDatetime | None = Field(..., title='Answered At')
+    decision: MessageAnswer
+    reason: str | None = Field(..., title='Reason')
+
+
+class AgentActivityActionOut(BaseModel):
+    answer: ActionAnswerOut | None
+    created_at: AwareDatetime = Field(..., title='Created At')
+    delivery: Delivery
+    error: str | None = Field(..., title='Error')
+    executed_at: AwareDatetime | None = Field(..., title='Executed At')
+    id: UUID = Field(..., title='Id')
+    kind: ActionKind
+    message: str | None = Field(..., title='Message')
+    reason: str | None = Field(..., title='Reason')
+    settled_at: AwareDatetime | None = Field(..., title='Settled At')
+    status: ActionStatus
+    subject_id: str = Field(..., title='Subject Id')
+    subject_kind: SubjectKind
+
+
+class AgentActivityWakeOut(BaseModel):
+    action_count: int | None = Field(..., title='Action Count')
+    created_at: AwareDatetime = Field(..., title='Created At')
+    due_at: AwareDatetime = Field(..., title='Due At')
+    error: str | None = Field(..., title='Error')
+    finished_at: AwareDatetime | None = Field(..., title='Finished At')
+    id: UUID = Field(..., title='Id')
+    status: WakeStatus
+    subject_id: str | None = Field(..., title='Subject Id')
+    subject_kind: SubjectKind | None
+    summary: str | None = Field(..., title='Summary')
+    trigger: Trigger = Field(..., title='AgentWakeTrigger')
+
+
+class AgentMessageLevelIn(BaseModel):
+    """
+    `level`: the new level, or null to clear it (the person's: follow the team; the team's: the system's).
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    level: MessageLevel | None
+
+
+class AgentOut(BaseModel):
+    created_at: AwareDatetime = Field(..., title='Created At')
+    directive: str = Field(..., title='Directive')
+    escalation_user_id: UUID | None = Field(..., title='Escalation User Id')
+    id: UUID = Field(..., title='Id')
+    is_dry_run: bool = Field(..., title='Is Dry Run')
+    is_enabled: bool = Field(..., title='Is Enabled')
+    max_steps: int = Field(..., title='Max Steps')
+    max_wakes_per_day: int = Field(..., title='Max Wakes Per Day')
+    name: str = Field(..., title='Name')
+    schedule_minutes: int | None = Field(..., title='Schedule Minutes')
+    scopes: list[ActionKind] = Field(..., title='Scopes')
+    signals: list[SignalModel] = Field(..., title='Signals')
+    stats: AgentStatsOut
+    template: TemplateModel
+    updated_at: AwareDatetime = Field(..., title='Updated At')
+    watch_session_ids: list[str] = Field(..., title='Watch Session Ids')
+    watch_user_ids: list[UUID] = Field(..., title='Watch User Ids')
+
+
+class AgentTemplateOut(BaseModel):
+    instructions: str = Field(..., title='Instructions')
+    max_steps: int = Field(..., title='Max Steps')
+    max_wakes_per_day: int = Field(..., title='Max Wakes Per Day')
+    name: str = Field(..., title='Name')
+    scopes: list[ActionKind] = Field(..., title='Scopes')
+    signals: list[SignalModel] = Field(..., title='Signals')
+    summary: str = Field(..., title='Summary')
+    template: TemplateModel
+    verify_within_minutes: int | None = Field(..., title='Verify Within Minutes')
+
+
+class AgentTriggerOptionOut(BaseModel):
+    id: Id = Field(..., title='RuleTriggerOption')
+    label: str = Field(..., title='Label')
+    signals: list[SignalModel] = Field(..., title='Signals')
+
+
+class AgentTriggerOut(BaseModel):
+    """
+    Something that can happen, in a person's words, and the signals it stands for.
+    """
+
+    description: str = Field(..., title='Description')
+    id: Id1 = Field(..., title='RuleTriggerId')
+    label: str = Field(..., title='Label')
+    options: list[AgentTriggerOptionOut] = Field(..., title='Options')
+    placeholders: list[AgentPlaceholderOut] = Field(..., title='Placeholders')
+    signals: list[SignalModel] = Field(..., title='Signals')
+
+
 class ArtifactDetailOut(BaseModel):
     """
     The id-addressed artifact read plus its display containment path.
@@ -10376,7 +11189,9 @@ class ArtifactDetailOut(BaseModel):
     credential_findings: list[str] | None = Field(None, title='Credential Findings')
     customer_id: str = Field(..., title='Customer Id')
     dims_hash: str | None = Field(None, title='Dims Hash')
+    display_name: str | None = Field(None, title='Display Name')
     experiment_id: UUID | None = Field(None, title='Experiment Id')
+    file_path: str | None = Field(None, title='File Path')
     hierarchy: list[HierarchyPathSegment] | None = Field(None, title='Hierarchy')
     id: UUID = Field(..., title='Id')
     is_reference: bool = Field(..., title='Is Reference')
@@ -10732,6 +11547,14 @@ class CardEffortOut(BaseModel):
     )
 
 
+class ChartOpeningRun(BaseModel):
+    customer_id: str = Field(..., title='Customer Id')
+    experiment_id: UUID | None = Field(..., title='Experiment Id')
+    id: UUID = Field(..., title='Id')
+    project_id: UUID = Field(..., title='Project Id')
+    run_type: RunType
+
+
 class ChartSettingsOut(BaseModel):
     experiment_id: UUID | None = Field(None, title='Experiment Id')
     metric_key: str | None = Field(None, title='Metric Key')
@@ -10926,6 +11749,15 @@ class ClusterEvidence(BaseModel):
     name: Name | None = Field(None, title='Name')
 
 
+class ClusterInsightOut(BaseModel):
+    """
+    One cluster's totals; `cluster` null for machines in no cluster.
+    """
+
+    cluster: ClusterRef | None
+    totals: InsightTotalsOut
+
+
 class CodeSourceCreate(BaseModel):
     add_readme_embed: bool | None = Field(False, title='Add Readme Embed')
     path_prefix: str | None = Field('', title='Path Prefix')
@@ -11030,6 +11862,51 @@ class CommitsPage(BaseModel):
     state: TimelineState
 
 
+class CompactEvidence(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    agent: Agent | None = Field(None, title='Agent')
+    branch_count: int = Field(..., ge=0, title='Branch Count')
+    diagnostics: dict[constr(min_length=1, max_length=512), Any] | None = Field(
+        None, title='Diagnostics'
+    )
+    environment_name: EnvironmentName | None = Field(None, title='Environment Name')
+    environment_ref: EnvironmentRef | None = Field(None, title='Environment Ref')
+    environment_version: EnvironmentVersion | None = Field(
+        None, title='Environment Version'
+    )
+    grade_passed: bool | None = Field(None, title='Grade Passed')
+    grade_status: GradeStatus | None = 'unknown'
+    inferred_trainer_sha256: str | None = Field(None, title='Inferred Trainer Sha256')
+    metrics: dict[constr(min_length=1, max_length=512), float] | None = Field(
+        None, title='Metrics'
+    )
+    model: Model | None = Field(None, title='Model')
+    model_calls: int = Field(..., ge=0, title='Model Calls')
+    phase_seconds: dict[constr(min_length=1, max_length=512), PhaseSeconds] | None = (
+        Field(None, title='Phase Seconds')
+    )
+    policy_version: PolicyVersion | None = Field(None, title='Policy Version')
+    raw_reward: float | None = Field(None, title='Raw Reward')
+    retry_number: RetryNumber | None = Field(None, title='Retry Number')
+    reward_parts: dict[constr(min_length=1, max_length=512), float] | None = Field(
+        None, title='Reward Parts'
+    )
+    reward_weights: dict[constr(min_length=1, max_length=512), float] | None = Field(
+        None, title='Reward Weights'
+    )
+    split: SampleSplit | None = None
+    state: State | None = Field(None, title='State')
+    stop_reason: StopReason | None = Field(None, title='Stop Reason')
+    task_name: TaskName | None = Field(None, title='Task Name')
+    tool_calls: int = Field(..., ge=0, title='Tool Calls')
+    tool_results: int = Field(..., ge=0, title='Tool Results')
+    trainer_membership: bool | None = Field(None, title='Trainer Membership')
+    turn_count: int = Field(..., ge=0, title='Turn Count')
+    usage: EvidenceUsage | None = None
+
+
 class CompanionAvailabilityOut(BaseModel):
     """
     Whether this team may use the Probe daemon, and if not, why.
@@ -11064,10 +11941,39 @@ class CompleteDesktopOnboardingResponse(BaseModel):
     scope: DesktopOnboardingScope
 
 
+class ComputeMessageOut(BaseModel):
+    """
+    One message Probe sent the session (`sender_via = 'compute'`) and whether its agent was shown it.
+    """
+
+    about: str | None = Field(..., title='About')
+    acked_at: AwareDatetime | None = Field(..., title='Acked At')
+    body: str = Field(..., title='Body')
+    created_at: AwareDatetime = Field(..., title='Created At')
+    delivered_to_agent_at: AwareDatetime | None = Field(
+        ..., title='Delivered To Agent At'
+    )
+    id: UUID = Field(..., title='Id')
+    is_directive: bool = Field(..., title='Is Directive')
+    session_id: str = Field(..., title='Session Id')
+    state: MessageState
+
+
 class ContainerLayoutOut(BaseModel):
     clusters: list[ClusterOut] = Field(..., title='Clusters')
     frame: Frame
     positions: dict[str, Positions] = Field(..., title='Positions')
+
+
+class CostBasisOut(BaseModel):
+    """
+    GPU-hours priced from one `rate_source` on one provider (two providers can share a catalog date).
+    """
+
+    gpu_hours: float = Field(..., title='Gpu Hours')
+    price_kind: PriceKind
+    provider: str | None = Field(..., title='Provider')
+    rate_source: str = Field(..., title='Rate Source')
 
 
 class DatasetRegisterIn(BaseModel):
@@ -11078,6 +11984,7 @@ class DatasetRegisterIn(BaseModel):
     change: ChangeIn | None = None
     composition: Composition | None = Field(None, title='Composition')
     description: Description | None = Field(None, title='Description')
+    display_name: DisplayName1 | None = Field(None, title='Display Name')
     from_artifact_id: UUID | None = Field(None, title='From Artifact Id')
     hosted: HostedSpec | None = None
     name: str = Field(..., title='Name')
@@ -11085,6 +11992,7 @@ class DatasetRegisterIn(BaseModel):
     reference: ReferenceSpec | None = None
     run_file: RunFileSpec | None = None
     sources: list[str] | None = Field(None, max_length=50, title='Sources')
+    step: StepIn | None = None
 
 
 class DatasetRegisterOut(BaseModel):
@@ -11093,6 +12001,7 @@ class DatasetRegisterOut(BaseModel):
     entry: EntryRefOut
     recorded_step: bool = Field(..., title='Recorded Step')
     run_file: RunFileOut | None = None
+    step: StepOut | None = None
     version: VersionRefOut
 
 
@@ -11185,8 +12094,8 @@ class DeviceAuthorizationOut(BaseModel):
     user_code: str = Field(..., title='User Code')
 
 
-class Scopes(RootModel[list[Scope]]):
-    root: list[Scope] = Field(..., min_length=1, title='Scopes')
+class Scopes2(RootModel[list[ScopeModel]]):
+    root: list[ScopeModel] = Field(..., min_length=1, title='Scopes')
 
 
 class DeviceAuthorizationStart(BaseModel):
@@ -11210,7 +12119,7 @@ class DeviceAuthorizationStart(BaseModel):
     expected_email: ExpectedEmail | None = Field(None, title='Expected Email')
     expected_team: ExpectedTeam | None = Field(None, title='Expected Team')
     grants: list[Grant] | None = Field(None, min_length=1, title='Grants')
-    scopes: Scopes | None = Field(None, title='Scopes')
+    scopes: Scopes2 | None = Field(None, title='Scopes')
     token_name: str | None = Field(
         'Probe CLI', max_length=120, min_length=1, title='Token Name'
     )
@@ -11369,6 +12278,42 @@ class EnrollIn(BaseModel):
     zone: Zone | None = Field(None, title='Zone')
 
 
+class EnrollmentTokenCreate(BaseModel):
+    """
+    Body of `POST /v1/compute/enrollment-tokens` (`probe compute token create`).
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    expires_in_seconds: int | None = Field(
+        2592000, ge=60, le=31536000, title='Expires In Seconds'
+    )
+    kind: EnrollmentTokenKind
+    labels: dict[str, str] | None = Field(None, max_length=32, title='Labels')
+    max_nodes: MaxNodes | None = Field(None, title='Max Nodes')
+    name: str = Field(..., max_length=128, min_length=1, title='Name')
+    runs_submit_key_id: UUID | None = Field(None, title='Runs Submit Key Id')
+
+
+class EnrollmentTokenCreated(BaseModel):
+    created_at: AwareDatetime = Field(..., title='Created At')
+    created_by: UUID | None = Field(..., title='Created By')
+    expires_at: AwareDatetime = Field(..., title='Expires At')
+    id: UUID = Field(..., title='Id')
+    kind: EnrollmentTokenKind
+    labels: dict[str, str] = Field(..., title='Labels')
+    last_used_at: AwareDatetime | None = Field(..., title='Last Used At')
+    max_nodes: int | None = Field(..., title='Max Nodes')
+    name: str = Field(..., title='Name')
+    nodes_enrolled: int = Field(..., title='Nodes Enrolled')
+    redeemed_at: AwareDatetime | None = Field(..., title='Redeemed At')
+    redeemed_node_id: UUID | None = Field(..., title='Redeemed Node Id')
+    revoked_at: AwareDatetime | None = Field(..., title='Revoked At')
+    token: str = Field(..., title='Token')
+    token_prefix: str = Field(..., title='Token Prefix')
+
+
 class EntityFilters(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -11485,7 +12430,7 @@ class EnvironmentPage(BaseModel):
     readme: str | None = Field(None, title='Readme')
     runs: list[EnvironmentRun] = Field(..., title='Runs')
     runs_truncated: bool | None = Field(False, title='Runs Truncated')
-    versions: list[EnvironmentVersion] = Field(..., title='Versions')
+    versions: list[EnvironmentVersionModel] = Field(..., title='Versions')
 
 
 class EnvironmentRow(BaseModel):
@@ -11514,6 +12459,11 @@ class EnvironmentRow(BaseModel):
     version_count: int | None = Field(1, title='Version Count')
 
 
+class EpisodeRewardCurve(BaseModel):
+    evidence_snapshot: str = Field(..., title='Evidence Snapshot')
+    points: list[EpisodeRewardPoint] = Field(..., title='Points')
+
+
 class EpisodeRow(BaseModel):
     """
     One row of the Episodes tab: the drawn columns, then the Display popover's extras.
@@ -11525,9 +12475,12 @@ class EpisodeRow(BaseModel):
     environment_name: str | None = Field(None, title='Environment Name')
     environment_version: str | None = Field(None, title='Environment Version')
     episode_key: str = Field(..., title='Episode Key')
+    grade_passed: bool | None = Field(None, title='Grade Passed')
+    grade_status: GradeStatus | None = 'unknown'
     group_key: str | None = Field(None, title='Group Key')
     number: int = Field(..., title='Number')
     reason: str | None = Field(None, title='Reason')
+    recorded_reward: EpisodeReward | None = None
     reward: EpisodeReward
     rollouts: int = Field(..., title='Rollouts')
     split: SampleSplit
@@ -11536,10 +12489,32 @@ class EpisodeRow(BaseModel):
     step: int | None = Field(None, title='Step')
     task_id: UUID = Field(..., title='Task Id')
     task_key: str = Field(..., title='Task Key')
+    task_name: str | None = Field(None, title='Task Name')
     tokens: int | None = Field(None, title='Tokens')
     try_count: int | None = Field(None, title='Try Count')
     try_number: int | None = Field(None, title='Try Number')
     turns: int | None = Field(None, title='Turns')
+
+
+class EvalListOut(BaseModel):
+    items: list[EvalRow] = Field(..., title='Items')
+    next_cursor: str | None = Field(None, title='Next Cursor')
+    total: int | None = Field(None, title='Total')
+
+
+class EvalRun(BaseModel):
+    """
+    A run that used the eval: which version, for what, and the scores that count for that version.
+    """
+
+    project: dict[str, Any] | None = Field(None, title='Project')
+    roles: list[str] | None = Field(None, title='Roles')
+    run: dict[str, Any] = Field(..., title='Run')
+    scores: list[EvalScore] | None = Field(None, title='Scores')
+    scores_locked: bool | None = Field(False, title='Scores Locked')
+    scores_not_split: bool | None = Field(False, title='Scores Not Split')
+    scores_truncated: bool | None = Field(False, title='Scores Truncated')
+    version: str = Field(..., title='Version')
 
 
 class EvidenceModelCall(BaseModel):
@@ -11576,7 +12551,7 @@ class EvidenceSummary(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    agent: Agent1 | None = Field(None, title='Agent')
+    agent: Agent2 | None = Field(None, title='Agent')
     diagnostics: dict[constr(min_length=1, max_length=512), Any] | None = Field(
         None, title='Diagnostics'
     )
@@ -11604,7 +12579,7 @@ class EvidenceSummary(BaseModel):
         None, title='Reward Weights'
     )
     split: SampleSplit | None = None
-    state: State1 | None = Field(None, title='State')
+    state: State2 | None = Field(None, title='State')
     stop_reason: StopReason | None = Field(None, title='Stop Reason')
     task_name: TaskName | None = Field(None, title='Task Name')
     trainer_membership: bool | None = Field(None, title='Trainer Membership')
@@ -12087,6 +13062,17 @@ class GoogleDocsAdded(BaseModel):
     refused: list[RefusedDoc] = Field(..., title='Refused')
 
 
+class GradeCount(BaseModel):
+    """
+    A reason's rollouts that ended alike: `graded`, their reward is the grader's score; `ungraded`, the grader never
+    scored them and a 0 reward is a placeholder; `unknown`, nothing says.
+    """
+
+    count: int = Field(..., title='Count')
+    grade_status: GradeStatus
+    stop_reason: str | None = Field(..., title='Stop Reason')
+
+
 class GraphEdge(BaseModel):
     backfill: str | None = Field(None, title='Backfill')
     created_at: AwareDatetime | None = Field(None, title='Created At')
@@ -12211,7 +13197,7 @@ class HintRecord(BaseModel):
     )
     source_kind: str | None = Field(
         None,
-        description='The Probe record the hint cites it as, which `<kind>:<id>` opens: `run`, `project` (an experiment or an Overview page too), `group`, `trial`, `artifact` (a file), `paper` (a saved paper) or `session`; null for a record with no id Probe opens (GitHub, the team note, a Google doc).',
+        description='The Probe record the hint cites it as, which `<kind>:<id>` opens: `run`, `project` (an experiment or an Overview page too), `group`, `artifact` (a file), `paper` (a saved paper) or `session`; null for a record with no id Probe opens (GitHub, the team note, a Google doc).',
         title='Source Kind',
     )
     title: str | None = Field(None, title='Title')
@@ -12255,7 +13241,7 @@ class HintsIn(BaseModel):
         min_length=1,
         title='Text',
     )
-    trigger: Trigger
+    trigger: TriggerInput
 
 
 class HintsOut(BaseModel):
@@ -12402,6 +13388,20 @@ class LatestScalarOut(BaseModel):
     read_provenance: MetricReadProvenance | None = None
     run_id: UUID = Field(..., title='Run Id')
     x_axis: str | None = Field('step', title='X Axis')
+
+
+class LatestScalarsResult(BaseModel):
+    """
+    Scalar summaries only.
+
+    The comparison grid needs chart settings alongside these, but
+    `ChartSettingsOut` lives in a module that imports THIS one, so the combined
+    shape is `LatestScalarsWithSettings` in `series_router` rather than a
+    circular import here.
+    """
+
+    errors: list[MetricSeriesReadError] | None = Field(None, title='Errors')
+    scalars: list[LatestScalarOut] = Field(..., title='Scalars')
 
 
 class LatestScalarsWithSettings(BaseModel):
@@ -12580,6 +13580,7 @@ class Message(BaseModel):
     result_tokens: ResultTokens | None = Field(None, title='Result Tokens')
     role: str = Field(..., max_length=64, title='Role')
     source: MessageSource
+    text_chars: TextChars | None = Field(None, title='Text Chars')
     tool_call_id: ToolCallId | None = Field(None, title='Tool Call Id')
     tool_calls: list[MessageToolCall] | None = Field(None, title='Tool Calls')
 
@@ -12745,6 +13746,25 @@ class NodeSeriesOut(BaseModel):
     node_id: UUID = Field(..., title='Node Id')
     series: list[SeriesOut] = Field(..., title='Series')
     to_at: AwareDatetime = Field(..., title='To At')
+
+
+class NodeUninstallOut(BaseModel):
+    """
+    The uninstall order that last covered a node (app/compute/uninstall).
+    """
+
+    confirmed_at: AwareDatetime | None = Field(..., title='Confirmed At')
+    error: str | None = Field(..., title='Error')
+    include_skypilot: bool = Field(..., title='Include Skypilot')
+    is_cluster_cleanup_unconfirmed: bool = Field(
+        ..., title='Is Cluster Cleanup Unconfirmed'
+    )
+    order_id: UUID | None = Field(..., title='Order Id')
+    requested_at: AwareDatetime | None = Field(..., title='Requested At')
+    requested_by: UUID | None = Field(..., title='Requested By')
+    requested_by_name: str | None = Field(..., title='Requested By Name')
+    status: UninstallStatus
+    whole_cluster: bool = Field(..., title='Whole Cluster')
 
 
 class NoteCatalogAncestor(BaseModel):
@@ -13064,6 +14084,131 @@ class PinAnchor(BaseModel):
     kind: PinAnchorKind
 
 
+class PlanAuthorOut(BaseModel):
+    name: str | None = Field(
+        ...,
+        description='The person the writing credential acts for, if any.',
+        title='Name',
+    )
+    written_by: PlanWriter
+
+
+class PlanLinkOut(BaseModel):
+    id: UUID = Field(..., title='Id')
+    kind: PlanRecordKind
+    role: PlanLinkRole
+    stage: str | None = Field(..., title='Stage')
+
+
+class PlanLinkPut(BaseModel):
+    """
+    Attach, move, clear or cite one record.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    record: str = Field(
+        ...,
+        description='`run:<id|slug>` or `experiment:<id|slug>`.',
+        max_length=300,
+        min_length=5,
+        title='Record',
+    )
+    remove: bool | None = Field(
+        False, description='With `evidence`: drop the citation.', title='Remove'
+    )
+    role: PlanLinkRole
+    stage: Stage | None = Field(
+        None,
+        description="The stage key; null with `assigned` clears the record's stage.",
+        title='Stage',
+    )
+
+
+class PlanMetaOut(BaseModel):
+    approved_at: AwareDatetime | None = Field(..., title='Approved At')
+    approved_revision: int | None = Field(..., title='Approved Revision')
+    body: str | None = Field(
+        None,
+        description='The saved Markdown, when requested and available for this revision.',
+        title='Body',
+    )
+    revision: int = Field(..., title='Revision')
+    source: PlanSource
+    state: PlanState
+    updated_at: AwareDatetime = Field(..., title='Updated At')
+
+
+class PlanRecordOut(BaseModel):
+    id: UUID = Field(..., title='Id')
+    kind: PlanRecordKind
+    name: str = Field(..., title='Name')
+    status: str = Field(
+        ...,
+        description="A run's own status; an experiment's Lineage tone.",
+        title='Status',
+    )
+    status_label: str = Field(..., title='Status Label')
+    updated_at: AwareDatetime | None = Field(
+        ..., description='Its latest activity, ISO 8601.', title='Updated At'
+    )
+    via: list[PlanRecordVia] = Field(..., title='Via')
+
+
+class PlanRecordPage(BaseModel):
+    next_cursor: str | None = Field(..., title='Next Cursor')
+    records: list[PlanRecordOut] = Field(..., title='Records')
+
+
+class PlanSave(BaseModel):
+    """
+    The whole plan, as parsed from its file. An exact replay changes nothing.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    base_revision: int = Field(
+        ...,
+        description='The revision this save was based on: 0 for the first save.',
+        ge=0,
+        title='Base Revision',
+    )
+    body: Body1 | None = Field(
+        None,
+        description='Verbatim UTF-8 Markdown, up to 128 KiB; its digest must match source.sha256.',
+        title='Body',
+    )
+    replace: bool | None = Field(
+        False,
+        description="Make this file the project's plan when another file was saved before.",
+        title='Replace',
+    )
+    source: PlanSource
+    stages: list[PlanStageIn] = Field(..., max_length=6, title='Stages')
+    state: PlanState
+
+
+class PlanStageUpdateOut(BaseModel):
+    at: AwareDatetime = Field(..., title='At')
+    by: PlanAuthorOut
+    confirmed_criterion: str | None = Field(
+        ...,
+        description='On a complete: the `Done when` it confirmed.',
+        title='Confirmed Criterion',
+    )
+    evidence: list[str] = Field(
+        ...,
+        description='Refs the viewer can see; any other is left out.',
+        title='Evidence',
+    )
+    id: UUID = Field(..., title='Id')
+    note: str = Field(..., title='Note')
+    stage: str = Field(..., title='Stage')
+    status: PlanStageStatus | None
+
+
 class PointKeyOut(BaseModel):
     """
     One key a run logged per sample, in one split.
@@ -13079,14 +14224,12 @@ class PointKeyOut(BaseModel):
 
 class ProjectCreate(BaseModel):
     authored_by: Authorship | None = None
-    description: Description2 | None = Field(None, title='Description')
+    description: Description3 | None = Field(None, title='Description')
     document: Document | None = Field(None, title='Document')
     kind: ProjectKind
     metadata: dict[str, Any] | None = Field(None, title='Metadata')
     name: Name9 | None = Field(None, title='Name')
     parent_project_id: UUID | None = Field(None, title='Parent Project Id')
-    part_of: list[UUID] | None = Field(None, max_length=100, title='Part Of')
-    part_of_reason: PartOfReason | None = Field(None, title='Part Of Reason')
     slug: str = Field(..., title='Slug')
     summary_markdown: str | None = Field(None, title='Summary Markdown')
     tags: list[str] | None = Field(None, title='Tags')
@@ -13135,13 +14278,32 @@ class ProjectNode(BaseModel):
     kind: str | None = Field('general', title='Kind')
     name: str = Field(..., title='Name')
     parent_project_id: UUID | None = Field(None, title='Parent Project Id')
-    part_of: list[UUID] | None = Field(None, title='Part Of')
     repo: str | None = Field(None, title='Repo')
     slug: str | None = Field(None, title='Slug')
-    subproject_count: int | None = Field(0, title='Subproject Count')
     updated_at: AwareDatetime = Field(..., title='Updated At')
     workspace_id: UUID | None = Field(None, title='Workspace Id')
     workspace_name: str | None = Field(None, title='Workspace Name')
+
+
+class ProjectOpeningRun(BaseModel):
+    alive: bool = Field(..., title='Alive')
+    created_at: AwareDatetime = Field(..., title='Created At')
+    experiment_id: UUID | None = Field(..., title='Experiment Id')
+    id: UUID = Field(..., title='Id')
+    name: str = Field(..., title='Name')
+    project_id: UUID = Field(..., title='Project Id')
+    slug: str | None = Field(..., title='Slug')
+    status: RunStatus
+    updated_at: AwareDatetime = Field(..., title='Updated At')
+
+
+class ProjectOpeningRuns(BaseModel):
+    details: list[ProjectOpeningRun] = Field(..., title='Details')
+    ids: list[UUID] = Field(..., title='Ids')
+    limit: int = Field(..., title='Limit')
+    next_offset: int | None = Field(..., title='Next Offset')
+    offset: int = Field(..., title='Offset')
+    total: int = Field(..., title='Total')
 
 
 class ProjectReadmeOut(BaseModel):
@@ -13153,17 +14315,6 @@ class ProjectReadmeOut(BaseModel):
     reason: ReadmeUnavailableReason | None = None
     repo: str | None = Field(None, title='Repo')
     state: ReadmeState
-
-
-class ProjectReferenceCreate(BaseModel):
-    """
-    The other end of the edge. Direction comes from the ROUTE: the project
-    in the path references the one named here.
-    """
-
-    reason: Reason4 | None = Field(None, title='Reason')
-    relation: ReferenceRelation | None = 'references'
-    to_project_id: UUID = Field(..., title='To Project Id')
 
 
 class ProjectReferenceOut(BaseModel):
@@ -13187,6 +14338,32 @@ class ProjectReferenceOut(BaseModel):
     project_updated_at: AwareDatetime | None = Field(None, title='Project Updated At')
     reason: str | None = Field(None, title='Reason')
     relation: str | None = Field('references', title='Relation')
+
+
+class ProjectRowRun(BaseModel):
+    created_at: AwareDatetime = Field(..., title='Created At')
+    current_step: int | None = Field(..., title='Current Step')
+    ended_at: AwareDatetime | None = Field(..., title='Ended At')
+    id: UUID = Field(..., title='Id')
+    name: str = Field(..., title='Name')
+    slug: str | None = Field(..., title='Slug')
+    started_at: AwareDatetime | None = Field(..., title='Started At')
+    status: RunStatus
+    total_steps: int | None = Field(..., title='Total Steps')
+
+
+class ProjectRowsIn(BaseModel):
+    creator_ids: list[UUID] | None = Field(None, title='Creator Ids')
+    descending: bool | None = Field(True, title='Descending')
+    include_creators: bool | None = Field(False, title='Include Creators')
+    include_timeline: bool | None = Field(False, title='Include Timeline')
+    limit: int | None = Field(50, ge=1, le=200, title='Limit')
+    offset: int | None = Field(0, ge=0, le=2147483647, title='Offset')
+    project_ids: ProjectIds | None = Field(None, title='Project Ids')
+    run_types: list[RunType] | None = Field(None, title='Run Types')
+    sort: ProjectRowSort | None = 'created'
+    statuses: list[ProjectRowStatus] | None = Field(None, title='Statuses')
+    workspace_id: UUID | None = Field(None, title='Workspace Id')
 
 
 class ProjectTablesOut(BaseModel):
@@ -13437,12 +14614,51 @@ class QuerySQLRequest(BaseModel):
     tables: Tables | None = Field(None, title='Tables')
 
 
+class QueueReaderOut(BaseModel):
+    """
+    One node reading one scheduler's queue. Only a current, complete reader makes an empty list mean empty.
+    """
+
+    first_read_at: AwareDatetime = Field(..., title='First Read At')
+    hostname: str | None = Field(..., title='Hostname')
+    install_mode: InstallMode
+    is_complete: bool = Field(..., title='Is Complete')
+    is_current: bool = Field(..., title='Is Current')
+    is_truncated: bool = Field(..., title='Is Truncated')
+    last_job_count: int = Field(..., title='Last Job Count')
+    last_read_at: AwareDatetime = Field(..., title='Last Read At')
+    last_skipped: int = Field(..., title='Last Skipped')
+    node_id: UUID = Field(..., title='Node Id')
+    reader_cluster: ClusterRef | None
+    scheduler: SchedulerKind
+
+
+class QueueRunOut(BaseModel):
+    """
+    The job's run, present only when the reader may read it.
+    """
+
+    experiment_id: UUID | None = Field(..., title='Experiment Id')
+    id: UUID = Field(..., title='Id')
+    name: str | None = Field(..., title='Name')
+    project_id: UUID | None = Field(..., title='Project Id')
+    slug: str | None = Field(..., title='Slug')
+    status: RunStatus
+
+
 class ReadPageResponse(BaseModel):
     state: WebState
     text: str | None = Field('', title='Text')
     title: str | None = Field(None, title='Title')
     truncated: bool | None = Field(False, title='Truncated')
     url: str = Field(..., title='Url')
+
+
+class ReasonCount(BaseModel):
+    by_grade: list[GradeCount] | None = Field(None, title='By Grade')
+    count: int = Field(..., title='Count')
+    kind: FailureKind
+    reason: str = Field(..., title='Reason')
 
 
 class RecordingConfig(BaseModel):
@@ -13515,6 +14731,8 @@ class RolloutRow(BaseModel):
     environment_name: str | None = Field(None, title='Environment Name')
     environment_version: str | None = Field(None, title='Environment Version')
     episode_key: str = Field(..., title='Episode Key')
+    grade_passed: bool | None = Field(None, title='Grade Passed')
+    grade_status: GradeStatus | None = 'unknown'
     group_key: str | None = Field(None, title='Group Key')
     is_trained: bool | None = Field(None, title='Is Trained')
     number: int = Field(..., title='Number')
@@ -13526,10 +14744,35 @@ class RolloutRow(BaseModel):
     step: int | None = Field(None, title='Step')
     task_id: UUID = Field(..., title='Task Id')
     task_key: str = Field(..., title='Task Key')
+    task_name: str | None = Field(None, title='Task Name')
     tokens: int | None = Field(None, title='Tokens')
     try_count: int | None = Field(None, title='Try Count')
     try_number: int | None = Field(None, title='Try Number')
     turns: int | None = Field(None, title='Turns')
+
+
+class RolloutVerdict(BaseModel):
+    checks: list[Check] | None = Field(None, title='Checks')
+    context: ContextUse | None
+    error: ErrorOut | None
+    grade_status: GradeStatus | None = None
+    log_tail: list[str] | None = Field(..., title='Log Tail')
+    model_said: ModelSaid | None
+    pass_mark: float | None = Field(None, title='Pass Mark')
+    reason: FailureReasonOut | None
+    response_tokens: int | None = Field(..., title='Response Tokens')
+    result: Result | None = Field(..., title='Result')
+    reward: float | None = Field(..., title='Reward')
+    reward_parts: dict[str, float] | None = Field(None, title='Reward Parts')
+    sample_id: str = Field(..., title='Sample Id')
+    sibling: RolloutSibling | None
+    step: int | None = Field(..., title='Step')
+    stop_reason: str | None = Field(None, title='Stop Reason')
+    task_id: str | None = Field(..., title='Task Id')
+    task_name: str | None = Field(..., title='Task Name')
+    tests: TestCounts | None
+    turns: int | None = Field(..., title='Turns')
+    verdict_source: VerdictSource | None = 'none'
 
 
 class Rollup(BaseModel):
@@ -13556,6 +14799,70 @@ class Rollup(BaseModel):
     tolerance: Tolerance | None = Field(None, title='Tolerance')
 
 
+class RuleActivityActionOut(BaseModel):
+    created_at: AwareDatetime = Field(..., title='Created At')
+    error: str | None = Field(..., title='Error')
+    executed_at: AwareDatetime | None = Field(..., title='Executed At')
+    id: UUID = Field(..., title='Id')
+    kind: ActionKind
+    message: str = Field(..., title='Message')
+    reason: str | None = Field(..., title='Reason')
+    status: ActionStatus
+    subject: str = Field(..., title='Subject')
+    subject_id: str = Field(..., title='Subject Id')
+    subject_kind: SubjectKind
+
+
+class RuleActivityOut(BaseModel):
+    actions: list[RuleActivityActionOut] = Field(..., title='Actions')
+
+
+class RuleOut(BaseModel):
+    action_kind: ActionKind
+    created_at: AwareDatetime = Field(..., title='Created At')
+    id: UUID = Field(..., title='Id')
+    is_dry_run: bool = Field(..., title='Is Dry Run')
+    is_enabled: bool = Field(..., title='Is Enabled')
+    message: str = Field(..., title='Message')
+    name: str = Field(..., title='Name')
+    notify_user_id: UUID | None = Field(..., title='Notify User Id')
+    stats: RuleStatsOut
+    trigger_id: TriggerId | None = Field(..., title='Trigger Id')
+    trigger_options: list[TriggerOption] = Field(..., title='Trigger Options')
+    updated_at: AwareDatetime = Field(..., title='Updated At')
+    wait_minutes: int = Field(..., title='Wait Minutes')
+    watch_user_ids: list[UUID] = Field(..., title='Watch User Ids')
+
+
+class RunAgentSessionOut(BaseModel):
+    """
+    `GET /v1/runs/{run}/agent-session`: the run's agent session by the server's one rule (the newest session
+    that wrote to the run directly, else its creator; `message_agent`'s rule). `is_probe_reachable`: Probe's own
+    messages reach it only while the run is live; a person's message does not need that.
+    """
+
+    agent_message_level: SessionMessageLevelOut | None = None
+    is_live: bool = Field(..., title='Is Live')
+    is_probe_reachable: bool = Field(..., title='Is Probe Reachable')
+    run_id: UUID = Field(..., title='Run Id')
+    session_id: str | None = Field(..., title='Session Id')
+
+
+class RunChartOpening(BaseModel):
+    catalog_revision: str = Field(..., title='Catalog Revision')
+    catalog_series_count: int = Field(..., title='Catalog Series Count')
+    chart_settings: list[ChartSettingsOut] = Field(..., title='Chart Settings')
+    chartable_series_count: int = Field(..., title='Chartable Series Count')
+    complete_catalog: bool = Field(..., title='Complete Catalog')
+    key_metrics: list[KeyMetric] = Field(..., title='Key Metrics')
+    kind_counts: dict[str, int] = Field(..., title='Kind Counts')
+    point_read_mode: PointReadMode = Field(..., title='Point Read Mode')
+    rl_views: RLViews
+    run: ChartOpeningRun
+    series: list[MetricSeriesOut] = Field(..., title='Series')
+    view_pin_kinds: list[str] = Field(..., title='View Pin Kinds')
+
+
 class RunCodeOut(BaseModel):
     """
     What a run page's code panel renders instead of a dead `git:` URI.
@@ -13576,6 +14883,68 @@ class RunCodeOut(BaseModel):
     short_sha: str | None = Field(None, title='Short Sha')
     source_attached: bool | None = Field(False, title='Source Attached')
     state: RunCodeState
+
+
+class RunCreatedOut(BaseModel):
+    """
+    A create's answer: the run as read, plus whether its `stage` was applied (null when none was sent).
+    """
+
+    alive: bool | None = Field(False, title='Alive')
+    attached_at: AwareDatetime | None = Field(None, title='Attached At')
+    config: dict[str, Any] | None = Field(None, title='Config')
+    counts: RunCounts | None = None
+    created_at: AwareDatetime = Field(..., title='Created At')
+    created_by: str | None = Field(None, title='Created By')
+    current_step: int | None = Field(None, title='Current Step')
+    customer_id: str = Field(..., title='Customer Id')
+    description: str | None = Field(None, title='Description')
+    description_customized: bool | None = Field(False, title='Description Customized')
+    ended_at: AwareDatetime | None = Field(None, title='Ended At')
+    env_ref: str | None = Field(None, title='Env Ref')
+    experiment_id: UUID | None = Field(..., title='Experiment Id')
+    external_id: str | None = Field(None, title='External Id')
+    foreign_keys: dict[str, Any] | None = Field(None, title='Foreign Keys')
+    group_id: UUID | None = Field(None, title='Group Id')
+    id: UUID = Field(..., title='Id')
+    labeled_point_budget: int | None = Field(None, title='Labeled Point Budget')
+    labeled_point_count: int | None = Field(0, title='Labeled Point Count')
+    last_heartbeat_at: AwareDatetime | None = Field(None, title='Last Heartbeat At')
+    liveness_mode: str | None = Field(None, title='Liveness Mode')
+    metadata: dict[str, Any] | None = Field(None, title='Metadata')
+    mirror_state: str | None = Field(None, title='Mirror State')
+    name: str = Field(..., title='Name')
+    name_customized: bool | None = Field(False, title='Name Customized')
+    notes: str | None = Field(None, title='Notes')
+    notes_limit_chars: int | None = Field(None, title='Notes Limit Chars')
+    notes_limit_tokens: int | None = Field(None, title='Notes Limit Tokens')
+    notes_remaining_chars: int | None = Field(None, title='Notes Remaining Chars')
+    notes_remaining_tokens: int | None = Field(None, title='Notes Remaining Tokens')
+    notes_tokens: int | None = Field(None, title='Notes Tokens')
+    notes_version: int | None = Field(None, title='Notes Version')
+    observer_heartbeat_at: AwareDatetime | None = Field(
+        None, title='Observer Heartbeat At'
+    )
+    parent_relation: ParentRelation | None = None
+    parent_run_id: UUID | None = Field(None, title='Parent Run Id')
+    pod_credential: PodCredential | None = None
+    project_id: UUID = Field(..., title='Project Id')
+    run_type: RunType | None = 'general'
+    slug: str | None = Field(None, title='Slug')
+    source: str = Field(..., title='Source')
+    stage_applied: bool | None = Field(None, title='Stage Applied')
+    started_at: AwareDatetime | None = Field(None, title='Started At')
+    status: RunStatus
+    summary: dict[str, Any] = Field(
+        ...,
+        description='Deprecated alias for `summary_metrics`; drops in the release after next.',
+        title='Summary',
+    )
+    summary_metrics: dict[str, Any] | None = Field(None, title='Summary Metrics')
+    tags: list[str] | None = Field(None, title='Tags')
+    total_steps: int | None = Field(None, title='Total Steps')
+    updated_at: AwareDatetime = Field(..., title='Updated At')
+    write_epoch: int | None = Field(1, title='Write Epoch')
 
 
 class RunDetailOut(BaseModel):
@@ -13662,6 +15031,14 @@ class RunFailure(BaseModel):
     missing: list[FailureGap] | None = Field(None, title='Missing')
     run_id: UUID = Field(..., title='Run Id')
     status: RunStatus | None = None
+
+
+class RunFailures(BaseModel):
+    failed: int = Field(..., title='Failed')
+    has_sent_reasons: bool = Field(..., title='Has Sent Reasons')
+    reasons: list[ReasonCount] = Field(..., title='Reasons')
+    steps: int = Field(..., title='Steps')
+    total: int = Field(..., title='Total')
 
 
 class RunFailuresOut(BaseModel):
@@ -14012,31 +15389,13 @@ class RunRefusalOut(BaseModel):
 
 class RunReopenReceipt(BaseModel):
     """
-    What a reopen hands back, so the client can resume WITHOUT re-reading.
+    What a reopen hands back, so the client resumes without re-reading.
 
-    `last_step` arms the SDK's monotonic-step guard: a relaunch that continues
-    from a checkpoint must not re-log steps the first execution already wrote,
-    and it can only know where to start from here.
-
-    The HARDWARE rail is excluded from that maximum on purpose. Its step index
-    is `floor(unix_time/60)` (~29.7M in 2026), orders of magnitude above any
-    training step, so including it would arm the guard above every step the
-    relaunch is about to write and refuse the whole run. The SDK carries a
-    matching client-side floor (`SUSPECT_RESUME_FLOOR`) that detects a server
-    predating this exclusion and warns instead of arming.
-
-    `write_epoch` counts how many times this run has been opened -- 1 for its
-    original execution, 2 on the first reopen. Since 0185 it FENCES: telemetry
-    writes carrying an older epoch are refused at the door, so a zombie
-    predecessor still logging cannot interleave with the relaunch. Carry it on
-    every write from the handle this receipt opens.
-
-    `rewound_to` echoes the honored `rewind_to_step`, and the SDK REQUIRES the
-    echo when it asked for one: a backend predating rewind ignores the unknown
-    body field and reopens without deleting anything, and the missing echo is
-    how that skew is told apart from success. `deleted_points`/`deleted_spans`
-    say what the rewind actually removed (0 on an idempotent replay -- the
-    first pass already removed them).
+    `last_step` arms the SDK's monotonic-step guard and excludes the hardware rail (its step is
+    `floor(unix_time/60)`; the SDK's `SUSPECT_RESUME_FLOOR` catches an older server). `write_epoch` counts the
+    opens (1 = the original execution) and fences older writers since 0185: carry it on every write.
+    `rewound_to` echoes an honored `rewind_to_step` (the SDK requires it: a backend predating rewind ignores the
+    field); `deleted_points`/`deleted_spans` say what the rewind hid (0 on an idempotent replay).
     """
 
     deleted_points: int | None = Field(None, title='Deleted Points')
@@ -14056,8 +15415,10 @@ class RunReproduce(BaseModel):
     code: RunCodeOut | None = None
     code_snapshot: ArtifactOut | None = None
     completeness: ReproduceCompleteness
+    config_file: ArtifactOut | None = None
     edges: list[LineageEdgeOut] | None = Field(None, title='Edges')
     execution_record: ExecutionRecordOut | None = None
+    inputs: list[RunInput] | None = Field(None, title='Inputs')
     inputs_decision: list[InlineArtifact] | None = Field(None, title='Inputs Decision')
     launch: dict[str, Any] | None = Field(None, title='Launch')
     lockfiles: list[dict[str, Any]] | None = Field(None, title='Lockfiles')
@@ -14073,6 +15434,7 @@ class RunUpstreamOut(BaseModel):
     edges: list[LineageEdgeOut] = Field(..., title='Edges')
     run_id: UUID = Field(..., title='Run Id')
     runs: list[UpstreamRunOut] = Field(..., title='Runs')
+    steps: list[UpstreamStepOut] | None = Field(None, title='Steps')
     truncated: bool = Field(..., title='Truncated')
 
 
@@ -14205,8 +15567,10 @@ class SampleSummary(BaseModel):
     engine: Engine | None = Field(None, title='Engine')
     error_message: ErrorMessage | None = Field(None, title='Error Message')
     error_reason: SampleErrorReason | None = None
+    evidence_summary: CompactEvidence | None = None
     finish_reason: FinishReasonModel | None = None
     generated_by: list[Generation] | None = Field(None, title='Generated By')
+    grade_status: GradeStatus | None = 'unknown'
     group_key: GroupKey | None = Field(None, title='Group Key')
     host: Host4 | None = Field(None, title='Host')
     id: UUID = Field(..., title='Id')
@@ -14233,6 +15597,7 @@ class SampleSummary(BaseModel):
     step: int | None = Field(None, title='Step')
     task_id: UUID = Field(..., title='Task Id')
     task_key: str = Field(..., max_length=512, min_length=1, title='Task Key')
+    task_name: str | None = Field(None, title='Task Name')
     worker: Worker | None = Field(None, title='Worker')
     write_epoch: int = Field(..., ge=1, title='Write Epoch')
 
@@ -14365,46 +15730,6 @@ class SeriesQueryResult(BaseModel):
     truncated: bool | None = Field(False, title='Truncated')
 
 
-class LatestScalarsResult(BaseModel):
-    """
-    Scalar summaries only.
-
-    The comparison grid needs chart settings alongside these, but
-    `ChartSettingsOut` lives in a module that imports THIS one, so the combined
-    shape is `LatestScalarsWithSettings` in `series_router` rather than a
-    circular import here.
-    """
-
-    errors: list[MetricSeriesReadError] | None = Field(None, title='Errors')
-    scalars: list[LatestScalarOut] = Field(..., title='Scalars')
-
-
-class GalleryFirstSeries(BaseModel):
-    catalog: LatestScalarsResult
-    history: SeriesQueryResult | None
-    run_ids: list[UUID] = Field(..., title='Run Ids')
-
-
-class GalleryOpening(BaseModel):
-    completed: GalleryRunPage
-    customer_id: str = Field(..., title='Customer Id')
-    first: GalleryFirstSeries | None = None
-    projects: list[GalleryProject] = Field(..., title='Projects')
-    running: GalleryRunPage
-    scope: UUID | Literal['all'] = Field(..., title='Scope')
-
-
-class GalleryPreload(BaseModel):
-    gallery: GalleryOpening | None
-    me: dict[str, Any] = Field(..., title='Me')
-    saved_lens: GalleryLens | None
-
-
-class GallerySeriesResult(BaseModel):
-    catalog: LatestScalarsResult
-    history: SeriesQueryResult | None
-
-
 class ServiceTokenCreated(BaseModel):
     """
     Mint response — carries the plaintext secret ONCE.
@@ -14431,6 +15756,7 @@ class SessionMessageForDaemonOut(BaseModel):
 
 
 class SessionMessagesOut(BaseModel):
+    agent_message_level: SessionMessageLevelOut | None = None
     messages: list[SessionMessageForDaemonOut] = Field(..., title='Messages')
     org_directives: bool | None = Field(None, title='Org Directives')
     revoked: list[UUID] | None = Field([], title='Revoked')
@@ -14452,13 +15778,13 @@ class SourceIn(BaseModel):
     """
 
     citation: Citation | None = Field(None, title='Citation')
-    description: Description4 | None = Field(None, title='Description')
+    description: Description5 | None = Field(None, title='Description')
     homepage: Homepage | None = Field(None, title='Homepage')
     kind: SourceKind | None = None
     license: License | None = Field(None, title='License')
     retrieved_at: AwareDatetime | None = Field(None, title='Retrieved At')
     revision: Revision | None = Field(None, title='Revision')
-    title: Title4 | None = Field(None, title='Title')
+    title: Title5 | None = Field(None, title='Title')
     uri: str = Field(..., max_length=2048, min_length=1, title='Uri')
 
 
@@ -14467,6 +15793,7 @@ class SourceListOut(BaseModel):
     next_cursor: str | None = Field(None, title='Next Cursor')
     owner_matched: list[Person] | None = Field(None, title='Owner Matched')
     query_note: str | None = Field(None, title='Query Note')
+    total: int | None = Field(None, title='Total')
     unowned_count: int | None = Field(None, title='Unowned Count')
 
 
@@ -14553,7 +15880,7 @@ class TaskDetail(BaseModel):
     """
 
     dataset: DatasetRow | None = None
-    description: Description4 | None = Field(None, title='Description')
+    description: Description5 | None = Field(None, title='Description')
     files: list[Artifact] | None = Field(None, title='Files')
     label: Any = None
     name: Name17 | None = Field(None, title='Name')
@@ -14567,6 +15894,15 @@ class TaskDetail(BaseModel):
     task_id: UUID = Field(..., title='Task Id')
     task_key: str = Field(..., max_length=512, min_length=1, title='Task Key')
     totals: TaskTotals | None = None
+
+
+class TaskFailures(BaseModel):
+    recent_pass_rate: float | None = Field(..., title='Recent Pass Rate')
+    steps: list[TaskStepResult] = Field(..., title='Steps')
+    task_id: str = Field(..., title='Task Id')
+    task_name: str = Field(..., title='Task Name')
+    top_reason: TopReason | None
+    trend: Trend | None = Field(..., title='Trend')
 
 
 class TaskSummary(BaseModel):
@@ -14680,10 +16016,11 @@ class UseIn(BaseModel):
     `{mixture: [{target, share}], role}`.
     """
 
+    declared_path: DeclaredPath | None = Field(None, title='Declared Path')
     evidence: Evidence1 | None = Field(None, title='Evidence')
     mixture: Mixture | None = Field(None, title='Mixture')
-    provenance: PaperProvenance | None = None
-    reason: Reason4 | None = Field(None, title='Reason')
+    provenance: UseProvenance | None = None
+    reason: Reason9 | None = Field(None, title='Reason')
     role: str | None = Field(None, title='Role')
     roles: list[str] | None = Field(None, title='Roles')
     share: float | None = Field(None, title='Share')
@@ -14694,6 +16031,7 @@ class UseIn(BaseModel):
 class UseOut(BaseModel):
     created: bool = Field(..., title='Created')
     edge_id: UUID = Field(..., title='Edge Id')
+    pin: str | None = Field(None, title='Pin')
     pinned: dict[str, Any] | None = Field(None, title='Pinned')
     provenance: str | None = Field(None, title='Provenance')
     roles: list[str] = Field(..., title='Roles')
@@ -14706,7 +16044,7 @@ class WandbAccountConnect(BaseModel):
         extra='forbid',
     )
     credentials: WandbAccountCredentials
-    name: Name22 | None = Field(None, title='Name')
+    name: Name21 | None = Field(None, title='Name')
 
 
 class WandbRunClaimOut(BaseModel):
@@ -14935,6 +16273,47 @@ class AccessGroupNode(BaseModel):
     name: str = Field(..., title='Name')
 
 
+class AgentActionOut(BaseModel):
+    """
+    One `agent_actions` row about the run or its session. `agent_name` is NULL for a non-agent actor or a
+    deleted agent. `text` is what it said (a message's body, a notice's text); `message` is the session message
+    an executed `message_agent` became, when it can be found.
+    """
+
+    actor_id: str = Field(..., title='Actor Id')
+    actor_kind: ActorKind
+    agent_name: str | None = Field(..., title='Agent Name')
+    created_at: AwareDatetime = Field(..., title='Created At')
+    error: str | None = Field(..., title='Error')
+    executed_at: AwareDatetime | None = Field(..., title='Executed At')
+    id: UUID = Field(..., title='Id')
+    kind: ActionKind
+    message: ComputeMessageOut | None = None
+    reason: str = Field(..., title='Reason')
+    settled_at: AwareDatetime | None = Field(..., title='Settled At')
+    status: ActionStatus
+    subject_id: str = Field(..., title='Subject Id')
+    subject_kind: SubjectKind
+    text: str | None = Field(..., title='Text')
+    verify_by: AwareDatetime | None = Field(..., title='Verify By')
+    veto_until: AwareDatetime | None = Field(..., title='Veto Until')
+
+
+class AgentActivityOut(BaseModel):
+    actions: list[AgentActivityActionOut] = Field(..., title='Actions')
+    wakes: list[AgentActivityWakeOut] = Field(..., title='Wakes')
+
+
+class AgentCapabilitiesOut(BaseModel):
+    """
+    What can set off an agent or rule and what it can do, in words: the dashboard keeps no copy.
+    """
+
+    actions: list[AgentCatalogActionOut] = Field(..., title='Actions')
+    schedule_minutes: AgentScheduleBoundsOut
+    triggers: list[AgentTriggerOut] = Field(..., title='Triggers')
+
+
 class ArtifactLineageOut(BaseModel):
     artifact_id: UUID = Field(..., title='Artifact Id')
     name: str = Field(..., title='Name')
@@ -15095,7 +16474,6 @@ class BrowseResponse(BaseModel):
     projects: list[ProjectNode] | None = Field(None, title='Projects')
     query_note: str | None = Field(None, title='Query Note')
     runs: list[RunNode] | None = Field(None, title='Runs')
-    subprojects: list[ProjectNode] | None = Field(None, title='Subprojects')
     team_note: TeamNoteExcerpt | None = None
     truncated: bool | None = Field(False, title='Truncated')
     unowned_count: int | None = Field(None, title='Unowned Count')
@@ -15293,6 +16671,17 @@ class ComputeClusterOut(BaseModel):
     )
 
 
+class ComputeInsightsOut(BaseModel):
+    as_of: AwareDatetime | None = Field(..., title='As Of')
+    bucket: InsightBucket
+    clusters: list[ClusterInsightOut] = Field(..., title='Clusters')
+    cost_basis: list[CostBasisOut] = Field(..., title='Cost Basis')
+    from_at: AwareDatetime = Field(..., title='From At')
+    series: list[InsightBucketOut] = Field(..., title='Series')
+    to_at: AwareDatetime = Field(..., title='To At')
+    totals: InsightTotalsOut
+
+
 class Decision(BaseModel):
     also_follows: list[UUID] = Field(..., title='Also Follows')
     decided_at: AwareDatetime = Field(..., title='Decided At')
@@ -15391,6 +16780,7 @@ class EntitySearchResponse(BaseModel):
 class EnvironmentListOut(BaseModel):
     items: list[EnvironmentRow] = Field(..., title='Items')
     next_cursor: str | None = Field(None, title='Next Cursor')
+    total: int | None = Field(None, title='Total')
 
 
 class EpisodeList(BaseModel):
@@ -15399,6 +16789,7 @@ class EpisodeList(BaseModel):
     """
 
     episodes: list[EpisodeRow] | None = Field(None, title='Episodes')
+    evidence_snapshot: str | None = Field(None, title='Evidence Snapshot')
     group_by: EpisodeGrouping | None = 'episode'
     groups: list[EpisodeGroup] | None = Field(None, title='Groups')
     is_truncated: bool | None = Field(False, title='Is Truncated')
@@ -15419,6 +16810,7 @@ class EpisodeTurn(BaseModel):
     duration_s: float | None = Field(None, title='Duration S')
     ended_at: AwareDatetime | None = Field(None, title='Ended At')
     index: int = Field(..., title='Index')
+    is_cut: bool | None = Field(False, title='Is Cut')
     prompt_tokens: int | None = Field(None, title='Prompt Tokens')
     response_tokens: int | None = Field(None, title='Response Tokens')
     started_at: AwareDatetime | None = Field(None, title='Started At')
@@ -15426,6 +16818,20 @@ class EpisodeTurn(BaseModel):
     tool_calls: int | None = Field(0, title='Tool Calls')
     tool_errors: int | None = Field(0, title='Tool Errors')
     turn: Turn
+
+
+class EvalPage(BaseModel):
+    """
+    `GET /v1/catalog/evals/{name}`: the version asked for (else the latest) and the rest.
+    """
+
+    eval: EvalOut
+    latest: str = Field(..., title='Latest')
+    name: str = Field(..., title='Name')
+    readme: str | None = Field(None, title='Readme')
+    runs: list[EvalRun] = Field(..., title='Runs')
+    runs_truncated: bool | None = Field(False, title='Runs Truncated')
+    versions: list[EvalVersion] = Field(..., title='Versions')
 
 
 class EvidenceNode(BaseModel):
@@ -15498,6 +16904,32 @@ class ExperimentSharingOut(BaseModel):
     effective: ExperimentEffectiveShareOut
     governing: NodeAccess | None = None
     publication: ExperimentShareOut | None = None
+
+
+class GalleryFirstSeries(BaseModel):
+    catalog: LatestScalarsResult
+    history: SeriesQueryResult | None
+    run_ids: list[UUID] = Field(..., title='Run Ids')
+
+
+class GalleryOpening(BaseModel):
+    completed: GalleryRunPage
+    customer_id: str = Field(..., title='Customer Id')
+    first: GalleryFirstSeries | None = None
+    projects: list[GalleryProject] = Field(..., title='Projects')
+    running: GalleryRunPage
+    scope: UUID | Literal['all'] = Field(..., title='Scope')
+
+
+class GalleryPreload(BaseModel):
+    gallery: GalleryOpening | None
+    me: dict[str, Any] = Field(..., title='Me')
+    saved_lens: GalleryLens | None
+
+
+class GallerySeriesResult(BaseModel):
+    catalog: LatestScalarsResult
+    history: SeriesQueryResult | None
 
 
 class GpuOut(BaseModel):
@@ -15624,6 +17056,7 @@ class NodeDetailOut(BaseModel):
     capacity: Capacity | None
     cluster: ClusterRef | None
     daemon_version: str | None = Field(..., title='Daemon Version')
+    display_name: str | None = Field(None, title='Display Name')
     enrolled_at: AwareDatetime = Field(..., title='Enrolled At')
     ephemeral: bool = Field(..., title='Ephemeral')
     gpus: list[GpuOut] = Field(..., title='Gpus')
@@ -15648,6 +17081,7 @@ class NodeDetailOut(BaseModel):
     state: NodeState
     state_changed_at: AwareDatetime = Field(..., title='State Changed At')
     state_reason: str | None = Field(..., title='State Reason')
+    uninstall: NodeUninstallOut | None
     zone: str | None = Field(..., title='Zone')
 
 
@@ -15655,6 +17089,7 @@ class NodeOut(BaseModel):
     capacity: Capacity | None
     cluster: ClusterRef | None
     daemon_version: str | None = Field(..., title='Daemon Version')
+    display_name: str | None = Field(None, title='Display Name')
     enrolled_at: AwareDatetime = Field(..., title='Enrolled At')
     ephemeral: bool = Field(..., title='Ephemeral')
     gpus: list[GpuOut] = Field(..., title='Gpus')
@@ -15676,6 +17111,7 @@ class NodeOut(BaseModel):
     state: NodeState
     state_changed_at: AwareDatetime = Field(..., title='State Changed At')
     state_reason: str | None = Field(..., title='State Reason')
+    uninstall: NodeUninstallOut | None
     zone: str | None = Field(..., title='Zone')
 
 
@@ -15757,7 +17193,7 @@ class PanePut(BaseModel):
     position: Position | None = Field(None, title='Position')
     preview: PanePreviewMode | None = None
     recipe: PaneRecipe
-    title: Title1 | None = Field(None, title='Title')
+    title: Title2 | None = Field(None, title='Title')
 
 
 class PaneSaved(BaseModel):
@@ -15800,7 +17236,7 @@ class PaperCreate(BaseModel):
     )
     summary_md: SummaryMd | None = Field(None, title='Summary Md')
     tags: list[str] | None = Field(None, title='Tags')
-    title: Title2 | None = Field(None, title='Title')
+    title: Title3 | None = Field(None, title='Title')
 
 
 class ParallelCoordinatesRef(BaseModel):
@@ -15856,11 +17292,14 @@ class PlanIn(BaseModel):
     kinds it cannot do (it replaces that producer's map). `adapter_hooks_missing` is also
     about THIS batch's producer: true adds it to the plan row's list (never removed). `training`: what this producer
     says about its per-sample metrics (it replaces that producer's declaration). `unsupported` is what THIS
-    producer's framework cannot give a sample, with why (it replaces that producer's map).
+    producer's framework cannot give a sample, with why (it replaces that producer's map). `default_reward_max` is a
+    pass mark that only fills a run with none yet (a job's `PROBE_PASS_MARK`): `reward_max`, a mark in code, always
+    replaces it, so code wins across processes.
     """
 
     adapter_hooks_missing: bool | None = Field(None, title='Adapter Hooks Missing')
     capabilities: list[CommandKind] | None = Field(None, title='Capabilities')
+    default_reward_max: float | None = Field(None, title='Default Reward Max')
     expected_steps: ExpectedSteps | None = Field(None, title='Expected Steps')
     final_step: FinalStep | None = Field(None, title='Final Step')
     is_closed: bool | None = Field(None, title='Is Closed')
@@ -15872,6 +17311,41 @@ class PlanIn(BaseModel):
     unsupported: dict[CaptureField, Unsupported] | None = Field(
         None, title='Unsupported'
     )
+
+
+class PlanStageOut(BaseModel):
+    criterion: str = Field(..., title='Criterion')
+    criterion_changed: bool = Field(
+        ...,
+        description='True when the stage was completed under another `Done when` and needs confirming again.',
+        title='Criterion Changed',
+    )
+    id: UUID = Field(..., title='Id')
+    key: str = Field(..., title='Key')
+    last_activity_at: AwareDatetime | None = Field(..., title='Last Activity At')
+    last_update: PlanStageUpdateOut | None
+    live_run_count: int = Field(..., title='Live Run Count')
+    position: int = Field(..., title='Position')
+    record_count: int = Field(..., title='Record Count')
+    records: list[PlanRecordOut] = Field(
+        ..., description='Up to 50: live runs first, then by activity.', title='Records'
+    )
+    records_cursor: str | None = Field(
+        ...,
+        description='Set when there are more: pass it to `.../records` for every record, creation-ordered.',
+        title='Records Cursor',
+    )
+    stale: bool = Field(
+        ...,
+        description='Active or blocked, nothing live, and quiet for 7 days.',
+        title='Stale',
+    )
+    status: PlanStageStatus
+    status_counts: dict[str, int] = Field(
+        ..., description="The stage's runs per run status.", title='Status Counts'
+    )
+    status_source: PlanStatusSource
+    title: str = Field(..., title='Title')
 
 
 class PointKeyList(BaseModel):
@@ -15944,9 +17418,6 @@ class ProjectDetailOut(BaseModel):
     notes_version: int | None = Field(None, title='Notes Version')
     paper_count: int | None = Field(0, title='Paper Count')
     parent_project_id: UUID | None = Field(None, title='Parent Project Id')
-    part_of: list[UUID] | None = Field(None, title='Part Of')
-    part_of_links: list[ProjectReferenceOut] | None = Field(None, title='Part Of Links')
-    part_of_links_truncated: bool | None = Field(False, title='Part Of Links Truncated')
     read_setting: str | None = Field('inherit', title='Read Setting')
     references: list[ProjectReferenceOut] | None = Field(None, title='References')
     references_truncated: bool | None = Field(False, title='References Truncated')
@@ -15954,7 +17425,6 @@ class ProjectDetailOut(BaseModel):
     session_total: int | None = Field(0, title='Session Total')
     sessions: list[AgentSessionOut] | None = Field(None, title='Sessions')
     slug: str = Field(..., title='Slug')
-    subproject_count: int | None = Field(0, title='Subproject Count')
     summary_metrics: dict[str, Any] | None = Field(None, title='Summary Metrics')
     tags: list[str] | None = Field(None, title='Tags')
     updated_at: AwareDatetime = Field(..., title='Updated At')
@@ -16144,6 +17614,33 @@ class ProjectLineageOut(BaseModel):
     truncated: bool | None = Field(False, title='Truncated')
 
 
+class ProjectOpeningRows(BaseModel):
+    experiments: ProjectOpeningExperiments
+    project_id: UUID = Field(..., title='Project Id')
+    runs: ProjectOpeningRuns
+    scope: AppExperimentsReadSchemasScopeOut
+
+
+class ProjectRowOut(BaseModel):
+    created_at: AwareDatetime = Field(..., title='Created At')
+    created_by: str | None = Field(..., title='Created By')
+    id: UUID = Field(..., title='Id')
+    live_count: int = Field(..., title='Live Count')
+    name: str = Field(..., title='Name')
+    run: ProjectRowRun | None
+    run_types: list[RunType] = Field(..., title='Run Types')
+    slug: str = Field(..., title='Slug')
+    timeline: PlanTimelineSummary | None = None
+    updated_at: AwareDatetime = Field(..., title='Updated At')
+    writable: bool = Field(..., title='Writable')
+
+
+class ProjectRowsOut(BaseModel):
+    creators: list[str] | None = Field(None, title='Creators')
+    next_offset: int | None = Field(..., title='Next Offset')
+    rows: list[ProjectRowOut] = Field(..., title='Rows')
+
+
 class ProjectSharingOut(BaseModel):
     """
     Everything the Permissions dialog shows about a project, in one read.
@@ -16226,8 +17723,10 @@ class PublicRunBundle(BaseModel):
 
     artifact_total: int = Field(..., title='Artifact Total')
     artifacts: list[PublicArtifactOut] = Field(..., title='Artifacts')
+    catalog_series_count: int | None = Field(0, title='Catalog Series Count')
     chart_settings: list[ChartSettingsOut] | None = Field(None, title='Chart Settings')
     child_run_ids: list[UUID] | None = Field(None, title='Child Run Ids')
+    complete_catalog: bool | None = Field(True, title='Complete Catalog')
     hierarchy: list[HierarchyPathSegment] | None = Field(None, title='Hierarchy')
     key_metrics: list[KeyMetric] | None = Field(None, title='Key Metrics')
     parent_run_id: UUID | None = Field(None, title='Parent Run Id')
@@ -16266,6 +17765,46 @@ class PublicScopeGroup(BaseModel):
     project: PublicScopeAddress | None = None
 
 
+class QueueJobOut(BaseModel):
+    """
+    One job of a run still waiting to attach. A run the reader cannot read is `is_redacted`: no run, no
+    reason (it may hold the scheduler's free text), its owner kept.
+    """
+
+    assigned_to: str | None = Field(..., title='Assigned To')
+    first_seen_at: AwareDatetime = Field(..., title='First Seen At')
+    in_latest_read: bool = Field(..., title='In Latest Read')
+    is_redacted: bool = Field(..., title='Is Redacted')
+    job_id: str = Field(..., title='Job Id')
+    last_seen_at: AwareDatetime = Field(..., title='Last Seen At')
+    owner: str | None = Field(..., title='Owner')
+    owner_name: str | None = Field(..., title='Owner Name')
+    phase: JobPhase
+    reader_cluster: ClusterRef | None
+    reason: str | None = Field(..., title='Reason')
+    reported_by_node_id: UUID | None = Field(..., title='Reported By Node Id')
+    run: QueueRunOut | None
+    scheduler: SchedulerKind
+    state: str = Field(..., title='State')
+    submitted_at: AwareDatetime | None = Field(..., title='Submitted At')
+    target_cluster: ClusterRef | None
+    waiting_seen_at: AwareDatetime | None = Field(..., title='Waiting Seen At')
+
+
+class RunAgentActivityOut(BaseModel):
+    """
+    `GET /v1/runs/{run}/agent-activity`: newest first, at most `ACTIVITY_LIMIT` rows in all. Empty with
+    `is_enabled = false` when agent actions are off for the team. `messages` leaves out the ones an action
+    already carries.
+    """
+
+    actions: list[AgentActionOut] | None = Field(None, title='Actions')
+    is_enabled: bool = Field(..., title='Is Enabled')
+    messages: list[ComputeMessageOut] | None = Field(None, title='Messages')
+    run_id: UUID = Field(..., title='Run Id')
+    session_id: str | None = Field(..., title='Session Id')
+
+
 class RunBundle(BaseModel):
     """
     One request: run + coding sessions + catalog + artifact index (bounded) +
@@ -16275,8 +17814,10 @@ class RunBundle(BaseModel):
 
     artifact_total: int = Field(..., title='Artifact Total')
     artifacts: list[ArtifactOut] = Field(..., title='Artifacts')
+    catalog_series_count: int | None = Field(0, title='Catalog Series Count')
     chart_settings: list[ChartSettingsOut] | None = Field(None, title='Chart Settings')
     child_run_ids: list[UUID] | None = Field(None, title='Child Run Ids')
+    complete_catalog: bool | None = Field(True, title='Complete Catalog')
     hierarchy: list[HierarchyPathSegment] | None = Field(None, title='Hierarchy')
     key_metrics: list[KeyMetric] | None = Field(None, title='Key Metrics')
     mirror: MirrorBlock | None = None
@@ -16331,6 +17872,7 @@ class RunCreate(BaseModel):
     run_type: RunType | None = None
     slug: str | None = Field(None, title='Slug')
     source: str | None = Field('api', title='Source')
+    stage: str | None = Field(None, title='Stage')
     started_at: AwareDatetime | None = Field(None, title='Started At')
     summary_markdown: str | None = Field(None, title='Summary Markdown')
     tags: list[str] | None = Field(None, title='Tags')
@@ -16369,11 +17911,7 @@ class RunLineage(BaseModel):
 
 class RunPageDetailOut(BaseModel):
     """
-    The id-addressed run read plus its display containment path.
-
-    ``RunDetailOut`` also backs bounded lists and unbounded genealogy reads, so
-    adding a recursive project path there would repeat detail-only data across
-    every row. The one-run GET can carry it without that amplification.
+    The one-run GET: `RunDetailOut` (which also backs lists and genealogy, so never these) plus detail-only fields.
     """
 
     alive: bool | None = Field(False, title='Alive')
@@ -16395,6 +17933,7 @@ class RunPageDetailOut(BaseModel):
     hierarchy: list[HierarchyPathSegment] | None = Field(None, title='Hierarchy')
     id: UUID = Field(..., title='Id')
     ingest: RunIngestOut | None = None
+    interruptions: RunInterruptionsOut | None = None
     labeled_point_budget: int | None = Field(None, title='Labeled Point Budget')
     labeled_point_count: int | None = Field(0, title='Labeled Point Count')
     last_heartbeat_at: AwareDatetime | None = Field(None, title='Last Heartbeat At')
@@ -16531,11 +18070,14 @@ class SampleOut(BaseModel):
     error_message: ErrorMessage | None = Field(None, title='Error Message')
     error_reason: SampleErrorReason | None = None
     events: list[SampleEvent] | None = Field(None, max_length=256, title='Events')
+    evidence: SampleEvidence | None = None
     evidence_ref: str | None = Field(None, title='Evidence Ref')
+    evidence_summary: CompactEvidence | None = None
     extras: dict[str, Any] | None = Field(None, title='Extras')
     failure_reason: FailureReason | None = Field(None, title='Failure Reason')
     finish_reason: FinishReasonModel | None = None
     generated_by: list[Generation] | None = Field(None, title='Generated By')
+    grade_status: GradeStatus | None = 'unknown'
     group_id: UUID | None = Field(None, title='Group Id')
     group_key: GroupKey | None = Field(None, title='Group Key')
     has_conflict: bool | None = Field(False, title='Has Conflict')
@@ -16554,6 +18096,7 @@ class SampleOut(BaseModel):
     normalized_reward: float | None = Field(None, title='Normalized Reward')
     occurrence: Occurrence | None = Field(None, title='Occurrence')
     outcome: SampleOutcome | None = 'generated'
+    passed: bool | None = Field(None, title='Passed')
     producers: list[str] | None = Field(None, title='Producers')
     prompt_tokens: PromptTokens | None = Field(None, title='Prompt Tokens')
     received_at: AwareDatetime | None = Field(None, title='Received At')
@@ -16579,6 +18122,7 @@ class SampleOut(BaseModel):
     step: int | None = Field(None, title='Step')
     task_id: UUID = Field(..., title='Task Id')
     task_key: str = Field(..., max_length=512, min_length=1, title='Task Key')
+    task_name: str | None = Field(None, title='Task Name')
     timing: Timing | None = None
     token_stats: TokenStats | None = None
     tokens: BundleRef | None = None
@@ -16600,7 +18144,7 @@ class SamplePartIn(BaseModel):
     One part on the wire. The server derives the sample id from `key` and the batch's write epoch.
     """
 
-    agent: Agent2 | None = Field(None, title='Agent')
+    agent: Agent3 | None = Field(None, title='Agent')
     attempt_key: AttemptKey | None = Field(None, title='Attempt Key')
     attempt_kind: AttemptKind | None = None
     branch_started_by: BranchCause | None = None
@@ -16615,7 +18159,7 @@ class SamplePartIn(BaseModel):
     engine: Engine | None = Field(None, title='Engine')
     engine_stats: EngineStats | None = None
     environment: EnvironmentLink | None = None
-    environment_name: EnvironmentName1 | None = Field(None, title='Environment Name')
+    environment_name: EnvironmentName2 | None = Field(None, title='Environment Name')
     environment_type: EnvironmentType | None = Field(None, title='Environment Type')
     environment_version: EnvironmentVersion2 | None = Field(
         None, title='Environment Version'
@@ -16643,6 +18187,7 @@ class SamplePartIn(BaseModel):
     occurrence: Occurrence | None = Field(None, title='Occurrence')
     parent_branch: ParentBranch | None = Field(None, title='Parent Branch')
     parent_turn: ParentTurn | None = Field(None, title='Parent Turn')
+    passed: bool | None = Field(None, title='Passed')
     progress: AttemptProgress | None = None
     prompt_tokens: PromptTokens | None = Field(None, title='Prompt Tokens')
     response: str | None = Field(None, title='Response')
@@ -16701,6 +18246,7 @@ class SemanticHit(BaseModel):
     matched_via: list[dict[str, Any]] | None = Field(None, title='Matched Via')
     people: list[Person] | None = Field(None, title='People')
     ref: SemanticRef | None = None
+    relevance: float | None = Field(None, title='Relevance')
     score: float = Field(..., title='Score')
     session_id: str | None = Field(None, title='Session Id')
     snippet: str = Field(..., title='Snippet')
@@ -16772,6 +18318,16 @@ class StepCapture(BaseModel):
     updates_expected: int | None = Field(None, title='Updates Expected')
 
 
+class StepFailures(BaseModel):
+    failed: int = Field(..., title='Failed')
+    reasons: list[ReasonCount] = Field(..., title='Reasons')
+    rollouts: list[RolloutFailure] = Field(..., title='Rollouts')
+    run: RunFailures
+    step: int = Field(..., title='Step')
+    tasks: list[TaskFailures] = Field(..., title='Tasks')
+    total: int = Field(..., title='Total')
+
+
 class TaskList(BaseModel):
     next_cursor: str | None = Field(None, title='Next Cursor')
     tasks: list[TaskSummary] | None = Field(None, title='Tasks')
@@ -16794,9 +18350,6 @@ class WorkspaceCanvasOut(BaseModel):
     paper_edges_truncated: bool | None = Field(False, title='Paper Edges Truncated')
     papers: list[CanvasPaper] | None = Field([], title='Papers', validate_default=True)
     papers_truncated: bool | None = Field(False, title='Papers Truncated')
-    part_of: list[CanvasReference] | None = Field(
-        [], title='Part Of', validate_default=True
-    )
     projects: list[CanvasProject] = Field(..., title='Projects')
     projects_truncated: bool = Field(..., title='Projects Truncated')
     references: list[CanvasReference] = Field(..., title='References')
@@ -16819,9 +18372,25 @@ class WorkspaceCreate(BaseModel):
     requires an explicit opt-in and the necessary write access.
     """
 
-    name: Name24 | None = Field(None, title='Name')
+    name: Name23 | None = Field(None, title='Name')
     slug: str = Field(..., max_length=120, min_length=1, title='Slug')
     writers: WorkspaceWriters | None = None
+
+
+class BranchTurns(BaseModel):
+    """
+    `GET /v1/samples/{id}/turns`: a window of one branch's turns, whole (inline or from its blob), `start` to `end`
+    (exclusive) of `total`; `next_start` opens the next window (None: the last). A branch recorded as an evidence graph
+    answers its graph's nodes, parents first, in `nodes` instead (the window counts nodes).
+    """
+
+    end: int = Field(..., title='End')
+    next_start: int | None = Field(None, title='Next Start')
+    nodes: list[EvidenceNode] | None = Field(None, title='Nodes')
+    sample_id: UUID = Field(..., title='Sample Id')
+    start: int = Field(..., title='Start')
+    total: int = Field(..., title='Total')
+    turns: list[EpisodeTurn] | None = Field(None, title='Turns')
 
 
 class BranchesOut(BaseModel):
@@ -16883,6 +18452,14 @@ class BranchesOut(BaseModel):
     )
 
 
+class ComputeQueueOut(BaseModel):
+    as_of: AwareDatetime = Field(..., title='As Of')
+    is_jobs_truncated: bool = Field(..., title='Is Jobs Truncated')
+    jobs: list[QueueJobOut] = Field(..., title='Jobs')
+    readers: list[QueueReaderOut] = Field(..., title='Readers')
+    status: QueueStatus
+
+
 class EpisodeBranch(BaseModel):
     """
     One branch: a sample row of the rollout (`segment` i of n), what started it and its turns. A conversation
@@ -16890,6 +18467,7 @@ class EpisodeBranch(BaseModel):
     """
 
     ended_at: AwareDatetime | None = Field(None, title='Ended At')
+    evidence: SampleEvidence | None = None
     finish_reason: FinishReasonModel | None = None
     index: int = Field(..., title='Index')
     key: str = Field(..., title='Key')
@@ -16918,11 +18496,14 @@ class EpisodeRollout(BaseModel):
     attempt_key: str = Field(..., title='Attempt Key')
     branches: list[EpisodeBranch] | None = Field(None, title='Branches')
     duration_s: float | None = Field(None, title='Duration S')
+    evidence_summary: CompactEvidence | None = None
     extras: dict[str, Any] | None = Field(None, title='Extras')
+    grade_passed: bool | None = Field(None, title='Grade Passed')
     is_trained: bool | None = Field(None, title='Is Trained')
     metrics: dict[str, float] | None = Field(None, title='Metrics')
     normalized_reward: float | None = Field(None, title='Normalized Reward')
     outcome: SampleOutcome
+    pass_mark: float | None = Field(None, title='Pass Mark')
     reason: str | None = Field(None, title='Reason')
     result: RolloutResult
     reward: float | None = Field(None, title='Reward')
@@ -16933,6 +18514,7 @@ class EpisodeRollout(BaseModel):
     timing: Timing | None = None
     trace_span_id: UUID | None = Field(None, title='Trace Span Id')
     usage: RolloutUsage
+    verdict_source: VerdictSource | None = 'none'
 
 
 class PinList(BaseModel):
@@ -16942,6 +18524,11 @@ class PinList(BaseModel):
     """
 
     pins: list[PinOut] = Field(..., title='Pins')
+
+
+class PlanOut(BaseModel):
+    plan: PlanMetaOut | None
+    stages: list[PlanStageOut] = Field(..., title='Stages')
 
 
 class PointsCapture(BaseModel):
@@ -16957,6 +18544,16 @@ class PointsCapture(BaseModel):
     run_id: UUID = Field(..., title='Run Id')
     steps: list[StepCapture] | None = Field(None, title='Steps')
     tolerance: float | None = Field(1e-05, title='Tolerance')
+
+
+class ProjectOpeningOut(BaseModel):
+    """
+    A visible legacy id returns its normal scope and no canonical project's content.
+    """
+
+    project: ProjectOpeningHeader | None
+    rows: ProjectOpeningRows | None
+    scope: AppExperimentsReadSchemasScopeOut
 
 
 class ProjectWorkspaceOut(BaseModel):
@@ -17139,6 +18736,7 @@ class EpisodeDetail(BaseModel):
     step: int | None = Field(None, title='Step')
     task_id: UUID = Field(..., title='Task Id')
     task_key: str = Field(..., title='Task Key')
+    task_name: str | None = Field(None, title='Task Name')
     try_count: int | None = Field(None, title='Try Count')
     try_number: int | None = Field(None, title='Try Number')
 

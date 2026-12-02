@@ -1,0 +1,35 @@
+id: plot-kind-argument
+language: python
+severity: info
+message: The plot accessor has a method for each kind. Write $X.plot.$KIND(...), which draws the same figure.
+rule:
+  pattern: $X.plot($$$ARGS)
+  has:
+    field: arguments
+    has:
+      kind: keyword_argument
+      all:
+        - has: { field: name, regex: ^kind$ }
+        - has: { field: value, kind: string, pattern: $K, regex: '^["''](line|bar|barh|box|hist|kde|density|area|pie|scatter|hexbin)["'']$' }
+rewriters:
+  - id: drop-kind
+    rule: { kind: keyword_argument, has: { field: name, regex: ^kind$ } }
+    fix: ""
+  - id: keep-argument
+    rule:
+      pattern: $ARG
+      not:
+        any:
+          - kind: comment
+          - kind: keyword_argument
+            has: { field: name, regex: ^kind$ }
+    fix: "$ARG, "
+transform:
+  KIND:
+    substring: { source: $K, startChar: 1, endChar: -1 }
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [drop-kind, keep-argument], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: $X.plot.$KIND($REST)
+metadata: { fix: safe }

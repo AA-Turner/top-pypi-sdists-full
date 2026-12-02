@@ -21,6 +21,7 @@ from .....generated.records import (
     RunEdit,
     ScaleArgs,
     SetConfigArgs,
+    SetPassMarkArgs,
     ShiftStepArgs,
     ShiftTimeArgs,
 )
@@ -123,6 +124,12 @@ class Edit:
     def set_config(cls, values: dict[str, Any]) -> Edit:
         """Set config values; the old ones stay on the edit. A run still running takes `send config` instead."""
         return cls(EditOp.SET_CONFIG, None, SetConfigArgs(values=dict(values)))
+
+    @classmethod
+    def set_pass_mark(cls, mark: float | None) -> Edit:
+        """Set the run's pass mark, the reward a rollout with no check of its own passes at; None clears it. Every
+        rollout is judged again at once; the old mark stays on the edit."""
+        return cls(EditOp.SET_PASS_MARK, None, SetPassMarkArgs(mark=mark))
 
 
 class EditsMixin:

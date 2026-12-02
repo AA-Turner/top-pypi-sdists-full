@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2024 The Naja authors <https://github.com/najaeda/naja/blob/main/AUTHORS>
+#
+# SPDX-License-Identifier: Apache-2.0
+# .readthedocs.yaml
+# Read the Docs configuration file
+# See https://docs.readthedocs.io/en/stable/config-file/v2.html for details
+
+# Required
+version: 2
+
+# Set the OS, Python version and other tools you might need
+build:
+  os: ubuntu-24.04
+  apt_packages:
+    - cmake
+    - ninja-build
+    - libboost-dev
+    - libtbb-dev
+    - capnproto
+    - libcapnp-dev
+    - zlib1g-dev
+    - bison
+    - flex
+  tools:
+    python: "3.12"
+  jobs:
+    post_install:
+      # Autodoc needs this revision's extension, but not optimized machine code.
+      # Avoid spending the documentation build time limit optimizing the frontends.
+      - >-
+        python -m pip install . --verbose
+        --config-settings=cmake.define.PREGENERATED_PARSER_SOURCES=OFF
+        --config-settings=cmake.define.CMAKE_CXX_FLAGS_RELEASE="-O0 -DNDEBUG"
+        --config-settings=cmake.define.CMAKE_C_FLAGS_RELEASE="-O0 -DNDEBUG"
+        --config-settings=build.tool-args=-j2
+
+submodules:
+  include: all
+  recursive: true
+
+# Build documentation in the "docs/" directory with Sphinx
+sphinx:
+  configuration: src/najaeda/najaeda/docs/source/conf.py
+
+# Optional but recommended, declare the Python requirements required
+# to build your documentation
+# See https://docs.readthedocs.io/en/stable/guides/reproducible-builds.html
+python:
+  install:
+    - requirements: src/najaeda/najaeda/docs/requirements.txt

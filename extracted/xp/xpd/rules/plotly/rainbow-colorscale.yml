@@ -1,0 +1,219 @@
+id: rainbow-colorscale
+language: python
+severity: warning
+message: $S selects a spectrum colorscale. An unused coloraxis does not color any values. If a trace uses this scale for numeric color, its CIELAB lightness, 0 for black and 100 for white, rose from 13.5 to 97.1 and fell back to 25.5 along the scale, so the reader cannot tell a high value from a low one by how dark it is. Tufte writes that the mind's eye gives colors no visual order and that shades of gray show quantities better. Use "Greys", or a scale that gets darker with the value such as "Blues" or "Viridis". When the numbers name groups, such as clusters, color them as categories instead.
+rule:
+  pattern: $S
+  matches: spectrum-scale
+  any:
+    - inside:
+        kind: keyword_argument
+        field: value
+        all:
+          - has: { field: name, regex: '^(color_continuous_scale|([a-z0-9]+_)*colorscale(_(sequential|sequentialminus|diverging))?)$' }
+          - inside: { stopBy: end, matches: plotly-call }
+    - inside:
+        kind: pair
+        field: value
+        all:
+          - has: { field: key, regex: '^["'']colorscale["'']$' }
+          - inside: { stopBy: end, matches: plotly-call }
+    - inside:
+        kind: assignment
+        field: right
+        has: { field: left, kind: attribute, all: [{ has: { field: attribute, regex: '^color_continuous_scale$' } }, { has: { field: object, kind: attribute, all: [{ has: { field: attribute, regex: '^defaults$' } }, { has: { field: object, matches: { px: { ALIAS: { pattern: $PX } } } } }] } }] }
+utils:
+  figure-type:
+    kind: type
+    has: { kind: attribute, all: [{ has: { field: attribute, regex: '^Figure(Widget)?$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+  figure-expr:
+    any:
+      - matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } }
+      - kind: call
+        all:
+          - has: { field: function, kind: attribute, has: { field: attribute, regex: '^(update_|add_|for_each_)' } }
+          - has: { stopBy: { not: { any: [{ kind: call }, { kind: attribute }] } }, matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } } }
+  figure:
+    any:
+      - matches: figure-expr
+      - { kind: identifier, pattern: $FIG }
+  plotly-call:
+    kind: call
+    any:
+      - matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } }
+      - has: { field: function, kind: attribute, has: { field: object, any: [{ matches: { go: { ALIAS: { pattern: $GO } } } }, { kind: attribute, has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] } }
+      - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(update_|add_|for_each_)' } }, { has: { field: object, matches: figure } }] }
+  spectrum-scale:
+    any:
+      - { kind: string, regex: '^[rRuU]?["''](?i:jet)(_r)?["'']$' }
+      - { kind: attribute, regex: '(^|\.)(sequential|cyclical|plotlyjs)\.(Jet)(_r)?$' }
+transform:
+  T1: { replace: { source: $S, replace: '^([rRuU]?["''])(?i:jet)((_r)?["''])$', by: '${1}Viridis${2}' } }
+  FIXED: { replace: { source: $T1, replace: '(^|\.)(sequential|cyclical|plotlyjs)\.Jet((_r)?)$', by: '${1}sequential.Viridis${3}' } }
+fix: $FIXED
+metadata: { holds: { FIG: { any: [{ matches: figure-expr }, { matches: figure-type }] } }, fix: unsafe }
+---
+id: rainbow-colorscale
+language: python
+severity: warning
+message: $S selects a spectrum colorscale. An unused coloraxis does not color any values. If a trace uses this scale for numeric color, its CIELAB lightness, 0 for black and 100 for white, fell from 32.3 to 21.9, rose to 90.6 and fell to 53.2 along the scale, so the reader cannot tell a high value from a low one by how dark it is. Tufte writes that the mind's eye gives colors no visual order and that shades of gray show quantities better. Use "Greys", or a scale that gets darker with the value such as "Blues" or "Viridis". When the numbers name groups, such as clusters, color them as categories instead.
+rule:
+  pattern: $S
+  matches: spectrum-scale
+  any:
+    - inside:
+        kind: keyword_argument
+        field: value
+        all:
+          - has: { field: name, regex: '^(color_continuous_scale|([a-z0-9]+_)*colorscale(_(sequential|sequentialminus|diverging))?)$' }
+          - inside: { stopBy: end, matches: plotly-call }
+    - inside:
+        kind: pair
+        field: value
+        all:
+          - has: { field: key, regex: '^["'']colorscale["'']$' }
+          - inside: { stopBy: end, matches: plotly-call }
+    - inside:
+        kind: assignment
+        field: right
+        has: { field: left, kind: attribute, all: [{ has: { field: attribute, regex: '^color_continuous_scale$' } }, { has: { field: object, kind: attribute, all: [{ has: { field: attribute, regex: '^defaults$' } }, { has: { field: object, matches: { px: { ALIAS: { pattern: $PX } } } } }] } }] }
+utils:
+  figure-type:
+    kind: type
+    has: { kind: attribute, all: [{ has: { field: attribute, regex: '^Figure(Widget)?$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+  figure-expr:
+    any:
+      - matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } }
+      - kind: call
+        all:
+          - has: { field: function, kind: attribute, has: { field: attribute, regex: '^(update_|add_|for_each_)' } }
+          - has: { stopBy: { not: { any: [{ kind: call }, { kind: attribute }] } }, matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } } }
+  figure:
+    any:
+      - matches: figure-expr
+      - { kind: identifier, pattern: $FIG }
+  plotly-call:
+    kind: call
+    any:
+      - matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } }
+      - has: { field: function, kind: attribute, has: { field: object, any: [{ matches: { go: { ALIAS: { pattern: $GO } } } }, { kind: attribute, has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] } }
+      - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(update_|add_|for_each_)' } }, { has: { field: object, matches: figure } }] }
+  spectrum-scale:
+    any:
+      - { kind: string, regex: '^[rRuU]?["''](?i:rainbow)(_r)?["'']$' }
+      - { kind: attribute, regex: '(^|\.)(sequential|cyclical|plotlyjs)\.(Rainbow)(_r)?$' }
+transform:
+  T1: { replace: { source: $S, replace: '^([rRuU]?["''])(?i:rainbow)((_r)?["''])$', by: '${1}Viridis${2}' } }
+  FIXED: { replace: { source: $T1, replace: '(^|\.)(sequential|cyclical|plotlyjs)\.Rainbow((_r)?)$', by: '${1}sequential.Viridis${3}' } }
+fix: $FIXED
+metadata: { holds: { FIG: { any: [{ matches: figure-expr }, { matches: figure-type }] } }, fix: unsafe }
+---
+id: rainbow-colorscale
+language: python
+severity: warning
+message: $S selects a spectrum colorscale. An unused coloraxis does not color any values. If a trace uses this scale for numeric color, its CIELAB lightness, 0 for black and 100 for white, rose from 11.8 to 90.7 and fell back to 24.4 along the scale, so the reader cannot tell a high value from a low one by how dark it is. Tufte writes that the mind's eye gives colors no visual order and that shades of gray show quantities better. Use "Greys", or a scale that gets darker with the value such as "Blues" or "Viridis". When the numbers name groups, such as clusters, color them as categories instead.
+rule:
+  pattern: $S
+  matches: spectrum-scale
+  any:
+    - inside:
+        kind: keyword_argument
+        field: value
+        all:
+          - has: { field: name, regex: '^(color_continuous_scale|([a-z0-9]+_)*colorscale(_(sequential|sequentialminus|diverging))?)$' }
+          - inside: { stopBy: end, matches: plotly-call }
+    - inside:
+        kind: pair
+        field: value
+        all:
+          - has: { field: key, regex: '^["'']colorscale["'']$' }
+          - inside: { stopBy: end, matches: plotly-call }
+    - inside:
+        kind: assignment
+        field: right
+        has: { field: left, kind: attribute, all: [{ has: { field: attribute, regex: '^color_continuous_scale$' } }, { has: { field: object, kind: attribute, all: [{ has: { field: attribute, regex: '^defaults$' } }, { has: { field: object, matches: { px: { ALIAS: { pattern: $PX } } } } }] } }] }
+utils:
+  figure-type:
+    kind: type
+    has: { kind: attribute, all: [{ has: { field: attribute, regex: '^Figure(Widget)?$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+  figure-expr:
+    any:
+      - matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } }
+      - kind: call
+        all:
+          - has: { field: function, kind: attribute, has: { field: attribute, regex: '^(update_|add_|for_each_)' } }
+          - has: { stopBy: { not: { any: [{ kind: call }, { kind: attribute }] } }, matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } } }
+  figure:
+    any:
+      - matches: figure-expr
+      - { kind: identifier, pattern: $FIG }
+  plotly-call:
+    kind: call
+    any:
+      - matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } }
+      - has: { field: function, kind: attribute, has: { field: object, any: [{ matches: { go: { ALIAS: { pattern: $GO } } } }, { kind: attribute, has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] } }
+      - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(update_|add_|for_each_)' } }, { has: { field: object, matches: figure } }] }
+  spectrum-scale:
+    any:
+      - { kind: string, regex: '^[rRuU]?["''](?i:turbo)(_r)?["'']$' }
+      - { kind: attribute, regex: '(^|\.)(sequential|cyclical|plotlyjs)\.(Turbo)(_r)?$' }
+transform:
+  T1: { replace: { source: $S, replace: '^([rRuU]?["''])(?i:turbo)((_r)?["''])$', by: '${1}Viridis${2}' } }
+  FIXED: { replace: { source: $T1, replace: '(^|\.)(sequential|cyclical|plotlyjs)\.Turbo((_r)?)$', by: '${1}sequential.Viridis${3}' } }
+fix: $FIXED
+metadata: { holds: { FIG: { any: [{ matches: figure-expr }, { matches: figure-type }] } }, fix: unsafe }
+---
+id: rainbow-colorscale
+language: python
+severity: warning
+message: $S selects a spectrum colorscale. An unused coloraxis does not color any values. If a trace uses this scale for numeric color, its CIELAB lightness, 0 for black and 100 for white, rose from 53.2 to 88.2, fell to 34.0 and rose to 53.2 along the scale, so the reader cannot tell a high value from a low one by how dark it is. Tufte writes that the mind's eye gives colors no visual order and that shades of gray show quantities better. Use "Greys", or a scale that gets darker with the value such as "Blues" or "Viridis". When the numbers name groups, such as clusters, color them as categories instead.
+rule:
+  pattern: $S
+  matches: spectrum-scale
+  any:
+    - inside:
+        kind: keyword_argument
+        field: value
+        all:
+          - has: { field: name, regex: '^(color_continuous_scale|([a-z0-9]+_)*colorscale(_(sequential|sequentialminus|diverging))?)$' }
+          - inside: { stopBy: end, matches: plotly-call }
+    - inside:
+        kind: pair
+        field: value
+        all:
+          - has: { field: key, regex: '^["'']colorscale["'']$' }
+          - inside: { stopBy: end, matches: plotly-call }
+    - inside:
+        kind: assignment
+        field: right
+        has: { field: left, kind: attribute, all: [{ has: { field: attribute, regex: '^color_continuous_scale$' } }, { has: { field: object, kind: attribute, all: [{ has: { field: attribute, regex: '^defaults$' } }, { has: { field: object, matches: { px: { ALIAS: { pattern: $PX } } } } }] } }] }
+utils:
+  figure-type:
+    kind: type
+    has: { kind: attribute, all: [{ has: { field: attribute, regex: '^Figure(Widget)?$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+  figure-expr:
+    any:
+      - matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } }
+      - kind: call
+        all:
+          - has: { field: function, kind: attribute, has: { field: attribute, regex: '^(update_|add_|for_each_)' } }
+          - has: { stopBy: { not: { any: [{ kind: call }, { kind: attribute }] } }, matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } } }
+  figure:
+    any:
+      - matches: figure-expr
+      - { kind: identifier, pattern: $FIG }
+  plotly-call:
+    kind: call
+    any:
+      - matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } }
+      - has: { field: function, kind: attribute, has: { field: object, any: [{ matches: { go: { ALIAS: { pattern: $GO } } } }, { kind: attribute, has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] } }
+      - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(update_|add_|for_each_)' } }, { has: { field: object, matches: figure } }] }
+  spectrum-scale:
+    any:
+      - { kind: string, regex: '^[rRuU]?["''](?i:hsv)(_r)?["'']$' }
+      - { kind: attribute, regex: '(^|\.)(sequential|cyclical|plotlyjs)\.(HSV)(_r)?$' }
+transform:
+  T1: { replace: { source: $S, replace: '^([rRuU]?["''])(?i:hsv)((_r)?["''])$', by: '${1}Viridis${2}' } }
+  FIXED: { replace: { source: $T1, replace: '(^|\.)(sequential|cyclical|plotlyjs)\.HSV((_r)?)$', by: '${1}sequential.Viridis${3}' } }
+fix: $FIXED
+metadata: { holds: { FIG: { any: [{ matches: figure-expr }, { matches: figure-type }] } }, fix: unsafe }

@@ -184,16 +184,20 @@ async fn real_store_retries_body_io_but_not_invalid_compression() {
 }
 
 struct Provider {
+    fallback_url: Option<String>,
     calls: Mutex<Vec<RequestArgs>>,
     status: AtomicU16,
     body: Mutex<Vec<u8>>,
 }
 #[async_trait]
 impl NetworkProvider for Provider {
+    fn does_not_follow_redirects(&self) -> bool {
+        true
+    }
     async fn send(&self, _: &HttpMethod, args: &RequestArgs) -> Response {
         self.calls.lock().push(args.clone());
         Response {
-            status_code: Some(if args.url.contains("proxy.test") {
+            status_code: Some(if Some(&args.url) != self.fallback_url.as_ref() {
                 self.status.load(Ordering::SeqCst)
             } else {
                 200
@@ -231,29 +235,31 @@ fn setup_with_attempts(
     deltas: bool,
     attempts: Option<i64>,
 ) -> (StatsigHttpSpecsAdapter, Arc<Provider>, Arc<Listener>) {
+    setup_with_options(StatsigOptions {
+        specs_url: Some("https://proxy.test".into()),
+        enable_dcs_deltas: Some(deltas),
+        state_read_primary_attempts: attempts,
+        ..Default::default()
+    })
+}
+
+fn setup_with_options(
+    mut options: StatsigOptions,
+) -> (StatsigHttpSpecsAdapter, Arc<Provider>, Arc<Listener>) {
     static NEXT_KEY: AtomicUsize = AtomicUsize::new(0);
     let sdk_key = format!(
         "secret-retry-test-{}",
         NEXT_KEY.fetch_add(1, Ordering::SeqCst)
     );
+    options.fallback_to_statsig_api = Some(true);
+    let mut adapter = StatsigHttpSpecsAdapter::new(&sdk_key, Some(&options), None);
     let provider = Arc::new(Provider {
+        fallback_url: adapter.fallback_url.clone(),
         calls: Mutex::new(Vec::new()),
         status: AtomicU16::new(503),
         body: Mutex::new(br#"{"has_updates":false}"#.to_vec()),
     });
-    let mut adapter = StatsigHttpSpecsAdapter::new(
-        &sdk_key,
-        Some(&StatsigOptions {
-            specs_url: Some("https://proxy.test".into()),
-            fallback_to_statsig_api: Some(true),
-            enable_dcs_deltas: Some(deltas),
-            state_read_primary_attempts: attempts,
-            ..Default::default()
-        }),
-        None,
-    );
-    // Replace both network owners so hydration uses the same deterministic provider.
-    let mut network = NetworkClient::new(&sdk_key, None, None);
+    let mut network = NetworkClient::new(&sdk_key, None, Some(&options));
     let net_provider: Arc<dyn NetworkProvider> = provider.clone();
     network.set_network_provider_for_test(Arc::downgrade(&net_provider));
     adapter.network = Arc::new(network);
@@ -566,7 +572,7 @@ async fn maximum_fallback_index_reports_error_without_overflow() {
             },
             None,
             false,
-            true,
+            crate::networking::ReadKind::Specs,
             u32::MAX,
         )
         .await
@@ -665,4 +671,59 @@ async fn source_metadata_omits_userinfo_without_changing_requests() {
         assert!(found, "missing config sync metric for status {status}");
     }
     assert_eq!(provider.calls.lock().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_throttle_spends_specs_attempts_and_preserves_fallback_for_503() {
+    let (adapter, provider, _) = setup_with_options(StatsigOptions {
+        specs_url: Some("https://proxy.test".into()),
+        experimental_flags: Some(["state_read_429_retry".into()].into()),
+        state_read_primary_attempts: Some(3),
+        ..Default::default()
+    });
+    provider.status.store(429, Ordering::SeqCst);
+    assert!(
+        adapter
+            .manually_sync_specs(SpecsInfo::empty(), SpecsSyncTrigger::Initial)
+            .await
+            .is_err()
+    );
+    {
+        let calls = provider.calls.lock();
+        assert_eq!(calls.len(), 3);
+        assert!(calls.iter().all(|r| r.url == adapter.specs_url));
+    }
+    provider.calls.lock().clear();
+    let mut sync =
+        Box::pin(adapter.manually_sync_specs(SpecsInfo::empty(), SpecsSyncTrigger::Initial));
+    // The last throttle from the previous sync still applies.
+    assert!(futures::poll!(&mut sync).is_pending());
+    assert!(provider.calls.lock().is_empty());
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert!(futures::poll!(&mut sync).is_pending());
+    assert_eq!(provider.calls.lock().len(), 1);
+    provider.status.store(503, Ordering::SeqCst);
+    sync.await.unwrap();
+    let calls = provider.calls.lock();
+    assert_eq!(calls.len(), 4);
+    assert!(calls[..3].iter().all(|r| r.url == adapter.specs_url));
+    assert_eq!(Some(&calls[3].url), adapter.fallback_url.as_ref());
+}
+
+#[tokio::test(start_paused = true)]
+async fn default_cdn_specs_retry_429() {
+    let (adapter, provider, _) = setup_with_options(StatsigOptions {
+        experimental_flags: Some(["state_read_429_retry".into()].into()),
+        ..Default::default()
+    });
+    provider.status.store(429, Ordering::SeqCst);
+    let mut sync =
+        Box::pin(adapter.manually_sync_specs(SpecsInfo::empty(), SpecsSyncTrigger::Initial));
+    assert!(futures::poll!(&mut sync).is_pending());
+    assert_eq!(provider.calls.lock().len(), 1);
+    provider.status.store(200, Ordering::SeqCst);
+    sync.await.unwrap();
+    let calls = provider.calls.lock();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].url, calls[1].url);
 }

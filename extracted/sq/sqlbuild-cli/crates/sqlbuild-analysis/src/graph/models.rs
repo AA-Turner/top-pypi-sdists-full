@@ -1,0 +1,125 @@
+//! The project graph, the resources it is built from and selector failures.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use crate::assembly::project::types::ObjectKey;
+use crate::graph::errors::SelectorError;
+
+/// Dependency lists indexed without losing project insertion order.
+#[derive(Debug, Default)]
+pub(crate) struct OrderedEdges {
+    pub(crate) entries: Vec<(ObjectKey, Vec<ObjectKey>)>,
+    pub(crate) index: HashMap<ObjectKey, usize>,
+}
+
+/// One graph resource in project order: its key, upstream keys, tags and model folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GraphResource {
+    pub key: ObjectKey,
+    pub deps: Vec<ObjectKey>,
+    pub tags: Vec<String>,
+    /// A model's directory relative to the project, `models/` prefix optional; `None` otherwise.
+    pub folder: Option<String>,
+}
+
+/// Python's `ProjectGraph` indexes, each in Python's dict insertion order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProjectGraph {
+    /// Lineage edges with SQL tests stripped.
+    pub upstream: Vec<(ObjectKey, Vec<ObjectKey>)>,
+    /// Inverted edges, each list sorted by `(resource type, name)`.
+    pub downstream: Vec<(ObjectKey, Vec<ObjectKey>)>,
+    /// Tag to keys, keys in first-tagged order.
+    pub tags: Vec<(String, Vec<ObjectKey>)>,
+    /// Model key to its folder below `models/`.
+    pub paths: Vec<(ObjectKey, String)>,
+    /// Selector name to key; a later resource with the same name replaces the key in place.
+    pub names: Vec<(String, ObjectKey)>,
+    pub(crate) upstream_index: HashMap<ObjectKey, usize>,
+    pub(crate) downstream_index: HashMap<ObjectKey, usize>,
+    pub(crate) name_index: HashMap<String, usize>,
+    /// Each job and job group's resolved selection, or why it fails; `None` until a command attaches jobs.
+    pub jobs: Option<BTreeMap<String, Result<BTreeSet<ObjectKey>, SelectorError>>>,
+    /// The audit names `audit:` selects; `None` where a command cannot select audits.
+    pub audits: Option<BTreeSet<String>>,
+    /// What each run named by `run:`, `failed:` or `skipped:` selected, by the ID as typed; `None` until a command attaches them.
+    pub runs: Option<BTreeMap<String, RunResults>>,
+}
+
+/// A past run's results as selector keys; audits are `("audit", name)` keys.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunResults {
+    /// Everything the run selected.
+    pub selected: BTreeSet<ObjectKey>,
+    /// What didn't succeed: failed, cancelled and never-reached nodes, and failed audits.
+    pub failed: BTreeSet<ObjectKey>,
+    /// What the run skipped because something it depends on failed.
+    pub skipped: BTreeSet<ObjectKey>,
+}
+
+/// What one job or job group selects: its own selector tokens, its member jobs, or resolved keys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JobSelection {
+    Job {
+        select: Vec<String>,
+        exclude: Vec<String>,
+    },
+    Group {
+        members: Vec<String>,
+    },
+    /// A selection already resolved, such as a published job's.
+    Resolved {
+        keys: Vec<ObjectKey>,
+    },
+}
+
+/// One parsed selector token: `kind:value` (kind `name` when bare) or `start~end`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ParsedSelector {
+    Kind {
+        kind: String,
+        value: String,
+        upstream: bool,
+        downstream: bool,
+    },
+    Path {
+        start: String,
+        end: String,
+        upstream: bool,
+        downstream: bool,
+    },
+}
+
+/// Which resources `expand_required_build_resources` adds around a selected scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BuildResources {
+    pub upstream_functions: bool,
+    pub upstream_seeds: bool,
+    pub downstream_functions: bool,
+}
+
+impl BuildResources {
+    /// What `--select`/`--exclude` resolution adds: upstream functions only.
+    pub const SELECTION: Self = Self {
+        upstream_functions: true,
+        upstream_seeds: false,
+        downstream_functions: false,
+    };
+}
+
+/// Python's `ProjectGraph` indexes as handed in, in Python's dict order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GraphIndexes {
+    pub names: Vec<(String, ObjectKey)>,
+    pub upstream: Vec<(ObjectKey, Vec<ObjectKey>)>,
+    pub downstream: Vec<(ObjectKey, Vec<ObjectKey>)>,
+    pub tags: Vec<(String, Vec<ObjectKey>)>,
+    pub paths: Vec<(ObjectKey, String)>,
+}
+
+/// Which edge direction a graph query follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EdgeDirection {
+    Upstream,
+    Downstream,
+}

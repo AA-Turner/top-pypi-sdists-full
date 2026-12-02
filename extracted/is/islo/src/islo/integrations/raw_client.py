@@ -6,27 +6,44 @@ from json.decoder import JSONDecodeError
 from ..core.api_error import ApiError
 from ..core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
 from ..core.http_response import AsyncHttpResponse, HttpResponse
-from ..core.jsonable_encoder import jsonable_encoder
+from ..core.jsonable_encoder import encode_path_param
+from ..core.pagination import AsyncPager, SyncPager
 from ..core.parse_error import ParsingError
 from ..core.pydantic_utilities import parse_obj_as
 from ..core.request_options import RequestOptions
 from ..core.serialization import convert_and_respect_annotation_metadata
+from ..errors.bad_gateway_error import BadGatewayError
 from ..errors.bad_request_error import BadRequestError
+from ..errors.conflict_error import ConflictError
 from ..errors.forbidden_error import ForbiddenError
 from ..errors.not_found_error import NotFoundError
+from ..errors.service_unavailable_error import ServiceUnavailableError
+from ..errors.too_many_requests_error import TooManyRequestsError
 from ..errors.unauthorized_error import UnauthorizedError
 from ..errors.unprocessable_entity_error import UnprocessableEntityError
 from ..types.auth_method import AuthMethod
 from ..types.custom_integration import CustomIntegration
 from ..types.custom_service_create_response import CustomServiceCreateResponse
-from ..types.custom_services_response import CustomServicesResponse
 from ..types.error_response import ErrorResponse
 from ..types.integration_detail_response import IntegrationDetailResponse
 from ..types.integration_level import IntegrationLevel
-from ..types.integration_list_response import IntegrationListResponse
-from ..types.integration_providers_response import IntegrationProvidersResponse
+from ..types.jira_forge_connect_response import JiraForgeConnectResponse
+from ..types.jira_pair_preview_response import JiraPairPreviewResponse
+from ..types.jira_site_disconnect_response import JiraSiteDisconnectResponse
+from ..types.jira_site_response import JiraSiteResponse
+from ..types.list_page_custom_service import ListPageCustomService
+from ..types.list_page_git_lab_project import ListPageGitLabProject
+from ..types.list_page_integration_provider import ListPageIntegrationProvider
+from ..types.list_page_integration_status import ListPageIntegrationStatus
+from ..types.list_page_jira_site_response import ListPageJiraSiteResponse
+from ..types.list_page_trigger_catalog_item import ListPageTriggerCatalogItem
+from ..types.manager_factory_target import ManagerFactoryTarget
+from ..types.timestamp_range import TimestampRange
 from ..types.trigger_catalog_item import TriggerCatalogItem
-from ..types.trigger_catalog_list_response import TriggerCatalogListResponse
+from ..types.trigger_event_detail import TriggerEventDetail
+from ..types.trigger_event_page import TriggerEventPage
+from ..types.trigger_event_summary import TriggerEventSummary
+from .types.list_integration_trigger_events_request_sort import ListIntegrationTriggerEventsRequestSort
 from pydantic import ValidationError
 
 # this is used as the default value for optional parameters
@@ -37,152 +54,21 @@ class RawIntegrationsClient:
     def __init__(self, *, client_wrapper: SyncClientWrapper):
         self._client_wrapper = client_wrapper
 
-    def list_integration_providers(
-        self, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> HttpResponse[IntegrationProvidersResponse]:
-        """
-        Return the integration providers available to connect from Islo, including the supported authentication methods and connection scopes.
-
-        Parameters
-        ----------
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        HttpResponse[IntegrationProvidersResponse]
-            Successful Response
-        """
-        _response = self._client_wrapper.httpx_client.request(
-            "integrations/providers",
-            base_url=self._client_wrapper.get_environment().control,
-            method="GET",
-            request_options=request_options,
-        )
-        try:
-            if 200 <= _response.status_code < 300:
-                _data = typing.cast(
-                    IntegrationProvidersResponse,
-                    parse_obj_as(
-                        type_=IntegrationProvidersResponse,  # type: ignore
-                        object_=_response.json(),
-                    ),
-                )
-                return HttpResponse(response=_response, data=_data)
-            _response_json = _response.json()
-        except JSONDecodeError:
-            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
-        except ValidationError as e:
-            raise ParsingError(
-                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
-            )
-        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
-
-    def list_integration_triggers(
-        self, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> HttpResponse[TriggerCatalogListResponse]:
-        """
-        Parameters
-        ----------
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        HttpResponse[TriggerCatalogListResponse]
-            Successful Response
-        """
-        _response = self._client_wrapper.httpx_client.request(
-            "integrations/triggers",
-            base_url=self._client_wrapper.get_environment().control,
-            method="GET",
-            request_options=request_options,
-        )
-        try:
-            if 200 <= _response.status_code < 300:
-                _data = typing.cast(
-                    TriggerCatalogListResponse,
-                    parse_obj_as(
-                        type_=TriggerCatalogListResponse,  # type: ignore
-                        object_=_response.json(),
-                    ),
-                )
-                return HttpResponse(response=_response, data=_data)
-            _response_json = _response.json()
-        except JSONDecodeError:
-            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
-        except ValidationError as e:
-            raise ParsingError(
-                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
-            )
-        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
-
-    def get_integration_trigger(
-        self, provider: str, trigger_name: str, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> HttpResponse[TriggerCatalogItem]:
-        """
-        Parameters
-        ----------
-        provider : str
-
-        trigger_name : str
-
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        HttpResponse[TriggerCatalogItem]
-            Successful Response
-        """
-        _response = self._client_wrapper.httpx_client.request(
-            f"integrations/triggers/{jsonable_encoder(provider)}/{jsonable_encoder(trigger_name)}",
-            base_url=self._client_wrapper.get_environment().control,
-            method="GET",
-            request_options=request_options,
-        )
-        try:
-            if 200 <= _response.status_code < 300:
-                _data = typing.cast(
-                    TriggerCatalogItem,
-                    parse_obj_as(
-                        type_=TriggerCatalogItem,  # type: ignore
-                        object_=_response.json(),
-                    ),
-                )
-                return HttpResponse(response=_response, data=_data)
-            if _response.status_code == 422:
-                raise UnprocessableEntityError(
-                    headers=dict(_response.headers),
-                    body=typing.cast(
-                        typing.Any,
-                        parse_obj_as(
-                            type_=typing.Any,  # type: ignore
-                            object_=_response.json(),
-                        ),
-                    ),
-                )
-            _response_json = _response.json()
-        except JSONDecodeError:
-            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
-        except ValidationError as e:
-            raise ParsingError(
-                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
-            )
-        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
-
     def list_integrations(
         self, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> HttpResponse[IntegrationListResponse]:
+    ) -> HttpResponse[ListPageIntegrationStatus]:
         """
         List the integrations the user/tenant has connected.
 
-        Includes preset providers (from the PROVIDERS registry) and tenant-scoped
+        Includes preset providers (from the configured providers) and tenant-scoped
         custom outbound apps (filtered out of Descope's load_all_applications).
         Returns one entry per connected (provider, scope, auth_type) slot, so a
         provider with both a personal api_key and a personal oauth token will
-        appear twice. Disconnected slots are not emitted; clients that need a
-        list of available-but-not-connected providers should call
+        appear twice. A workspace grant whose installation was not finalized is
+        also emitted, with ``connected=false`` and ``requires_reconnection=true``,
+        so it can be reconnected or disconnected; always check ``connected``.
+        Other disconnected slots are not emitted; clients that need a list of
+        available-but-not-connected providers should call
         ``GET /integrations/providers`` instead.
 
         Parameters
@@ -192,7 +78,7 @@ class RawIntegrationsClient:
 
         Returns
         -------
-        HttpResponse[IntegrationListResponse]
+        HttpResponse[ListPageIntegrationStatus]
             Successful Response
         """
         _response = self._client_wrapper.httpx_client.request(
@@ -204,9 +90,9 @@ class RawIntegrationsClient:
         try:
             if 200 <= _response.status_code < 300:
                 _data = typing.cast(
-                    IntegrationListResponse,
+                    ListPageIntegrationStatus,
                     parse_obj_as(
-                        type_=IntegrationListResponse,  # type: ignore
+                        type_=ListPageIntegrationStatus,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
@@ -253,9 +139,526 @@ class RawIntegrationsClient:
             )
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
+    def connect_atlassian_forge(
+        self, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[JiraForgeConnectResponse]:
+        """
+        Parameters
+        ----------
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[JiraForgeConnectResponse]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "integrations/atlassian/forge/connect",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    JiraForgeConnectResponse,
+                    parse_obj_as(
+                        type_=JiraForgeConnectResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def confirm_atlassian_forge_pair_code(
+        self, *, code: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[JiraSiteResponse]:
+        """
+        Parameters
+        ----------
+        code : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[JiraSiteResponse]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "integrations/atlassian/forge/pair-confirm",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            json={
+                "code": code,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    JiraSiteResponse,
+                    parse_obj_as(
+                        type_=JiraSiteResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def preview_atlassian_forge_pair_code(
+        self, *, code: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[JiraPairPreviewResponse]:
+        """
+        Parameters
+        ----------
+        code : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[JiraPairPreviewResponse]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "integrations/atlassian/forge/pair-preview",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            json={
+                "code": code,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    JiraPairPreviewResponse,
+                    parse_obj_as(
+                        type_=JiraPairPreviewResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def list_atlassian_forge_sites(
+        self,
+        *,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        sort: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[ListPageJiraSiteResponse]:
+        """
+        Parameters
+        ----------
+        limit : typing.Optional[int]
+
+        cursor : typing.Optional[str]
+
+        sort : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[ListPageJiraSiteResponse]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "integrations/atlassian/forge/sites",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            params={
+                "limit": limit,
+                "cursor": cursor,
+                "sort": sort,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ListPageJiraSiteResponse,
+                    parse_obj_as(
+                        type_=ListPageJiraSiteResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def disconnect_atlassian_forge_site(
+        self, public_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[JiraSiteDisconnectResponse]:
+        """
+        Parameters
+        ----------
+        public_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[JiraSiteDisconnectResponse]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"integrations/atlassian/forge/sites/{encode_path_param(public_id)}",
+            base_url=self._client_wrapper.get_environment().control,
+            method="DELETE",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    JiraSiteDisconnectResponse,
+                    parse_obj_as(
+                        type_=JiraSiteDisconnectResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
     def list_custom_services(
         self, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> HttpResponse[CustomServicesResponse]:
+    ) -> HttpResponse[ListPageCustomService]:
         """
         List custom service definitions in the current tenant (catalog view).
 
@@ -272,7 +675,7 @@ class RawIntegrationsClient:
 
         Returns
         -------
-        HttpResponse[CustomServicesResponse]
+        HttpResponse[ListPageCustomService]
             Successful Response
         """
         _response = self._client_wrapper.httpx_client.request(
@@ -284,9 +687,9 @@ class RawIntegrationsClient:
         try:
             if 200 <= _response.status_code < 300:
                 _data = typing.cast(
-                    CustomServicesResponse,
+                    ListPageCustomService,
                     parse_obj_as(
-                        type_=CustomServicesResponse,  # type: ignore
+                        type_=ListPageCustomService,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
@@ -436,24 +839,24 @@ class RawIntegrationsClient:
 
     def disconnect_custom_integration(
         self,
-        descope_app_id: str,
+        provider: str,
         *,
         scope: typing.Optional[IntegrationLevel] = None,
         delete_app: typing.Optional[bool] = None,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[typing.Dict[str, typing.Any]]:
         """
-        Disconnect a custom integration by its Descope app ID.
+        Disconnect a custom integration by its stable provider slug.
 
-        Authorization is by deterministic-ID prefix: only apps whose ID matches
-        ``cust-{tenant-prefix}-`` are accepted, which scopes the operation to the
-        caller's workspace without a DB lookup. ``scope`` selects which side's
-        tokens to revoke (per-user vs tenant-wide); ``delete_app=true`` removes
-        the Descope app entirely (affects every user in the workspace).
+        The provider is resolved only within the authenticated tenant's custom
+        service catalog, so callers cannot target another workspace. ``scope`` selects
+        which side's tokens to revoke (per-user vs tenant-wide);
+        ``delete_app=true`` removes the Descope app entirely (affects every user in
+        the workspace).
 
         Parameters
         ----------
-        descope_app_id : str
+        provider : str
 
         scope : typing.Optional[IntegrationLevel]
             Which token to revoke: 'user' (this user's personal) or 'tenant' (workspace)
@@ -470,7 +873,7 @@ class RawIntegrationsClient:
             Successful Response
         """
         _response = self._client_wrapper.httpx_client.request(
-            f"integrations/custom/{jsonable_encoder(descope_app_id)}",
+            f"integrations/custom/{encode_path_param(provider)}",
             base_url=self._client_wrapper.get_environment().control,
             method="DELETE",
             params={
@@ -553,6 +956,587 @@ class RawIntegrationsClient:
             )
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
+    def list_gitlab_projects(
+        self,
+        *,
+        q: typing.Optional[str] = None,
+        cursor: typing.Optional[str] = None,
+        limit: typing.Optional[int] = None,
+        sort: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[ListPageGitLabProject]:
+        """
+        List the connected group's projects the Islo bot can push to.
+
+        Parameters
+        ----------
+        q : typing.Optional[str]
+
+        cursor : typing.Optional[str]
+
+        limit : typing.Optional[int]
+
+        sort : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[ListPageGitLabProject]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "integrations/gitlab/projects",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            params={
+                "q": q,
+                "cursor": cursor,
+                "limit": limit,
+                "sort": sort,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ListPageGitLabProject,
+                    parse_obj_as(
+                        type_=ListPageGitLabProject,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 502:
+                raise BadGatewayError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def get_integration_manager_targets(
+        self, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[typing.List[ManagerFactoryTarget]]:
+        """
+        Parameters
+        ----------
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[typing.List[ManagerFactoryTarget]]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "integrations/manager-targets",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    typing.List[ManagerFactoryTarget],
+                    parse_obj_as(
+                        type_=typing.List[ManagerFactoryTarget],  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def set_integration_manager_target(
+        self,
+        installation_id: str,
+        *,
+        factory_id: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[ManagerFactoryTarget]:
+        """
+        Parameters
+        ----------
+        installation_id : str
+
+        factory_id : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[ManagerFactoryTarget]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"integrations/manager-targets/{encode_path_param(installation_id)}",
+            base_url=self._client_wrapper.get_environment().control,
+            method="PUT",
+            json={
+                "factory_id": factory_id,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ManagerFactoryTarget,
+                    parse_obj_as(
+                        type_=ManagerFactoryTarget,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def list_integration_providers(
+        self, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[ListPageIntegrationProvider]:
+        """
+        Return the integration providers available to connect from Islo, including the supported authentication methods and connection scopes.
+
+        Parameters
+        ----------
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[ListPageIntegrationProvider]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "integrations/providers",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ListPageIntegrationProvider,
+                    parse_obj_as(
+                        type_=ListPageIntegrationProvider,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def list_integration_trigger_events(
+        self,
+        *,
+        cursor: typing.Optional[str] = None,
+        limit: typing.Optional[int] = None,
+        sort: typing.Optional[ListIntegrationTriggerEventsRequestSort] = None,
+        provider: typing.Optional[typing.Sequence[str]] = None,
+        event_name: typing.Optional[typing.Sequence[str]] = None,
+        invocation_status: typing.Optional[typing.Sequence[str]] = None,
+        outcome: typing.Optional[typing.Sequence[str]] = None,
+        received_at: typing.Optional[TimestampRange] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> SyncPager[TriggerEventSummary, TriggerEventPage]:
+        """
+        Parameters
+        ----------
+        cursor : typing.Optional[str]
+
+        limit : typing.Optional[int]
+
+        sort : typing.Optional[ListIntegrationTriggerEventsRequestSort]
+
+        provider : typing.Optional[typing.Sequence[str]]
+
+        event_name : typing.Optional[typing.Sequence[str]]
+
+        invocation_status : typing.Optional[typing.Sequence[str]]
+
+        outcome : typing.Optional[typing.Sequence[str]]
+
+        received_at : typing.Optional[TimestampRange]
+            received_at range. Operators: gte, gt, lte, lt. Serialized as received_at[gte]=…&received_at[lt]=…
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        SyncPager[TriggerEventSummary, TriggerEventPage]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "integrations/trigger-events",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            params={
+                "cursor": cursor,
+                "limit": limit,
+                "sort": sort,
+                "provider": provider,
+                "event_name": event_name,
+                "invocation_status": invocation_status,
+                "outcome": outcome,
+                "received_at": convert_and_respect_annotation_metadata(
+                    object_=received_at, annotation=TimestampRange, direction="write"
+                ),
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _parsed_response = typing.cast(
+                    TriggerEventPage,
+                    parse_obj_as(
+                        type_=TriggerEventPage,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                _items = _parsed_response.items
+                _parsed_next = _parsed_response.next_cursor
+                _has_next = _parsed_next is not None and _parsed_next != ""
+                _get_next = lambda: self.list_integration_trigger_events(
+                    cursor=_parsed_next,
+                    limit=limit,
+                    sort=sort,
+                    provider=provider,
+                    event_name=event_name,
+                    invocation_status=invocation_status,
+                    outcome=outcome,
+                    received_at=received_at,
+                    request_options=request_options,
+                )
+                return SyncPager(has_next=_has_next, items=_items, get_next=_get_next, response=_parsed_response)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def get_integration_trigger_event(
+        self, event_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[TriggerEventDetail]:
+        """
+        Parameters
+        ----------
+        event_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[TriggerEventDetail]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"integrations/trigger-events/{encode_path_param(event_id)}",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    TriggerEventDetail,
+                    parse_obj_as(
+                        type_=TriggerEventDetail,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def list_integration_triggers(
+        self, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[ListPageTriggerCatalogItem]:
+        """
+        Parameters
+        ----------
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[ListPageTriggerCatalogItem]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "integrations/triggers",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ListPageTriggerCatalogItem,
+                    parse_obj_as(
+                        type_=ListPageTriggerCatalogItem,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def list_connected_integration_triggers(
+        self, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[ListPageTriggerCatalogItem]:
+        """
+        Parameters
+        ----------
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[ListPageTriggerCatalogItem]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "integrations/triggers/connected",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ListPageTriggerCatalogItem,
+                    parse_obj_as(
+                        type_=ListPageTriggerCatalogItem,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def get_integration_trigger(
+        self, provider: str, trigger_name: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[TriggerCatalogItem]:
+        """
+        Parameters
+        ----------
+        provider : str
+
+        trigger_name : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[TriggerCatalogItem]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"integrations/triggers/{encode_path_param(provider)}/{encode_path_param(trigger_name)}",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    TriggerCatalogItem,
+                    parse_obj_as(
+                        type_=TriggerCatalogItem,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
     def get_integration_status(
         self, provider: str, *, request_options: typing.Optional[RequestOptions] = None
     ) -> HttpResponse[IntegrationDetailResponse]:
@@ -574,7 +1558,7 @@ class RawIntegrationsClient:
             Successful Response
         """
         _response = self._client_wrapper.httpx_client.request(
-            f"integrations/{jsonable_encoder(provider)}",
+            f"integrations/{encode_path_param(provider)}",
             base_url=self._client_wrapper.get_environment().control,
             method="GET",
             request_options=request_options,
@@ -676,7 +1660,7 @@ class RawIntegrationsClient:
             Successful Response
         """
         _response = self._client_wrapper.httpx_client.request(
-            f"integrations/{jsonable_encoder(provider)}",
+            f"integrations/{encode_path_param(provider)}",
             base_url=self._client_wrapper.get_environment().control,
             method="DELETE",
             params={
@@ -759,207 +1743,26 @@ class RawIntegrationsClient:
             )
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
-    def list_connected_integration_triggers(
-        self, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> HttpResponse[TriggerCatalogListResponse]:
-        """
-        Parameters
-        ----------
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        HttpResponse[TriggerCatalogListResponse]
-            Successful Response
-        """
-        _response = self._client_wrapper.httpx_client.request(
-            "integrations/triggers/connected",
-            base_url=self._client_wrapper.get_environment().control,
-            method="GET",
-            request_options=request_options,
-        )
-        try:
-            if 200 <= _response.status_code < 300:
-                _data = typing.cast(
-                    TriggerCatalogListResponse,
-                    parse_obj_as(
-                        type_=TriggerCatalogListResponse,  # type: ignore
-                        object_=_response.json(),
-                    ),
-                )
-                return HttpResponse(response=_response, data=_data)
-            if _response.status_code == 422:
-                raise UnprocessableEntityError(
-                    headers=dict(_response.headers),
-                    body=typing.cast(
-                        typing.Any,
-                        parse_obj_as(
-                            type_=typing.Any,  # type: ignore
-                            object_=_response.json(),
-                        ),
-                    ),
-                )
-            _response_json = _response.json()
-        except JSONDecodeError:
-            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
-        except ValidationError as e:
-            raise ParsingError(
-                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
-            )
-        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
-
 
 class AsyncRawIntegrationsClient:
     def __init__(self, *, client_wrapper: AsyncClientWrapper):
         self._client_wrapper = client_wrapper
 
-    async def list_integration_providers(
-        self, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> AsyncHttpResponse[IntegrationProvidersResponse]:
-        """
-        Return the integration providers available to connect from Islo, including the supported authentication methods and connection scopes.
-
-        Parameters
-        ----------
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        AsyncHttpResponse[IntegrationProvidersResponse]
-            Successful Response
-        """
-        _response = await self._client_wrapper.httpx_client.request(
-            "integrations/providers",
-            base_url=self._client_wrapper.get_environment().control,
-            method="GET",
-            request_options=request_options,
-        )
-        try:
-            if 200 <= _response.status_code < 300:
-                _data = typing.cast(
-                    IntegrationProvidersResponse,
-                    parse_obj_as(
-                        type_=IntegrationProvidersResponse,  # type: ignore
-                        object_=_response.json(),
-                    ),
-                )
-                return AsyncHttpResponse(response=_response, data=_data)
-            _response_json = _response.json()
-        except JSONDecodeError:
-            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
-        except ValidationError as e:
-            raise ParsingError(
-                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
-            )
-        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
-
-    async def list_integration_triggers(
-        self, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> AsyncHttpResponse[TriggerCatalogListResponse]:
-        """
-        Parameters
-        ----------
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        AsyncHttpResponse[TriggerCatalogListResponse]
-            Successful Response
-        """
-        _response = await self._client_wrapper.httpx_client.request(
-            "integrations/triggers",
-            base_url=self._client_wrapper.get_environment().control,
-            method="GET",
-            request_options=request_options,
-        )
-        try:
-            if 200 <= _response.status_code < 300:
-                _data = typing.cast(
-                    TriggerCatalogListResponse,
-                    parse_obj_as(
-                        type_=TriggerCatalogListResponse,  # type: ignore
-                        object_=_response.json(),
-                    ),
-                )
-                return AsyncHttpResponse(response=_response, data=_data)
-            _response_json = _response.json()
-        except JSONDecodeError:
-            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
-        except ValidationError as e:
-            raise ParsingError(
-                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
-            )
-        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
-
-    async def get_integration_trigger(
-        self, provider: str, trigger_name: str, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> AsyncHttpResponse[TriggerCatalogItem]:
-        """
-        Parameters
-        ----------
-        provider : str
-
-        trigger_name : str
-
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        AsyncHttpResponse[TriggerCatalogItem]
-            Successful Response
-        """
-        _response = await self._client_wrapper.httpx_client.request(
-            f"integrations/triggers/{jsonable_encoder(provider)}/{jsonable_encoder(trigger_name)}",
-            base_url=self._client_wrapper.get_environment().control,
-            method="GET",
-            request_options=request_options,
-        )
-        try:
-            if 200 <= _response.status_code < 300:
-                _data = typing.cast(
-                    TriggerCatalogItem,
-                    parse_obj_as(
-                        type_=TriggerCatalogItem,  # type: ignore
-                        object_=_response.json(),
-                    ),
-                )
-                return AsyncHttpResponse(response=_response, data=_data)
-            if _response.status_code == 422:
-                raise UnprocessableEntityError(
-                    headers=dict(_response.headers),
-                    body=typing.cast(
-                        typing.Any,
-                        parse_obj_as(
-                            type_=typing.Any,  # type: ignore
-                            object_=_response.json(),
-                        ),
-                    ),
-                )
-            _response_json = _response.json()
-        except JSONDecodeError:
-            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
-        except ValidationError as e:
-            raise ParsingError(
-                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
-            )
-        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
-
     async def list_integrations(
         self, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> AsyncHttpResponse[IntegrationListResponse]:
+    ) -> AsyncHttpResponse[ListPageIntegrationStatus]:
         """
         List the integrations the user/tenant has connected.
 
-        Includes preset providers (from the PROVIDERS registry) and tenant-scoped
+        Includes preset providers (from the configured providers) and tenant-scoped
         custom outbound apps (filtered out of Descope's load_all_applications).
         Returns one entry per connected (provider, scope, auth_type) slot, so a
         provider with both a personal api_key and a personal oauth token will
-        appear twice. Disconnected slots are not emitted; clients that need a
-        list of available-but-not-connected providers should call
+        appear twice. A workspace grant whose installation was not finalized is
+        also emitted, with ``connected=false`` and ``requires_reconnection=true``,
+        so it can be reconnected or disconnected; always check ``connected``.
+        Other disconnected slots are not emitted; clients that need a list of
+        available-but-not-connected providers should call
         ``GET /integrations/providers`` instead.
 
         Parameters
@@ -969,7 +1772,7 @@ class AsyncRawIntegrationsClient:
 
         Returns
         -------
-        AsyncHttpResponse[IntegrationListResponse]
+        AsyncHttpResponse[ListPageIntegrationStatus]
             Successful Response
         """
         _response = await self._client_wrapper.httpx_client.request(
@@ -981,9 +1784,9 @@ class AsyncRawIntegrationsClient:
         try:
             if 200 <= _response.status_code < 300:
                 _data = typing.cast(
-                    IntegrationListResponse,
+                    ListPageIntegrationStatus,
                     parse_obj_as(
-                        type_=IntegrationListResponse,  # type: ignore
+                        type_=ListPageIntegrationStatus,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
@@ -1030,9 +1833,526 @@ class AsyncRawIntegrationsClient:
             )
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
+    async def connect_atlassian_forge(
+        self, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[JiraForgeConnectResponse]:
+        """
+        Parameters
+        ----------
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[JiraForgeConnectResponse]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "integrations/atlassian/forge/connect",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    JiraForgeConnectResponse,
+                    parse_obj_as(
+                        type_=JiraForgeConnectResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def confirm_atlassian_forge_pair_code(
+        self, *, code: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[JiraSiteResponse]:
+        """
+        Parameters
+        ----------
+        code : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[JiraSiteResponse]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "integrations/atlassian/forge/pair-confirm",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            json={
+                "code": code,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    JiraSiteResponse,
+                    parse_obj_as(
+                        type_=JiraSiteResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def preview_atlassian_forge_pair_code(
+        self, *, code: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[JiraPairPreviewResponse]:
+        """
+        Parameters
+        ----------
+        code : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[JiraPairPreviewResponse]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "integrations/atlassian/forge/pair-preview",
+            base_url=self._client_wrapper.get_environment().control,
+            method="POST",
+            json={
+                "code": code,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    JiraPairPreviewResponse,
+                    parse_obj_as(
+                        type_=JiraPairPreviewResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def list_atlassian_forge_sites(
+        self,
+        *,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        sort: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[ListPageJiraSiteResponse]:
+        """
+        Parameters
+        ----------
+        limit : typing.Optional[int]
+
+        cursor : typing.Optional[str]
+
+        sort : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[ListPageJiraSiteResponse]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "integrations/atlassian/forge/sites",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            params={
+                "limit": limit,
+                "cursor": cursor,
+                "sort": sort,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ListPageJiraSiteResponse,
+                    parse_obj_as(
+                        type_=ListPageJiraSiteResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def disconnect_atlassian_forge_site(
+        self, public_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[JiraSiteDisconnectResponse]:
+        """
+        Parameters
+        ----------
+        public_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[JiraSiteDisconnectResponse]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"integrations/atlassian/forge/sites/{encode_path_param(public_id)}",
+            base_url=self._client_wrapper.get_environment().control,
+            method="DELETE",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    JiraSiteDisconnectResponse,
+                    parse_obj_as(
+                        type_=JiraSiteDisconnectResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
     async def list_custom_services(
         self, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> AsyncHttpResponse[CustomServicesResponse]:
+    ) -> AsyncHttpResponse[ListPageCustomService]:
         """
         List custom service definitions in the current tenant (catalog view).
 
@@ -1049,7 +2369,7 @@ class AsyncRawIntegrationsClient:
 
         Returns
         -------
-        AsyncHttpResponse[CustomServicesResponse]
+        AsyncHttpResponse[ListPageCustomService]
             Successful Response
         """
         _response = await self._client_wrapper.httpx_client.request(
@@ -1061,9 +2381,9 @@ class AsyncRawIntegrationsClient:
         try:
             if 200 <= _response.status_code < 300:
                 _data = typing.cast(
-                    CustomServicesResponse,
+                    ListPageCustomService,
                     parse_obj_as(
-                        type_=CustomServicesResponse,  # type: ignore
+                        type_=ListPageCustomService,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
@@ -1213,24 +2533,24 @@ class AsyncRawIntegrationsClient:
 
     async def disconnect_custom_integration(
         self,
-        descope_app_id: str,
+        provider: str,
         *,
         scope: typing.Optional[IntegrationLevel] = None,
         delete_app: typing.Optional[bool] = None,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[typing.Dict[str, typing.Any]]:
         """
-        Disconnect a custom integration by its Descope app ID.
+        Disconnect a custom integration by its stable provider slug.
 
-        Authorization is by deterministic-ID prefix: only apps whose ID matches
-        ``cust-{tenant-prefix}-`` are accepted, which scopes the operation to the
-        caller's workspace without a DB lookup. ``scope`` selects which side's
-        tokens to revoke (per-user vs tenant-wide); ``delete_app=true`` removes
-        the Descope app entirely (affects every user in the workspace).
+        The provider is resolved only within the authenticated tenant's custom
+        service catalog, so callers cannot target another workspace. ``scope`` selects
+        which side's tokens to revoke (per-user vs tenant-wide);
+        ``delete_app=true`` removes the Descope app entirely (affects every user in
+        the workspace).
 
         Parameters
         ----------
-        descope_app_id : str
+        provider : str
 
         scope : typing.Optional[IntegrationLevel]
             Which token to revoke: 'user' (this user's personal) or 'tenant' (workspace)
@@ -1247,7 +2567,7 @@ class AsyncRawIntegrationsClient:
             Successful Response
         """
         _response = await self._client_wrapper.httpx_client.request(
-            f"integrations/custom/{jsonable_encoder(descope_app_id)}",
+            f"integrations/custom/{encode_path_param(provider)}",
             base_url=self._client_wrapper.get_environment().control,
             method="DELETE",
             params={
@@ -1330,6 +2650,590 @@ class AsyncRawIntegrationsClient:
             )
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
+    async def list_gitlab_projects(
+        self,
+        *,
+        q: typing.Optional[str] = None,
+        cursor: typing.Optional[str] = None,
+        limit: typing.Optional[int] = None,
+        sort: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[ListPageGitLabProject]:
+        """
+        List the connected group's projects the Islo bot can push to.
+
+        Parameters
+        ----------
+        q : typing.Optional[str]
+
+        cursor : typing.Optional[str]
+
+        limit : typing.Optional[int]
+
+        sort : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[ListPageGitLabProject]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "integrations/gitlab/projects",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            params={
+                "q": q,
+                "cursor": cursor,
+                "limit": limit,
+                "sort": sort,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ListPageGitLabProject,
+                    parse_obj_as(
+                        type_=ListPageGitLabProject,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 502:
+                raise BadGatewayError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        parse_obj_as(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def get_integration_manager_targets(
+        self, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[typing.List[ManagerFactoryTarget]]:
+        """
+        Parameters
+        ----------
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[typing.List[ManagerFactoryTarget]]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "integrations/manager-targets",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    typing.List[ManagerFactoryTarget],
+                    parse_obj_as(
+                        type_=typing.List[ManagerFactoryTarget],  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def set_integration_manager_target(
+        self,
+        installation_id: str,
+        *,
+        factory_id: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[ManagerFactoryTarget]:
+        """
+        Parameters
+        ----------
+        installation_id : str
+
+        factory_id : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[ManagerFactoryTarget]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"integrations/manager-targets/{encode_path_param(installation_id)}",
+            base_url=self._client_wrapper.get_environment().control,
+            method="PUT",
+            json={
+                "factory_id": factory_id,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ManagerFactoryTarget,
+                    parse_obj_as(
+                        type_=ManagerFactoryTarget,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def list_integration_providers(
+        self, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[ListPageIntegrationProvider]:
+        """
+        Return the integration providers available to connect from Islo, including the supported authentication methods and connection scopes.
+
+        Parameters
+        ----------
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[ListPageIntegrationProvider]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "integrations/providers",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ListPageIntegrationProvider,
+                    parse_obj_as(
+                        type_=ListPageIntegrationProvider,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def list_integration_trigger_events(
+        self,
+        *,
+        cursor: typing.Optional[str] = None,
+        limit: typing.Optional[int] = None,
+        sort: typing.Optional[ListIntegrationTriggerEventsRequestSort] = None,
+        provider: typing.Optional[typing.Sequence[str]] = None,
+        event_name: typing.Optional[typing.Sequence[str]] = None,
+        invocation_status: typing.Optional[typing.Sequence[str]] = None,
+        outcome: typing.Optional[typing.Sequence[str]] = None,
+        received_at: typing.Optional[TimestampRange] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncPager[TriggerEventSummary, TriggerEventPage]:
+        """
+        Parameters
+        ----------
+        cursor : typing.Optional[str]
+
+        limit : typing.Optional[int]
+
+        sort : typing.Optional[ListIntegrationTriggerEventsRequestSort]
+
+        provider : typing.Optional[typing.Sequence[str]]
+
+        event_name : typing.Optional[typing.Sequence[str]]
+
+        invocation_status : typing.Optional[typing.Sequence[str]]
+
+        outcome : typing.Optional[typing.Sequence[str]]
+
+        received_at : typing.Optional[TimestampRange]
+            received_at range. Operators: gte, gt, lte, lt. Serialized as received_at[gte]=…&received_at[lt]=…
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncPager[TriggerEventSummary, TriggerEventPage]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "integrations/trigger-events",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            params={
+                "cursor": cursor,
+                "limit": limit,
+                "sort": sort,
+                "provider": provider,
+                "event_name": event_name,
+                "invocation_status": invocation_status,
+                "outcome": outcome,
+                "received_at": convert_and_respect_annotation_metadata(
+                    object_=received_at, annotation=TimestampRange, direction="write"
+                ),
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _parsed_response = typing.cast(
+                    TriggerEventPage,
+                    parse_obj_as(
+                        type_=TriggerEventPage,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                _items = _parsed_response.items
+                _parsed_next = _parsed_response.next_cursor
+                _has_next = _parsed_next is not None and _parsed_next != ""
+
+                async def _get_next():
+                    return await self.list_integration_trigger_events(
+                        cursor=_parsed_next,
+                        limit=limit,
+                        sort=sort,
+                        provider=provider,
+                        event_name=event_name,
+                        invocation_status=invocation_status,
+                        outcome=outcome,
+                        received_at=received_at,
+                        request_options=request_options,
+                    )
+
+                return AsyncPager(has_next=_has_next, items=_items, get_next=_get_next, response=_parsed_response)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def get_integration_trigger_event(
+        self, event_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[TriggerEventDetail]:
+        """
+        Parameters
+        ----------
+        event_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[TriggerEventDetail]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"integrations/trigger-events/{encode_path_param(event_id)}",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    TriggerEventDetail,
+                    parse_obj_as(
+                        type_=TriggerEventDetail,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def list_integration_triggers(
+        self, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[ListPageTriggerCatalogItem]:
+        """
+        Parameters
+        ----------
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[ListPageTriggerCatalogItem]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "integrations/triggers",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ListPageTriggerCatalogItem,
+                    parse_obj_as(
+                        type_=ListPageTriggerCatalogItem,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def list_connected_integration_triggers(
+        self, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[ListPageTriggerCatalogItem]:
+        """
+        Parameters
+        ----------
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[ListPageTriggerCatalogItem]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "integrations/triggers/connected",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ListPageTriggerCatalogItem,
+                    parse_obj_as(
+                        type_=ListPageTriggerCatalogItem,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def get_integration_trigger(
+        self, provider: str, trigger_name: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[TriggerCatalogItem]:
+        """
+        Parameters
+        ----------
+        provider : str
+
+        trigger_name : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[TriggerCatalogItem]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"integrations/triggers/{encode_path_param(provider)}/{encode_path_param(trigger_name)}",
+            base_url=self._client_wrapper.get_environment().control,
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    TriggerCatalogItem,
+                    parse_obj_as(
+                        type_=TriggerCatalogItem,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
     async def get_integration_status(
         self, provider: str, *, request_options: typing.Optional[RequestOptions] = None
     ) -> AsyncHttpResponse[IntegrationDetailResponse]:
@@ -1351,7 +3255,7 @@ class AsyncRawIntegrationsClient:
             Successful Response
         """
         _response = await self._client_wrapper.httpx_client.request(
-            f"integrations/{jsonable_encoder(provider)}",
+            f"integrations/{encode_path_param(provider)}",
             base_url=self._client_wrapper.get_environment().control,
             method="GET",
             request_options=request_options,
@@ -1453,7 +3357,7 @@ class AsyncRawIntegrationsClient:
             Successful Response
         """
         _response = await self._client_wrapper.httpx_client.request(
-            f"integrations/{jsonable_encoder(provider)}",
+            f"integrations/{encode_path_param(provider)}",
             base_url=self._client_wrapper.get_environment().control,
             method="DELETE",
             params={
@@ -1516,56 +3420,6 @@ class AsyncRawIntegrationsClient:
                         ),
                     ),
                 )
-            if _response.status_code == 422:
-                raise UnprocessableEntityError(
-                    headers=dict(_response.headers),
-                    body=typing.cast(
-                        typing.Any,
-                        parse_obj_as(
-                            type_=typing.Any,  # type: ignore
-                            object_=_response.json(),
-                        ),
-                    ),
-                )
-            _response_json = _response.json()
-        except JSONDecodeError:
-            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
-        except ValidationError as e:
-            raise ParsingError(
-                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
-            )
-        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
-
-    async def list_connected_integration_triggers(
-        self, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> AsyncHttpResponse[TriggerCatalogListResponse]:
-        """
-        Parameters
-        ----------
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        AsyncHttpResponse[TriggerCatalogListResponse]
-            Successful Response
-        """
-        _response = await self._client_wrapper.httpx_client.request(
-            "integrations/triggers/connected",
-            base_url=self._client_wrapper.get_environment().control,
-            method="GET",
-            request_options=request_options,
-        )
-        try:
-            if 200 <= _response.status_code < 300:
-                _data = typing.cast(
-                    TriggerCatalogListResponse,
-                    parse_obj_as(
-                        type_=TriggerCatalogListResponse,  # type: ignore
-                        object_=_response.json(),
-                    ),
-                )
-                return AsyncHttpResponse(response=_response, data=_data)
             if _response.status_code == 422:
                 raise UnprocessableEntityError(
                     headers=dict(_response.headers),

@@ -141,6 +141,13 @@ class ArtifactRegistryMixin:
 
         catalog.use(self, ref, role=role, share=share, what="use_dataset")
 
+    def use_eval(self, ref: Any) -> None:
+        """Record that this run used an eval version (``"eval:math500@3"``, or what :func:`probe.eval`
+        returned), role ``eval``. A bare ``eval:<name>`` is pinned to the version that is newest now."""
+        from ... import catalog
+
+        catalog.use(self, getattr(ref, "ref", ref), role="eval", what="use_eval")
+
     def use_mixture(self, parts: Mapping[Any, float], *, role: str = "train") -> None:
         """Record what this run trained on as a mixture, ``{ref: share}`` with
         shares summing to 1: one request that replaces the run's shares for
@@ -173,11 +180,14 @@ class ArtifactRegistryMixin:
         composition: Mapping[Any, Any] | None = None,
         preview: bool = True,
         description: str | None = None,
+        display_name: str | None = None,
     ) -> DatasetRef:
         """Record a dataset this run produced -- a file, a folder or a remote
         uri -- as the next version of the team dataset ``name`` (``register``),
         and return a :class:`~probe.sdk.catalog.refs.DatasetRef` (``.ref`` is
         ``dataset:<name>@<n>``).
+        ``display_name`` is the optional title shown in Data. It defaults to
+        the supplied name and is stored separately from the file path.
 
         Bytes stay where they are by default: a folder is identified by its
         manifest (each file's path, size and sha256, hashed within the run's I/O
@@ -204,5 +214,5 @@ class ArtifactRegistryMixin:
         return catalog.log_dataset(
             self, path_or_uri, name, register=register, publish=publish, upload=upload, sources=sources,
             note=note, stats=stats, hash=hash, composition=composition, preview=preview,
-            description=description,
+            description=description, display_name=display_name,
         )

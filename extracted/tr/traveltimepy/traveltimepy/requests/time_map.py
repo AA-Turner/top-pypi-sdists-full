@@ -1,4 +1,5 @@
 import typing
+from enum import Enum
 from datetime import datetime
 
 from typing import List, Optional
@@ -13,18 +14,30 @@ from traveltimepy.requests.transportation import (
     Walking,
     Cycling,
     DrivingTrain,
+    DrivingPublicTransport,
     CyclingPublicTransport,
 )
 from traveltimepy.requests.common import (
     PolygonsFilter,
     RenderMode,
     Snapping,
-    Coordinates,
+    Coords,
     Range,
 )
 from traveltimepy.requests.request import TravelTimeRequest
 from traveltimepy.responses.time_map import TimeMapResponse
 from traveltimepy.itertools import split, flatten
+
+
+class TimeMapProperty(str, Enum):
+    """Additional properties that can be requested for each time-map result.
+
+    Attributes:
+        IS_ONLY_WALKING: Whether the reachable area is walking-only, i.e. no other
+            transportation mode was used to reach it.
+    """
+
+    IS_ONLY_WALKING = "is_only_walking"
 
 
 class TimeMapDepartureSearch(BaseModel):
@@ -33,7 +46,8 @@ class TimeMapDepartureSearch(BaseModel):
 
     Attributes:
         id: Unique identifier for this search
-        coords: Departure point coordinates for the isochrone center
+        coords: Departure point for the isochrone center - lat/lng coordinates,
+            or an H3 / geohash cell centroid
         departure_time: Specific departure time for the journey
         travel_time: Maximum journey time in seconds (max 14,400 = 4 hours)
         transportation: Transportation mode
@@ -41,6 +55,8 @@ class TimeMapDepartureSearch(BaseModel):
         level_of_detail: Optional polygon detail level for shape complexity
         snapping: Optional road network lookup settings
         polygons_filter: Optional filtering for polygon complexity and size
+        no_holes: Optional flag to remove holes from the returned polygons
+        properties: Optional additional properties to return for the result
         remove_water_bodies: Optional flag to exclude water areas from polygons
         render_mode: Optional rendering mode for polygon output optimization
         buffer_distance: Optional integer. minimum value is 250 meters. Default value is 1000 meters.
@@ -52,7 +68,7 @@ class TimeMapDepartureSearch(BaseModel):
     """
 
     id: str
-    coords: Coordinates
+    coords: Coords
     departure_time: datetime
     travel_time: int
     transportation: typing.Union[
@@ -62,12 +78,15 @@ class TimeMapDepartureSearch(BaseModel):
         Walking,
         Cycling,
         DrivingTrain,
+        DrivingPublicTransport,
         CyclingPublicTransport,
     ]
     range: Optional[Range] = None
     level_of_detail: Optional[LevelOfDetail] = None
     snapping: Optional[Snapping] = None
     polygons_filter: Optional[PolygonsFilter] = None
+    no_holes: Optional[bool] = None
+    properties: Optional[List[TimeMapProperty]] = None
     remove_water_bodies: Optional[bool] = None
     render_mode: Optional[RenderMode] = None
     buffer_distance: Optional[int] = None
@@ -79,7 +98,8 @@ class TimeMapArrivalSearch(BaseModel):
 
     Attributes:
         id: Unique identifier for this search
-        coords: Arrival point coordinates for the isochrone center
+        coords: Arrival point for the isochrone center - lat/lng coordinates,
+            or an H3 / geohash cell centroid
         arrival_time: Specific arrival time for the journey
         travel_time: Maximum journey time in seconds (max 14,400 = 4 hours)
         transportation: Transportation mode
@@ -87,6 +107,8 @@ class TimeMapArrivalSearch(BaseModel):
         level_of_detail: Optional polygon detail level for shape complexity
         snapping: Optional road network lookup settings
         polygons_filter: Optional filtering for polygon complexity and size
+        no_holes: Optional flag to remove holes from the returned polygons
+        properties: Optional additional properties to return for the result
         remove_water_bodies: Optional flag to exclude water areas from polygons
         render_mode: Optional rendering mode for polygon output optimization
         buffer_distance: Optional integer. minimum value is 250 meters. Default value is 1000 meters.
@@ -98,7 +120,7 @@ class TimeMapArrivalSearch(BaseModel):
     """
 
     id: str
-    coords: Coordinates
+    coords: Coords
     arrival_time: datetime
     travel_time: int
     transportation: typing.Union[
@@ -108,12 +130,15 @@ class TimeMapArrivalSearch(BaseModel):
         Walking,
         Cycling,
         DrivingTrain,
+        DrivingPublicTransport,
         CyclingPublicTransport,
     ]
     range: Optional[Range] = None
     level_of_detail: Optional[LevelOfDetail] = None
     snapping: Optional[Snapping] = None
     polygons_filter: Optional[PolygonsFilter] = None
+    no_holes: Optional[bool] = None
+    properties: Optional[List[TimeMapProperty]] = None
     remove_water_bodies: Optional[bool] = None
     render_mode: Optional[RenderMode] = None
     buffer_distance: Optional[int] = None

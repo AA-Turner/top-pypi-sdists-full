@@ -1,0 +1,748 @@
+//! Export and string conversion methods for the terminal grid
+
+use crate::cell::Cell;
+use crate::cell_borders::{
+    encode_paint, encode_pen_reset, encode_pen_transition, pen_transition_is_lossy, wide_pen,
+    BorderChange, BorderJoints, BorderOutside, BorderSegments, BorderSet, BorderStore,
+};
+use crate::color::{Color, NamedColor};
+use crate::grid::Grid;
+use crate::terminal::BorderState;
+
+/// Append the ANSI SGR escape sequence for `fg`/`bg`/`flags` to `result`.
+///
+/// Emits `\x1b[0` followed by the foreground, background, and attribute codes,
+/// terminating with `m`. Used by the styled export paths so the SGR-building
+/// logic lives in exactly one place.
+///
+/// The crate-wide DEFAULT colors — fg `Named(White)`, bg `Named(Black)`, the
+/// `Cell::default()` values — are OMITTED: a replaying host paints them with
+/// its own default colors, which is what the pane's own host did for every
+/// cell the pane never explicitly styled. Emitting them instead (`37`/`40`,
+/// palette entries) replays through the HOST's palette and paints visible
+/// bands around default-colored text whose true appearance was the host
+/// default (the manual-pass grey-prompt-band bug). The cost is a documented
+/// conflation: an EXPLICIT `ESC[37m`/`ESC[40m` also exports as default.
+fn push_sgr_style(result: &mut String, fg: &Color, bg: &Color, flags: &crate::cell::CellFlags) {
+    result.push_str("\x1b[0");
+    push_sgr_color(result, fg, NamedColor::White, SgrLayer::Foreground);
+    push_sgr_color(result, bg, NamedColor::Black, SgrLayer::Background);
+    push_sgr_flags(result, flags);
+    result.push('m');
+}
+
+/// Which SGR color slot a color is emitted into.
+#[derive(Clone, Copy)]
+enum SgrLayer {
+    Foreground,
+    Background,
+}
+
+impl SgrLayer {
+    /// The extended-color introducer (`38` / `48`).
+    fn extended(self) -> u8 {
+        match self {
+            SgrLayer::Foreground => 38,
+            SgrLayer::Background => 48,
+        }
+    }
+
+    /// Offset added to a named color's foreground code: background codes
+    /// sit exactly 10 above (`30..=37` → `40..=47`, `90..=97` → `100..=107`).
+    fn named_offset(self) -> u8 {
+        match self {
+            SgrLayer::Foreground => 0,
+            SgrLayer::Background => 10,
+        }
+    }
+}
+
+/// Append one color's SGR parameters (with leading `;`), omitting `default`.
+/// Writes into `result` directly (no per-cell temp `String` — this runs once
+/// per styled cell on the export hot path).
+fn push_sgr_color(result: &mut String, color: &Color, default: NamedColor, layer: SgrLayer) {
+    use std::fmt::Write as _;
+    match color {
+        Color::Named(nc) if *nc == default => {}
+        Color::Named(nc) => {
+            let code = named_fg_code(*nc) + layer.named_offset();
+            let _ = write!(result, ";{code}");
+        }
+        Color::Indexed(i) => {
+            let _ = write!(result, ";{};5;{i}", layer.extended());
+        }
+        Color::Rgb(r, g, b) => {
+            let _ = write!(result, ";{};2;{r};{g};{b}", layer.extended());
+        }
+    }
+}
+
+/// The SGR foreground code for a named color (`30..=37`, `90..=97`).
+fn named_fg_code(nc: NamedColor) -> u8 {
+    match nc {
+        NamedColor::Black => 30,
+        NamedColor::Red => 31,
+        NamedColor::Green => 32,
+        NamedColor::Yellow => 33,
+        NamedColor::Blue => 34,
+        NamedColor::Magenta => 35,
+        NamedColor::Cyan => 36,
+        NamedColor::White => 37,
+        NamedColor::BrightBlack => 90,
+        NamedColor::BrightRed => 91,
+        NamedColor::BrightGreen => 92,
+        NamedColor::BrightYellow => 93,
+        NamedColor::BrightBlue => 94,
+        NamedColor::BrightMagenta => 95,
+        NamedColor::BrightCyan => 96,
+        NamedColor::BrightWhite => 97,
+    }
+}
+
+/// Append the attribute-flag SGR parameters (with leading `;`).
+fn push_sgr_flags(result: &mut String, flags: &crate::cell::CellFlags) {
+    if flags.bold() {
+        result.push_str(";1");
+    }
+    if flags.dim() {
+        result.push_str(";2");
+    }
+    if flags.italic() {
+        result.push_str(";3");
+    }
+    if flags.underline() {
+        result.push_str(";4");
+    }
+    if flags.blink() {
+        result.push_str(";5");
+    }
+    if flags.reverse() {
+        result.push_str(";7");
+    }
+    if flags.hidden() {
+        result.push_str(";8");
+    }
+    if flags.strikethrough() {
+        result.push_str(";9");
+    }
+}
+
+/// The SGR attributes a styled export last emitted; starts (and resets) at
+/// the default white-on-black, no flags.
+///
+/// `pen` is the border pen the export last sent. Every SGR run starts with
+/// SGR 0, which clears the pen, so `pen` is [`BorderSet::EMPTY`] after every
+/// [`SgrState::push_style`]; a border-aware export re-sends the next bordered
+/// cell's pen from there.
+struct SgrState {
+    fg: Color,
+    bg: Color,
+    flags: crate::cell::CellFlags,
+    pen: BorderSet,
+}
+
+impl SgrState {
+    fn reset() -> Self {
+        Self {
+            fg: Color::Named(NamedColor::White),
+            bg: Color::Named(NamedColor::Black),
+            flags: crate::cell::CellFlags::default(),
+            pen: BorderSet::EMPTY,
+        }
+    }
+
+    /// Emit the SGR run for `fg`/`bg`/`flags` and record it: the style is now
+    /// current and the receiver's pen is clear.
+    fn push_style(
+        &mut self,
+        result: &mut String,
+        fg: &Color,
+        bg: &Color,
+        flags: &crate::cell::CellFlags,
+    ) {
+        push_sgr_style(result, fg, bg, flags);
+        self.fg = *fg;
+        self.bg = *bg;
+        self.flags = *flags;
+        self.pen = BorderSet::EMPTY;
+    }
+}
+
+/// Append `row_cells` up to column `last_sig` (exclusive), skipping wide-char
+/// spacers and emitting an SGR run whenever a cell's style differs from
+/// `state` — the cell loop every styled export shares (QA-214). Row framing
+/// (cursor addressing, resets, newlines) stays with the caller. Returns
+/// whether anything needing a trailing SGR 0 was emitted.
+///
+/// With a border table, a cell whose border set differs from the pen `state`
+/// last sent gets the pen commands that make it current in front of its
+/// character, so a replaying terminal prints it with its borders; without
+/// one, borders are ignored. A row without borders exports byte-identically
+/// either way.
+fn push_styled_cells_inner(
+    result: &mut String,
+    row_cells: &[Cell],
+    last_sig: usize,
+    state: &mut SgrState,
+    borders: Option<&BorderStore>,
+    cols: usize,
+) -> bool {
+    let mut emitted_sgr = false;
+    for (col, cell) in row_cells.iter().enumerate() {
+        if cell.flags.wide_char_spacer() {
+            continue;
+        }
+        if col >= last_sig {
+            break;
+        }
+        let cell_fg = cell.fg();
+        let cell_bg = cell.bg();
+        if cell_fg != state.fg || cell_bg != state.bg || cell.flags != state.flags {
+            state.push_style(result, &cell_fg, &cell_bg, &cell.flags);
+            emitted_sgr = true;
+        }
+        if let Some(borders) = borders {
+            let spacer = if cell.flags.wide_char() {
+                spacer_set(borders, row_cells, col)
+            } else {
+                BorderSet::EMPTY
+            };
+            let base = borders.get(cell.border_id());
+            // A wide pair no pen prints exactly (a rectangle painted one
+            // half) prints under the empty pen and is then painted cell by
+            // cell.
+            let printed = if cell.flags.wide_char() {
+                exact_wide_pen(base, spacer)
+            } else {
+                Some(base)
+            };
+            let repaint = match printed {
+                Some(pen) => {
+                    emitted_sgr |= push_cell_pen(result, state, pen);
+                    None
+                }
+                None => {
+                    push_cell_pen(result, state, BorderSet::EMPTY);
+                    Some((base, spacer))
+                }
+            };
+            result.push(cell.c);
+            for &combining in cell.combining() {
+                result.push(combining);
+            }
+            if let Some((base, spacer)) = repaint {
+                push_wide_repaint(result, base, spacer, col + 2 == cols);
+                emitted_sgr = true;
+            }
+        } else {
+            result.push(cell.c);
+            for &combining in cell.combining() {
+                result.push(combining);
+            }
+        }
+    }
+    emitted_sgr
+}
+
+/// Bring the receiver's pen to `set` ahead of a cell being written, and
+/// record it in `state`. Returns whether anything was emitted.
+fn push_cell_pen(result: &mut String, state: &mut SgrState, set: BorderSet) -> bool {
+    if set == state.pen {
+        return false;
+    }
+    if pen_transition_is_lossy(state.pen, set) {
+        // No DCS command clears an outside colour or a radius. SGR 0 clears
+        // the whole pen and the style run starts with it, so the current
+        // style is sent again and the transition is made from the empty set,
+        // which is always exact.
+        let (fg, bg, flags) = (state.fg, state.bg, state.flags);
+        state.push_style(result, &fg, &bg, &flags);
+    }
+    result.push_str(&encode_pen_transition(state.pen, set));
+    state.pen = set;
+    true
+}
+
+/// The border set of the spacer after the wide character at `col`, or the
+/// empty set when there is none.
+fn spacer_set(borders: &BorderStore, row_cells: &[Cell], col: usize) -> BorderSet {
+    row_cells
+        .get(col + 1)
+        .filter(|next| next.flags.wide_char_spacer())
+        .map_or(BorderSet::EMPTY, |next| borders.get(next.border_id()))
+}
+
+/// The pen that prints a wide character onto exactly `base` and `spacer`:
+/// the two halves joined back, when the terminal's print masking splits it
+/// into those two again. `None` when no pen does, which is any pair a
+/// rectangle painted onto one half alone: the base's right edge and right
+/// corner joints and the spacer's left ones never survive a print.
+fn exact_wide_pen(base: BorderSet, spacer: BorderSet) -> Option<BorderSet> {
+    let pen = wide_pen(base, spacer);
+    let [_, printed_base, printed_spacer] = BorderState::wide_variant_batch(pen);
+    ((printed_base, printed_spacer) == (base, spacer)).then_some(pen)
+}
+
+/// After a wide character printed under the empty pen, paint each of its
+/// cells up to its stored border set with 1x1 rectangles. The print left the
+/// cursor past the spacer, or on it at the right edge (the wrap pending), so
+/// the moves are relative and a newline-framed export stays independent of
+/// the row it is replayed on. The cursor ends where the print left it.
+fn push_wide_repaint(result: &mut String, base: BorderSet, spacer: BorderSet, at_right_edge: bool) {
+    if !base.is_empty() {
+        result.push_str(if at_right_edge { "\x1b[D" } else { "\x1b[2D" });
+        push_border_paint(result, base);
+        result.push_str("\x1b[C");
+    } else if !at_right_edge {
+        result.push_str("\x1b[D");
+    }
+    push_border_paint(result, spacer);
+    if !at_right_edge {
+        result.push_str("\x1b[C");
+    }
+}
+
+/// The 1x1 rectangle commands that give an empty cell `set`: one `set` per
+/// group of identical strokes, then the joint operation. Segments are set
+/// in place and the cell starts empty, so nothing is cleared. An outside
+/// colour and a radius ride on the joint operation; a set with neither a
+/// rounded joint nor either of them sends nothing for its joints.
+fn push_border_paint(result: &mut String, set: BorderSet) {
+    let mut painted = BorderSegments::empty();
+    for (bit, &stroke) in set.strokes.iter().enumerate() {
+        let own = BorderSegments::from_bits_truncate(1 << bit);
+        if stroke.is_absent() || painted.contains(own) {
+            continue;
+        }
+        let mask = set.strokes.iter().enumerate().fold(
+            BorderSegments::empty(),
+            |mask, (other, &candidate)| {
+                if candidate == stroke {
+                    mask | BorderSegments::from_bits_truncate(1 << other)
+                } else {
+                    mask
+                }
+            },
+        );
+        result.push_str(&encode_paint(BorderChange::Segments { mask, stroke }, 1, 1));
+        painted |= mask;
+    }
+    let outside = (set.outside != BorderOutside::None).then_some(set.outside);
+    let radius = (set.radius != 0).then_some(set.radius);
+    if !set.joints.is_empty() || outside.is_some() || radius.is_some() {
+        // With no rounded joint the square of everything is the carrier for
+        // the outside colour and the radius, as it is for the pen.
+        let round = !set.joints.is_empty();
+        let mask = if round {
+            set.joints
+        } else {
+            BorderJoints::from_bits_truncate(u8::MAX)
+        };
+        result.push_str(&encode_paint(
+            BorderChange::Joints {
+                mask,
+                round,
+                outside,
+                radius,
+            },
+            1,
+            1,
+        ));
+    }
+}
+
+/// Clear the pen at the end of a row, a line or an export when the export
+/// left it non-empty, so later output never picks it up. Returns whether the
+/// caller must now emit its trailing SGR 0 (that SGR 0 also clears an outside
+/// colour or a radius, which no DCS command can).
+fn end_border_pen(result: &mut String, state: &mut SgrState) -> bool {
+    if state.pen.is_empty() {
+        return false;
+    }
+    result.push_str(&encode_pen_reset(state.pen));
+    state.pen = BorderSet::EMPTY;
+    true
+}
+
+impl Grid {
+    /// Export the entire buffer (scrollback + visible) as plain text
+    pub fn export_text_buffer(&self) -> String {
+        let mut result = String::new();
+
+        // Export scrollback
+        for i in 0..self.scrollback_lines {
+            if let Some(line) = self.scrollback_line(i) {
+                let mut line_text = String::new();
+                for cell in line {
+                    if !cell.flags.wide_char_spacer() {
+                        line_text.push(cell.c);
+                        for &combining in cell.combining() {
+                            line_text.push(combining);
+                        }
+                    }
+                }
+                let trimmed = line_text.trim_end();
+                result.push_str(trimmed);
+
+                if !self.is_scrollback_wrapped(i) {
+                    result.push('\n');
+                }
+            }
+        }
+
+        // Export current screen
+        for row in 0..self.rows {
+            if let Some(row_cells) = self.row(row) {
+                let mut line_text = String::new();
+                for cell in row_cells {
+                    if !cell.flags.wide_char_spacer() {
+                        line_text.push(cell.c);
+                        for &combining in cell.combining() {
+                            line_text.push(combining);
+                        }
+                    }
+                }
+                let trimmed = line_text.trim_end();
+                result.push_str(trimmed);
+
+                if row < self.rows - 1 {
+                    if !self.is_line_wrapped(row) {
+                        result.push('\n');
+                    }
+                } else if !trimmed.is_empty() {
+                    result.push('\n');
+                }
+            }
+        }
+
+        result
+    }
+
+    /// Get current screen content as string
+    pub fn content_as_string(&self) -> String {
+        let mut result = String::new();
+        for row in 0..self.rows {
+            let line = self.row_text(row);
+            result.push_str(line.trim_end());
+            result.push('\n');
+        }
+        result
+    }
+
+    /// Helper to find the last significant column in a row (non-space,
+    /// styled or bordered)
+    fn find_last_significant(&self, row_cells: &[Cell]) -> usize {
+        let default_fg = Color::Named(NamedColor::White);
+        let default_bg = Color::Named(NamedColor::Black);
+        let default_flags = crate::cell::CellFlags::default();
+
+        let mut last_significant = 0;
+        for (col, cell) in row_cells.iter().enumerate() {
+            if cell.flags.wide_char_spacer() {
+                continue;
+            }
+            let has_content = cell.c != ' ' || cell.has_combining_chars();
+            let has_styling =
+                cell.fg() != default_fg || cell.bg() != default_bg || cell.flags != default_flags;
+            if has_content || has_styling || cell.border_id() != 0 {
+                last_significant = col + 1;
+            }
+        }
+        last_significant
+    }
+
+    /// Export the entire buffer with ANSI styling. Cell borders are not
+    /// carried: a bordered blank cell is still significant, but no pen
+    /// commands are sent. See [`Self::export_styled_buffer_with_borders`].
+    pub fn export_styled_buffer(&self) -> String {
+        self.export_styled_buffer_inner(None)
+    }
+
+    /// [`Self::export_styled_buffer`] carrying cell borders: before a cell
+    /// whose border set differs from the pen last sent, the pen commands that
+    /// make it current; at the end of every line that carried a pen, a pen
+    /// reset ahead of the line's SGR 0. A buffer without borders exports
+    /// byte-identically.
+    pub fn export_styled_buffer_with_borders(&self, borders: &BorderStore) -> String {
+        self.export_styled_buffer_inner(Some(borders))
+    }
+
+    fn export_styled_buffer_inner(&self, borders: Option<&BorderStore>) -> String {
+        let mut result = String::new();
+        let mut state = SgrState::reset();
+
+        for i in 0..self.scrollback_lines {
+            if let Some(line) = self.scrollback_line(i) {
+                let last_sig = self.find_last_significant(line);
+                push_styled_cells_inner(
+                    &mut result,
+                    line,
+                    last_sig,
+                    &mut state,
+                    borders,
+                    self.cols,
+                );
+                if !self.is_scrollback_wrapped(i) {
+                    end_border_pen(&mut result, &mut state);
+                    result.push_str("\x1b[0m\n");
+                    state = SgrState::reset();
+                }
+            }
+        }
+
+        for row in 0..self.rows {
+            if let Some(line) = self.row(row) {
+                let last_sig = self.find_last_significant(line);
+                push_styled_cells_inner(
+                    &mut result,
+                    line,
+                    last_sig,
+                    &mut state,
+                    borders,
+                    self.cols,
+                );
+                if row < self.rows - 1 {
+                    if !self.is_line_wrapped(row) {
+                        end_border_pen(&mut result, &mut state);
+                        result.push_str("\x1b[0m\n");
+                        state = SgrState::reset();
+                    }
+                } else if last_sig > 0 {
+                    end_border_pen(&mut result, &mut state);
+                    result.push_str("\x1b[0m\n");
+                }
+            }
+        }
+        // A wrapped row carried a pen into a blank last row.
+        if end_border_pen(&mut result, &mut state) {
+            result.push_str("\x1b[0m");
+        }
+
+        result
+    }
+
+    /// One row's cells with ANSI styling: SGR-diffed text up to the last
+    /// significant cell, then a reset. No cursor movement or line ending.
+    /// Cell borders are not carried; see
+    /// [`Self::export_row_styled_with_borders`], which every producer uses.
+    /// The border-free bytes are pinned by `test_styled_exports_golden_bytes`.
+    #[cfg(test)]
+    pub(crate) fn export_row_styled(&self, row_cells: &[Cell]) -> String {
+        self.export_row_styled_inner(row_cells, None)
+    }
+
+    /// [`Self::export_row_styled`] carrying cell borders, as
+    /// [`Self::export_visible_screen_styled_with_borders`] does per row.
+    pub(crate) fn export_row_styled_with_borders(
+        &self,
+        row_cells: &[Cell],
+        borders: &BorderStore,
+    ) -> String {
+        self.export_row_styled_inner(row_cells, Some(borders))
+    }
+
+    fn export_row_styled_inner(&self, row_cells: &[Cell], borders: Option<&BorderStore>) -> String {
+        let mut result = String::new();
+        if self
+            .push_standalone_row(&mut result, row_cells, borders)
+            .is_some()
+        {
+            result.push_str("\x1b[0m");
+        }
+        result
+    }
+
+    /// Append one row's cells up to its last significant cell, SGR-diffed
+    /// from the default state (no style carries in from a previous row).
+    /// Returns `None` when the row has no significant cell (nothing is
+    /// appended), else whether the row needs its trailing SGR 0. The caller
+    /// frames the row (cursor addressing, trailing reset, newline).
+    fn push_standalone_row(
+        &self,
+        result: &mut String,
+        row_cells: &[Cell],
+        borders: Option<&BorderStore>,
+    ) -> Option<bool> {
+        let last_sig = self.find_last_significant(row_cells);
+        if last_sig == 0 {
+            return None;
+        }
+        let mut state = SgrState::reset();
+        let emitted =
+            push_styled_cells_inner(result, row_cells, last_sig, &mut state, borders, self.cols);
+        Some(end_border_pen(result, &mut state) || emitted)
+    }
+
+    /// Export only the visible screen with ANSI styling. Cell borders are
+    /// not carried; see [`Self::export_visible_screen_styled_with_borders`].
+    pub fn export_visible_screen_styled(&self) -> String {
+        self.export_visible_screen_styled_inner(None)
+    }
+
+    /// [`Self::export_visible_screen_styled`] carrying cell borders. A row
+    /// that carried a pen ends with a pen reset and then its SGR 0, which
+    /// clears the outside colour and radius too, so no row leaves a pen for
+    /// the next. A screen without borders exports byte-identically.
+    pub fn export_visible_screen_styled_with_borders(&self, borders: &BorderStore) -> String {
+        self.export_visible_screen_styled_inner(Some(borders))
+    }
+
+    fn export_visible_screen_styled_inner(&self, borders: Option<&BorderStore>) -> String {
+        use std::fmt::Write as _;
+        let mut result = String::new();
+        result.push_str("\x1b[H");
+
+        for row in 0..self.rows {
+            if let Some(row_cells) = self.row(row) {
+                let row_start = result.len();
+                let _ = write!(result, "\x1b[{};1H", row + 1);
+                if self
+                    .push_standalone_row(&mut result, row_cells, borders)
+                    .is_some()
+                {
+                    result.push_str("\x1b[0m");
+                } else {
+                    // Blank row: drop the cursor address just written.
+                    result.truncate(row_start);
+                }
+            }
+        }
+        result
+    }
+
+    /// Export the visible screen as newline-framed rows with inline SGR —
+    /// the `capture-pane -e` shape (tmux's `-e` precedent: one line per
+    /// grid row, escape bytes inline, no cursor addressing).
+    ///
+    /// Unlike [`Self::export_visible_screen_styled`] (cursor-addressed,
+    /// for replay into an emulator), every row becomes exactly one
+    /// `\n`-terminated line, empty rows included. A row that emitted no
+    /// SGR run is plain text; a row that did is terminated with
+    /// `\x1b[0m` before its newline. Cell borders are not carried; see
+    /// [`Self::export_visible_screen_styled_lines_with_borders`].
+    pub fn export_visible_screen_styled_lines(&self) -> String {
+        self.export_visible_screen_styled_lines_inner(None)
+    }
+
+    /// [`Self::export_visible_screen_styled_lines`] carrying cell borders.
+    /// A row that carried a pen is terminated with the pen reset and
+    /// `\x1b[0m` before its newline, like a row with an SGR run. A screen
+    /// without borders exports byte-identically.
+    pub fn export_visible_screen_styled_lines_with_borders(&self, borders: &BorderStore) -> String {
+        self.export_visible_screen_styled_lines_inner(Some(borders))
+    }
+
+    fn export_visible_screen_styled_lines_inner(&self, borders: Option<&BorderStore>) -> String {
+        let mut result = String::new();
+        for row in 0..self.rows {
+            let emitted_sgr = self
+                .row(row)
+                .and_then(|row_cells| self.push_standalone_row(&mut result, row_cells, borders))
+                .unwrap_or(false);
+            if emitted_sgr {
+                result.push_str("\x1b[0m");
+            }
+            result.push('\n');
+        }
+        result
+    }
+
+    /// Export scrollback lines only, with ANSI styling
+    ///
+    /// The styled counterpart of the plain scrollback export: the same line
+    /// selection and order (`max_lines` keeps the NEWEST rows, emitted
+    /// newest-first like the Plain path), with per-run SGR so colors and
+    /// attributes survive the export.
+    ///
+    /// Soft-wrapped rows are joined into their logical line: the logical
+    /// lines are emitted newest-first, each one's rows in grid order (a
+    /// wrapped row continues into the NEWER row below it). Every emitted
+    /// line ends with a reset and newline, including a line whose head is
+    /// cut off by `max_lines` (only its newest rows are exported) and a
+    /// newest row whose continuation is still on screen.
+    ///
+    /// Cell borders are not carried; see
+    /// [`Self::export_scrollback_styled_with_borders`].
+    pub fn export_scrollback_styled(&self, max_lines: Option<usize>) -> String {
+        self.export_scrollback_styled_inner(max_lines, None)
+    }
+
+    /// [`Self::export_scrollback_styled`] carrying cell borders, with a pen
+    /// reset ahead of each line's reset. A buffer without borders exports
+    /// byte-identically.
+    pub fn export_scrollback_styled_with_borders(
+        &self,
+        max_lines: Option<usize>,
+        borders: &BorderStore,
+    ) -> String {
+        self.export_scrollback_styled_inner(max_lines, Some(borders))
+    }
+
+    fn export_scrollback_styled_inner(
+        &self,
+        max_lines: Option<usize>,
+        borders: Option<&BorderStore>,
+    ) -> String {
+        let lines_to_export = max_lines
+            .unwrap_or(self.scrollback_lines)
+            .min(self.scrollback_lines);
+        let first = self.scrollback_lines - lines_to_export;
+        let mut result = String::new();
+
+        let mut end = self.scrollback_lines;
+        while end > first {
+            let mut start = end - 1;
+            while start > first && self.is_scrollback_wrapped(start - 1) {
+                start -= 1;
+            }
+            let mut state = SgrState::reset();
+            for i in start..end {
+                if let Some(line) = self.scrollback_line(i) {
+                    let last_sig = self.find_last_significant(line);
+                    push_styled_cells_inner(
+                        &mut result,
+                        line,
+                        last_sig,
+                        &mut state,
+                        borders,
+                        self.cols,
+                    );
+                }
+            }
+            end_border_pen(&mut result, &mut state);
+            result.push_str("\x1b[0m\n");
+            end = start;
+        }
+
+        result
+    }
+
+    /// Generate a debug snapshot of the grid
+    pub fn debug_snapshot(&self) -> String {
+        use std::fmt::Write;
+        let mut output = String::new();
+        writeln!(
+            output,
+            "Grid: {}x{} (scrollback: {}/{})",
+            self.cols, self.rows, self.scrollback_lines, self.max_scrollback
+        )
+        .expect("writing to a String cannot fail");
+        for row in 0..self.rows {
+            let line: String = (0..self.cols)
+                .map(|col| {
+                    if let Some(cell) = self.get(col, row) {
+                        if cell.c == '\0' || cell.c == ' ' {
+                            ' '
+                        } else {
+                            cell.c
+                        }
+                    } else {
+                        '?'
+                    }
+                })
+                .collect();
+            writeln!(output, "{:3}: |{}|", row, line).expect("writing to a String cannot fail");
+        }
+        output
+    }
+}

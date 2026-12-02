@@ -1,0 +1,68 @@
+id: encoder-noise-without-seed
+language: python
+severity: info
+message: $C(randomized=True) adds noise from a new seed on every run, so the codes change from run to run. Pass random_state.
+rule:
+  kind: call
+  pattern: $C($$$ARGS)
+  all:
+    - has: { field: function, regex: '(^|\.)(GLMMEncoder|JamesSteinEncoder|MEstimateEncoder|WOEEncoder)$' }
+    - has: { field: arguments, has: { kind: keyword_argument, regex: '^randomized\s*=\s*True$' } }
+    - not:
+        any:
+          - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^random_state$' } } }
+          - has: { field: arguments, has: { any: [{ kind: dictionary_splat }, { kind: list_splat }] } }
+          - has:
+              field: arguments
+              has:
+                nthChild:
+                  position: 7
+                  ofRule: { not: { any: [{ kind: keyword_argument }, { kind: comment }, { kind: line_continuation }] } }
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, pattern: '$NP.random.seed($$$S)' } }
+fix: $C($$$ARGS, random_state=0)
+metadata: { fix: unsafe }
+---
+id: encoder-noise-without-seed
+language: python
+severity: info
+message: $C(sigma=) adds noise from a new seed on every run, so the codes change from run to run. Pass random_state.
+rule:
+  kind: call
+  pattern: $C($$$ARGS)
+  all:
+    - has: { field: function, regex: '(^|\.)(LeaveOneOutEncoder|CatBoostEncoder)$' }
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^sigma$' } }, { not: { has: { field: value, any: [{ kind: none }, { regex: '^0(\.0*)?$' }] } } }] } }
+    - not:
+        any:
+          - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^random_state$' } } }
+          - has: { field: arguments, has: { any: [{ kind: dictionary_splat }, { kind: list_splat }] } }
+          - has:
+              field: arguments
+              has:
+                nthChild:
+                  position: 7
+                  ofRule: { not: { any: [{ kind: keyword_argument }, { kind: comment }, { kind: line_continuation }] } }
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, pattern: '$NP.random.seed($$$S)' } }
+fix: $C($$$ARGS, random_state=0)
+metadata: { fix: unsafe }
+---
+id: encoder-noise-without-seed
+language: python
+severity: info
+message: NestedCVWrapper shuffles its folds with a new seed on every run, so the codes change from run to run. Pass random_state.
+rule:
+  kind: call
+  pattern: $C($$$ARGS)
+  all:
+    - has: { field: function, regex: '(^|\.)NestedCVWrapper$' }
+    - not:
+        any:
+          - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^random_state$' } } }
+          - has: { field: arguments, has: { kind: keyword_argument, regex: '^shuffle\s*=\s*False$' } }
+          - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^cv$' } }, { not: { has: { field: value, kind: integer } } }] } }
+          - has: { field: arguments, has: { nthChild: 2, not: { any: [{ kind: keyword_argument }, { kind: integer }] } } }
+          - has: { field: arguments, has: { nthChild: 3, not: { kind: keyword_argument } } }
+          - has: { field: arguments, has: { any: [{ kind: dictionary_splat }, { kind: list_splat }] } }
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, pattern: '$NP.random.seed($$$S)' } }
+fix: $C($$$ARGS, random_state=0)
+metadata: { fix: unsafe }

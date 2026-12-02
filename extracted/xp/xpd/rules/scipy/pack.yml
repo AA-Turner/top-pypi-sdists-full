@@ -1,0 +1,34 @@
+defaultCategory: numerics
+categoryPrefixes:
+  scipy.cluster: models
+  scipy.cluster.vq.whiten: features
+  scipy.datasets: data
+  scipy.io: data
+  scipy.odr: statistics
+  scipy.optimize: optimization
+  scipy.signal.detrend: features
+  scipy.stats: statistics
+  scipy.stats.boxcox: features
+  scipy.stats.gzscore: features
+  scipy.stats.mstats.winsorize: features
+  scipy.stats.yeojohnson: features
+  scipy.stats.zmap: features
+  scipy.stats.zscore: features
+
+aliases:
+  np: numpy
+
+members:
+  KDTree: scipy.spatial
+  betaincc: scipy.special
+  betaln: scipy.special
+  comb: scipy.special
+  erf: scipy.special
+  erfc: scipy.special
+  gammainc: scipy.special
+  gammaincc: scipy.special
+  gammaln: scipy.special
+  log_expit: scipy.special
+  log_ndtr: scipy.special
+  log_softmax: scipy.special
+  spsolve: scipy.sparse.linalg

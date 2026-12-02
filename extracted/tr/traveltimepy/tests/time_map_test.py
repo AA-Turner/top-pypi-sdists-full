@@ -3,7 +3,12 @@ from datetime import datetime
 
 from traveltimepy.async_client import AsyncClient
 from traveltimepy.client import Client
-from traveltimepy.requests.common import Coordinates, Range
+from traveltimepy.requests.common import (
+    Coordinates,
+    GeohashCentroid,
+    H3Centroid,
+    Range,
+)
 from traveltimepy.requests.level_of_detail import (
     SimpleLevelOfDetail,
     SimpleNumericLevelOfDetail,
@@ -13,11 +18,16 @@ from traveltimepy.requests.level_of_detail import (
 )
 from traveltimepy.requests.time_map import (
     TimeMapDepartureSearch,
+    TimeMapProperty,
     TimeMapArrivalSearch,
     TimeMapUnion,
     TimeMapIntersection,
 )
-from traveltimepy.requests.transportation import Driving
+from traveltimepy.requests.transportation import (
+    Driving,
+    Walking,
+    DrivingPublicTransport,
+)
 
 
 @pytest.mark.asyncio
@@ -698,3 +708,97 @@ def test_intersection_departures_sync(client: Client):
         ],
     )
     assert len(response.results[0].shapes) > 0
+
+
+@pytest.mark.asyncio
+async def test_departure_with_h3_centroid_coords(async_client: AsyncClient):
+    response = await async_client.time_map(
+        arrival_searches=[],
+        departure_searches=[
+            TimeMapDepartureSearch(
+                id="id",
+                coords=H3Centroid(h3_centroid="87195da49ffffff"),
+                departure_time=datetime.now(),
+                travel_time=900,
+                transportation=Driving(),
+            )
+        ],
+    )
+
+    assert len(response.results) == 1 and len(response.results[0].shapes) > 0
+
+
+def test_departure_with_geohash_centroid_coords_sync(client: Client):
+    response = client.time_map(
+        arrival_searches=[],
+        departure_searches=[
+            TimeMapDepartureSearch(
+                id="id",
+                coords=GeohashCentroid(geohash_centroid="gcpvj3"),
+                departure_time=datetime.now(),
+                travel_time=900,
+                transportation=Driving(),
+            )
+        ],
+    )
+
+    assert len(response.results) == 1 and len(response.results[0].shapes) > 0
+
+
+def test_no_holes_removes_holes_sync(client: Client):
+    def holes(no_holes):
+        response = client.time_map(
+            arrival_searches=[],
+            departure_searches=[
+                TimeMapDepartureSearch(
+                    id="id",
+                    coords=Coordinates(lat=53.4808, lng=-2.2426),
+                    departure_time=datetime.now(),
+                    travel_time=2700,
+                    transportation=Driving(),
+                    no_holes=no_holes,
+                )
+            ],
+        )
+        return sum(len(shape.holes) for shape in response.results[0].shapes)
+
+    assert holes(None) > 0
+    assert holes(True) == 0
+
+
+def test_is_only_walking_property_sync(client: Client):
+    def is_only_walking(transportation):
+        response = client.time_map(
+            arrival_searches=[],
+            departure_searches=[
+                TimeMapDepartureSearch(
+                    id="id",
+                    coords=Coordinates(lat=51.507609, lng=-0.128315),
+                    departure_time=datetime.now(),
+                    travel_time=600,
+                    transportation=transportation,
+                    properties=[TimeMapProperty.IS_ONLY_WALKING],
+                )
+            ],
+        )
+        return response.results[0].properties.is_only_walking
+
+    assert is_only_walking(Walking()) is True
+    assert is_only_walking(Driving()) is False
+
+
+def test_departure_driving_public_transport_sync(client: Client):
+    response = client.time_map(
+        arrival_searches=[],
+        departure_searches=[
+            TimeMapDepartureSearch(
+                id="id",
+                coords=Coordinates(lat=51.507609, lng=-0.128315),
+                departure_time=datetime.now(),
+                travel_time=900,
+                transportation=DrivingPublicTransport(),
+            )
+        ],
+    )
+
+    assert len(response.results) == 1 and len(response.results[0].shapes) > 0

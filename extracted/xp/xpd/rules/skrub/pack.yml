@@ -1,0 +1,12 @@
+defaultCategory: features
+workflows: [data-prep, feature-engineering]
+categoryPrefixes:
+  skrub.core: workflow
+  skrub.datasets: data
+  skrub.OptunaParamSearch: evaluation
+  skrub.ParamSearch: evaluation
+  skrub.selectors: data
+
+aliases: {}
+members: {}
+packages: []

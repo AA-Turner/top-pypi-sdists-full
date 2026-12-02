@@ -1168,6 +1168,11 @@ class ToProtoConverter:
                         ),
                         aggregation=(
                             pb.WindowAggregation(
+                                visibility_feature=(
+                                    cls.create_feature_reference(wmp.visibility_feature)
+                                    if wmp.visibility_feature is not None
+                                    else None
+                                ),
                                 namespace=wmp.namespace,
                                 group_by=[ToProtoConverter.create_feature_reference(feature=g) for g in wmp.group_by],
                                 bucket_duration=seconds_int_to_proto_duration(wmp.bucket_duration_seconds),

@@ -102,7 +102,7 @@ jobs:
       CIBW_ARCHS_WINDOWS: "ARM64"
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           submodules: "recursive"
           fetch-depth: 0
@@ -110,7 +110,7 @@ jobs:
       - name: Build wheels
         uses: pypa/cibuildwheel@v3.4.1
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: wheels-windows-arm64
           path: ./wheelhouse/*.whl
@@ -145,7 +145,7 @@ jobs:
           pattern: wheels-*
           merge-multiple: true
 
-      - uses: pypa/gh-action-pypi-publish@v1.14.0
+      - uses: pypa/gh-action-pypi-publish@v1.14.3
         with:
           user: __token__
           password: ${{ secrets.pypi_api_token }}

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: mteb
-Version: 2.27.27
+Version: 2.27.33
 Summary: Massive Text Embedding Benchmark
 Author-email: MTEB Contributors <niklas@huggingface.co>, Kenneth Enevoldsen <kenneth.enevoldsen@cas.au.dk>, Nouamane Tazi <nouamane@huggingface.co>, Nils Reimers <info@nils-reimers.de>
 Maintainer-email: Kenneth Enevoldsen <kenneth.enevoldsen@cas.au.dk>, Roman Solomatin <risolomatin@gmail.com>, Isaac Chung <chungisaac1217@gmail.com>
@@ -182,6 +182,9 @@ Requires-Dist: torchvision>=0.22.1; extra == "evie"
 Provides-Extra: netraembed
 Requires-Dist: colpali_engine>=0.3.18; extra == "netraembed"
 Requires-Dist: transformers<6.0.0,>=5.20.2; extra == "netraembed"
+Provides-Extra: embedding-nandi
+Requires-Dist: sentence-transformers>=6.1.0; extra == "embedding-nandi"
+Requires-Dist: transformers>=5.20.2; extra == "embedding-nandi"
 Provides-Extra: dasheng
 Requires-Dist: einops>=0.8.0; extra == "dasheng"
 Provides-Extra: colqwen3
@@ -331,6 +334,9 @@ Requires-Dist: regex; extra == "viclip"
 Requires-Dist: fvcore; extra == "viclip"
 Requires-Dist: setuptools<81; extra == "viclip"
 Requires-Dist: transformers<5; extra == "viclip"
+Provides-Extra: hyper3-embed
+Requires-Dist: sentence-transformers>=6.1.0; extra == "hyper3-embed"
+Requires-Dist: transformers<6.0.0,>=5.17.0; extra == "hyper3-embed"
 Dynamic: license-file
 
 <h1 align="center">

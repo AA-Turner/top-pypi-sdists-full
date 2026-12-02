@@ -4,6 +4,7 @@ the enrollment tokens that join new nodes (probe-node P0; twin: app/compute)."""
 from __future__ import annotations
 
 from collections.abc import Mapping
+import math
 from typing import Any
 from urllib.parse import quote
 
@@ -45,6 +46,64 @@ class ComputeMixin:
         query = {"status": status} if status else None
         return get_items(self.transport.get(f"/v1/compute/clusters/{_quote(cluster)}/machines", params=query),
                          "machines")
+
+    def get_compute_queue(self, *, cluster: str | None = None, run: str | None = None) -> dict[str, Any]:
+        """``GET /v1/compute/queue``: each scheduler reader (how fresh, how complete) and the jobs of runs still
+        waiting, oldest first. An empty list means empty only when its reader is current and not cut."""
+        query = {key: value for key, value in (("cluster", cluster), ("run", run)) if value}
+        return _get_object(self.transport.get("/v1/compute/queue", params=query or None))
+
+    def list_idle_alerts(self, *, should_include_cleared: bool = False) -> list[dict[str, Any]]:
+        """``GET /v1/compute/idle-alerts``: open idle alerts (a whole machine or some GPUs unused), or all.
+        A bare 404 means idle alerts are off for this server."""
+        query = {"include_cleared": "true"} if should_include_cleared else None
+        return get_items(self.transport.get("/v1/compute/idle-alerts", params=query), "alerts")
+
+    def get_idle_action(self) -> dict[str, Any]:
+        """``GET /v1/compute/idle-action``: what Probe does when a machine goes idle (`email` or `off`)."""
+        return _get_object(self.transport.get("/v1/compute/idle-action"))
+
+    def get_compute_usage(
+        self,
+        *,
+        from_at: str | None = None,
+        to_at: str | None = None,
+        bucket: str | None = None,
+        cluster: str | None = None,
+    ) -> dict[str, Any]:
+        """``GET /v1/compute/insights``: known, reported and busy GPU-hours per bucket and cluster, utilization
+        and the estimated cost of priced GPU-hours. Times are ISO 8601; default the last 7 days."""
+        query = {key: value for key, value in (("from", from_at), ("to", to_at), ("bucket", bucket),
+                                                ("cluster", cluster)) if value}
+        return _get_object(self.transport.get("/v1/compute/insights", params=query or None))
+
+    def get_node_history(
+        self,
+        node_id: str,
+        *,
+        keys: list[str] | None = None,
+        gpu_uuid: str | None = None,
+        from_at: str | None = None,
+        to_at: str | None = None,
+    ) -> dict[str, Any]:
+        """``GET /v1/compute/nodes/{id}/series``: a node's 60 s metric windows (default the last hour, at most
+        7 days). ``gpu_uuid`` "" asks for node-level series only. Shorten it with `summarize_series`."""
+        query: dict[str, str] = {}
+        if keys:
+            query["keys"] = ",".join(keys)
+        if gpu_uuid is not None:
+            query["gpu_uuid"] = gpu_uuid
+        if from_at:
+            query["from"] = from_at
+        if to_at:
+            query["to"] = to_at
+        return _get_object(self.transport.get(f"/v1/compute/nodes/{_quote(node_id)}/series",
+                                              params=query or None))
+
+    def list_run_gpus(self, run: str) -> list[dict[str, Any]]:
+        """``GET /v1/runs/{id or slug}/gpus``: each stint of the run on one GPU, with its machine. 404 when the
+        run does not exist or you cannot read it."""
+        return get_items(self.transport.get(f"/v1/runs/{_quote(run)}/gpus"), "stints")
 
     def register_cluster_machines(self, page: Mapping[str, Any]) -> dict[str, Any]:
         """``POST /v1/compute/clusters/machines``: one page of a connected cluster's machine list (T7)."""
@@ -99,8 +158,56 @@ def get_items(answer: Any, key: str) -> list[dict[str, Any]]:
     return [dict(item) for item in answer or () if isinstance(item, Mapping)] if isinstance(answer, list) else []
 
 
+def summarize_series(history: Mapping[str, Any], *, max_points: int = 60) -> list[dict[str, Any]]:
+    """Each series of a `get_node_history` answer as last/min/mean/max plus at most ``max_points`` points
+    (bucket means, each stamped with its bucket's last time). 7 days is 10,080 windows per key per GPU."""
+    out = []
+    for series in history.get("series") or ():
+        points = [point for point in series.get("points") or ()
+                  if isinstance(point, Mapping) and _is_number(point.get("value"))]
+        values = [float(point["value"]) for point in points]
+        out.append({
+            "key": series.get("key"),
+            "gpu_uuid": series.get("gpu_uuid"),
+            "dims": series.get("dims") or {},
+            "count": len(values),
+            "last": values[-1] if values else None,
+            "last_at": points[-1].get("at") if points else None,
+            "min": min(values) if values else None,
+            "mean": _get_mean(values) if values else None,
+            "max": max(values) if values else None,
+            "points": _build_bucket_points(points, max(1, max_points)),
+        })
+    return out
+
+
+def _build_bucket_points(points: list[Mapping[str, Any]], max_points: int) -> list[dict[str, Any]]:
+    if len(points) <= max_points:
+        return [{"at": point.get("at"), "value": float(point["value"])} for point in points]
+    size = -(-len(points) // max_points)  # ceil: every bucket but the last holds `size` points
+    buckets = [points[start:start + size] for start in range(0, len(points), size)]
+    return [{"at": bucket[-1].get("at"), "value": _get_mean([float(point["value"]) for point in bucket])}
+            for bucket in buckets]
+
+
+def _get_mean(values: list[float]) -> float:
+    """Divided first, so values near 1e308 never sum past the float range."""
+    return math.fsum(value / len(values) for value in values)
+
+
+def _is_number(value: Any) -> bool:
+    """A finite int or float: not a bool, NaN or infinity."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _get_object(answer: Any) -> dict[str, Any]:
+    return dict(answer) if isinstance(answer, Mapping) else {}
+
+
 def _quote(segment: str) -> str:
     value = str(segment or "").strip().removeprefix("id:")
     if not value:
         raise errors.ValidationError("name the node or token: an id can't be empty")
+    if value in {".", ".."}:  # quote() keeps dots: `/v1/runs/../gpus` would read another route
+        raise errors.ValidationError(f"{value!r} is not an id")
     return quote(value, safe="")

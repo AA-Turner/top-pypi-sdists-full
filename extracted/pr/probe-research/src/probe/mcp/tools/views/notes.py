@@ -23,27 +23,6 @@ _SUB_NOTE_VIEW_EXCERPT = 700
 _CARD_REFERENCE_SLUGS = 10
 
 
-def _card_part_of(payload: dict, entity: dict) -> None:
-    """`part_of` (what this project is a part of: its outgoing `part_of_links`)
-    and `parts` (the projects that are a part of it: incoming), each only when
-    it has any. Capped like the references; the count stays exact."""
-    links = entity.get("part_of_links") or []
-    for key, direction in (("part_of", "outgoing"), ("parts", "incoming")):
-        rows = [
-            {"id": link.get("project_id"), "name": link.get("project_name") or link.get("project_slug")}
-            for link in links
-            if link.get("direction") == direction
-        ]
-        if not rows:
-            continue
-        block: dict = {"projects": rows[:_CARD_REFERENCE_SLUGS]}
-        if len(rows) > _CARD_REFERENCE_SLUGS:
-            block["count"] = len(rows)
-        payload[key] = block
-    if entity.get("part_of_links_truncated"):
-        payload["part_of_links_truncated"] = True
-
-
 class NotesViewsMixin:
     """Part of ResearchReadService: its methods run with `self` the ResearchReadService; compose() folds them into ResearchReadService."""
 
@@ -125,13 +104,6 @@ class NotesViewsMixin:
                 payload[key] = block
             if entity.get("references_truncated"):
                 payload["references_truncated"] = True
-        # 0401: projects are flat, and a phase of a bigger effort is its own
-        # project linked `part_of` it. The detail read serves those links
-        # apart from `references` (`part_of_links`). One hop each way, NAMES
-        # AND IDS: a recorder writing the page of a bigger effort reads its
-        # parts from here (`entity` on each id), and a part's page names the
-        # effort it belongs to.
-        _card_part_of(payload, entity)
         # Plan stages R21: the stage keys a run takes, so a fresh agent finds them without knowing `view="plan"`.
         plan = self._get_plan_card_block(entity)
         if plan:

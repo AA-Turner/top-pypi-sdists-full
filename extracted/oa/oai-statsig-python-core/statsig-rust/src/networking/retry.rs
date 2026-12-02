@@ -6,9 +6,6 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use super::NetworkError;
-use crate::StatsigErr;
-
 tokio::task_local! {
     pub(crate) static INITIALIZATION_DEADLINE: Instant;
 }
@@ -62,23 +59,26 @@ impl RefreshFailureTracker {
     }
 }
 
-pub(crate) fn retryable_network_error(error: &NetworkError) -> bool {
-    matches!(
-        error,
-        NetworkError::RequestFailed(..) | NetworkError::RetriesExhausted(..)
-    ) && !matches!(
-        error.status_code(),
-        Some(400 | 401 | 403 | 405 | 413 | 429 | 501)
-    )
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RetryDecision {
+    Stop,
+    /// Use ordinary backoff, with a ceiling on total primary attempts.
+    RetryUpTo(u32),
+    /// The next primary send waits for the cooldown. Exhaustion is terminal.
+    RetryAfterCooldown,
 }
 
-pub(crate) fn retryable_state_error(error: &StatsigErr) -> bool {
-    match error {
-        StatsigErr::NetworkError(error) => retryable_network_error(error),
-        // ResponseData uses this variant for retryable reader I/O errors.
-        StatsigErr::SerializationError(_) => true,
-        _ => false,
+impl RetryDecision {
+    pub fn allows_fallback(&self) -> bool {
+        matches!(self, Self::RetryUpTo(_))
     }
+}
+
+pub(super) fn retry_delay(attempt: u32, minimum: Duration, jitter: bool) -> Duration {
+    let backoff = 200_u64.saturating_mul(1_u64.checked_shl(attempt).unwrap_or(u64::MAX));
+    minimum
+        .max(Duration::from_millis(backoff))
+        .saturating_add(Duration::from_millis(if jitter { jitter_ms() } else { 0 }))
 }
 
 fn jitter_ms() -> u64 {
@@ -101,8 +101,7 @@ impl RetryExecutor<'_> {
     pub async fn run<T, E, F, Fut>(
         &self,
         mut attempt: F,
-        // None is terminal; Some(limit) is a retryable error with a total-attempt ceiling.
-        retry_limit: impl Fn(&E) -> Option<u32>,
+        decide: impl Fn(&E) -> RetryDecision,
         mut fallback: impl FnMut(PrimaryOutcome) -> bool,
         interrupted: impl Fn() -> E,
     ) -> Result<T, E>
@@ -127,11 +126,14 @@ impl RetryExecutor<'_> {
                         return Ok(value);
                     }
                     Err(error) => {
-                        let Some(error_limit) = retry_limit(&error) else {
-                            fallback(PrimaryOutcome::Terminal);
-                            return Err(error);
-                        };
-                        limit = limit.min(error_limit.max(1));
+                        match decide(&error) {
+                            RetryDecision::RetryAfterCooldown if index + 1 < limit => continue,
+                            RetryDecision::RetryUpTo(ceiling) => limit = limit.min(ceiling.max(1)),
+                            RetryDecision::Stop | RetryDecision::RetryAfterCooldown => {
+                                fallback(PrimaryOutcome::Terminal);
+                                return Err(error);
+                            }
+                        }
                         if index + 1 >= limit {
                             if !fallback(PrimaryOutcome::Exhausted) {
                                 return Err(error);
@@ -146,12 +148,8 @@ impl RetryExecutor<'_> {
                             }
                             return attempt(true, index + 1).await;
                         }
-                        tokio::time::sleep(Duration::from_millis(
-                            200_u64
-                                .saturating_mul(1_u64.checked_shl(index).unwrap_or(u64::MAX))
-                                .saturating_add(if self.policy.jitter { jitter_ms() } else { 0 }),
-                        ))
-                        .await;
+                        tokio::time::sleep(retry_delay(index, Duration::ZERO, self.policy.jitter))
+                            .await;
                     }
                 }
             }

@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: esp-idf-size
-Version: 2.3.2
+Version: 2.4.0
 Summary: Firmware size analysis for ESP-IDF
 Author: Espressif Systems
-License: Apache-2.0
+License-Expression: Apache-2.0
 Project-URL: Homepage, https://github.com/espressif/esp-idf-size
 Keywords: espressif,embedded,project,size
 Classifier: Development Status :: 5 - Production/Stable
@@ -11,7 +11,6 @@ Classifier: Intended Audience :: Developers
 Classifier: Natural Language :: English
 Classifier: Environment :: Console
 Classifier: Topic :: Software Development :: Embedded Systems
-Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Programming Language :: Python :: 3.7
 Classifier: Programming Language :: Python :: 3.8
 Classifier: Programming Language :: Python :: 3.9
@@ -20,6 +19,7 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Operating System :: POSIX
 Classifier: Operating System :: Microsoft :: Windows
 Classifier: Operating System :: MacOS :: MacOS X
@@ -38,6 +38,7 @@ Requires-Dist: pytest; extra == "dev"
 Requires-Dist: pytest-cov; extra == "dev"
 Requires-Dist: czespressif; extra == "dev"
 Dynamic: license-file
+Dynamic: license-expression
 
 # esp-idf-size
 

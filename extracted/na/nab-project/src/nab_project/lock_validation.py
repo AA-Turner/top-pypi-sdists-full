@@ -19,11 +19,14 @@ from packaging.version import Version
 from nab_index.file_urls import is_local_file_authority, parse_file_url
 from nab_provider.pep508 import parse_requirement
 from nab_provider.policy import (
+    ArchiveSource,
     BuildPolicy,
     DecisionOrder,
     DistPolicy,
+    LocalSource,
     MetadataPolicy,
     ResolutionStrategy,
+    VcsSource,
 )
 from nab_provider.requirements_file import (
     InvalidProjectTableError,
@@ -32,7 +35,7 @@ from nab_provider.requirements_file import (
     require_string_list,
 )
 from nab_provider.serialization import SimpleSerialization
-from nab_provider.value import Record, SlottedValue, field_names
+from nab_provider.value import Record, SlottedValue, field_names, replace
 from nab_provider.vcs_admission import VcsPolicy
 
 from . import toml_io
@@ -42,7 +45,9 @@ from .input_source import InputFormat, read_input_document
 from .pyproject_files import (
     build_system_requires,
     dependency_groups,
+    expand_group_extras,
     project_dependencies,
+    project_dynamic_fields,
     project_name,
     project_optional_dependencies,
 )
@@ -66,7 +71,9 @@ __all__ = [
 # This versions the validation format, independently of Nab's release number.
 VALIDATION_VERSION = 1
 _PREFERENCES = frozenset({"resolution", "decision_order", "constraints"})
-_DERIVED_FIELDS = frozenset({"version_range", "source_label", "name_keyed"})
+_DERIVED_FIELDS = frozenset(
+    {"version_range", "source_label", "name_keyed", "workspace_member_path"}
+)
 
 
 def _relative(path: Path, base: Path) -> str:
@@ -163,6 +170,14 @@ def _collection(value: object, base: Path) -> Any:
         fields = {
             name: getattr(value, name) for name in names if name not in _DERIVED_FIELDS
         }
+
+        # Keep existing source fingerprints when the new option is off.
+        if (
+            isinstance(value, (ArchiveSource, LocalSource, VcsSource))
+            and not value.cache_built_metadata
+        ):
+            del fields["cache_built_metadata"]
+
         if "path" in fields and isinstance(fields["path"], str):
             fields["path"] = _relative(Path(fields["path"]), base)
         return _value(fields, base)
@@ -257,7 +272,9 @@ def _local_optional_dependencies(value: object, path: Path) -> dict[str, list[st
     }
 
 
-def _project_inputs(path: Path) -> dict[str, object]:
+def _project_inputs(
+    path: Path, *, workspace_root_member: bool = False
+) -> dict[str, object]:
     """Read local dependency inputs without executing a backend."""
     try:
         data = toml_io.load_path(path)
@@ -281,6 +298,9 @@ def _project_inputs(path: Path) -> dict[str, object]:
         fields["optional-dependencies"] = _local_optional_dependencies(
             project["optional-dependencies"], path
         )
+
+    if workspace_root_member:
+        fields["has-build-system"] = "build-system" in data
 
     declared = require_string_list(
         project.get("dynamic", []), f"{path}: [project].dynamic"
@@ -322,12 +342,19 @@ def snapshot_inputs(  # noqa: PLR0913 - independently selectable project inputs 
     data = read_input_document(
         path, input_format=input_format, project_input=project_input
     )
+    workspace_members = (
+        inputs.workspace_root_members
+        if "project" not in data and not build_requirements
+        else ()
+    )
     roots: dict[str, list[str]] = {}
     if build_requirements:
         roots["build"] = _requirements(build_system_requires(data, path), base)
     else:
         roots["base"] = (
-            _requirements(project_dependencies(data), base) if "project" in data else []
+            _requirements(project_dependencies(data), base)
+            if "project" in data
+            else list(workspace_members)
         )
         optional = project_optional_dependencies(data, require_static=bool(extras))
         for extra in sorted(extras):
@@ -342,24 +369,45 @@ def snapshot_inputs(  # noqa: PLR0913 - independently selectable project inputs 
             (set(groups) | set(inputs.default_groups))
             - {inputs.base_group, inputs.build_group}
         )
+        group_extras = (
+            None
+            if "optional-dependencies" in project_dynamic_fields(data)
+            else optional
+        )
         for group, requirements in iter_group_requirements(table, selected_groups):
             roots["group:" + canonicalize_name(group)] = _requirements(
-                requirements, base
+                expand_group_extras(requirements, project_name(data), group_extras),
+                base,
             )
         if inputs.build_group is not None:
             roots["build"] = _requirements(build_system_requires(data, path), base)
     policy = {
         name: getattr(inputs, name)
         for name in inputs.__match_args__
-        if name not in _PREFERENCES
+        if name not in _PREFERENCES and (name != "uv_packages" or inputs.uv_packages)
     }
+    # An empty root policy enables hints but changes no dependency bounds.
+    policy["workspace_version_overrides"] = (
+        None if build_requirements else inputs.local_workspace_versions
+    )
+    # Older locks already describe the behavior with project-wide caching off.
+    if not inputs.cache_built_metadata:
+        del policy["cache_built_metadata"]
+    # Workspace roots are recorded in the base requirements above.
+    del policy["workspace_root_members"]
+    # Without declarations, both policies refuse every VCS URL.
+    if inputs.vcs.policy is VcsPolicy.DECLARED and not inputs.vcs_sources:
+        policy["vcs"] = replace(inputs.vcs, policy=VcsPolicy.BLOCK)
+
     local: dict[str, Any] = {}
     for source in inputs.local_sources:
         directory = Path(source.path)
         if source.subdirectory is not None:
             directory /= source.subdirectory
-        local[canonicalize_name(source.name)] = _project_inputs(
-            directory / "pyproject.toml"
+        name = canonicalize_name(source.name)
+        local[name] = _project_inputs(
+            directory / "pyproject.toml",
+            workspace_root_member=name in workspace_members,
         )
     snapshot = {
         "roots": roots,

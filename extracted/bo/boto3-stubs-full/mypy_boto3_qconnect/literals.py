@@ -38,9 +38,12 @@ __all__ = (
     "ContentAssociationTypeType",
     "ContentDispositionType",
     "ContentStatusType",
+    "ContextFulfillmentTimingType",
     "ConversationStatusReasonType",
     "ConversationStatusType",
     "CrossRegionStatusType",
+    "DataRequestTypeType",
+    "DestinationTypeType",
     "ExternalSourceType",
     "FilterFieldType",
     "FilterOperatorType",
@@ -185,9 +188,12 @@ ContentStatusType = Literal[
     "DELETE_IN_PROGRESS",
     "UPDATE_FAILED",
 ]
+ContextFulfillmentTimingType = Literal["BEFORE_EACH_TURN", "SESSION_INITIALIZATION"]
 ConversationStatusReasonType = Literal["FAILED", "REJECTED", "SUCCESS"]
 ConversationStatusType = Literal["CLOSED", "PROCESSING", "READY"]
 CrossRegionStatusType = Literal["GLOBAL", "NONE", "REGIONAL"]
+DataRequestTypeType = Literal["CASES", "CUSTOMER_PROFILE", "EMAIL", "TASK"]
+DestinationTypeType = Literal["CONTEXT_DATA"]
 ExternalSourceType = Literal["AMAZON_CONNECT"]
 FilterFieldType = Literal["NAME"]
 FilterOperatorType = Literal["EQUALS"]
@@ -405,12 +411,14 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
     "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -420,6 +428,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -432,6 +441,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -464,6 +474,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -507,6 +518,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: traveltimepy
-Version: 4.8.0
+Version: 4.11.0
 Summary: Python Interface to Travel Time.
 Author: TravelTime
 License: MIT
@@ -16,11 +16,8 @@ Requires-Python: >=3.8
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: pydantic
-Requires-Dist: typing-extensions
 Requires-Dist: geojson-pydantic>=1.0.1
 Requires-Dist: shapely
-Requires-Dist: dacite
-Requires-Dist: certifi>=2021.5.30
 Requires-Dist: aiohttp
 Requires-Dist: aiolimiter
 Requires-Dist: tenacity
@@ -34,7 +31,7 @@ Requires-Dist: pytest; extra == "test"
 Requires-Dist: pytest-asyncio; extra == "test"
 Requires-Dist: flake8; extra == "test"
 Requires-Dist: flake8-pyproject; extra == "test"
-Requires-Dist: mypy<2; extra == "test"
+Requires-Dist: mypy<3; extra == "test"
 Requires-Dist: black; extra == "test"
 Requires-Dist: types-shapely; extra == "test"
 Requires-Dist: docformatter; extra == "test"
@@ -264,7 +261,7 @@ The SDK provides both synchronous (`Client`) and asynchronous (`AsyncClient`) ve
 
 ### Route Planning
 
-- [`routes()`](https://docs.traveltime.com/api/reference/routes) - Calculate detailed routes between locations
+- [`routes()`](https://docs.traveltime.com/api/reference/routes) - Calculate detailed routes between locations, optionally with the H3 cells each route passes through
 
 ### Geocoding
 
@@ -278,6 +275,7 @@ The SDK provides both synchronous (`Client`) and asynchronous (`AsyncClient`) ve
 - [`geohash()`](https://docs.traveltime.com/api/reference/geohash) - Geohash analysis
 - [`geohash_fast()`](https://docs.traveltime.com/api/reference/geohash-fast) - Fast geohash analysis
 - [`geohash_fast_proto()`](https://docs.traveltime.com/api/reference/geohash-fast) - Ultra-fast protocol buffer geohash analysis (requires `pip install 'traveltimepy[proto]'`)
+- [`h3_fast_proto()`](https://docs.traveltime.com/api/reference/h3-fast) - Ultra-fast protocol buffer H3 analysis (requires `pip install 'traveltimepy[proto]'`)
 - [`postcodes()`](https://docs.traveltime.com/api/reference/postcode-search) - UK postcode analysis
 - [`postcode_districts()`](https://docs.traveltime.com/api/reference/postcode-district-filter) - UK postcode district analysis
 - [`postcode_sectors()`](https://docs.traveltime.com/api/reference/postcode-sector-filter) - UK postcode sector analysis
@@ -300,7 +298,8 @@ client = Client(
     app_id="YOUR_APP_ID",
     api_key="YOUR_API_KEY",
     timeout=300,                    # Request timeout in seconds
-    retry_attempts=3,               # Number of retry attempts for 5xx errors
+    retry_attempts=3,               # Number of retry attempts for 5xx errors and connection failures
+    rate_limit_retry_attempts=4,    # Number of retry attempts for 429 errors
     max_rpm=60,                     # Maximum requests per minute
 )
 
@@ -310,6 +309,7 @@ async_client = AsyncClient(
     api_key="YOUR_API_KEY",
     timeout=300,
     retry_attempts=3,
+    rate_limit_retry_attempts=4,
     max_rpm=60
 )
 ```
@@ -319,9 +319,9 @@ async_client = AsyncClient(
 
 The SDK automatically handles both rate limiting and server error retries:
 
-- **Rate limiting**: Automatically handled with exponential backoff
-- **Server errors (5xx)**: Automatically retried up to 3 times with immediate retry
-- **Client errors (4xx)**: Not retried (indicates invalid request)
+- **Rate limiting (429)**: Retried up to 4 times, about 30 seconds apart
+- **Server errors (5xx) and connection failures**: Retried up to 3 times with exponential backoff (1s, 2s, 4s)
+- **Timeouts and client errors (4xx)**: Not retried
 
 ```python
 # Retries are built-in - no additional code needed
@@ -329,7 +329,7 @@ client = Client(app_id="YOUR_APP_ID", api_key="YOUR_API_KEY")
 response = client.time_filter(
     locations=locations,
     departure_searches=searches
-)  # Automatically retries on 5xx errors
+)  # Automatically retries on 429, 5xx and connection errors
 ```
 
 ### Configuring Retries
@@ -341,14 +341,16 @@ You can configure the number of retry attempts:
 client = Client(
     app_id="YOUR_APP_ID", 
     api_key="YOUR_API_KEY",
-    retry_attempts=5  # Will retry up to 5 times on 5xx errors
+    retry_attempts=5,  # Will retry up to 5 times on 5xx and connection errors
+    rate_limit_retry_attempts=10  # Will retry up to 10 times on 429 errors
 )
 
 # Disable retries completely
 client = Client(
     app_id="YOUR_APP_ID", 
     api_key="YOUR_API_KEY",
-    retry_attempts=0  # No retries, fail immediately
+    retry_attempts=0,  # No retries, fail immediately
+    rate_limit_retry_attempts=0
 )
 ```
 
@@ -360,7 +362,7 @@ See [examples/README.md](examples/README.md) for setup instructions and detailed
 ## Performance Tips
 
 - Use `*_fast()` methods for high-volume use cases
-- Use `time_filter_proto()` and `geohash_fast_proto()` for maximum performance with large datasets (install with `pip install 'traveltimepy[proto]'`)
+- Use `time_filter_proto()`, `h3_fast_proto()` and `geohash_fast_proto()` for maximum performance with large datasets (install with `pip install 'traveltimepy[proto]'`)
 - Use async methods for I/O-bound applications
 
 ## Documentation

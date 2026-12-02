@@ -1,0 +1,366 @@
+//! Resolve a command against the current publication and freeze it as an ad-hoc run request.
+
+use crate::runs::_helpers::requests::prepared_calls::plan_off_worker;
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::authorization::main::decisions::authorize_listing::authorize_listing;
+use crate::authorization::main::decisions::decide_person_scopes::decide_person_scopes;
+use crate::credentials::main::audit::append_audit::append_audit;
+use crate::credentials::models::{Action, AuditContext, DefaultRole, PermissionScope};
+use crate::runs::_helpers::lifecycle::pinned_jobs::build_settings;
+use crate::runs::_helpers::lifecycle::publications::{cached_publication, current_publication};
+use crate::runs::_helpers::requests::past_runs::read_past_runs;
+use crate::runs::_helpers::requests::permissions::{
+    authorize_execution, beyond_rerun_denial, execution_scopes, job_denial,
+};
+use crate::runs::_helpers::requests::publication::{
+    publish_request, record_authored, request_retry,
+};
+use crate::runs::_helpers::requests::rerun_bounds::rerun_fit;
+use crate::runs::_helpers::requests::run_id::refuse_derived_run_id;
+use crate::runs::constants::{ADHOC_AUDIT_TAG, LOAD_VERB};
+use crate::runs::models::{
+    AdhocCheckRequest, AdhocPermission, AdhocRunRequest, CachedPublication, CommandPlan,
+    FrozenAdhoc, RerunFit, RunCommand, RunKind, RunOrigin, RunRequest, RunSoFar, RunStatus,
+};
+use crate::runs::types::{CommandPlanner, PastRuns};
+use crate::snapshots::main::write_sets::held_write_set::held_write_set;
+use crate::store::errors::ControlError;
+use crate::store::main::query::query;
+use crate::store::models::{ControlTransaction, Parameter};
+
+/// The frozen request, its verb, its rerun fit and the named runs still under way, or why the command cannot run; `run_id` comes from the caller.
+pub(crate) async fn frozen_adhoc_request(
+    transaction: ControlTransaction,
+    (context, planner): (&AuditContext, &dyn CommandPlanner),
+    (request, run_id): (&AdhocCheckRequest, Uuid),
+) -> Result<(ControlTransaction, Result<FrozenAdhoc, String>), ControlError> {
+    let (transaction, current) =
+        current_publication(transaction, planner, (request.location_id, &request.target)).await?;
+    let Some((snapshot, publication)) = current else {
+        return Ok((
+            transaction,
+            Err("this target has no publication yet".into()),
+        ));
+    };
+    frozen_publication_request(
+        transaction,
+        context,
+        (snapshot.snapshot_id, &publication),
+        (request, run_id),
+    )
+    .await
+}
+
+/// [`frozen_adhoc_request`] over a publication the caller already holds.
+pub(crate) async fn frozen_publication_request(
+    transaction: ControlTransaction,
+    context: &AuditContext,
+    (snapshot_id, publication): (Uuid, &CachedPublication),
+    (request, run_id): (&AdhocCheckRequest, Uuid),
+) -> Result<(ControlTransaction, Result<FrozenAdhoc, String>), ControlError> {
+    let ids = publication.prepared.run_selector_ids(&request.command);
+    let (transaction, past) =
+        read_past_runs(transaction, (request.location_id, &request.target), &ids).await?;
+    let past = match past {
+        Ok(past) => past,
+        Err(refusal) => return Ok((transaction, Err(refusal))),
+    };
+    let planned = plan_off_worker(&publication.prepared, &request.command, past.clone()).await?;
+    let plan = match planned {
+        Ok(plan) => plan,
+        Err(refusal) => return Ok((transaction, Err(refusal))),
+    };
+    let command = if plan.verb == LOAD_VERB {
+        Some(RunCommand::Build)
+    } else {
+        RunCommand::of_verb(&plan.verb)
+    };
+    let Some(command) = command else {
+        let refusal = format!("workers do not run sqb {}", plan.verb);
+        return Ok((transaction, Err(refusal)));
+    };
+    let effective = build_settings((&plan.settings, &plan.job_settings));
+    let writers = held_write_set(&publication.writers, (&plan.selection, &effective));
+    let (transaction, images) = query(
+        transaction,
+        "SELECT image_id FROM sqb_snapshots WHERE snapshot_id=$1",
+        vec![Parameter::Id(snapshot_id)],
+    )
+    .await?;
+    let image_id = images
+        .first()
+        .and_then(|row| row["image_id"].as_str())
+        .map(str::to_owned);
+    let (transaction, (adhoc, running)) = named_runs(transaction, &past).await?;
+    let write_set: BTreeSet<String> = match plan.verb.as_str() {
+        "build" | LOAD_VERB => writers,
+        "seed" => writers
+            .into_iter()
+            .filter(|key| key.starts_with("seed:"))
+            .collect(),
+        _ => BTreeSet::new(),
+    };
+    let mut frozen = RunRequest {
+        run_id,
+        location_id: request.location_id,
+        target: request.target.clone(),
+        snapshot_id,
+        image_id,
+        kind: RunKind::Adhoc,
+        command,
+        origin: RunOrigin::Manual,
+        job_key: None,
+        parent_run_id: None,
+        root_run_id: run_id,
+        trigger_id: None,
+        tick_id: None,
+        rerun_of_run_id: None,
+        requested_by: context.actor.clone(),
+        priority: request.priority,
+        selection: plan.selection,
+        write_set,
+        settings: plan.settings,
+        window: None,
+        pools: BTreeMap::new(),
+        narrowing: None,
+        jobs: plan.jobs,
+        job_settings: plan.job_settings,
+        retry: None,
+        member_attempt: None,
+        chain_run_id: None,
+        stale_reads: Vec::new(),
+    };
+    let fit = rerun_fit(&request.command, (&frozen, &past), &adhoc);
+    if fit == RerunFit::Within {
+        frozen.origin = RunOrigin::Rerun;
+    }
+    let still_running: Vec<RunSoFar> = past
+        .iter()
+        .filter(|(_, run)| running.contains(&run.run_id))
+        .map(|(written, run)| RunSoFar {
+            run: written.clone(),
+            failed: run.failed.len(),
+            skipped: run.skipped.len(),
+        })
+        .collect();
+    Ok((
+        transaction,
+        Ok(FrozenAdhoc {
+            verb: plan.verb,
+            request: frozen,
+            fit,
+            still_running,
+        }),
+    ))
+}
+
+/// Of the `past` runs, the ad-hoc ones, whose reruns also need run.adhoc (a rerun launched within the runs it named reran no ad-hoc work), and those still under way.
+async fn named_runs(
+    transaction: ControlTransaction,
+    past: &PastRuns,
+) -> Result<(ControlTransaction, (BTreeSet<Uuid>, BTreeSet<Uuid>)), ControlError> {
+    if past.is_empty() {
+        return Ok((transaction, Default::default()));
+    }
+    let ids: BTreeSet<Uuid> = past.values().map(|run| run.run_id).collect();
+    let places: Vec<String> = (1..=ids.len()).map(|n| format!("${n}")).collect();
+    let (transaction, rows) = query(
+        transaction,
+        &format!(
+            "SELECT run_id, kind, origin, rerun_of_run_id, status FROM sqb_runs WHERE run_id IN ({})",
+            places.join(",")
+        ),
+        ids.into_iter().map(Parameter::Id).collect(),
+    )
+    .await?;
+    let (mut adhoc, mut running) = (BTreeSet::new(), BTreeSet::new());
+    for row in &rows {
+        let Some(id) = row["run_id"].as_str() else {
+            continue;
+        };
+        let run_id = Uuid::parse_str(id)
+            .map_err(|error| ControlError::Schema(format!("stored run ID: {error}")))?;
+        let launched_rerun =
+            row["origin"].as_str() == Some("rerun") && row["rerun_of_run_id"].is_null();
+        if row["kind"].as_str() == Some("adhoc") && !launched_rerun {
+            adhoc.insert(run_id);
+        }
+        let status: RunStatus = serde_json::from_value(row["status"].clone())
+            .map_err(|error| ControlError::Schema(format!("stored run status: {error}")))?;
+        if !status.is_terminal() {
+            running.insert(run_id);
+        }
+    }
+    Ok((transaction, (adhoc, running)))
+}
+
+/// `command` planned over one publication's nodes and its jobs, or why the planner refuses it.
+pub(crate) async fn publication_plan(
+    transaction: ControlTransaction,
+    (planner, scope, snapshot_id): (&dyn CommandPlanner, (Uuid, &str), Uuid),
+    command: &[String],
+) -> Result<(ControlTransaction, Result<CommandPlan, String>), ControlError> {
+    let (transaction, publication) =
+        cached_publication(transaction, planner, (scope, snapshot_id)).await?;
+    let ids = publication.prepared.run_selector_ids(command);
+    let (transaction, past) = read_past_runs(transaction, scope, &ids).await?;
+    let planned = match past {
+        Ok(past) => plan_off_worker(&publication.prepared, command, past).await?,
+        Err(refusal) => Err(refusal),
+    };
+    Ok((transaction, planned))
+}
+
+/// The action launching an ad-hoc build needs: run.adhoc, or for a rerun within the runs it names run.rerun, or run.adhoc when the person holds only that.
+async fn launch_action(
+    transaction: ControlTransaction,
+    principal_id: Uuid,
+    (frozen, fit): (&RunRequest, &RerunFit),
+) -> Result<(ControlTransaction, Action), ControlError> {
+    if *fit != RerunFit::Within {
+        return Ok((transaction, Action::RunAdhoc));
+    }
+    let mut scopes: Vec<PermissionScope> = Vec::new();
+    for action in [Action::RunRerun, Action::RunAdhoc] {
+        let first = execution_scopes(frozen, std::slice::from_ref(frozen), action)
+            .into_iter()
+            .next();
+        scopes.extend(first.map(|(scope, _)| scope));
+    }
+    let (transaction, refusals) =
+        decide_person_scopes(transaction, principal_id, (&frozen.target, &scopes)).await?;
+    let adhoc_only = refusals.is_some_and(|refused| matches!(refused.as_slice(), [Some(_), None]));
+    let action = if adhoc_only {
+        Action::RunAdhoc
+    } else {
+        Action::RunRerun
+    };
+    Ok((transaction, action))
+}
+
+/// A refusal as a person sees it: of run.adhoc for a build that names runs, saying how it goes beyond them.
+fn beyond_reason(action: Action, fit: &RerunFit, reason: String) -> String {
+    match fit {
+        RerunFit::Beyond(beyond) if action == Action::RunAdhoc => {
+            beyond_rerun_denial(&reason, beyond)
+        }
+        _ => reason,
+    }
+}
+
+/// Every permission launching `frozen` needs, decided as the launch would but without recording a denial.
+pub(in crate::runs) async fn permission_decisions(
+    transaction: ControlTransaction,
+    principal_id: Uuid,
+    (frozen, fit): (&RunRequest, &RerunFit),
+) -> Result<(ControlTransaction, Vec<AdhocPermission>), ControlError> {
+    let (transaction, action) = launch_action(transaction, principal_id, (frozen, fit)).await?;
+    let (scopes, jobs): (Vec<PermissionScope>, Vec<Option<String>>) =
+        execution_scopes(frozen, std::slice::from_ref(frozen), action)
+            .into_iter()
+            .unzip();
+    let (transaction, refusals) =
+        decide_person_scopes(transaction, principal_id, (&frozen.target, &scopes)).await?;
+    let inactive = Some("authenticated active person required".to_owned());
+    let refusals: Vec<Option<String>> = refusals.unwrap_or_else(|| vec![inactive; scopes.len()]);
+    let mut permissions: Vec<AdhocPermission> = Vec::with_capacity(scopes.len());
+    for (scope, (reason, job)) in scopes.iter().zip(refusals.into_iter().zip(jobs)) {
+        let allowed = reason.is_none();
+        let reason = shown_reason(reason, job).map(|shown| beyond_reason(scope.action, fit, shown));
+        permissions.push(AdhocPermission {
+            action: scope.action,
+            allowed,
+            reason,
+        });
+    }
+    Ok((transaction, permissions))
+}
+
+/// A refusal as a person sees it, naming the pinned job whose settings need the permission.
+fn shown_reason(reason: Option<String>, job: Option<String>) -> Option<String> {
+    let reason: String = reason?;
+    Some(match job {
+        Some(job) => job_denial(&job, &reason),
+        None => reason,
+    })
+}
+
+/// Resolve, authorise on the exact resolved nodes, publish and audit; workers never re-resolve the caller's selectors.
+pub(in crate::runs) async fn request_adhoc_run_in(
+    transaction: ControlTransaction,
+    (context, principal_id): (&AuditContext, Uuid),
+    (planner, request): (&dyn CommandPlanner, &AdhocRunRequest),
+) -> Result<(ControlTransaction, bool), ControlError> {
+    refuse_derived_run_id(request.run_id)?;
+    let (transaction, context) = authorize_listing(
+        transaction,
+        (context, principal_id),
+        (request.location_id, &request.target),
+        DefaultRole::None,
+    )
+    .await?;
+    if request.reason.trim().is_empty() || request.command.is_empty() {
+        return Err(ControlError::Invalid(
+            "an ad-hoc run needs a command and a reason".into(),
+        ));
+    }
+    let authored = json!(request);
+    let (transaction, retry) =
+        request_retry(transaction, &context, (request.run_id, &authored)).await?;
+    if retry {
+        return Ok((transaction, false));
+    }
+    let check = AdhocCheckRequest {
+        location_id: request.location_id,
+        target: request.target.clone(),
+        command: request.command.clone(),
+        priority: request.priority,
+    };
+    let (transaction, frozen) =
+        frozen_adhoc_request(transaction, (&context, planner), (&check, request.run_id)).await?;
+    let FrozenAdhoc {
+        verb,
+        request: frozen,
+        fit,
+        ..
+    } = frozen.map_err(ControlError::Invalid)?;
+    let (transaction, decided) =
+        permission_decisions(transaction, principal_id, (&frozen, &fit)).await?;
+    let Some(launching) = decided.first() else {
+        return Err(ControlError::Schema(
+            "a launch decides at least its own action".into(),
+        ));
+    };
+    let (action, refused) = (launching.action, !launching.allowed);
+    let (transaction, context) =
+        authorize_execution(transaction, (&context, principal_id), (&frozen, action))
+            .await
+            .map_err(|error| match error {
+                ControlError::Denied {
+                    reason,
+                    decision_id,
+                } if refused => ControlError::Denied {
+                    reason: beyond_reason(action, &fit, reason),
+                    decision_id,
+                },
+                error => error,
+            })?;
+    let (transaction, _) = publish_request(transaction, &frozen).await?;
+    let transaction = record_authored(transaction, &context, (request.run_id, &authored)).await?;
+    let transaction = append_audit(
+        transaction,
+        &context,
+        (Uuid::new_v5(&request.run_id, ADHOC_AUDIT_TAG), "run.adhoc_requested"),
+        (
+            json!({"location_id": request.location_id, "target": request.target, "run_id": request.run_id}),
+            json!(null),
+            json!({"request": request, "verb": verb, "frozen": frozen}),
+        ),
+    )
+    .await?;
+    Ok((transaction, true))
+}

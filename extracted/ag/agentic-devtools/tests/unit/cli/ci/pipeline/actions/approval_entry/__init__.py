@@ -1,1 +1,0 @@
-"""Approval entry guard tests."""

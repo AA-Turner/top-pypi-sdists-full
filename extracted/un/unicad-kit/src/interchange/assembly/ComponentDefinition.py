@@ -1,0 +1,32 @@
+from __future__ import annotations
+
+from dataclasses import field as MakeDataField
+from typing import Mapping as TypeMap
+
+from interchange.assembly.AssemblyEnums import ComponentKind
+from interchange.assembly.DefinitionView import DefinitionView
+from interchange.assembly.DefinitionRefs import DefinitionRefs
+from interchange.geometry.Models.BoundingBox import BoundingBox
+from interchange.Core.Common import FreezeMapping
+from interchange.Core.ModelBase import ModelBase, ModelDataMut
+from interchange.Core.ModelExtras import ModelExtras
+from interchange.Records.RecordProvenance import Provenance
+
+
+# component definitions describe reusable nodes independently from their occurrences
+@ModelDataMut
+class ComponentDef(DefinitionView, DefinitionRefs, ModelExtras, ModelBase):
+    id: str
+    name: str
+    kind: ComponentKind | str
+    document_id: str = ""
+    configuration_name: str = ""
+    configuration_id: str = ""
+    bounding_box: BoundingBox | None = None
+    body_ids: tuple[str, ...] = ()
+    mesh_ids: tuple[str, ...] = ()
+    source_path: str = ""
+    source_format_id: str = ""
+    source_sha256: str = ""
+    provenance: Provenance | None = None
+    attributes: TypeMap[str, object] = MakeDataField(default_factory=FreezeMapping)

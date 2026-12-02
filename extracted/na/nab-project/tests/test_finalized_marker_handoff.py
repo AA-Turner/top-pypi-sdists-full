@@ -39,7 +39,7 @@ def test_finalizer_hands_off_the_emitted_and_fallback_sets(
     owner = PreparedMarkerSets()
     raw = Marker('sys_platform == "linux" and os_name == "posix"')
     within = MarkerSet.from_marker('os_name == "posix"')
-    emitted = pylock._finalize_marker(raw, within, prepared_sets=owner)
+    emitted = pylock.finalize_marker(raw, within, prepared_sets=owner)
     assert emitted is not None
     assert str(emitted) != str(raw)
     before = len(conversions)
@@ -50,7 +50,7 @@ def test_finalizer_hands_off_the_emitted_and_fallback_sets(
     assert len(conversions) == before
 
     raw = Marker('extras == "unused"')
-    assert pylock._finalize_marker(raw, MarkerSet.full(), prepared_sets=owner) is raw
+    assert pylock.finalize_marker(raw, MarkerSet.full(), prepared_sets=owner) is raw
     before = len(conversions)
     assert owner.convert(raw).is_empty()
     assert len(conversions) == before
@@ -105,6 +105,20 @@ def test_package_selector_and_conflict_condition_both_apply(
         assert (
             emitted.evaluate({"sys_platform": system, "extras": selected}) == expected
         )
+
+
+def test_single_condition_is_finalized_with_its_environment() -> None:
+    within = MarkerSet.from_marker(
+        'python_version == "3.12" or python_version == "3.13"'
+    )
+    environment = Marker('python_version == "3.13"')
+    condition = Marker('"docs" in dependency_groups or "lint" in dependency_groups')
+    parts = [pylock._GatedMarker(environment, (), condition)]
+
+    emitted = pylock._finalize_parts(parts, within, "demo", {}, DecisionStore())
+
+    assert emitted is not None
+    assert str(emitted) == str(pylock.finalize_marker(emitted, within))
 
 
 def test_absent_marker_is_full_for_disjointness_with_a_handoff() -> None:

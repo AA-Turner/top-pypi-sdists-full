@@ -5,7 +5,7 @@ import os
 import sys
 from typing import TYPE_CHECKING, Annotated, Any, Callable, TypeVar, overload
 
-__version__ = "0.37.13"
+__version__ = "0.37.15"
 
 # TypeVar for the CachedObject[T] type alias (defined after the ObjectHandle class).
 _CachedT = TypeVar("_CachedT")
@@ -229,6 +229,8 @@ else:
 
 
 # API
+from . import events
+from .events import Event, on
 from .main import (
     App,
     AutoFilter,
@@ -283,6 +285,7 @@ __all__ = (
     "ConditionalFormat",
     "ConditionalFormats",
     "Engine",
+    "Event",
     "Name",
     "Note",
     "Notes",
@@ -307,7 +310,9 @@ __all__ = (
     "apps",
     "books",
     "engines",
+    "events",
     "load",
+    "on",
     "sheets",
     "view",
     "to_datetime",

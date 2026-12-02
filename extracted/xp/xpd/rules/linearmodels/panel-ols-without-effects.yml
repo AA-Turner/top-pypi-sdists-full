@@ -1,0 +1,31 @@
+id: panel-ols-without-effects
+language: python
+severity: warning
+message: In linearmodels, PanelOLS has no effects unless it is told to, so this call fits pooled OLS. On the wage panel it returned the coefficients of PooledOLS, with exper at 0.0349, against 0.0698 with entity_effects=True. Pass entity_effects=True or time_effects=True for fixed effects, or use PooledOLS to say that none is meant.
+rule:
+  kind: call
+  all:
+    - has: { field: function, matches: lm-class }
+    - not: { has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(entity_effects|time_effects|other_effects)$' } }] } } }
+    - not: { has: { field: arguments, has: { any: [{ kind: dictionary_splat }, { kind: list_splat }] } } }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(PanelOLS)$' }] }
+---
+id: panel-ols-without-effects
+language: python
+severity: warning
+message: In linearmodels, $F has no EntityEffects or TimeEffects term, so PanelOLS fits pooled OLS. On the wage panel PanelOLS without effects returned the coefficients of PooledOLS, with exper at 0.0349, against 0.0698 with entity effects. Add EntityEffects to the formula, or use PooledOLS.from_formula to say that none is meant.
+rule:
+  kind: string
+  pattern: $F
+  all:
+    - not: { has: { kind: interpolation } }
+    - regex: '~'
+    - not: { regex: '\b(EntityEffects|FixedEffects|TimeEffects)\b|\bC\(' }
+    - not: { inside: { kind: argument_list, has: { any: [{ kind: dictionary_splat }, { kind: keyword_argument, has: { field: name, regex: '^other_effects$' } }] } } }
+    - any:
+        - { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, inside: { kind: argument_list, inside: { kind: call, matches: { lm-from-formula: { CLASS: { matches: lm-class } } } } } }
+        - { inside: { kind: keyword_argument, has: { field: name, regex: '^formula$' }, inside: { kind: argument_list, inside: { kind: call, matches: { lm-from-formula: { CLASS: { matches: lm-class } } } } } } }
+        - { inside: { kind: pair, inside: { kind: dictionary, nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, inside: { kind: argument_list, inside: { kind: call, matches: { lm-from-formula: { CLASS: { matches: lm-class } } } } } } } }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(PanelOLS)$' }] }

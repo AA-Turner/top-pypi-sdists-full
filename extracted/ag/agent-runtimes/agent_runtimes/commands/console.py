@@ -73,7 +73,7 @@ def console_connect(
         help="Connect to an existing kernel instead of starting a new one",
     ),
     extra_args: Optional[List[str]] = typer.Argument(
-        None, help="Additional arguments to pass to the console application"
+        None, help="Additional arguments to pass to the console agent"
     ),
 ) -> None:
     """Connect to a Datalayer agent console."""
@@ -117,9 +117,9 @@ def console_connect(
 
         try:
             # Launch the RuntimesConsoleApp
-            app_instance = RuntimesConsoleApp()
-            app_instance.initialize()
-            app_instance.start()
+            agentspec_instance = RuntimesConsoleApp()
+            agentspec_instance.initialize()
+            agentspec_instance.start()
         finally:
             # Restore original sys.argv
             sys.argv = original_argv

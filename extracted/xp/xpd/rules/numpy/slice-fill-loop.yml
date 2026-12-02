@@ -1,0 +1,21 @@
+id: slice-fill-loop
+language: python
+severity: warning
+message: This loop fills $OUT from one start after another. For sorted starts, find the last start for every position with np.searchsorted(starts, np.arange($OUT.size), side="right") - 1, and index the values with it.
+rule:
+  kind: for_statement
+  has:
+    field: body
+    has:
+      kind: expression_statement
+      all:
+        - nthChild: 1
+        - nthChild: { position: 1, reverse: true }
+        - has:
+            kind: assignment
+            has:
+              field: left
+              kind: subscript
+              all:
+                - has: { field: value, pattern: $OUT }
+                - has: { field: subscript, kind: slice, regex: '^[A-Za-z_][A-Za-z_0-9]*:$' }

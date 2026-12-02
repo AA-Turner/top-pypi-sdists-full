@@ -1,0 +1,69 @@
+name: Publish
+
+# Releases exuvia to PyPI with trusted publishing (OIDC) — no stored token.
+# PyPI side: project exuvia → Publishing → GitHub publisher with
+#   owner rlancer, repo exuvia, workflow publish.yml, environment pypi.
+# release.yml tags main `v<version>` when the package changed and starts
+# this workflow on the tag (workflow_dispatch); a tag pushed by hand starts it
+# too (push). The tag is the version: the package is built as exactly that
+# version. Started on a branch, the first step fails.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Build + publish to PyPI
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: pypi
+      url: https://pypi.org/project/exuvia/
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+      # hatch-vcs would read the tag from git too; pinning it keeps the
+      # version exact even if a step leaves the tree dirty.
+      - name: Version from the tag
+        run: |
+          if [ "$GITHUB_REF_TYPE" != "tag" ] || ! printf '%s' "$GITHUB_REF_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "publish only runs on a vX.Y.Z tag (got ${GITHUB_REF_TYPE} ${GITHUB_REF_NAME})"; exit 1
+          fi
+          echo "SETUPTOOLS_SCM_PRETEND_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      - name: Tests
+        run: uv sync --extra dev --python 3.12 && uv run pytest -q
+
+      # The bun version matches mise.toml; the cache is bun's package cache,
+      # keyed on the lockfile.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-ui-${{ runner.os }}-${{ hashFiles('ui/bun.lock') }}
+          restore-keys: bun-ui-${{ runner.os }}-
+
+      - name: Build UI into the package
+        run: cd ui && bun install --frozen-lockfile && bun run build
+
+      - name: Build sdist + wheel
+        run: |
+          rm -rf dist && uv build
+          unzip -l dist/*.whl | grep -q "exuvia/static/index.html" || { echo "wheel is missing the UI"; exit 1; }
+          ls "dist/exuvia-${SETUPTOOLS_SCM_PRETEND_VERSION}-py3-none-any.whl" || { echo "wheel is not version ${SETUPTOOLS_SCM_PRETEND_VERSION}"; exit 1; }
+
+      - name: Publish
+        run: uv publish --trusted-publishing always

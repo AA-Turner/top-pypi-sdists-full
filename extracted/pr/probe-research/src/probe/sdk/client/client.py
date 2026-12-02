@@ -551,9 +551,6 @@ class Client(
     #: exists for.
     _REOPEN_MAX_AGE_SECONDS = 24 * 60 * 60
 
-    #: NO "trial". `PATCH /v1/trials/{id}` accepts the same notes writes and this
-    #: client deliberately never sends them -- see `_NOTE_TARGETS` in the CLI for
-    #: the reasoning. `update_trial` reaches that route for title and description,
-    #: so the parity check still covers it. No "group" or "artifact" either:
-    #: sweep groups and files stopped carrying notes (`notes.FILE_NOTES_REMOVED`).
+    #: No "group" or "artifact": sweep groups and files stopped carrying notes
+    #: (`notes.FILE_NOTES_REMOVED`).
     NOTES_ENTITIES = ("project", "experiment", "run")

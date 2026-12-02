@@ -1,1 +1,0 @@
-"""Tracker /statuses resource package."""

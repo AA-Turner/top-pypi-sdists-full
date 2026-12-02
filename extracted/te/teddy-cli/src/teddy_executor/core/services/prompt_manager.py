@@ -5,10 +5,11 @@ from typing import Any, Dict, Optional
 
 import yaml
 
+from teddy_executor.core.domain.models.token_usage import TokenUsage
 from teddy_executor.core.ports.outbound.file_system_manager import IFileSystemManager
 from teddy_executor.core.ports.outbound.user_interactor import IUserInteractor
 from teddy_executor.core.ports.outbound.prompt_manager import IPromptManager
-from teddy_executor.core.utils.paths import prefer_markdown
+from teddy_executor.core.utils.paths import match_prompt_stem
 from teddy_executor.core.utils.serialization import scrub_dict_for_serialization
 
 # The bundled Markdown Response Protocol base prompt. It lives OUTSIDE
@@ -95,38 +96,41 @@ class PromptManager(IPromptManager):
         """
         if not self._file_system_manager.path_exists(directory):
             return None
-        matches = [
-            f
-            for f in self._file_system_manager.list_directory(directory)
-            if Path(f).stem.casefold() == agent_name.casefold()
-        ]
-        preferred = prefer_markdown(matches)
+        preferred = match_prompt_stem(
+            self._file_system_manager.list_directory(directory), agent_name
+        )
         if preferred is None:
             return None
         return f"{directory}/{preferred}"
 
-    def _resolve_agent_prompt_content(self, agent_name: str, turn_path: Path) -> str:
-        """Resolves the agent-specific prompt content from the canonical
-        ``.teddy/prompts/`` directory (the user-editable source).
+    def _resolve_agent_prompt_content(
+        self, agent_name: str, turn_path: Path
+    ) -> tuple[str, Optional[str]]:
+        """Resolves content AND basename from the canonical ``.teddy/prompts/``.
 
-        Returns an empty string (with a warning) when no prompt file is found,
-        preserving the graceful-degradation contract. Session-root prompts are
-        resolved by the caller (``fetch_system_prompt``), which returns them
-        verbatim rather than re-composing them.
+        Returns a ``(content, filename)`` pair. ``content`` is empty (with a
+        warning) when no prompt file is found, preserving the graceful-
+        degradation contract. ``filename`` is the resolved source basename,
+        which the lazy-compose fallback reuses to re-persist the composed
+        prompt under the same session-root name that ``SessionService`` writes
+        at creation / agent switch.
         """
         teddy_prompt_dir = (
             turn_path.parent.parent.parent.parent / ".teddy" / "prompts"
         ).as_posix()
         teddy_prompt_path = self._find_prompt_file(teddy_prompt_dir, agent_name)
         if teddy_prompt_path:
-            return self._file_system_manager.read_file(teddy_prompt_path)
+            return (
+                self._file_system_manager.read_file(teddy_prompt_path),
+                Path(teddy_prompt_path).name,
+            )
 
         logging.getLogger(__name__).warning(
             "PromptManager: Failed to resolve system prompt for agent '%s' (searched %s)",
             agent_name,
             teddy_prompt_path,
         )
-        return ""
+        return "", None
 
     def _load_mrp_base_prompt(self) -> str:
         """Loads the bundled Markdown Response Protocol base prompt.
@@ -158,14 +162,23 @@ class PromptManager(IPromptManager):
             return self._file_system_manager.read_file(session_root_prompt)
 
         # Lazy-compose fallback (legacy session or manually deleted file):
-        # assemble from the canonical ``.teddy/prompts/`` source.
-        content = self._resolve_agent_prompt_content(agent_name, turn_path)
+        # assemble from the canonical ``.teddy/prompts/`` source and re-persist
+        # the composed value at the session root, restoring the Option A
+        # invariant so later turns reuse the persisted prompt verbatim.
+        content, prompt_filename = self._resolve_agent_prompt_content(
+            agent_name, turn_path
+        )
         if not content:
             # No agent prompt resolved: preserve the historical empty-string
             # contract (no header, no MRP) rather than fabricating a prompt.
             return ""
 
-        return self._assemble_composed_prompt(content)
+        composed = self._assemble_composed_prompt(content)
+        if prompt_filename:
+            self._file_system_manager.write_file(
+                f"{turn_path.parent.as_posix()}/{prompt_filename}", composed
+            )
+        return composed
 
     def _assemble_composed_prompt(self, content: str) -> str:
         """Assembles a composed system prompt from agent content.
@@ -208,20 +221,29 @@ class PromptManager(IPromptManager):
 
         return safe_float(turn_cost)
 
-    def update_meta(
+    # Six parameters: the fifth is the meta file path and the sixth the
+    # provider usage. Bundling them would break the five-argument call sites,
+    # so the arity is deliberate.
+    def update_meta(  # noqa: PLR0913
         self,
         meta: Dict[str, Any],
         response: Any,
         token_count: int,
         turn_cost: float,
         meta_file_path: str,
+        token_usage: Optional[TokenUsage] = None,
     ) -> None:
+        usage = token_usage if token_usage is not None else TokenUsage()
         try:
             meta["turn_cost"] = float(turn_cost)
             meta["token_count"] = int(token_count)
+            meta["prompt_tokens"] = int(usage.prompt_tokens)
+            meta["cached_tokens"] = int(usage.cached_tokens)
         except (TypeError, ValueError):
             meta["turn_cost"] = meta.get("turn_cost", 0.0)
             meta["token_count"] = meta.get("token_count", 0)
+            meta["prompt_tokens"] = meta.get("prompt_tokens", 0)
+            meta["cached_tokens"] = meta.get("cached_tokens", 0)
 
         # Preserve the user-configured model (with routing prefix) for routing.
         # Store the actual serving model separately for telemetry.

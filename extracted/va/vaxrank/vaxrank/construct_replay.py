@@ -1,0 +1,409 @@
+"""Retain actual modality products and their complete assembly inputs."""
+
+from dataclasses import asdict, replace
+import json
+from pathlib import Path
+
+import msgspec
+
+from .native_serialization import from_native_json, to_native_json
+
+
+def pipeline_native_dataset(args, variants, epitope_config, *, patient_background=None):
+    """Capture original VCF/BAM evidence without requiring a pooling manifest."""
+    from .direct_input import direct_input_paths, direct_content_identity
+    from .epitope_dataset import EpitopeDataset
+    from .input_scope import (
+        InputProvenance, InputScope, normalize_alleles, scope_dict,
+        combine_scopes, host_scope_from_args, load_reference_context,
+    )
+    from .selection_policy import canonical_digest
+    from mhctools.cli import mhc_alleles_from_args
+
+    paths = direct_input_paths(args)
+    content_hash, hashes = direct_content_identity(args, variants)
+    genomes = {(v.genome.reference_name, getattr(v.genome, 'release', None)) for v in variants}
+    reference, release = next(iter(genomes)) if len(genomes) == 1 else (None, None)
+    scope = InputScope(patient_id=getattr(args, 'output_patient_id', None) or None,
+                       reference_assembly=reference,
+                       annotation='ensembl:' + str(release) if release is not None else None,
+                       mhc_alleles=normalize_alleles(mhc_alleles_from_args(args), 'Direct prediction'))
+    scope = combine_scopes(scope, host_scope_from_args(args), 'Direct prediction')
+    from .patient_background import direct_rna_scope
+    scope = combine_scopes(scope, direct_rna_scope(args, patient_background), 'Direct RNA')
+    context = load_reference_context(getattr(args, 'reference_context', None))
+    declarations = dict(file_sha256=hashes)
+    if context is not None:
+        declarations['reference_context'] = context.to_dict()
+    provenance = InputProvenance(
+        input_id='vcf_bam:' + content_hash + ':' + canonical_digest(scope_dict(scope)),
+        source_format='vcf_bam', path='; '.join(paths), content_sha256=content_hash,
+        scope=scope, report_declarations=declarations)
+    dataset = EpitopeDataset.from_predictions((), config=epitope_config)
+    dataset.provenance = (provenance,)
+    return dataset
+
+
+def saved_modalities(dataset):
+    from .selection_policy import modality_configuration
+    record = dataset.selection.get('run_configuration') or {}
+    assembly = dataset.selection.get('construct_assembly', dataset.selection.get('cta_assembly', {}))
+    return {
+        modality: {**record.get('configuration', {}).get(modality, {}),
+                   **modality_configuration(modality, record.get('effective_constructs', {}).get(modality, {})),
+                   **assembly.get(modality, {}).get('configuration', {})}
+        for modality in ('peptide', 'mrna')}
+
+
+def capture_direct_sources(dataset, results, **property_options):
+    """Keep every annotated direct source, including those with no predictions."""
+    if 'gene_pathway_check' not in property_options:
+        from .gene_pathway_check import GenePathwayCheck
+        property_options['gene_pathway_check'] = GenePathwayCheck()
+    dataset.direct_sources = [
+        {'variant': to_native_json(result.variant), 'properties': properties}
+        for result, properties in zip(results.isovar_results, results.variant_properties(**property_options))]
+
+
+def resolved_saved_design(args, config, dataset):
+    """Compare saved defaults after explicit current YAML and CLI overrides."""
+    from .config.loader import extract_construct_kwargs
+    from .cli.vaccine_config_args import vaccine_config_from_args
+    from .selection_policy import canonical_digest
+    cli = getattr(args, '_external_vaccine_args', args)
+    explicit = getattr(cli, '_explicit_cli_args', ())
+    modalities = saved_modalities(dataset)
+    for modality, values in modalities.items():
+        values.update(extract_construct_kwargs(config, modality))
+        for key in ('antigen_content', 'epitopes_per_antigen'):
+            if key in explicit:
+                values[key] = getattr(cli, key)
+        for attribute in explicit:
+            if attribute.startswith(modality + '_'):
+                key = attribute[len(modality) + 1:]
+                key = {'5p_utr': 'utr_5p', '3p_utr': 'utr_3p'}.get(key, key)
+                if key in values:
+                    values[key] = getattr(cli, attribute)
+        if modality == 'mrna':
+            if 'mrna_cds_synthesis_safe' in explicit and getattr(cli, 'mrna_cds_synthesis_safe', False):
+                from .mrna_cds import MRNACDSOptimizationPolicy
+                baseline = MRNACDSOptimizationPolicy().to_dict()
+                preset = MRNACDSOptimizationPolicy.synthesis_safe().to_dict()
+                cur = dict(values.get('cds_optimization') or {})
+                for k, v in preset.items():
+                    if k not in cur or cur[k] is None or cur[k] == baseline.get(k):
+                        cur[k] = v
+                values['cds_optimization'] = cur
+            if 'mrna_codon_optimizer' in explicit and getattr(cli, 'mrna_codon_optimizer', None) is not None:
+                cur = dict(values.get('cds_optimization') or {})
+                cur['optimizer'] = getattr(cli, 'mrna_codon_optimizer')
+                values['cds_optimization'] = cur
+            if 'mrna_optimize_antigen_order' in explicit and getattr(cli, 'mrna_optimize_antigen_order', False):
+                cur = dict(values.get('junction_optimization') or {})
+                cur['optimize_order'] = True
+                values['junction_optimization'] = cur
+            if (
+                'mrna_junction_cleavage_scoring' in explicit
+                and getattr(cli, 'mrna_junction_cleavage_scoring', None) is not None
+            ):
+                cur = dict(values.get('junction_optimization') or {})
+                cur['cleavage_scoring'] = getattr(cli, 'mrna_junction_cleavage_scoring')
+                values['junction_optimization'] = cur
+    limit = (getattr(cli, 'max_sources', None) if 'max_sources' in explicit
+             else dataset.selection.get('run_configuration', {}).get('effective_design', {}).get('max_ranked_sources'))
+    vaccine = msgspec.to_builtins(vaccine_config_from_args(cli, merged_config=config))
+    types = (getattr(cli, 'vaccine_type', None) if 'vaccine_type' in explicit else
+             dataset.selection.get('run_configuration', {}).get('effective_design', {}).get('vaccine_types'))
+    return canonical_digest(dict(vaccine_peptides=vaccine, modalities=modalities, max_ranked_sources=limit,
+                                 vaccine_types=types,
+                                 metadata={k: v for k, v in config.items()
+                                           if k not in ('vaccine_peptides', 'peptide', 'mrna')}))
+
+
+def initialize_construct_replay(args, dataset, vaccine_config, manufacturability_config=None):
+    """Attach one native design to its writers, without acquiring evidence."""
+    args._design_dataset = dataset
+    from .native_references import NativeReferences
+    path = (getattr(args, 'output_epitopes', None)
+            or str(Path(getattr(args, 'output_dir', None) or '.') / 'assembly.tsv'))
+    dataset._assembly_references = NativeReferences(path, dataset.native_references)
+    args._construct_assembly = dataset.selection.setdefault(
+        'construct_assembly', dataset.selection.pop('cta_assembly', {}))
+    record = dataset.selection.get('run_configuration') or {}
+    if ('max_sources' not in getattr(args, '_explicit_cli_args', ())
+            and getattr(args, 'max_sources', None) is None):
+        args.max_sources = record.get('effective_design', {}).get(
+            'max_ranked_sources', getattr(args, '_inherited_source_limit', None))
+    inherited = getattr(args, '_inherited_modality_config', {})
+    args._saved_modality_config = {modality: {**inherited.get(modality, {}), **values}
+                                   for modality, values in saved_modalities(dataset).items()}
+    args._construct_policy = json.loads(json.dumps(dict(
+        epitopes=msgspec.to_builtins(dataset.config),
+        vaccine_peptides=msgspec.to_builtins(vaccine_config),
+        manufacturability=msgspec.to_builtins(manufacturability_config)), allow_nan=False))
+
+
+def _source_graph(ranked, options):
+    from .vaccine_library import iter_named_antigens, top_target_epitopes
+    names = {id(p): name for name, _, p in iter_named_antigens(ranked, options.candidates_per_slot)}
+    def emitted_names(peptide):
+        name = names.get(id(peptide))
+        if name is None:
+            return []
+        if options.antigen_content != 'minimal_epitope':
+            return [name]
+        targets = top_target_epitopes(peptide, n=options.epitopes_per_antigen)
+        return [name + ('_epitope' if len(targets) == 1 else '_epitope%d' % (i + 1))
+                for i in range(len(targets))]
+    return [dict(source=source, candidates=[dict(
+        name=names.get(id(p)), antigen=p.antigen, amino_acids=p.amino_acids,
+        emitted_antigen_names=emitted_names(p),
+        mutation_fragment=p.mutant_protein_fragment,
+        epitopes=tuple(p.epitopes), target_epitope_score=p.target_epitope_score,
+        window_selection=p.window_selection_audit,
+        **({'shared_sequence_rna_support': list(p.shared_sequence_rna_support)}
+           if p.shared_sequence_rna_support else {})) for p in peptides])
+        for source, peptides in ranked]
+
+
+def _canonical_native(value):
+    if isinstance(value, list):
+        return [_canonical_native(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    result = {key: _canonical_native(item) for key, item in value.items()}
+    metadata = result.get('__class__')
+    if (metadata == dict(__module__='vaxrank.candidate_epitope', __name__='CandidateEpitope')
+            and result.get('host_reference_match') is None):
+        result.pop('host_reference_match', None)
+    if (metadata == dict(__module__='vaxrank.candidate_epitope', __name__='CandidateEpitope')
+            and not result.get('ms_scoring')):
+        result.pop('ms_scoring', None)
+    if (metadata == dict(__module__='vaxrank.peptide', __name__='PeptideConstruct')
+            and not result.get('antigens')):
+        result.pop('antigens', None)
+    if metadata == dict(__module__='vaxrank.input_scope', __name__='InputScope'):
+        for key in ('host_taxon_id', 'mhc_species', 'host_reference_sha256', 'rna_evidence_extent'):
+            if result.get(key) is None:
+                result.pop(key, None)
+    if metadata == dict(__module__='vaxrank.vaccine_antigen', __name__='SelfReferenceSource'):
+        for key in ('orf_id', 'reference_entry', 'reference_occurrence'):
+            if result.get(key) in ('', None):
+                result.pop(key, None)
+    if metadata == dict(__module__='vaxrank.vaccine_antigen', __name__='SelfReferenceMatch'):
+        if not result.get('reference_sha256'):
+            result.pop('reference_sha256', None)
+    if metadata == dict(__module__='vaxrank.vaccine_antigen', __name__='VaccineAntigen'):
+        if result.get('origin') is None:
+            result.pop('origin', None)
+        if result.get('source_protein_completeness', 'unassessed') == 'unassessed':
+            result.pop('source_protein_completeness', None)
+        if not result.get('source_protein_sha256'):
+            result.pop('source_protein_sha256', None)
+        if result.get('source_protein_length') is None:
+            result.pop('source_protein_length', None)
+    if (metadata == dict(__module__='vaxrank.vaccine_antigen', __name__='VaccineAntigen')
+            and result.get('source_protein_offset', 0) == 0):
+        result.pop('source_protein_offset', None)
+    if metadata == dict(__module__='vaxrank.mutant_protein_fragment', __name__='MutantProteinFragment'):
+        for key in ('proxy_expression_tpm', 'proxy_expression_q1_tpm', 'proxy_expression_q3_tpm'):
+            if result.get(key) is None:
+                result.pop(key, None)
+        for key in ('proxy_expression_cancer_code', 'proxy_expression_source', 'proxy_expression_gene_name'):
+            if result.get(key, '') == '':
+                result.pop(key, None)
+    if metadata in (
+            dict(__module__='vaxrank.vaccine_antigen', __name__='VaccineAntigen'),
+            dict(__module__='vaxrank.mutant_protein_fragment', __name__='MutantProteinFragment')):
+        empty_tuple = dict(__class__=dict(__module__='builtins', __name__='tuple'), __value__=[])
+        if result.get('rna_support') == empty_tuple:
+            result.pop('rna_support')
+        if result.get('normal_observations') == empty_tuple:
+            result.pop('normal_observations')
+    prediction_tuple = (metadata == dict(__module__='builtins', __name__='tuple')
+                        and result['__value__'] and all(
+                            isinstance(item, dict) and item.get('__class__') ==
+                            dict(__module__='mhctools.pred', __name__='Prediction')
+                            for item in result['__value__']))
+    if metadata == dict(__module__='builtins', __name__='set') or prediction_tuple:
+        result['__value__'].sort(key=lambda item: json.dumps(item, sort_keys=True, allow_nan=False))
+    return result
+
+
+def design_digest(args, value):
+    from .selection_policy import canonical_digest
+    references = args._design_dataset._assembly_references
+    return canonical_digest(_canonical_native(references.source_identity(to_native_json(value))))
+
+
+def _assembly_identity(args, ranked, options, context):
+    configuration = asdict(options)
+    # The explicit auto spelling preserves the historical endpoint rule.
+    # Adding that spelling must not force inference during native replay.
+    if configuration.get('junction_rank_kind') == 'auto':
+        configuration.pop('junction_rank_kind')
+    if configuration.get('num_pools', 1) == 1:
+        configuration.pop('num_pools', None)
+    from .peptide_pools import PeptidePoolPolicy
+    resolved_pool = PeptidePoolPolicy.resolve(configuration.get('pool_partition'))
+    if resolved_pool == PeptidePoolPolicy():
+        configuration.pop('pool_partition', None)
+    else:
+        configuration['pool_partition'] = resolved_pool.to_dict()
+    from .mrna_cds import MRNACDSOptimizationPolicy
+    resolved_cds = MRNACDSOptimizationPolicy.resolve(configuration.get('cds_optimization'))
+    if resolved_cds == MRNACDSOptimizationPolicy():
+        configuration.pop('cds_optimization', None)
+    else:
+        configuration['cds_optimization'] = resolved_cds.to_dict()
+    from .junction_swap import MRNAJunctionOptimizationPolicy
+    resolved_junc = MRNAJunctionOptimizationPolicy.resolve(configuration.get('junction_optimization'))
+    if resolved_junc == MRNAJunctionOptimizationPolicy():
+        configuration.pop('junction_optimization', None)
+    else:
+        configuration['junction_optimization'] = resolved_junc.to_dict()
+    from .antigen_allocation import AntigenAllocation
+    if AntigenAllocation.resolve(configuration.get('antigen_allocation')) == AntigenAllocation(mode='ranked'):
+        configuration.pop('antigen_allocation', None)
+    if configuration.get('antigen_allocation'):
+        for key in ('variant_types', 'variant_contexts'):
+            if not configuration['antigen_allocation'].get(key):
+                configuration['antigen_allocation'].pop(key, None)
+    graph = _source_graph(ranked, options)
+    # Explanatory metadata added in 3.47.24 is protected by the payload
+    # checksum, but does not change assembly inputs or invalidate old designs.
+    for source in graph:
+        for candidate in source['candidates']:
+            # Display coordinates and source-protein completeness provenance do
+            # not change a recorded assembly decision. Non-default fields
+            # remain protected by the payload checksum.
+            candidate['antigen'] = replace(
+                candidate['antigen'],
+                source_protein_offset=0,
+                source_protein_completeness='unassessed',
+                source_protein_sha256='',
+                source_protein_length=None,
+            )
+            audit = candidate['window_selection']
+            if audit.get('algorithm') == 'score_fraction_then_ranking':
+                candidate['window_selection'] = {}
+            else:
+                audit = {key: value for key, value in audit.items() if key not in (
+                    'decision', 'parent_window', 'preferred_length', 'limit')}
+                if 'alternatives' in audit:
+                    audit['alternatives'] = [{key: value for key, value in item.items() if key not in (
+                        'input_order', 'ordering_key', 'ranking_rules', 'selection_rank',
+                        'selected', 'decision_reason', 'parent_window')} for item in audit['alternatives']]
+                candidate['window_selection'] = audit
+    policy = dict(args._construct_policy)
+    vaccine = dict(policy.get('vaccine_peptides') or {})
+    if vaccine.get('max_windows_per_antigen_source') is None:
+        vaccine.pop('max_windows_per_antigen_source', None)
+    if AntigenAllocation.resolve(vaccine.get('antigen_allocation')) == AntigenAllocation(mode='ranked'):
+        vaccine.pop('antigen_allocation', None)
+    if vaccine.get('antigen_allocation'):
+        for key in ('variant_types', 'variant_contexts'):
+            if not vaccine['antigen_allocation'].get(key):
+                vaccine['antigen_allocation'].pop(key, None)
+    if vaccine.get('shared_sequence_rna_policy', 'source') == 'source':
+        vaccine.pop('shared_sequence_rna_policy', None)
+    # The LENS source gate was recorded as ``included_antigen_sources`` in
+    # every design saved before it was renamed. Hash it under that spelling
+    # so those designs keep their identity and replay offline.
+    if 'included_lens_sources' in vaccine:
+        vaccine['included_antigen_sources'] = vaccine.pop('included_lens_sources')
+    if 'vaccine_peptides' in policy:
+        policy['vaccine_peptides'] = vaccine
+    epitopes = dict(policy.get('epitopes') or {})
+    # Historical annotation-reference designs predate these explicit defaults.
+    # Preserve their identity; a patient-background policy still changes it.
+    if (epitopes.get('comparison_reference', 'annotation_reference') == 'annotation_reference'
+            and epitopes.get('patient_background_baseline', 'focal') == 'focal'):
+        epitopes.pop('comparison_reference', None)
+        epitopes.pop('patient_background_baseline', None)
+    if epitopes.get('ms_evidence') is None:
+        epitopes.pop('ms_evidence', None)
+    if epitopes.get('cta_sequence_bundle') is None:
+        epitopes.pop('cta_sequence_bundle', None)
+    if epitopes.get('cta_target_policy') is None:
+        epitopes.pop('cta_target_policy', None)
+    if 'epitopes' in policy:
+        policy['epitopes'] = epitopes
+    definition = (graph, configuration, context, policy)
+    if args._design_dataset.host_reference is not None:
+        definition += (args._design_dataset.host_reference.identity,)
+    return design_digest(args, definition)
+
+
+def _payload_digest(args, products, window_audit, graph):
+    from .selection_policy import canonical_digest
+    references = args._design_dataset._assembly_references
+    return canonical_digest((_canonical_native(references.source_identity(products)), window_audit,
+                             _canonical_native(references.source_identity(graph))))
+
+
+def restore_products(args, ranked, modality, options, context=None):
+    """Reuse actual products only for identical sources, policy and settings."""
+    assembly = getattr(args, '_construct_assembly', None)
+    saved = assembly.get(modality) if assembly is not None else None
+    # Earlier CTA snapshots lack the complete identity contract. Their settings
+    # remain useful defaults, but cannot establish an identical modern assembly.
+    if not saved or saved.get('contract') is None:
+        return None
+    if saved['contract'] != 1:
+        raise ValueError('Unsupported saved construct replay contract')
+    if saved['payload_sha256'] != _payload_digest(args,
+            saved['products'], saved.get('window_audit'), saved['source_graph']):
+        raise ValueError('Saved construct products do not match their checksum')
+    if saved['identity'] == _assembly_identity(args, ranked, options, context):
+        products = from_native_json(saved['products'], list)
+        # Older snapshots can contain the duplicate-slot bug. Rebuild those
+        # designs under the corrected policy, retaining their input evidence.
+        # Unique historical products remain exactly replayable offline.
+        if products and not any(p.antigen_sources for p in products):
+            if modality == 'mrna':
+                sequences = [a['aa'] for p in products for a in p.antigens]
+            elif options.antigens_per_construct <= 1:
+                sequences = [p.sequence for p in products]
+            else:
+                from .assembly_antigens import antigen_occurrences
+                selected_names = {name for p in products for name in p.antigen_names}
+                sequences = [a.amino_acids for a in antigen_occurrences(ranked, options, modality)
+                             if a.name in selected_names]
+            if len(sequences) != len(set(sequences)):
+                return None
+        return products
+    return None
+
+
+def record_products(args, ranked, modality, options, products, context=None, window_audit=None,
+                    selection_audit=None):
+    assembly = getattr(args, '_construct_assembly', None)
+    if assembly is None:
+        return
+    from .selection_policy import modality_configuration
+    configuration = modality_configuration(modality, asdict(options))
+    configuration.update(context or {})
+    payload = to_native_json(products)
+    window_audit = json.loads(json.dumps(window_audit, allow_nan=False))
+    inputs = _source_graph(ranked, options)
+    if any(p.antigen_sources for p in products):
+        from .assembly_antigens import emitted_antigens_for_candidate
+        for row in inputs:
+            for candidate in row['candidates']:
+                # Window refinement can crop a candidate and renumber its
+                # alternates. Link by retained source/evidence identities and
+                # exact contained sequence, not the mutable display label.
+                mapping = emitted_antigens_for_candidate(candidate['antigen'], candidate['amino_acids'],
+                                                         candidate['epitopes'], products)
+                candidate['emitted_antigen_names'] = sorted({name for names in mapping.values() for name in names})
+    graph = dict(
+        inputs=inputs,
+        products={p.name: list(p.antigen_names) for p in products})
+    if selection_audit is not None:
+        graph['assembly_decisions'] = selection_audit
+    graph = to_native_json(graph)
+    assembly[modality] = dict(
+        contract=1, identity=_assembly_identity(args, ranked, options, context),
+        configuration=configuration, products=payload, window_audit=window_audit,
+        source_graph=graph, payload_sha256=_payload_digest(args, payload, window_audit, graph))

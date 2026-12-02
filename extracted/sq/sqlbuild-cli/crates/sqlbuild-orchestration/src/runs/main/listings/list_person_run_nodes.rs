@@ -1,0 +1,20 @@
+//! A person sees a run's nodes only with view on every current node; an unknown run is refused alike.
+
+use uuid::Uuid;
+
+use crate::credentials::models::{AuditContext, DefaultRole};
+use crate::runs::_helpers::lifecycle::person_run_read::person_run_read;
+use crate::runs::_helpers::lifecycle::reads::run_nodes_in;
+use crate::runs::models::RunNodeRecord;
+use crate::store::errors::ControlError;
+use crate::store::models::ControlStore;
+
+/// `None` when the run is not in this location and target; authorization runs first either way.
+pub async fn list_person_run_nodes(
+    store: &ControlStore,
+    person: (&AuditContext, Uuid),
+    run: (Uuid, &str, Uuid),
+    default_role: DefaultRole,
+) -> Result<Option<Vec<RunNodeRecord>>, ControlError> {
+    person_run_read(store, (person, run), default_role, run_nodes_in).await
+}

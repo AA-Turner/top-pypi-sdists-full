@@ -182,63 +182,6 @@ async def read_evaluation(
     return data
 
 
-async def compare_eval_runs(
-    client: EvalClient,
-    *,
-    before_run_id: str,
-    after_run_id: str,
-    evaluator: str | None = None,
-    query_url: str | None = None,
-) -> dict[str, Any]:
-    first, second = await asyncio.gather(
-        read_eval_run(client, before_run_id, query_url=query_url),
-        read_eval_run(client, after_run_id, query_url=query_url),
-    )
-    candidates = [
-        e
-        for e in first["evaluators"]
-        if (not evaluator or e["evaluator"] == evaluator)
-        and any(
-            other["evaluatorId"] == e["evaluatorId"] for other in second["evaluators"]
-        )
-    ]
-    if len(candidates) != 1:
-        raise ValueError(
-            "Comparison requires one shared evaluator; specify evaluator for a suite"
-        )
-    selected = candidates[0]
-    matches = [
-        e for e in second["evaluators"] if e["evaluatorId"] == selected["evaluatorId"]
-    ]
-    if len(matches) != 1:
-        raise ValueError(
-            "Comparison is ambiguous; evaluator graded the run more than once"
-        )
-    counterpart = matches[0]
-    if "running" in (selected["status"], counterpart["status"]):
-        raise ValueError("Wait for both evaluations to finish")
-    data = (
-        await client.request(
-            "GET",
-            f"/v1/eval-runs/{selected['id']}/compare/{counterpart['id']}",
-            query_url=query_url,
-        )
-    )["data"]
-    if (
-        data["first"]["id"] != selected["id"]
-        or data["second"]["id"] != counterpart["id"]
-    ):
-        raise ValueError("Raindrop returned a different comparison pair")
-    return {
-        **data,
-        "beforeRunId": before_run_id,
-        "afterRunId": after_run_id,
-        "evaluator": selected["evaluator"],
-        "sameEvaluatorVersion": data["first"]["programVersion"]
-        == data["second"]["programVersion"],
-    }
-
-
 async def evaluate_eval_run(
     client: EvalClient,
     run_id: str,

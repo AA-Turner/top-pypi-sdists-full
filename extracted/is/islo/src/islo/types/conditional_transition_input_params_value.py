@@ -9,6 +9,13 @@ import typing_extensions
 from ..core.pydantic_utilities import UniversalBaseModel
 
 
+class ConditionalTransitionInputParamsValue_Failure(UniversalBaseModel):
+    type: typing.Literal["failure"] = "failure"
+    stage: str
+
+    model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
+
+
 class ConditionalTransitionInputParamsValue_Input(UniversalBaseModel):
     type: typing.Literal["input"] = "input"
     name: str
@@ -25,14 +32,16 @@ class ConditionalTransitionInputParamsValue_Literal(UniversalBaseModel):
 
 class ConditionalTransitionInputParamsValue_Output(UniversalBaseModel):
     type: typing.Literal["output"] = "output"
-    stage: str
+    default: typing.Optional[typing.Any] = None
     name: str
+    stage: str
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
 
 
 ConditionalTransitionInputParamsValue = typing_extensions.Annotated[
     typing.Union[
+        ConditionalTransitionInputParamsValue_Failure,
         ConditionalTransitionInputParamsValue_Input,
         ConditionalTransitionInputParamsValue_Literal,
         ConditionalTransitionInputParamsValue_Output,

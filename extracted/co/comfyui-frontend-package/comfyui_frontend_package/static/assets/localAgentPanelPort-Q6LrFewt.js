@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CM1DJQSe.js";import{It as e,X as t}from"./vendor-vue-core-k_I8bHBE.js";var n=Symbol(`localAgentPanelPort`),r={enabled:e(!1),isOpening:e(!1),open:async()=>!1};function useLocalAgentPanelPort(){return t(n,r)}export{useLocalAgentPanelPort as n,n as t};

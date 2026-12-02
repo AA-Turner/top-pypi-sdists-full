@@ -1,0 +1,837 @@
+"""Evidence-preserving inputs for the existing epitope scoring pipeline.
+
+Topiary owns the table and its encoding. Native Vaxrank objects supplement it;
+they never replace source rows or reconstruct missing biological evidence.
+"""
+
+from copy import deepcopy
+import json
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+import msgspec
+import pandas as pd
+from mhctools.pred import Prediction
+from topiary import TopiaryResult, combine_sources, is_stated, read_csv, read_tsv
+
+from .file_digest import file_sha256, is_sha256_digest
+from .rna_support import (
+    RNA_BINDINGS, RNASupportArchive, _canonical_json, _sha256,
+    rna_support_bindings,
+)
+from .allele_validation import validate_peptide_alleles
+from .candidate_epitope import CandidateEpitope, Peptide, stated_or_blank
+from .epitope_config import EpitopeConfig
+from .epitope_dsl import epitopes_to_topiary_df
+from .input_scope import InputProvenance
+from .native_references import SHARED_RECORD_FIELD, is_shared_record_ref
+from .native_serialization import _json_loads, from_native_json, to_native_json
+from .text_io import DATASET_METADATA, is_tsv_path, native_table_separator
+from .vaccine_antigen import VaccineAntigen
+
+
+DATASET_SCHEMA = "vaxrank.epitope_dataset.v1"
+ANTIGEN_COLUMN = "vaxrank_antigen_json"
+
+
+def read_table(path):
+    """Read a normalized table using Topiary's typed CSV/TSV codec."""
+    from .input_scope import normalize_scope_columns
+
+    result = (read_tsv if native_table_separator(path) == "\t" else read_csv)(path)
+    normalize_scope_columns(result.df, str(path))
+    return result
+
+
+def _value(row, name, default=None):
+    value = row.get(name)
+    return value if is_stated(value) else default
+
+
+def _stage_record_map(records, archive):
+    by_id = {}
+    by_json = {}
+    for key, obj in records.items():
+        obj_id = id(obj)
+        if obj_id not in by_id:
+            by_id[obj_id] = to_native_json(obj)
+        by_json.setdefault(by_id[obj_id], []).append(key)
+    inline, shared, shared_keys = {}, {}, {}
+    for index, (raw, keys) in enumerate(by_json.items()):
+        encoded = archive.encode_json(raw)
+        if len(keys) == 1:
+            inline[keys[0]] = encoded
+        else:
+            slot = f"group_{index}"
+            shared[slot] = encoded
+            shared_keys[slot] = keys
+    return inline, shared, shared_keys
+
+
+def _transform_selection_rna(selection, transform_tree, transform_json):
+    result = deepcopy(selection)
+    if "antigen_inputs" in result:
+        result["antigen_inputs"] = transform_tree(result["antigen_inputs"])
+    for key in ("construct_assembly", "cta_assembly"):
+        for saved in result.get(key, {}).values():
+            for field_name in ("products", "source_graph"):
+                if saved.get(field_name) is not None:
+                    saved[field_name] = transform_json(saved[field_name])
+    audit = result.get("cta_product_audit")
+    if isinstance(audit, dict) and audit.get("payload") is not None:
+        audit["payload"] = transform_json(audit["payload"])
+    return result
+
+
+def _shared_ref_digest(serialized):
+    if not isinstance(serialized, str) or SHARED_RECORD_FIELD not in serialized:
+        return None
+    parsed = _json_loads(serialized)
+    if not isinstance(parsed, dict) or SHARED_RECORD_FIELD not in parsed:
+        return None
+    if set(parsed) != {SHARED_RECORD_FIELD} or not is_sha256_digest(parsed[SHARED_RECORD_FIELD]):
+        raise ValueError("Malformed native shared record reference")
+    return parsed[SHARED_RECORD_FIELD]
+
+
+def _verify_shared_tables(payload):
+    for shared_field in ("shared_antigens", "shared_fragments"):
+        if shared_field not in payload:
+            continue
+        table = payload[shared_field]
+        if not isinstance(table, dict):
+            raise ValueError(f"Native {shared_field} must be an object")
+        for digest, raw_json in table.items():
+            if (not is_sha256_digest(digest) or not isinstance(raw_json, str)
+                    or is_shared_record_ref(raw_json) or _sha256(raw_json) != digest):
+                raise ValueError(f"Native {shared_field} checksum mismatch")
+
+
+def native_target_fields(payload, path):
+    """Read source identity without replaying annotations or indexing a genome."""
+    from varcode import Variant, StructuralVariant
+    from .native_references import NativeReferences
+
+    references = NativeReferences(path)
+
+    def fragment_fields(fragment):
+        variant = from_native_json(json.dumps(references.restore_value(fragment["variant"])),
+                                   (Variant, StructuralVariant))
+        return {"chr": variant.contig, "pos": variant.original_start,
+                "ref": variant.original_ref, "alt": variant.original_alt,
+                "source_identifier": variant.short_description}
+
+    def antigen_fields(antigen):
+        identifier = antigen.get("source_identifier")
+        # Native tuples store their elements under __value__. Follow the
+        # ranked CSV writer's VaccineAntigen.display_identifier precedence.
+        for name in ("protein_ids", "transcript_ids"):
+            if identifier:
+                break
+            values = antigen.get(name, ())
+            if isinstance(values, dict):
+                values = values["__value__"]
+            identifier = next((value for value in values if value), "")
+        return {"source_identifier": identifier or antigen.get("gene_id") or antigen.get("kind"),
+                "gene_name": antigen.get("gene_name"), "source_kind": antigen.get("kind")}
+
+    _verify_shared_tables(payload)
+    fields = {}
+    for name, shared_name, project in (
+        ("antigens", "shared_antigens", antigen_fields),
+        ("mutation_fragments", "shared_fragments", fragment_fields),
+    ):
+        shared = {digest: project(_json_loads(raw))
+                  for digest, raw in payload.get(shared_name, {}).items()}
+        for occurrence, raw in payload.get(name, {}).items():
+            digest = _shared_ref_digest(raw)
+            record = shared[digest] if digest is not None else project(_json_loads(raw))
+            fields.setdefault(occurrence, {}).update({k: v for k, v in record.items() if v is not None})
+    return fields
+
+
+def _resolve_record_map(raw_map, shared_decoded, expected_cls, *, clone=False):
+    if not isinstance(raw_map, dict):
+        raise ValueError("Native record mapping must be an object")
+    resolved = {}
+    for key, serialized in raw_map.items():
+        digest = _shared_ref_digest(serialized)
+        if digest is not None:
+            if digest not in shared_decoded:
+                raise ValueError("Unknown native shared record reference")
+            item = shared_decoded[digest]
+            resolved[key] = replace(item) if clone else item
+        else:
+            resolved[key] = from_native_json(serialized, expected_cls)
+    return resolved
+
+
+@dataclass
+class EpitopeDataset:
+    """Historical evidence plus the native objects that consume it.
+
+    Candidate IDs refer to ``prediction_id`` in the scoring view. Antigens
+    are optional, explicitly supplied construction evidence keyed by that ID.
+    A missing antigen leaves the candidate available for table-only ranking.
+    """
+
+    result: TopiaryResult
+    epitopes: tuple[CandidateEpitope, ...] = ()
+    provenance: tuple[InputProvenance, ...] = ()
+    config: EpitopeConfig | None = None
+    antigens: dict[str, VaccineAntigen] = field(default_factory=dict)
+    selection: dict = field(default_factory=dict)
+    mutation_fragments: dict = field(default_factory=dict)
+    construction_reports: list = field(default_factory=list)
+    direct_sources: list = field(default_factory=list)
+    policy_evaluations: list = field(default_factory=list)
+    native_references: object = field(default=None, repr=False, compare=False)
+    host_reference: object = field(default=None, repr=False, compare=False)
+
+    def add_mutation(self, fragment, epitopes):
+        """Capture direct predictions before vaccine windows discard context."""
+        import hashlib
+        provenance = self.provenance[0]
+        context_id = hashlib.sha256((provenance.input_id + to_native_json(fragment)).encode()).hexdigest()
+        antigen = VaccineAntigen.from_mutant_protein_fragment(fragment)
+        candidates = []
+        for epitope in epitopes:
+            identity = 'direct:' + context_id + ':' + str(epitope.offset) + ':' + epitope.sequence
+            candidates.append(replace(epitope, prediction_id=identity,
+                                      input_provenance=provenance))
+            self.mutation_fragments[identity] = fragment
+            self.antigens[identity] = antigen
+        self.epitopes += tuple(candidates)
+        return candidates
+
+    @classmethod
+    def from_predictions(cls, epitopes, *, result=None, **kwargs):
+        epitopes = tuple(epitopes)
+        if result is None:
+            frame = epitopes_to_topiary_df(epitopes)
+            if frame.empty:
+                # Native payloads can exist without prediction leaves. Keep
+                # an empty, readable evidence table without inventing rows.
+                frame = frame.reindex(columns=[
+                    "prediction_id", "peptide", "peptide_offset", "allele", "kind"])
+            result = TopiaryResult(frame, form="long")
+        provenance = {}
+        for epitope in epitopes:
+            if epitope.input_provenance is not None:
+                p = epitope.input_provenance
+                provenance[p.input_id] = p
+        return cls(result, epitopes, tuple(provenance.values()), **kwargs)
+
+    @classmethod
+    def from_topiary(cls, result, *, label="input", sample_name=None, source_antigens=None):
+        """Adapt reported observations; no inferred intervals or admission."""
+        if isinstance(result, pd.DataFrame):
+            result = TopiaryResult(result)
+        if "source_observation_id" not in result.df:
+            result = combine_sources({label: result}, sample_name=sample_name)
+        from topiary import reconcile_evidence
+        result = reconcile_evidence(result)
+        # Pandas may represent missing strings as NaN (notably with its
+        # string dtype). Native objects use None, while '' stays distinct.
+        # Normalize only this consumer view; retain the original table.
+        frame = result.long_df.astype(object)
+        frame = frame.where(frame.notna(), None)
+        epitopes, antigens = [], {}
+        for identity, rows in frame.groupby("source_observation_id", sort=False):
+            row = rows.iloc[0]
+            peptide = _value(row, "peptide")
+            if peptide is None:
+                continue  # ORF/RNA-only observations remain in the evidence.
+            offset = _value(row, "peptide_offset", 0)
+            if int(offset) != offset or offset < 0:
+                raise ValueError("peptide_offset must be a nonnegative integer")
+            source = _value(row, "source_sequence", "")
+            if source and source[int(offset):int(offset) + len(peptide)] != peptide:
+                raise ValueError("Peptide does not match its stated source_sequence")
+            predictions, wt_predictions = [], []
+            for record in rows.to_dict("records"):
+                kind = _value(record, "kind")
+                if kind is None:
+                    continue
+                method = stated_or_blank(record.get("prediction_method_name"))
+                version = stated_or_blank(record.get("predictor_version"))
+                # The typed table is the lossless authority for partial
+                # measurements. A percentile-only quantitative prediction
+                # cannot be represented by mhctools.Prediction (#566). Keep
+                # its occurrence, allele and rank in result; do not fabricate
+                # a quantitative value or score for a native leaf.
+                if any(_value(record, name) is not None for name in ('value', 'score')):
+                    predictions.append(Prediction(
+                        kind=kind, peptide=peptide,
+                        allele=stated_or_blank(record.get("candidate_allele")),
+                        predictor_name=method, predictor_version=version,
+                        value=_value(record, "value"), score=_value(record, "score"),
+                        percentile_rank=_value(record, "percentile_rank"),
+                        measurement_context=_value(record, "measurement_context"),
+                        n_flank=record.get("n_flank"), c_flank=record.get("c_flank")))
+                if any(_value(record, 'wt_' + name) is not None
+                       for name in ('value', 'score')):
+                    wt_predictions.append(Prediction(
+                        kind=kind, peptide=_value(record, 'wt_peptide', ''),
+                        allele=stated_or_blank(record.get('candidate_allele')),
+                        predictor_name=_value(record, 'wt_prediction_method_name',
+                                              method),
+                        predictor_version=_value(record, 'wt_predictor_version',
+                                                 version),
+                        value=_value(record, 'wt_value'), score=_value(record, 'wt_score'),
+                        percentile_rank=_value(record, 'wt_percentile_rank'),
+                        measurement_context=_value(record, 'wt_measurement_context'),
+                        n_flank=record.get('wt_n_flank'), c_flank=record.get('wt_c_flank')))
+            wt_sequence = _value(row, 'wt_peptide', '')
+            comparators = ({'wt': Peptide(sequence=wt_sequence, predictions=tuple(wt_predictions),
+                                         n_flank=row.get('wt_n_flank'), c_flank=row.get('wt_c_flank'))}
+                           if (wt_sequence or wt_predictions) and wt_sequence != peptide else {})
+            candidate = CandidateEpitope(
+                sequence=peptide, source_sequence=source, offset=int(offset),
+                source_name=_value(row, "source_sequence_name", ""),
+                n_flank=row.get("n_flank"), c_flank=row.get("c_flank"),
+                prediction_id=identity, predictions=tuple(predictions), comparators=comparators,
+                patient_alleles=tuple(sorted({stated_or_blank(value)
+                    for value in rows.candidate_allele if stated_or_blank(value)})),
+                source_class=_value(row, "source_class"),
+                overlaps_targetable=False)
+            validate_peptide_alleles(candidate, f"Topiary observation {identity}")
+            payload = _value(row, ANTIGEN_COLUMN)
+            antigen = None
+            if payload is not None:
+                antigen = from_native_json(payload, VaccineAntigen)
+            elif source_antigens is not None:
+                antigen = source_antigens.get(_value(row, "source_sequence_name"))
+            if antigen is not None:
+                if antigen.amino_acids[int(offset):int(offset) + len(peptide)] != peptide:
+                    raise ValueError("Peptide does not match its supplied VaccineAntigen")
+                antigens[identity] = antigen
+                from .antigen_origin import has_variant, source_class
+                candidate = replace(
+                    candidate, source_sequence=antigen.amino_acids,
+                    source_class=source_class(antigen),
+                    overlaps_mutation=has_variant(antigen) and antigen.interval_is_targetable(
+                        int(offset), int(offset) + len(peptide)),
+                    overlaps_targetable=antigen.targetable_mask.overlaps(
+                        int(offset), int(offset) + len(peptide)))
+            epitopes.append(candidate)
+        return cls(result, tuple(epitopes), antigens=antigens)
+
+    def scoring_frame(self):
+        """Make a consumer view without changing original IDs or annotations."""
+        frame = self.result.long_df.copy()
+        if "source_observation_id" in frame:
+            original = frame.get("prediction_id", pd.Series(None, index=frame.index, dtype=object))
+            frame["prediction_id"] = frame["source_observation_id"].where(
+                frame["source_observation_id"].notna(), original)
+        if 'vaxrank_prediction_id' in frame:
+            frame['prediction_id'] = frame.vaxrank_prediction_id.where(
+                frame.vaxrank_prediction_id.notna(), frame.prediction_id)
+        if "peptide_offset" not in frame:
+            frame["peptide_offset"] = 0
+        else:
+            frame["peptide_offset"] = frame["peptide_offset"].fillna(0)
+        # The candidate representation uses canonical blank allele identities.
+        if "allele" in frame:
+            frame["allele"] = frame["allele"].map(stated_or_blank)
+            if "candidate_allele" in frame:
+                frame["allele"] = frame["candidate_allele"].where(
+                    frame["source_observation_id"].notna(), frame["allele"])
+        # Consumer-owned fields come from typed construction evidence, never
+        # a producer label or peptide sequence match. Original columns remain
+        # untouched in result; missing construction evidence stays unknown.
+        frame['vaxrank_antigen_kind'] = frame.prediction_id.map(
+            {key: antigen.kind for key, antigen in self.antigens.items()})
+        from .antigen_origin import variant_labels
+        frame['vaxrank_variant_types'] = frame.prediction_id.map(
+            {key: ';'.join(variant_labels(antigen.origin)) for key, antigen in self.antigens.items()})
+
+        frame['vaxrank_admission_status'] = frame.prediction_id.map(
+            {key: antigen.tumor_specificity.status for key, antigen in self.antigens.items()})
+        rna = {key: rna_support_bindings(antigen) for key, antigen in self.antigens.items()}
+        for name in sorted(RNA_BINDINGS):
+            frame[name] = frame.prediction_id.map({key: values[name] for key, values in rna.items()})
+        return frame
+
+    def scoring_frames(self):
+        """Retain source-local model defaults when several inputs are saved."""
+        frame = self.scoring_frame()
+        groups = self.selection.get("score_groups")
+        if not groups:
+            return [frame]
+        return [frame.loc[frame.prediction_id.isin(group)].copy() for group in groups]
+
+    def select_representatives(self, duplicates=None):
+        """Ask Topiary to select observations from the already scored evidence."""
+        from topiary import rank_candidates
+        if 'candidate_id' not in self.result.df:
+            return None
+        consumer_ids = dict(zip(self.result.long_df.source_observation_id,
+                               self.scoring_frame().prediction_id))
+        if self.config is not None and self.config.selection_policy is not None:
+            from topiary import select_policy_representatives
+            from .selection_policy import combine_evaluations
+            evaluation = combine_evaluations(self.policy_evaluations, self.config.selection_policy,
+                                             duplicates=duplicates)
+            if evaluation is None:
+                raise ValueError('Score named policies before selecting representative observations')
+            ranked = select_policy_representatives(evaluation)
+            self.policy_evaluations = [evaluation]
+            self.selection['duplicates'] = evaluation.policy.duplicates
+            self.selection['representatives'] = [dict(
+                source_observation_id=row.source_observation_id,
+                prediction_id=consumer_ids.get(row.source_observation_id, row.source_observation_id),
+                candidate_id=row.candidate_id, candidate_allele=row.allele,
+                candidate_observations=row.alternative_occurrences,
+                representative_reason=row.representative_reason)
+                for row in ranked.itertuples()]
+            return {(consumer_ids.get(row.source_observation_id, row.source_observation_id), row.allele)
+                    for row in ranked.itertuples()}
+        frame = self.result.long_df
+        frame = frame.loc[frame.source_observation_id.notna()].copy()
+        scores = {(e.prediction_group_source, allele): score
+                  for e in self.epitopes for allele, score in e.per_allele_scores.items()}
+        frame['vaxrank_selection_score'] = [scores.get((consumer_ids.get(identity, identity), allele))
+                                          for identity, allele in frame[[
+            'source_observation_id', 'candidate_allele']].itertuples(index=False, name=None)]
+        policy = duplicates or self.selection.get('duplicates', 'error')
+        ranked = rank_candidates(
+            TopiaryResult(frame, metadata=self.result.metadata),
+            'vaxrank_selection_score', duplicates=policy)
+        self.selection['duplicates'] = policy
+        self.selection['representatives'] = ranked[[
+            'source_observation_id', 'candidate_id', 'candidate_allele',
+            'candidate_observations']].to_dict('records')
+        for row in self.selection['representatives']:
+            row['prediction_id'] = consumer_ids.get(row['source_observation_id'], row['source_observation_id'])
+        return {(consumer_ids.get(row.source_observation_id, row.source_observation_id), row.candidate_allele)
+                for row in ranked.itertuples()}
+
+    def evidence_views(self):
+        """Inspect every retained observation through Topiary's relational views.
+
+        Historical report/direct rows are combined in a separate analysis
+        view when they lack Topiary observation identities. Unknown samples
+        remain source-local. The saved evidence and scoring policy are untouched.
+        """
+        from topiary import evidence_views
+        frame = self.result.long_df
+        identities = frame.get('source_observation_id', pd.Series(None, index=frame.index, dtype=object))
+        missing = identities.isna()
+        if not missing.any():
+            return evidence_views(self.result)
+        frames = [frame.loc[~missing].copy()] if (~missing).any() else []
+        uncombined = frame.loc[missing].copy()
+        labels = uncombined.get('input_source', pd.Series('native-evidence', index=uncombined.index))
+        scopes = {p.input_id: p.scope for p in self.provenance}
+        for label, rows in uncombined.groupby(labels, dropna=False, sort=False):
+            label = str(label) if is_stated(label) else 'native-evidence'
+            scope = scopes.get(label)
+            sample = (scope.sample_id or scope.patient_id or label) if scope is not None else label
+            # Concatenation adds null combined-identity columns to historical
+            # rows. Let Topiary derive them from the actual source, not nulls.
+            rows = rows.dropna(axis=1, how='all')
+            # The table reader adds a transport filename as `source`. Recorded
+            # input scope/labels provide identity; moving a native file cannot.
+            rows = rows.drop(columns='source', errors='ignore')
+            combined = combine_sources({label: TopiaryResult(rows)}, sample_name=sample)
+            frames.append(combined.long_df)
+        return evidence_views(TopiaryResult(pd.concat(frames, ignore_index=True),
+                                            metadata=self.result.metadata))
+
+    def save(self, path):
+        """Persist evidence with Topiary and objects with the native codec."""
+        from .selection_policy import encode_evaluations
+        archive = RNASupportArchive()
+        inline_antigens, shared_antigens, antigen_keys = _stage_record_map(self.antigens, archive)
+        inline_fragments, shared_fragments, fragment_keys = _stage_record_map(
+            self.mutation_fragments, archive)
+        reports = [
+            {
+                **report,
+                "rows": archive.encode_json(report["rows"]),
+                "records": [archive.encode_json(value) for value in report["records"]],
+            }
+            for report in deepcopy(self.construction_reports)
+        ]
+        metadata = {
+            "schema": DATASET_SCHEMA,
+            "epitopes": [archive.encode_json(to_native_json(e)) for e in self.epitopes],
+            "provenance": [to_native_json(p) for p in self.provenance],
+            "config": msgspec.to_builtins(self.config) if self.config is not None else None,
+            "antigens": inline_antigens,
+            "selection": _transform_selection_rna(
+                self.selection, archive.encode_tree, archive.encode_json),
+            "mutation_fragments": inline_fragments,
+            "construction_reports": reports,
+            "direct_sources": self.direct_sources,
+            "policy_evidence": encode_evaluations(self.policy_evaluations),
+        }
+        if shared_antigens:
+            metadata["shared_antigens"] = shared_antigens
+        if shared_fragments:
+            metadata["shared_fragments"] = shared_fragments
+        archive.write_to_payload(metadata)
+        if self.host_reference is not None:
+            metadata['host_reference'] = self.host_reference
+        from .native_references import NativeReferences
+        metadata = NativeReferences(path, self.native_references).transform(metadata)
+        for map_field, shared_field, keys_by_slot in (
+            ("antigens", "shared_antigens", antigen_keys),
+            ("mutation_fragments", "shared_fragments", fragment_keys),
+        ):
+            if shared_field not in metadata:
+                continue
+            by_digest = {}
+            for slot, transformed in metadata.pop(shared_field).items():
+                digest = _sha256(transformed)
+                by_digest[digest] = transformed
+                pointer = _canonical_json({SHARED_RECORD_FIELD: digest})
+                for key in keys_by_slot[slot]:
+                    metadata[map_field][key] = pointer
+            metadata[shared_field] = by_digest
+        extra = dict(self.result.extra)
+        extra[DATASET_METADATA] = metadata
+        result = TopiaryResult(self.result.df.copy(), metadata=self.result.metadata)
+        result.extra = extra
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        (result.to_tsv if is_tsv_path(path) else result.to_csv)(path)
+
+    @classmethod
+    def load(cls, path):
+        from .selection_policy import decode_evaluations
+        from .mutant_protein_fragment import MutantProteinFragment
+        result = read_table(path)
+        payload = result.extra.pop(DATASET_METADATA, None)
+        if not isinstance(payload, dict) or payload.get("schema") != DATASET_SCHEMA:
+            raise ValueError("Expected a native Vaxrank epitope dataset")
+        _verify_shared_tables(payload)
+        from .native_references import NativeReferences
+        references = NativeReferences(path)
+        payload = references.transform(payload, decode=True)
+        archive = RNASupportArchive.from_payload(payload)
+        epitopes = tuple(
+            from_native_json(archive.decode_json(e), CandidateEpitope)
+            for e in payload["epitopes"]
+        )
+        for epitope in epitopes:
+            validate_peptide_alleles(epitope, str(path))
+        shared_antigens = {
+            digest: from_native_json(archive.decode_json(value), VaccineAntigen)
+            for digest, value in payload.pop("shared_antigens", {}).items()
+        }
+        shared_fragments = {
+            digest: from_native_json(archive.decode_json(value), MutantProteinFragment)
+            for digest, value in payload.pop("shared_fragments", {}).items()
+        }
+        raw_antigens = {
+            key: value if is_shared_record_ref(value) else archive.decode_json(value)
+            for key, value in payload["antigens"].items()
+        }
+        raw_fragments = {
+            key: value if is_shared_record_ref(value) else archive.decode_json(value)
+            for key, value in payload.get("mutation_fragments", {}).items()
+        }
+        antigens = _resolve_record_map(raw_antigens, shared_antigens, VaccineAntigen)
+        fragments = _resolve_record_map(
+            raw_fragments, shared_fragments, MutantProteinFragment, clone=True)
+        reports = [
+            {
+                **report,
+                "rows": archive.decode_json(report["rows"]),
+                "records": [archive.decode_json(value) for value in report["records"]],
+            }
+            for report in payload.get("construction_reports", [])
+        ]
+        selection = _transform_selection_rna(
+            payload["selection"], archive.decode_tree, archive.decode_json)
+        # Older datasets already persisted these IDs on the construction
+        # antigen. Reuse that recorded provenance only for the same transcripts;
+        # do not query an absent annotation to recreate it during replay.
+        for key, fragment in fragments.items():
+            antigen = antigens.get(key)
+            transcript_ids = tuple(sorted({t.id for t in fragment.supporting_reference_transcripts}))
+            if (fragment.supporting_reference_protein_ids is None and antigen is not None
+                    and antigen.transcript_ids == transcript_ids):
+                fragments[key] = replace(fragment, supporting_reference_protein_ids=antigen.protein_ids)
+        dataset = cls(
+            result=result, epitopes=epitopes,
+            provenance=tuple(from_native_json(p, InputProvenance) for p in payload["provenance"]),
+            config=msgspec.convert(payload["config"], EpitopeConfig) if payload["config"] else None,
+            antigens=antigens,
+            selection=selection,
+            mutation_fragments=fragments,
+            construction_reports=reports,
+            direct_sources=payload.get("direct_sources", []),
+            policy_evaluations=decode_evaluations(payload.get("policy_evidence", [])),
+            native_references=references, host_reference=payload.get('host_reference'))
+        if dataset.host_reference is not None:
+            for source in dataset.provenance:
+                if source.scope.host_reference_sha256 != dataset.host_reference.identity:
+                    raise ValueError('Native provenance disagrees with its host reference')
+                dataset.host_reference.validate(source.scope)
+            for candidate in dataset.epitopes:
+                host_match = candidate.host_reference_match or candidate.self_reference_match
+                if (candidate.input_provenance is None
+                        or candidate.input_provenance.scope.host_reference_sha256 != dataset.host_reference.identity
+                        or host_match is None
+                        or host_match.reference_sha256 != dataset.host_reference.identity):
+                    raise ValueError('Native candidate disagrees with its host reference')
+        elif any(p.scope.host_reference_sha256 is not None for p in dataset.provenance):
+            raise ValueError('Native evidence is missing its declared host reference')
+        from .patient_background import validate_native_comparisons
+        validate_native_comparisons(dataset)
+        return dataset
+
+    def index_native_references(self):
+        """Prepare bundled local annotation indexes without acquiring data."""
+        if self.native_references is not None:
+            self.native_references.index()
+
+    def report_frame(self):
+        """Report each occurrence/allele once; retain full evidence for scoring."""
+        frame = self.scoring_frame()
+        if frame.empty:
+            return frame
+        frame = frame.loc[frame.prediction_id.isin(
+            e.prediction_group_source for e in self.epitopes)].copy()
+        alleles = {e.prediction_group_source: e.patient_alleles or ('',)
+                   for e in self.epitopes}
+        # Shared allele-free processing rows are evidence for these candidates,
+        # not extra peptide/allele report observations. The full scoring frame
+        # and native result keep every measurement kind and predictor row.
+        frame = frame.loc[[row.allele in alleles[row.prediction_id]
+                           for row in frame.itertuples()]]
+        frame = frame.drop_duplicates(['prediction_id', 'peptide', 'peptide_offset', 'allele'])
+        frame["Prediction identity"] = frame.prediction_id
+        frame["Peptide offset"] = frame.peptide_offset
+        frame["Mutant peptide sequence"] = frame.peptide
+        frame["Allele"] = frame.allele
+        if any(e.comparison_evidence is not None for e in self.epitopes):
+            from .epitope_io import neoepitope_comparison_row
+            candidates = {e.prediction_group_key: e for e in self.epitopes}
+            comparison_rows = [neoepitope_comparison_row(
+                candidates[(row.prediction_id, row.peptide, row.peptide_offset)], row.allele,
+                row.prediction_method_name, row.predictor_version) for row in frame.itertuples()]
+            comparisons = pd.DataFrame(comparison_rows, index=frame.index)
+            for name in comparisons:
+                frame[name] = comparisons[name]
+        from .external_report import ExternalRecord
+        adapter_ids = {from_native_json(r, ExternalRecord).key.identifier
+                       for saved in self.construction_reports for r in saved['records']}
+        def limitation(key):
+            if key in adapter_ids:
+                return "source adapter evaluates construction evidence"
+            antigen = self.antigens.get(key)
+            if antigen is None:
+                return "missing antigen construction evidence"
+            if not antigen.tumor_specificity.admits_construct:
+                return "antigen held out by tumor-specificity evidence"
+            return ""
+        frame["Construction limitation"] = frame.prediction_id.map(limitation)
+        frame.attrs = {"topiary_df": self.scoring_frame()}
+        return frame
+
+
+def read_epitope_report(path, *, source_format, scope_declarations=None, **_):
+    """Format adapters produce the same report consumed by existing inputs."""
+    from .epitope_io import load_predictions
+    from .external_report import ExternalReport
+
+    if source_format == "epitopes":
+        from .text_io import open_text_auto
+
+        with open_text_auto(path) as stream:
+            enriched = stream.readline().startswith("#")
+        dataset = (EpitopeDataset.load(path) if enriched else
+                   EpitopeDataset.from_predictions(load_predictions(path)))
+        if not enriched and not dataset.epitopes:
+            raise ValueError("External inputs contain no candidate peptides to score; "
+                             "empty replay requires a native epitope dataset")
+        if not enriched and any(e.per_allele_scores for e in dataset.epitopes):
+            # Older native files retained results but not the expression or
+            # annotations that produced them. Expose those results to the
+            # same DSL; an explicit new config can still score predictions.
+            scores = {(e.prediction_group_source, e.sequence, e.offset, allele): score
+                      for e in dataset.epitopes for allele, score in e.per_allele_scores.items()}
+            frame = dataset.result.df
+            frame['vaxrank_saved_score'] = [scores.get(key) for key in frame[[
+                'prediction_id', 'peptide', 'peptide_offset', 'allele'
+            ]].itertuples(index=False, name=None)]
+            dataset.config = EpitopeConfig(
+                score_expr='vaxrank_saved_score',
+                filter_expr='vaxrank_saved_score == vaxrank_saved_score')
+    else:
+        import hashlib
+        import json
+        from .input_scope import combine_scopes, report_declarations, scope_from_mapping, scope_dict
+        identity = "topiary:" + file_sha256(path)
+        result = read_table(path)
+        producer_scope, _ = report_declarations(path, source_format, frame=result.df)
+        scope = combine_scopes(producer_scope, scope_from_mapping(
+            scope_declarations or {}, str(path)), str(path))
+        label = identity + ':' + hashlib.sha256(
+            json.dumps(scope_dict(scope), sort_keys=True).encode()).hexdigest()
+        dataset = EpitopeDataset.from_topiary(
+            result, label=label, sample_name=scope.patient_id or label)
+    return ExternalReport(source_format, str(path),
+                          report_df=dataset.report_frame(),
+                          epitopes=dataset.epitopes, dataset=dataset)
+
+
+def dataset_ranking_result(report, epitopes, genome=None, options=None):
+    """Use explicit antigen evidence with the existing construct consumer."""
+    from .external_input import (
+        ExternalRankingAccumulator, ExternalVariantEntry,
+        source_agnostic_construct_options,
+    )
+    from .vaccine_peptide import VaccinePeptide
+
+    dataset = report.dataset
+    from .core_logic import vaccine_peptides_from_epitopes
+    from .external_report import ExternalReport, ExternalRecord
+    from .external_input import lens_ranking_result, pvacseq_ranking_result
+
+    source_options = source_agnostic_construct_options(options)
+    accumulator = ExternalRankingAccumulator(
+        require_target_epitopes=options.require_target_epitopes_in_variant)
+    representatives = dataset.selection.get('representatives')
+    selected = (set((r.get('prediction_id', r['source_observation_id']), r['candidate_allele'])
+                    for r in representatives)
+                if representatives is not None else dataset.select_representatives())
+    # Saved source records re-enter their existing occurrence-selection
+    # adapters, retaining the original IDs and evidence without a file reread.
+    source_ids = set()
+    for saved in dataset.construction_reports:
+        records = tuple(from_native_json(r, ExternalRecord) for r in saved['records'])
+        ids = {r.key.identifier for r in records}
+        source_ids.update(ids)
+        report_source = ExternalReport(
+            saved['source_format'], saved['path'], records=records,
+            rows=tuple(from_native_json(saved['rows'], list)))
+        ranker = {'lens': lens_ranking_result, 'pvacseq': pvacseq_ranking_result}[saved['source_format']]
+        source_genome = genome
+        if source_genome is None and saved.get('genome') is not None:
+            from pyensembl import Genome, EnsemblRelease
+            source_genome = from_native_json(saved['genome'], (Genome, EnsemblRelease))
+        outcome = ranker(report_source, [e for e in epitopes if e.prediction_group_source in ids],
+                         genome=source_genome, options=options)
+        for entry in outcome.entries:
+            accumulator.add(entry)
+        accumulator.excluded_sources.extend(outcome.excluded_sources)
+    from varcode import Variant, StructuralVariant
+    for source in dataset.direct_sources:
+        properties = source['properties']
+        accumulator.add(ExternalVariantEntry(
+            variant=from_native_json(source['variant'], (Variant, StructuralVariant)),
+            resolved_protein_context=properties['is_coding_nonsynonymous'],
+            has_rna_support=properties['rna_support'], dna_vaf=properties['dna_vaf']))
+    mutation_groups = {}
+    groups = {}
+    json_by_id = {}
+
+    def _object_json(obj):
+        obj_id = id(obj)
+        if obj_id not in json_by_id:
+            json_by_id[obj_id] = to_native_json(obj)
+        return json_by_id[obj_id]
+
+    generalized_ids = (set(dataset.scoring_frame().loc[
+        dataset.result.long_df.source_observation_id.notna(), 'prediction_id'].dropna())
+                       if 'source_observation_id' in dataset.result.df else set())
+    for epitope in epitopes:
+        key = epitope.prediction_group_source
+        if key in source_ids:
+            continue
+        if selected is not None and key in generalized_ids:
+            scores = {a: s for a, s in epitope.per_allele_scores.items() if (key, a) in selected}
+            if not scores:
+                continue
+            epitope = replace(epitope, per_allele_scores=scores)
+        fragment = dataset.mutation_fragments.get(key)
+        antigen = dataset.antigens.get(key)
+        if antigen is not None and not antigen.tumor_specificity.admits_construct:
+            continue
+        if fragment is not None:
+            identity = (epitope.input_provenance.input_id if epitope.input_provenance else '',
+                        _object_json(fragment), _object_json(antigen) if antigen is not None else '')
+            mutation_groups.setdefault(identity, (fragment, antigen, []))[2].append(epitope)
+            continue
+        if antigen is None:
+            continue
+        identity = _object_json(antigen)
+        groups.setdefault(identity, (antigen, []))[1].append(epitope)
+    shared_policy = (
+        options.vaccine_config.shared_sequence_rna_policy
+        if options.vaccine_config is not None
+        else 'source'
+    )
+    pending_entries = []
+    for fragment, antigen, candidates in mutation_groups.values():
+        vaccines = vaccine_peptides_from_epitopes(
+            fragment.variant, fragment, candidates, epitope_config=dataset.config, antigen=antigen,
+            vaccine_config=options.vaccine_config,
+            vaccine_peptide_length=options.vaccine_peptide_length,
+            num_target_epitopes_to_keep=(options.num_target_epitopes_to_keep
+                                        if options.num_target_epitopes_to_keep is not None else 1000),
+            manufacturability_config=options.manufacturability_config)
+        pending_entries.append(ExternalVariantEntry(
+            variant=fragment.variant, vaccine_peptide=vaccines[0] if vaccines else None,
+            vaccine_peptides=tuple(vaccines),
+            resolved_protein_context=True, has_rna_support=bool(fragment.n_rna_alt),
+            dna_vaf=fragment.dna_vaf))
+    options = source_options
+    raw_antigen_groups = [
+        (
+            antigen,
+            [
+                VaccinePeptide(
+                    antigen=antigen, epitopes=candidates,
+                    num_target_epitopes_to_keep=options.num_target_epitopes_to_keep,
+                    combined_score_expr=options.combined_score_expr,
+                    ranking_rules=options.ranking_rules,
+                    manufacturability_thresholds=options.manufacturability_thresholds,
+                    manufacturability_rules=options.manufacturability_rules,
+                )
+            ],
+        )
+        for antigen, candidates in groups.values()
+    ]
+    if (
+        options.vaccine_config is not None
+        and options.vaccine_config.max_windows_per_antigen_source is not None
+        and raw_antigen_groups
+    ):
+        # Window-scoped RNA is intentionally unavailable for the unsliced
+        # parent. Select concrete windows across all antigen sources together
+        # before ranking source contexts so within-library shared-sequence RNA
+        # unions observe all matching candidate windows.
+        from .window_selection import optimize_antigen_windows
+        selected_by_id = {
+            id(src): vps
+            for src, vps in optimize_antigen_windows(raw_antigen_groups, options.vaccine_config)
+        }
+        antigen_groups = [(antigen, selected_by_id.get(id(antigen), [])) for antigen, _ in raw_antigen_groups]
+    else:
+        antigen_groups = raw_antigen_groups
+    for antigen, vaccines in antigen_groups:
+        pending_entries.append(ExternalVariantEntry(
+            source=antigen, vaccine_peptides=tuple(vaccines),
+            vaccine_peptide=vaccines[0] if vaccines else None, resolved_protein_context=True))
+    if shared_policy != 'source' and pending_entries:
+        from .shared_sequence_rna import attach_shared_sequence_rna_to_groups
+        updated_groups = attach_shared_sequence_rna_to_groups(
+            [(idx, list(entry.vaccine_peptides)) for idx, entry in enumerate(pending_entries)],
+            policy=shared_policy,
+        )
+        pending_entries = [
+            replace(
+                entry,
+                vaccine_peptides=tuple(vps),
+                vaccine_peptide=vps[0] if vps else None,
+            )
+            for entry, (_, vps) in zip(pending_entries, updated_groups)
+        ]
+    for entry in pending_entries:
+        accumulator.add(entry)
+    return accumulator.result(report.source_format)

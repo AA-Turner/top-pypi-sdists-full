@@ -1,13 +1,13 @@
 # Copyright (c) 2025-2026 Datalayer, Inc.
 # Distributed under the terms of the Modified BSD License.
 
-"""An agent run as such is a session of the same model as an application's.
+"""An agent run as such is a session of the same model as an agent's.
 
-An agent made without an Appspec answers the session routes as the
-application of that one agent: a run through the session path opens a
+An agent made without an agent spec answers the session routes as the
+agent of that one agent: a run through the session path opens a
 session, kept in the record under ``agent:<agentspec id>`` and listed with
 ``kind: agent``; it is paused, resumed from its record by a runtime that no
-longer holds it — its conversation intact — and ended as an application's
+longer holds it — its conversation intact — and ended as an agent's
 session is. It runs as the person, with their own token, never as a Preview.
 
 Pausing gives its agent's memory the turns it was not given yet, when the
@@ -24,9 +24,9 @@ from fastapi.testclient import TestClient
 from pydantic_ai import Agent
 from pydantic_ai.models.function import FunctionModel
 
-from agent_runtimes.apps import sessions
-from agent_runtimes.apps.record import agent_app_uid, session_kind
-from agent_runtimes.apps.session_store import FileSessionStore, use_session_store
+from agent_runtimes.agents import sessions
+from agent_runtimes.agents.record import agentspec_uid_of_runtime_agent, session_kind
+from agent_runtimes.agents.session_store import FileSessionStore, use_session_store
 from agent_runtimes.memory.registry import (
     register_memory_backend,
     unregister_memory_backend,
@@ -47,8 +47,8 @@ from agent_runtimes.tests.test_app_sessions import (  # noqa: F401 - fixtures
 
 AGENT = "default"
 SPEC = "marketer"
-PATH = f"/api/v1/apps/agents/{AGENT}/ag-ui/"
-SESSIONS = "/api/v1/apps/sessions"
+PATH = f"/api/v1/agents/agents/{AGENT}/ag-ui/"
+SESSIONS = "/api/v1/agents/sessions"
 
 
 class Memory:
@@ -69,7 +69,7 @@ def marketer(
     runtime: Runtime,  # noqa: F811 - the fixture
     tmp_path: Path,
 ) -> Iterator[Said]:
-    """An agent made as such — no Appspec — its sessions kept in files."""
+    """An agent made as such — no agent spec — its sessions kept in files."""
     from agent_runtimes.adapters.pydantic_ai_adapter import PydanticAIAdapter
     from agent_runtimes.transports import AGUITransport
 
@@ -123,31 +123,33 @@ def _run(
 
 
 def test_the_kind_is_said_by_the_applications_uid() -> None:
-    assert agent_app_uid("marketer") == "agent:marketer"
-    assert session_kind("agent:marketer") == "agent"
-    assert session_kind("app-1") == "application"
-    assert session_kind("") == "application"
+    assert agentspec_uid_of_runtime_agent("marketer") == "agent:marketer"
+    assert session_kind("agent:marketer") == "runtime-agent"
+    assert session_kind("app-1") == "agent"
+    assert session_kind("") == "agent"
 
 
 def test_an_agent_made_as_such_is_the_application_of_that_one_agent(
     marketer: Said,
 ) -> None:
     app, instance = sessions.session_app(AGENT)
-    assert (app.id, app.name, app.kind, app.agent) == (
+    from agent_runtimes.agents.loading import agent_id_of
+
+    assert (app.id, app.name, app.kind, agent_id_of(app)) == (
         SPEC,
         "The Marketer",
         "chat",
         SPEC,
     )
-    assert instance == {"app_uid": "agent:marketer"}
+    assert instance == {"agentspec_uid": "agent:marketer"}
     assert "conversations" in app.record.include
     with pytest.raises(sessions.SessionRefused) as refused:
         sessions.session_app("nobody")
     assert refused.value.status == 404
-    # What asks for the application an agent runs is still told it runs none.
+    # What asks for the agent an agent runs is still told it runs none.
     with pytest.raises(sessions.SessionRefused) as none:
         sessions.agent_app(AGENT)
-    assert "runs no application" in none.value.reason
+    assert "runs no agent" in none.value.reason
 
 
 def test_a_run_opens_a_session_listed_paused_resumed_and_ended(
@@ -164,14 +166,14 @@ def test_a_run_opens_a_session_listed_paused_resumed_and_ended(
     [listed] = remote.get(SESSIONS, headers=as_("ada")).json()["sessions"]
     assert (listed["uid"], listed["kind"], listed["state"], listed["agent"]) == (
         "session-a001",
-        "agent",
+        "runtime-agent",
         "open",
         SPEC,
     )
-    assert listed["instance"]["app_uid"] == "agent:marketer"
+    assert listed["instance"]["agentspec_uid"] == "agent:marketer"
     assert listed["turns"] == 2
     assert listed["title"] == "My name is Ada."
-    # It runs as the person, never as a Preview of an application.
+    # It runs as the person, never as a Preview of an agent.
     assert listed["acts_as"] == {"kind": "person", "uid": "ada"}
     # Somebody else's listing has none of it.
     assert remote.get(SESSIONS, headers=as_("bob")).json()["sessions"] == []
@@ -189,7 +191,7 @@ def test_a_run_opens_a_session_listed_paused_resumed_and_ended(
     [recorded] = remote.get(SESSIONS, headers=as_("ada")).json()["sessions"]
     assert (recorded["held"], recorded["kind"], recorded["state"]) == (
         False,
-        "agent",
+        "runtime-agent",
         "paused",
     )
     assert recorded["turns"] == 2
@@ -247,7 +249,7 @@ def test_a_run_opens_a_session_listed_paused_resumed_and_ended(
     [last] = remote.get(SESSIONS, headers=as_("ada"), params={"state": "ended"}).json()[
         "sessions"
     ]
-    assert (last["uid"], last["kind"], last["turns"]) == ("session-a001", "agent", 3)
+    assert (last["uid"], last["kind"], last["turns"]) == ("session-a001", "runtime-agent", 3)
     gone = remote.post(
         f"{SESSIONS}/session-a001/resume", headers=as_("ada"), json={"agent": AGENT}
     )
@@ -273,14 +275,14 @@ def test_an_applications_session_says_application(
     runtime: Runtime,  # noqa: F811 - the fixture
     remote: TestClient,  # noqa: F811 - the fixture
 ) -> None:
-    runtime.make("notes-assistant", ASSISTANT, {"app_uid": "app-1", "version": 3})
+    runtime.make("notes-assistant", ASSISTANT, {"agentspec_uid": "app-1", "version": 3})
     events_of(
         remote.post(
             SESSIONS,
             headers=as_("ada"),
             json={
                 "agent": "notes-assistant",
-                "app_uid": "app-1",
+                "agentspec_uid": "app-1",
                 "version": 3,
                 "opener": "One",
                 "session": "session-a003",
@@ -288,7 +290,7 @@ def test_an_applications_session_says_application(
         )
     )
     said = remote.get(f"{SESSIONS}/session-a003", headers=as_("ada")).json()
-    assert said["kind"] == "application"
+    assert said["kind"] == "agent"
 
 
 def test_pausing_gives_the_memory_the_turns_it_was_not_given_yet(
@@ -392,7 +394,7 @@ def test_the_machine_itself_lists_the_record_as_the_person_whose_token_it_sends(
     platform's record lists the sessions of the person whose token the
     prompt signs its calls with: the record lists what a person opened.
     """
-    from agent_runtimes.apps.session_store import RecordSessionStore
+    from agent_runtimes.agents.session_store import RecordSessionStore
 
     asked: List[Dict[str, Any]] = []
 
@@ -402,12 +404,12 @@ def test_the_machine_itself_lists_the_record_as_the_person_whose_token_it_sends(
             "sessions": [
                 {
                     "uid": "session-a007",
-                    "app_uid": "agent:marketer",
+                    "agentspec_uid": "agent:marketer",
                     "state": "paused",
                     "agent": SPEC,
                     "turns": 2,
                 },
-                {"uid": "session-a008", "app_uid": "app-1", "state": "open"},
+                {"uid": "session-a008", "agentspec_uid": "app-1", "state": "open"},
             ],
             "has_more": False,
         }
@@ -417,10 +419,10 @@ def test_the_machine_itself_lists_the_record_as_the_person_whose_token_it_sends(
     use_session_store(store)
     listed = local.get(SESSIONS, headers=as_("ada")).json()["sessions"]
     assert (asked[0]["bearer"], asked[0]["opened_by"]) == ("ada", "ada")
-    # The record's rows say their kind too, from the application they name.
+    # The record's rows say their kind too, from the agent they name.
     assert [(s["uid"], s["kind"], s["held"]) for s in listed] == [
-        ("session-a007", "agent", False),
-        ("session-a008", "application", False),
+        ("session-a007", "runtime-agent", False),
+        ("session-a008", "agent", False),
     ]
 
 
@@ -432,7 +434,7 @@ def test_a_cancelled_wait_does_not_cancel_the_sends_it_waits_for(
     """
     import asyncio
 
-    from agent_runtimes.apps.record import AppRecorder, send_later
+    from agent_runtimes.agents.record import AgentRecorder, send_later
 
     app, _ = sessions.session_app(AGENT)
     sent: List[str] = []
@@ -442,7 +444,7 @@ def test_a_cancelled_wait_does_not_cancel_the_sends_it_waits_for(
             await asyncio.sleep(0.05)
             sent.append("turn")
 
-        recorder = AppRecorder.in_memory(app)
+        recorder = AgentRecorder.in_memory(app)
         sending = send_later("session-a009", slow())
         waiting = asyncio.ensure_future(recorder.settled("session-a009"))
         await asyncio.sleep(0.01)

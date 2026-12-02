@@ -45,7 +45,7 @@ from tdda.constraints.base import (
     DatasetConstraints,
     Verification,
     Detection,
-    constraints_from_path_or_dict,
+    constraints_from_path_or_object,
     PassFailCount,
 )
 from tdda.constraints.baseconstraints import (
@@ -404,11 +404,10 @@ class DFConstraintDetector(BaseConstraintDetector):
         output_is_typed = outpath and file_format(outpath) == 'parquet'
 
         out_df = self.out_df
-        add_index = index or output_fields is None
-        if output_fields is None:
-            output_fields = []
-        elif len(output_fields) == 0:
-            output_fields = list(self.df)
+        output_fields = resolve_output_fields(
+            output_fields, per_constraint, list(self.df)
+        )
+        add_index = index or not output_fields
 
         nfailname = (
             'n_failures' if 'n_failures' not in self.df else 'n_tdda_failures'
@@ -419,6 +418,9 @@ class DFConstraintDetector(BaseConstraintDetector):
             - out_df.sum(axis=1).astype(float)
             - out_df.isnull().sum(axis=1).astype(float)
         )
+        # All indicators for all records, for statistics, before the
+        # output is cut down to what was requested
+        indicators = out_df.copy()
         out_df[nfailname] = fails.astype(int)  # failing record indicator
         n_failing_records = (fails > 0).astype(int).sum()
         n_passing_records = self.df.shape[0] - n_failing_records
@@ -496,7 +498,13 @@ class DFConstraintDetector(BaseConstraintDetector):
 
         if not write_all_records:
             out_df = out_df[out_df[nfailname] > 0]
-        return Detection(out_df, n_passing_records, n_failing_records)
+        return Detection(
+            out_df,
+            n_passing_records,
+            n_failing_records,
+            indicators=indicators,
+            source=self.df,
+        )
 
     def _write_detected_records_polars(
         self,
@@ -522,11 +530,10 @@ class DFConstraintDetector(BaseConstraintDetector):
             for k, v in self.out_cols.items()
         }
         out_df = pl.DataFrame(broadcast_cols)
-        add_index = index or output_fields is None
-        if output_fields is None:
-            output_fields = []
-        elif len(output_fields) == 0:
-            output_fields = list(self.df.columns)
+        output_fields = resolve_output_fields(
+            output_fields, per_constraint, list(self.df.columns)
+        )
+        add_index = index or not output_fields
 
         nfailname = (
             'n_failures'
@@ -544,6 +551,9 @@ class DFConstraintDetector(BaseConstraintDetector):
             )
         ).to_series()
         fails = pl.Series([float(nf)] * len(out_df)) - true_sum - null_sum
+        # All indicators for all records, for statistics, before the
+        # output is cut down to what was requested
+        indicators = out_df
         out_df = out_df.with_columns(
             fails.cast(pl.Int64).alias(nfailname)
         )
@@ -594,7 +604,13 @@ class DFConstraintDetector(BaseConstraintDetector):
 
         if not write_all_records:
             out_df = out_df.filter(pl.col(nfailname) > 0)
-        return Detection(out_df, n_passing_records, n_failing_records)
+        return Detection(
+            out_df,
+            n_passing_records,
+            n_failing_records,
+            indicators=indicators,
+            source=self.df,
+        )
 
     def interleave(self, df, orig_fields, nfailname):
         df_cols = col_names(df)
@@ -640,40 +656,82 @@ class DFConstraintVerifier(
 
 
 class DFVerification(Verification):
-    """Verification result for a Pandas DataFrame.
+    """Verification result for a Pandas or Polars DataFrame.
 
     Extends ``Verification`` with ``to_frame()`` to convert the
-    verification result to a Pandas DataFrame, with columns:
+    verification result to a DataFrame, with columns:
 
     - ``field``: field (column) name.
     - ``failures``: number of failing constraints for the field.
     - ``passes``: number of passing constraints for the field.
     - One boolean column per constraint type, with values ``True``
       (constraint satisfied), ``False`` (constraint failed), or
-      ``np.nan`` (no constraint of this kind).
+      missing (no constraint of this kind): ``np.nan`` for Pandas,
+      null for Polars.
+
+    Attributes:
+        engine: ``'pandas'`` or ``'polars'``: the kind of DataFrame
+            that was verified, which is the kind ``to_frame()``
+            returns by default.
 
     Returned by ``verify_df``.
     """
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, engine=None, **kwargs):
         Verification.__init__(self, *args, **kwargs)
+        self.engine = engine
 
-    def to_frame(self):
+    def to_frame(self, engine=None):
+        """Converts object to a DataFrame.
+
+        Args:
+            engine (str): ``'pandas'`` or ``'polars'``. Defaults to
+                the kind of DataFrame that was verified.
+
+        Returns:
+            A Pandas or Polars DataFrame.
         """
-        Converts object to a Pandas DataFrame.
+        return self.verification_to_dataframe(
+            self, engine=engine or self.engine
+        )
+
+    def write(self, path):
+        """Write the verification results to a file.
+
+        The format is determined by the extension of ``path``:
+
+        - ``.txt``: the text report, as from ``to_string()``
+          (without colour).
+        - ``.csv`` or ``.parquet``: the DataFrame from ``to_frame()``.
+
+        Args:
+            path (str): Output path.
+
+        Raises:
+            ValueError: if the extension is not one of those above.
         """
-        return self.verification_to_dataframe(self)
+        ext = os.path.splitext(path)[1].lower()
+        if ext == '.txt':
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(self.to_string(colour=False) + '\n')
+        elif ext in ('.csv', '.parquet'):
+            save_df(self.to_frame(), path)
+        else:
+            raise ValueError(
+                f'Unsupported verification output format "{ext}" for'
+                f' {path}: use .txt, .csv or .parquet.'
+            )
 
     @staticmethod
-    def verification_to_dataframe(ver):
+    def verification_to_dataframe(ver, engine=None):
+        polars = engine == 'polars'
+        missing = None if polars else np.nan
         fields = ver.fields
-        df = pd.DataFrame(
-            OrderedDict(
-                (
-                    ('field', list(fields.keys())),
-                    ('failures', [v.failures for k, v in fields.items()]),
-                    ('passes', [v.passes for k, v in fields.items()]),
-                )
+        cols = OrderedDict(
+            (
+                ('field', list(fields.keys())),
+                ('failures', [v.failures for k, v in fields.items()]),
+                ('passes', [v.passes for k, v in fields.items()]),
             )
         )
         kinds_used = set([])
@@ -682,37 +740,55 @@ class DFVerification(Verification):
         base_kinds = [k for k in STANDARD_FIELD_CONSTRAINTS if k in kinds_used]
         other_kinds = [k for k in kinds_used if not k in base_kinds]
         for kind in base_kinds + other_kinds:
-            df[kind] = [fields[field].get(kind, np.nan) for field in fields]
-        return df
+            cols[kind] = [fields[field].get(kind, missing) for field in fields]
+        return pl.DataFrame(cols) if polars else pd.DataFrame(cols)
 
     to_dataframe = to_frame
 
     def get_failure_values(self, field, constraint, key_fields, max_vals=None):
         indicator_field = self.indicator_field_name(field, constraint)
-        df_obj = self.detection.obj
-        df_cols = col_names(df_obj)
-        exists = indicator_field in df_cols and field in df_cols
-        if exists:
-            if is_polars_df(df_obj):
-                df = df_obj.filter(
-                    pl.col(indicator_field) == self.bad_val
-                )
+        ind = self.detection.indicators
+        src = self.detection.source
+        if ind is not None and src is not None:
+            # Failing rows from the full indicators, values from the
+            # data checked, so output options make no difference.
+            if not (
+                indicator_field in col_names(ind) and field in col_names(src)
+            ):
+                return None
+            failing = ind[indicator_field] == self.bad_val
+            if is_polars_df(src):
+                df = src.filter(failing)
             else:
-                df = df_obj.query(
-                    f'{indicator_field} == {self.bad_val}'
-                )
-            if max_vals and df.shape[0] > max_vals:
-                df = df.head(max_vals)
-            return zip(
-                *(df[k].to_list() for k in key_fields), df[field].to_list()
-            )
+                df = src[failing.values]
         else:
-            return None
+            df_obj = self.detection.obj
+            df_cols = col_names(df_obj)
+            if not (indicator_field in df_cols and field in df_cols):
+                return None
+            if is_polars_df(df_obj):
+                df = df_obj.filter(pl.col(indicator_field) == self.bad_val)
+            else:
+                df = df_obj.query(f'{indicator_field} == {self.bad_val}')
+        if max_vals and df.shape[0] > max_vals:
+            df = df.head(max_vals)
+        return zip(
+            *(df[k].to_list() for k in key_fields), df[field].to_list()
+        )
+
+    @property
+    def indicators(self):
+        """All per-constraint indicator columns for all records, if
+        available, so that statistics do not depend on which columns
+        were requested in the detection output; otherwise, the
+        detection output itself."""
+        ind = self.detection.indicators
+        return self.detection.obj if ind is None else ind
 
     def get_constraint_stats(self, field, constraint):
         ok_field = self.indicator_field_name(field, constraint)
         # TODO: support bad as well
-        df = self.detection.obj
+        df = self.indicators
         n_records = int(
             self.detection.n_passing_records + self.detection.n_failing_records
         )
@@ -733,7 +809,7 @@ class DFVerification(Verification):
 
         Used to calculate number of failing (constrained) values.
         """
-        df = self.detection.obj
+        df = self.indicators
         indicators = list(
             {
                 self.indicator_field_name(field, constraint)
@@ -829,9 +905,9 @@ def verify_df(
 
     Args:
         df: DataFrame to be checked (Pandas or Polars).
-        constraints_path: Path to a JSON ``.tdda`` file, or an in-memory
-            dictionary containing the structured contents of a ``.tdda``
-            file.
+        constraints_path: Path to a JSON ``.tdda`` file, an in-memory
+            ``DatasetConstraints`` object, or a dictionary with the
+            structure of a ``.tdda`` file.
         epsilon: Tolerance for min/max constraint checks, as a proportion
             of the constraint value. For example, ``0.01`` allows values
             up to 1% larger than a max constraint without generating a
@@ -876,6 +952,10 @@ def verify_df(
             ``'pyarrow'`` (or ``'a'``), or ``'original'`` (or ``'o'``).
         config: Optional configuration object or path.
         **kwargs: Additional keyword arguments passed to the verifier.
+            These include ``dense``: if ``True``, the string form of
+            the result (e.g. from ``print``) is compact, with no blank
+            lines between fields and summary pairs on one line.
+            Default is ``False``.
 
     Returns:
         DFVerification: Verification results, with ``passes`` and
@@ -903,11 +983,7 @@ def verify_df(
     pdv = DFConstraintVerifier(
         df, epsilon=epsilon, type_checking=type_checking
     )
-    if isinstance(constraints_path, dict):
-        constraints = DatasetConstraints()
-        constraints.initialize_from_dict(unicode_definite(constraints_path))
-    else:
-        constraints = DatasetConstraints(loadpath=constraints_path)
+    constraints = constraints_from_path_or_object(constraints_path)
     if repair and backend == OG_BACKEND and is_pandas_df(df):
         pdv.repair_field_types(constraints)
     n_records = df.shape[0]
@@ -916,6 +992,7 @@ def verify_df(
         VerificationClass=DFVerification,
         report=report,
         n_source_records=n_records,
+        engine='polars' if is_polars_df(df) else 'pandas',
         **kwargs,
     )
 
@@ -943,9 +1020,9 @@ def detect_df(
 
     Args:
         df: DataFrame to be checked (Pandas or Polars).
-        constraints_path: Path to a JSON ``.tdda`` file, or an in-memory
-            dictionary containing the structured contents of a ``.tdda``
-            file.
+        constraints_path: Path to a JSON ``.tdda`` file, an in-memory
+            ``DatasetConstraints`` object, or a dictionary with the
+            structure of a ``.tdda`` file.
         epsilon: Tolerance for min/max constraint checks, as a proportion
             of the constraint value. For example, ``0.01`` allows values
             up to 1% larger than a max constraint without generating a
@@ -975,23 +1052,30 @@ def detect_df(
             are written; use ``write_all_records`` to include passing
             records too.
 
-            By default, the output columns are a boolean ``ok`` field
-            for each constraint on each field, and an ``n_failures``
-            field containing the total number of constraints that failed
-            for each row. This can be overridden with the
-            ``per_constraint``, ``output_fields``, and ``index``
-            parameters.
+            The output always has an ``n_failures`` field, giving the
+            number of constraints that failed for each row. By default
+            (``per_constraint=False``), it has only that and a row
+            index. Use ``per_constraint=True`` to add an indicator
+            column for each failing constraint (and, by default, all
+            the original fields). See ``per_constraint``,
+            ``output_fields`` and ``index``.
         write_all_records: If ``True``, include passing records in the
             detection output. Default is ``False``.
         per_constraint: If ``True``, write one indicator column per
             failing constraint in addition to ``n_failures``. Default
             is ``False``.
-        output_fields: List of original columns to include in the
-            detection output. Pass an empty list to include all original
-            columns. Default is ``None``.
+        output_fields: Which original fields to include in the
+            detection output:
+
+            - ``None`` (the default): all of them if ``per_constraint``
+              is ``True``, otherwise none.
+            - ``True``, ``'*'`` or ``['*']``: all of them.
+            - ``False`` or ``[]``: none.
+            - a list of field names: those fields.
+
         index: If ``True``, include a row-number index (from 0) in the
-            detection output. Automatically enabled if no
-            ``output_fields`` are specified. Default is ``False``.
+            detection output. Automatically enabled if no original
+            fields are included. Default is ``False``.
         in_place: If ``True``, add detection indicator columns directly
             to the input DataFrame. If ``outpath`` is also set, failing
             records are also written to file. Default is ``False``.
@@ -1010,6 +1094,10 @@ def detect_df(
         backend: Pandas backend: ``'numpy_nullable'`` (or ``'n'``),
             ``'pyarrow'`` (or ``'a'``), or ``'original'`` (or ``'o'``).
         **kwargs: Additional keyword arguments passed to the verifier.
+            These include ``dense``: if ``True``, the string form of
+            the result (e.g. from ``print``) is compact, with no blank
+            lines between fields and summary pairs on one line.
+            Default is ``False``.
 
     Returns:
         DFDetection: Detection results. Use ``detected()`` to get
@@ -1029,7 +1117,7 @@ def detect_df(
     pdv = DFConstraintVerifier(
         df, epsilon=epsilon, type_checking=type_checking
     )
-    constraints = constraints_from_path_or_dict(constraints_path)
+    constraints = constraints_from_path_or_object(constraints_path)
     if repair and is_pandas_df(df):
         pdv.repair_field_types(constraints)
     n_records = df.shape[0]
@@ -1046,7 +1134,7 @@ def detect_df(
         int_bools=int_bools,
         report=report,
         n_source_records=n_records,
-        **kwargs,
+        **dict(kwargs, engine='polars' if is_polars_df(df) else 'pandas'),
     )
 
 
@@ -1119,7 +1207,9 @@ def discover_df(
     Args:
         df: Any Pandas DataFrame.
         constraints_path: Path to write the discovered constraints to.
-            If ``None``, constraints are not written to file.
+            If ``'-'``, constraints are written to stdout. If
+            ``None``, constraints are not written to a file, but are
+            written to stdout as JSON if ``verbose`` is true.
         inc_rex: If ``True``, include discovery of regular expressions
             for string fields using rexpy. Default is ``False``.
         df_path: The path from which the DataFrame was loaded, if any.
@@ -1139,6 +1229,9 @@ def discover_df(
             generated. Default is ``True``.
         required_fields: If ``False``, no ``required_fields`` entry is
             generated. Default is ``True``.
+        verbose: If true, and ``constraints_path`` is ``None``,
+            constraints are written to stdout as JSON. Default is
+            ``None`` (not written).
 
     Returns:
         DatasetConstraints: Discovered constraints, or ``None`` if no
@@ -1310,6 +1403,36 @@ def repair_field_types(df, constraints):
                 df[c] = ser.astype(bool)
         except Exception as e:
             print('%s: %s' % (e.__class__.__name__, str(e)))
+
+
+def resolve_output_fields(output_fields, per_constraint, columns):
+    """Turn an ``output_fields`` specification into a list of names.
+
+    Args:
+        output_fields: Which original fields to include in the
+            detection output:
+
+            - ``None``: all fields if ``per_constraint`` is true,
+              otherwise none.
+            - ``True``, ``'*'`` or ``['*']``: all fields.
+            - ``False`` or ``[]``: none.
+            - a list of field names: those fields.
+
+        per_constraint (bool): Whether per-constraint indicator
+            columns are being written.
+        columns (list): The names of all the original fields.
+
+    Returns:
+        list: Names of the original fields to include.
+    """
+    if output_fields is None:
+        output_fields = bool(per_constraint)
+    if output_fields is True or output_fields in ('*', ['*']):
+        return list(columns)
+    elif output_fields is False:
+        return []
+    else:
+        return list(output_fields)
 
 
 def unique_column_name(df, name):

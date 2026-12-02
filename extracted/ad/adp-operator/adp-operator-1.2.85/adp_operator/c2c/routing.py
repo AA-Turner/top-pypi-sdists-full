@@ -1,0 +1,393 @@
+from __future__ import annotations
+
+import logging
+import socket
+import select
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any
+
+from adp_operator.c2c.peer_registry import PeerRegistry
+from adp_operator.c2c.protocol import connection_closed, read_json_response, send_json
+from adp_operator.c2c.socket_channel import relay_sockets
+from adp_operator.c2c.capabilities import peer_has_capability
+
+
+ROUTE_PROBE_GROUP_TIMEOUT = 10
+WEIGHT_PRIORITY = {"high": 0, "medium": 1, "low": 2}
+
+
+class RequestTracker:
+    def __init__(self, ttl: float):
+        self.ttl = ttl
+        self._seen: dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def seen_or_add(self, request_id: str) -> bool:
+        now = time.time()
+        with self._lock:
+            self._seen = {
+                key: seen_at
+                for key, seen_at in self._seen.items()
+                if now - seen_at <= self.ttl
+            }
+            if request_id in self._seen:
+                return True
+            self._seen[request_id] = now
+            return False
+
+
+def discover_route(
+    node_id: str,
+    instance_id: str,
+    identifier: str,
+    registry: PeerRegistry,
+    request_tracker: RequestTracker,
+    probe_id: str | None = None,
+    sender_node_id: str | None = None,
+    force_probe: bool = False,
+) -> list[str] | None:
+    # route_probe 与 route_probe_group 都是网络探测。物理父层邻居和在线
+    # 业务 Generation 必须使用同一传播边界，否则 Bridge Generation 无法
+    # 把单路径探测继续传播到远端网络。
+    source_id = instance_id or node_id
+    local = registry.event_peers()
+    # route_probe 的返回值只能由探测请求实际经过的实例组成。注册表中的
+    # next_hop/via 只描述目录关系，不能据此拼接或压缩 route；否则返回的
+    # 相邻 instance_id 之间可能根本没有可用的直接连接。
+    probe_id = probe_id or uuid.uuid4().hex
+    if request_tracker.seen_or_add(f"route_probe:{probe_id}"):
+        return None
+    peer_ids = sorted(
+        peer_id for peer_id, peer in local.items()
+        if peer.get("instance_id") != sender_node_id
+        and peer.get("instance_id") != instance_id
+    )
+    if not peer_ids:
+        return None
+
+    def probe_peer(peer_id: str) -> list[str] | None:
+        peer_instance_id = local[peer_id].get("instance_id") or peer_id
+        try:
+            with registry.open_event_connection(
+                peer_id, timeout=2
+            ) as connection:
+                connection.settimeout(2)
+                send_json(connection, {
+                    "type": "route_probe",
+                    "probe_id": probe_id,
+                    "identifier": identifier,
+                    "sender_node_id": instance_id,
+                    "force_probe": force_probe,
+                })
+                response = read_json_response(connection, limit=64 * 1024)
+        except (ConnectionError, OSError, RuntimeError, TimeoutError, ValueError) as error:
+            logging.debug(
+                "[路由探测] %s -> %s 经 %s 失败: %s",
+                node_id, identifier, peer_id, error,
+            )
+            return None
+        route = response.get("route")
+        if (
+            response.get("type") != "route_probe_ack"
+            or response.get("status") != "ok"
+            or response.get("identifier") != identifier
+            or not isinstance(route, list)
+            or not route
+            or route[0] != peer_instance_id
+            or not isinstance(route[-1], str)
+            or not route[-1]
+            or source_id in route
+            or len(route) != len(set(route))
+        ):
+            logging.debug(
+                "[路由探测] %s -> %s 经 %s 未发现路径: %s",
+                node_id, identifier, peer_id, response,
+            )
+            return None
+        return [source_id, *route]
+
+    executor = ThreadPoolExecutor(max_workers=len(peer_ids))
+    try:
+        futures = [executor.submit(probe_peer, peer_id) for peer_id in peer_ids]
+        for future in as_completed(futures):
+            route = future.result()
+            if route is not None:
+                return route
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+    return None
+
+
+def discover_route_group(
+    node_id: str,
+    instance_id: str,
+    identifier: str,
+    registry: PeerRegistry,
+    request_tracker: RequestTracker,
+    local_match: dict[str, Any] | list[dict[str, Any]] | None = None,
+    probe_id: str | None = None,
+    sender_instance_id: str | None = None,
+    expires_at: float | None = None,
+) -> list[dict[str, Any]]:
+    """收集所有同名节点的实例路径，并按权重和距离排序。"""
+    if probe_id is None:
+        probe_id = uuid.uuid4().hex
+    elif not isinstance(probe_id, str) or not probe_id:
+        raise ValueError("route_probe_group probe_id 必须是非空字符串")
+    if expires_at is None:
+        expires_at = time.time() + ROUTE_PROBE_GROUP_TIMEOUT
+    elif not isinstance(expires_at, (int, float)):
+        raise ValueError("route_probe_group expires_at 无效")
+    if expires_at <= time.time():
+        return []
+    if request_tracker.seen_or_add(f"route_probe_group:{probe_id}"):
+        return []
+
+    source_id = instance_id or node_id
+    routes: list[dict[str, Any]] = []
+
+    def connection_count(value: Any) -> int:
+        try:
+            return max(0, int(value or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    local_matches = (
+        local_match if isinstance(local_match, list)
+        else [local_match] if local_match is not None
+        else []
+    )
+    for match in local_matches:
+        weight = match.get("weight", "medium")
+        if weight not in WEIGHT_PRIORITY:
+            weight = "medium"
+        target_instance_id = match.get("instance_id") or source_id
+        local_route = [source_id]
+        if target_instance_id != source_id:
+            local_route.append(target_instance_id)
+        routes.append({
+            "node_id": match.get("node_id") or node_id,
+            "operator_name": match.get("operator_name"),
+            "instance_id": target_instance_id,
+            "weight": weight,
+            "connection_count": connection_count(match.get("connection_count")),
+            "route": local_route,
+        })
+
+    # route_probe_group 是无向能力探测。除了物理父层邻居，所有在线业务
+    # Generation 也必须参与；Bridge Generation 才能继续把探测传播到远端
+    # 网络。event_peers 与普通 probe 使用相同的传播边界。
+    local = registry.event_peers()
+    peer_ids = sorted(
+        peer_id for peer_id, peer in local.items()
+        if peer.get("instance_id") not in {sender_instance_id, instance_id}
+    )
+
+    def probe_peer(peer_id: str) -> list[dict[str, Any]]:
+        remaining = expires_at - time.time()
+        if remaining <= 0:
+            return []
+        peer_instance_id = local[peer_id].get("instance_id") or peer_id
+        try:
+            with registry.open_event_connection(
+                peer_id, timeout=min(remaining, 5)
+            ) as connection:
+                connection.settimeout(remaining)
+                send_json(connection, {
+                    "type": "route_probe_group",
+                    "probe_id": probe_id,
+                    "identifier": identifier,
+                    "sender_instance_id": instance_id,
+                    "expires_at": expires_at,
+                })
+                response = read_json_response(connection, limit=1024 * 1024)
+        except (ConnectionError, OSError, RuntimeError, TimeoutError, ValueError):
+            return []
+        discovered = response.get("routes")
+        if (
+            response.get("type") != "route_probe_group_ack"
+            or response.get("identifier") != identifier
+            or not isinstance(discovered, list)
+        ):
+            return []
+        valid = []
+        for item in discovered:
+            route = item.get("route") if isinstance(item, dict) else None
+            target_instance_id = item.get("instance_id") if isinstance(item, dict) else None
+            if (
+                not isinstance(route, list)
+                or not route
+                or route[0] != peer_instance_id
+                or source_id in route
+                or len(route) != len(set(route))
+                or route[-1] != target_instance_id
+                or not all(isinstance(value, str) and value for value in route)
+                or not isinstance(item.get("node_id"), str)
+                or not item["node_id"]
+            ):
+                continue
+            weight = item.get("weight", "medium")
+            if weight not in WEIGHT_PRIORITY:
+                weight = "medium"
+            valid.append({
+                "node_id": item["node_id"],
+                "operator_name": item.get("operator_name"),
+                "instance_id": target_instance_id,
+                "weight": weight,
+                "connection_count": connection_count(item.get("connection_count")),
+                "route": [source_id, *route],
+            })
+        return valid
+
+    if peer_ids:
+        executor = ThreadPoolExecutor(max_workers=len(peer_ids))
+        futures = [executor.submit(probe_peer, peer_id) for peer_id in peer_ids]
+        try:
+            for future in as_completed(
+                futures,
+                timeout=max(0.0, expires_at - time.time()),
+            ):
+                routes.extend(future.result())
+        except TimeoutError:
+            pass
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
+
+    by_instance: dict[str, dict[str, Any]] = {}
+    for item in routes:
+        target_instance_id = item.get("instance_id")
+        if not isinstance(target_instance_id, str) or not target_instance_id:
+            continue
+        current = by_instance.get(target_instance_id)
+        if current is None or len(item["route"]) < len(current["route"]):
+            by_instance[target_instance_id] = item
+    return sorted(
+        by_instance.values(),
+        key=lambda item: (
+            WEIGHT_PRIORITY.get(item.get("weight"), WEIGHT_PRIORITY["medium"]),
+            len(item["route"]),
+            item["instance_id"],
+        ),
+    )
+
+
+def send_routing_error(
+    connection: socket.socket,
+    message: dict[str, Any],
+    node_id: str,
+    error: str,
+    invalid_route: list[str] | None = None,
+) -> None:
+    request_type = message.get("type")
+    logging.debug(
+        "[路由] %s -> %s 失败: %s",
+        node_id,
+        message.get("identifier"),
+        error,
+    )
+    response_type = f"{request_type}_error" if request_type in ("run", "call") else "routing_error"
+    response = {
+        "type": response_type,
+        "status": "error",
+        "node_id": node_id,
+        "identifier": message.get("identifier"),
+        "error": error,
+    }
+    if request_type == "run" and "pipeline_id" in message:
+        response["pipeline_id"] = message["pipeline_id"]
+    if invalid_route is not None:
+        response["invalid_route"] = invalid_route
+    send_json(connection, response, newline=request_type in (
+        "run", "call", "frontend_stream", "http_stream", "file_stream", "channel",
+    ))
+
+
+def forward_request(
+    connection: socket.socket,
+    message: dict[str, Any],
+    node_id: str,
+    registry: PeerRegistry,
+    route: list[str] | None = None,
+) -> None:
+    identifier = (
+        route[-1]
+        if isinstance(route, list) and route
+        else message.get("identifier") or message.get("operator_name")
+    )
+    if (
+        not isinstance(route, list)
+        or len(route) < 2
+        or route[-1] != identifier
+    ):
+        send_routing_error(connection, message, node_id, f"到节点 {identifier} 的指令链路无效")
+        return
+    next_hop_id = route[1]
+    next_hop = registry.get(next_hop_id)
+    if (
+        next_hop is None
+        or next_hop.get("via") is not None
+    ):
+        send_routing_error(connection, message, node_id, f"直连节点 {next_hop_id} 不可用")
+        return
+
+    forwarded = dict(message)
+    forwarded["route"] = route[1:]
+    forwarded["sender_node_id"] = node_id
+    if (peer_has_capability(next_hop, "bridge")
+            and not registry.is_bridge() and identifier != next_hop_id
+            and "route" not in message):
+        forwarded.pop("route", None)
+    # 入口维持会话；下游每次只处理当前指令，响应结束后关闭。
+    forwarded.pop("session", None)
+    if message.get("type") == "get_path":
+        path = message.get("path", [])
+        if not isinstance(path, list):
+            send_routing_error(connection, message, node_id, "path 必须是数组")
+            return
+        forwarded["path"] = [*path, node_id]
+    try:
+        if message.get("type") in ("file_stream", "http_stream", "frontend_stream"):
+            with registry.open_stream(next_hop_id, forwarded) as downstream:
+                send_json(connection, {
+                    "type": "stream_ready",
+                    "status": "ok",
+                })
+                relay_sockets(connection, downstream)
+            return
+        if message.get("type") == "channel":
+            with registry.open_channel(
+                next_hop_id,
+                message["channel"],
+                message=forwarded,
+            ) as downstream:
+                send_json(connection, {
+                    "type": "channel_ack",
+                    "channel": message["channel"],
+                    "channel_session_id": message.get("channel_session_id"),
+                    "status": "ok",
+                })
+                relay_sockets(connection, downstream)
+            return
+        with registry.open_connection(next_hop_id, timeout=5) as downstream:
+            downstream.settimeout(None)
+            send_json(downstream, forwarded)
+            while True:
+                if connection_closed(connection):
+                    return
+                readable, _, _ = select.select([downstream], [], [], 0.1)
+                if not readable:
+                    continue
+                chunk = downstream.recv(65536)
+                if not chunk:
+                    break
+                connection.sendall(chunk)
+    except (OSError, KeyError, RuntimeError, ValueError) as error:
+        send_routing_error(
+            connection,
+            message,
+            node_id,
+            f"转发到 {next_hop_id} 失败: {error}",
+        )

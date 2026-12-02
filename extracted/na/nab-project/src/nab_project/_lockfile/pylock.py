@@ -27,7 +27,6 @@ __lazy_modules__ = (
     "nab_provider.conflict_kind",
     "nab_provider.marker_holds",
     "nab_provider.tags",
-    "os",
     "packaging.markers",
     "packaging.pylock",
     "packaging.specifiers",
@@ -36,14 +35,13 @@ __lazy_modules__ = (
     "pathlib",
 )
 
-import os
 import re
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from functools import cached_property, lru_cache, reduce
 from itertools import product
 from pathlib import Path
-from typing import TYPE_CHECKING, TypeAlias
+from typing import TYPE_CHECKING, NamedTuple, TypeAlias
 
 from packaging.markers import (
     MARKERS_REQUIRING_VERSION,
@@ -66,7 +64,13 @@ from packaging.version import InvalidVersion, Version
 from nab_index.atomic import atomic_write_text
 from nab_markersets.conversions import PreparedMarkerSets
 from nab_markersets.errors import IntractableMarkerSet, UnserializableMarkerSet
-from nab_markersets.markersets import DecisionStore, MarkerSet, factor_membership_marker
+from nab_markersets.markersets import (
+    DecisionStore,
+    MarkerSet,
+    factor_membership_marker,
+    intersect_markers,
+    union_markers,
+)
 from nab_provider.conflict_kind import KIND_GROUP, MARKER_VARIABLE_FOR_KIND
 from nab_provider.marker_holds import intractable_as_error
 from nab_provider.tags import TagSet, wheel_tag_set
@@ -75,12 +79,14 @@ from nab_provider.value import Record, replace
 from .. import toml_writer
 from ..conflicts import conflict_exclusion_groups, conflict_member_groups
 from ..lock_validation import make_validation_record
+from ..paths import relative_lock_path
 from .builder import require_artifact_hashes, validate_artifact_hashes
 from .coverage import validate_marker_coverage
 from .disjointness import validate_marker_disjointness
 from .groups import BASE_MEMBER
 
 if TYPE_CHECKING:
+    import os
     from collections.abc import Iterable, Mapping, Sequence
     from collections.abc import Set as AbstractSet
     from typing import Protocol, TypedDict, TypeVar
@@ -149,6 +155,7 @@ if TYPE_CHECKING:
             marker: Marker | None = None,
             *,
             lock_dir: Path,
+            _labels: Sequence[str] = (),
             dependencies: list[dict[str, str]] | None = None,
         ) -> _CovariantLockedPackage: ...
 
@@ -708,6 +715,65 @@ def _prepare_environment_rows(
     return rows, uses_implementation_version
 
 
+class ProjectedPackage(NamedTuple):
+    """A merged package row with its resolved source and conditional dependencies."""
+
+    source: Package
+    version: Version
+    labels: Sequence[str]
+
+    @property
+    def name(self) -> NormalizedName:
+        return self.source.name
+
+    @property
+    def marker(self) -> Marker | None:
+        return self.source.marker
+
+
+def _project_pin(
+    pin: PinShape,
+    marker: Marker | None = None,
+    *,
+    lock_dir: Path,
+    _labels: Sequence[str] = (),
+    dependencies: list[dict[str, str]] | None = None,
+) -> ProjectedPackage:
+    source = _pin_to_package(pin, marker, lock_dir=lock_dir, dependencies=dependencies)
+    # Native project locks also record versions for VCS and directory pins.
+    return ProjectedPackage(source, Version(pin.version), _labels)
+
+
+def project_packages(
+    lock_input: LockInput, project_dir: Path
+) -> list[ProjectedPackage]:
+    """Merge conditional pins with paths relative to the consuming project."""
+    require_artifact_hashes(lock_input)
+    with intractable_as_error():
+        _, packages = _prepare_pylock(
+            lock_input, lock_dir=project_dir, package_output=_project_pin
+        )
+    # Native readers identify an index release without its environment marker.
+    releases: set[tuple[str, Version, str]] = set()
+    for package in packages:
+        index = package.source.index
+        if index is None:
+            continue
+
+        key = (package.name, package.version, index)
+        if key in releases:
+            msg = (
+                f"{package.name}=={package.version} needs different artifacts "
+                f"from {index} "
+                "across targets; write separate native lock plans"
+            )
+            raise LockValidationError(msg)
+
+        releases.add(key)
+
+    return packages
+
+
 def build_pylock(lock_input: LockInput, *, lock_dir: Path | None = None) -> Pylock:
     """Build the native PEP 751 models with paths relative to the lock directory."""
     fields, packages = _prepare_pylock(
@@ -887,26 +953,6 @@ def _group_array(
     return _name_array([*groups, *(name for name in configured if name is not None)])
 
 
-def _relativize_path(target: str | os.PathLike[str], lock_dir: Path) -> str:
-    """Return ``target`` as a POSIX path relative to ``lock_dir``.
-
-    PEP 751 records ``packages.directory.path`` and the wheel/sdist
-    ``path`` fields relative to the lock file so the lockfile stays
-    portable between machines.  :func:`os.path.relpath` is used
-    rather than :meth:`pathlib.Path.relative_to` so a ``target``
-    outside ``lock_dir`` still resolves, to a ``../``-prefixed path.
-    The result uses POSIX separators, which the spec recommends for
-    portable relative paths.
-
-    A Windows cross-drive ValueError falls back to the absolute path.
-    """
-    try:
-        rel = os.path.relpath(target, lock_dir)
-    except ValueError:
-        rel = os.fspath(target)
-    return Path(rel).as_posix()
-
-
 def _dependency_reference(
     package: PackageIdentity,
     names: Mapping[str, int],
@@ -973,6 +1019,7 @@ def _pin_to_package(
     marker: Marker | None = None,
     *,
     lock_dir: Path,
+    _labels: Sequence[str] = (),
     dependencies: list[dict[str, str]] | None = None,
 ) -> Package:
     from ..lockfile import ArchivePin, IndexPin, LocalPin, VcsPin
@@ -993,7 +1040,7 @@ def _pin_to_package(
             marker=marker,
             dependencies=dependencies,
             directory=PackageDirectory(
-                path=_relativize_path(pin.path, lock_dir),
+                path=relative_lock_path(pin.path, lock_dir),
                 editable=pin.editable,
                 subdirectory=pin.subdirectory,
             ),
@@ -1082,7 +1129,7 @@ def _artifact_fields(
     validate_artifact_hashes(artifact.filename, artifact.hashes)
     if artifact.local_path is not None:
         name = artifact.filename
-        path = _relativize_path(artifact.local_path.resolve(), lock_dir)
+        path = relative_lock_path(artifact.local_path.resolve(), lock_dir)
         url = None
     else:
         name = artifact.filename
@@ -1139,6 +1186,7 @@ def _pin_to_document(
     marker: Marker | None = None,
     *,
     lock_dir: Path,
+    _labels: Sequence[str] = (),
     dependencies: list[dict[str, str]] | None = None,
 ) -> _DocumentPackage:
     """Build the admitted index output without allocating native artifact models."""
@@ -1204,7 +1252,7 @@ def _parsed_marker(text: str) -> Marker:
     return Marker(text)
 
 
-def _finalize_marker(
+def finalize_marker(
     raw: Marker | None,
     within: MarkerSet,
     name: str = "",
@@ -1212,7 +1260,7 @@ def _finalize_marker(
     *,
     prepared_sets: PreparedMarkerSets | None = None,
 ) -> Marker | None:
-    """Return ``raw`` in its shortest form equivalent over ``within``.
+    """Simplify ``raw`` while preserving its meaning over ``within``.
 
     ``None`` passes through, and a set full over the universe serialises back to
     ``None``.  The simplified set is serialised, reparsed, and checked equivalent
@@ -1228,6 +1276,7 @@ def _finalize_marker(
     """
     if raw is None:
         return None
+
     convert = MarkerSet.from_marker if prepared_sets is None else prepared_sets.prepare
     try:
         source = convert(raw)
@@ -1235,16 +1284,18 @@ def _finalize_marker(
         text = simplified.to_marker_string(store=store)
         rebuilt = None if text is None else _parsed_marker(text)
         emitted = MarkerSet.full() if rebuilt is None else convert(rebuilt)
-        shown = "no marker" if rebuilt is None else str(rebuilt)
         sound = source.equivalent_within(emitted, within, store=store)
     except (IntractableMarkerSet, UnserializableMarkerSet):
         return raw
+
     if not sound:
+        shown = "no marker" if rebuilt is None else str(rebuilt)
         msg = (
             f"{name}: emitted marker {shown!r} is not equivalent to"
             f" {str(raw)!r} over the declared environments"
         )
         raise UnsoundSimplificationError(msg)
+
     return rebuilt
 
 
@@ -1257,17 +1308,18 @@ def _finalize_cached(
     *,
     prepared_sets: PreparedMarkerSets | None = None,
 ) -> Marker | None:
-    """:func:`_finalize_marker` memoised for the span of one lock.
+    """:func:`finalize_marker` memoised for the span of one lock.
 
     ``within`` is fixed for a whole build, so two packages carrying the same raw
-    marker have the same shortest form, and a universal lock repeats one
+    marker have the same simplified form, and a universal lock repeats one
     platform or Python condition across many packages.
     """
     if raw is None:
         return None
+
     key = str(raw)
     if key not in memo:
-        memo[key] = _finalize_marker(
+        memo[key] = finalize_marker(
             raw, within, name, store, prepared_sets=prepared_sets
         )
     return memo[key]
@@ -1297,8 +1349,8 @@ def _build_packages(
       unioned across the contributing targets so target-specific
       wheels (e.g. cp310-manylinux vs cp311-macos) survive.
 
-    Each emitted marker is finalised to its shortest form equivalent over
-    the declared environments (:func:`_finalize_marker`).
+    Each emitted marker is simplified within the declared environments
+    (:func:`finalize_marker`).
 
     A package carries every install-context condition that reaches it,
     which with ``[tool.nab].base-group`` set includes the project's own
@@ -1334,10 +1386,13 @@ def _build_packages(
     )
 
     wheel_targets = _WheelTargets(targets)
-    pin_groups = {
-        canonical_name: _group_pins(per_target, wheel_targets)
-        for canonical_name, per_target in by_name.items()
-    }
+    pin_groups = {}
+    for canonical_name in tuple(by_name):
+        groups = _group_pins(by_name[canonical_name], wheel_targets)
+        pin_groups[canonical_name] = groups
+        # A single group covers every target that contributed this package.
+        if len(groups) == 1:
+            del by_name[canonical_name]
 
     shortened: dict[str, Marker | None] = {}
     forked_groups = _forked_exclusion_groups(exclusion_groups, targets)
@@ -1363,14 +1418,15 @@ def _build_packages(
     projections = _fork_projections(axes, pin_groups, env_fork_counts, base_names)
 
     for canonical_name, groups in pin_groups.items():
-        _check_base_fork_agreement(
-            canonical_name,
-            by_name[canonical_name],
-            groups,
-            env_signatures,
-            env_fork_counts,
-            base_names,
-        )
+        if canonical_name in by_name:
+            _check_base_fork_agreement(
+                canonical_name,
+                by_name[canonical_name],
+                groups,
+                env_signatures,
+                env_fork_counts,
+                base_names,
+            )
 
         for pin, labels in groups:
             parts = _build_marker(
@@ -1410,6 +1466,7 @@ def _build_packages(
                     pin,
                     marker,
                     lock_dir=lock_dir,
+                    _labels=labels,
                     dependencies=dependencies,
                 )
             )
@@ -2258,15 +2315,13 @@ def _finalize_parts(
             continue
 
         if part.condition is not None:
-            simplified = (
-                part.condition
-                if simplified is None
-                else _parsed_marker(f"({simplified}) and ({part.condition})")
-            )
+            simplified = intersect_markers(simplified, part.condition)
 
         if not part.gate:
-            if simplified is None:
-                return None
+            # An unconditional alternative or a lone environment needs no assembly.
+            if simplified is None or len(parts) == 1:
+                return simplified
+
             assembled.append(simplified)
             continue
 
@@ -2274,17 +2329,15 @@ def _finalize_parts(
 
     for environment, conditions in conditions_by_environment.items():
         condition = _factored_condition(conditions)
-        assembled.append(
-            condition
-            if environment is None
-            else _parsed_marker(f"({environment}) and ({condition})")
-        )
+        assembled.append(intersect_markers(environment, condition))
 
-    # One ungated part is already what the second pass would return.
-    if len(parts) == 1 and not parts[0].gate:
-        return assembled[0]
     return _finalize_cached(
-        _or_markers(assembled), universe, name, memo, store, prepared_sets=prepared_sets
+        union_markers(assembled),
+        universe,
+        name,
+        memo,
+        store,
+        prepared_sets=prepared_sets,
     )
 
 
@@ -2507,20 +2560,8 @@ def _env_disjunction(
     collapsed = _collapsed_env_marker(texts, rows)
     if collapsed is not None:
         return _parsed_marker(collapsed)
-    return _or_markers([_parsed_marker(text) for text in texts])
 
-
-def _or_markers(markers: Sequence[Marker]) -> Marker:
-    """Return a Marker that evaluates True if any of ``markers`` does."""
-    if not markers:
-        msg = "_or_markers requires at least one marker"
-        raise ValueError(msg)
-    if len(markers) == 1:
-        return markers[0]
-    # str(Marker) does not canonicalise OR-clause order, so sort the
-    # fragments by string to keep the joined marker order-independent.
-    parts = [f"({m})" for m in sorted(markers, key=str)]
-    return _parsed_marker(" or ".join(parts))
+    return union_markers([_parsed_marker(text) for text in texts])
 
 
 def _wheel_sort_key(wheel: WheelArtifact) -> tuple[str, str, str]:

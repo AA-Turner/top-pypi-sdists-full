@@ -1,13 +1,17 @@
 use crate::default_token_factory::{DefaultTokenFactory, FetchedToken, MintReason};
 use crate::token_cache::{TokenCache, DEFAULT_REFRESH_BUFFER};
-use crate::ZerobusResult;
+use crate::{ZerobusError, ZerobusResult};
 use async_trait::async_trait;
 use std::collections::HashMap;
+#[cfg(feature = "pat-auth")]
+use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use tonic::metadata::{MetadataMap, MetadataValue};
+use tracing::error;
 
 /// A trait for providing custom headers for gRPC requests.
 ///
@@ -45,6 +49,9 @@ pub trait HeadersProvider: Send + Sync {
     /// # Returns
     ///
     /// A `ZerobusResult` containing a `HashMap` of header names and values.
+    /// Names ending in `-bin` carry standard base64-encoded binary metadata, with
+    /// or without padding. Other values are ASCII metadata. Binary values are
+    /// marked sensitive and forwarded through tonic's binary metadata API.
     ///
     /// # Errors
     ///
@@ -54,12 +61,52 @@ pub trait HeadersProvider: Send + Sync {
     /// Invalidates cached authentication state that the server just rejected.
     ///
     /// The SDK calls this when the server rejects the supplied credentials with an
-    /// authentication error during stream creation. The default is a no-op, which is
-    /// correct for providers that hold no cache. The built-in OAuth provider clears
-    /// the rejected token from its cache, so the next `get_headers` re-mints — unless
-    /// a concurrent refresh already replaced it with a newer token, which is kept and
-    /// served without re-minting.
+    /// authentication error during stream creation or a unary call. The default is
+    /// a no-op, which is correct for providers that hold no cache. The built-in OAuth
+    /// provider clears the rejected token from its cache, so the next `get_headers`
+    /// re-mints — unless a concurrent refresh already replaced it with a newer token,
+    /// which is kept and served without re-minting.
     async fn invalidate(&self) {}
+
+    /// Whether a rejected credential can be replaced by a fresh one.
+    ///
+    /// When the server rejects the credentials while a stream is being created, or
+    /// during a unary call, and recovery is on, the SDK calls
+    /// [`invalidate`](Self::invalidate) and retries once so a refreshed credential
+    /// can be sent. A provider whose credential is fixed, such as a personal access
+    /// token, returns `false` to skip that retry and surface the rejection
+    /// immediately. The default is `true`.
+    fn can_refresh(&self) -> bool {
+        true
+    }
+}
+
+/// Both transports must decode provider binary values before tonic encodes them on the wire.
+pub(crate) fn insert_header_metadata(
+    metadata: &mut tonic::metadata::MetadataMap,
+    key: &str,
+    value: &str,
+) -> ZerobusResult<()> {
+    use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
+    use base64::Engine as _;
+    use tonic::metadata::{Ascii, Binary, MetadataKey, MetadataValue};
+
+    let invalid = || ZerobusError::InvalidArgument(format!("Invalid metadata for header '{key}'"));
+    if key.ends_with("-bin") {
+        let name = MetadataKey::<Binary>::from_bytes(key.as_bytes()).map_err(|_| invalid())?;
+        let bytes = STANDARD
+            .decode(value)
+            .or_else(|_| STANDARD_NO_PAD.decode(value))
+            .map_err(|_| invalid())?;
+        let mut value = MetadataValue::<Binary>::from_bytes(&bytes);
+        value.set_sensitive(true);
+        metadata.insert_bin(name, value);
+    } else {
+        let name = MetadataKey::<Ascii>::from_bytes(key.as_bytes()).map_err(|_| invalid())?;
+        let value = MetadataValue::try_from(value).map_err(|_| invalid())?;
+        metadata.insert(name, value);
+    }
+    Ok(())
 }
 
 /// Selects how a token provider keys the shared [`TokenCache`]: OAuth keys by
@@ -183,10 +230,16 @@ where
         .await?;
     // Remember the highest served generation so invalidate() rejects it.
     last_served_generation.fetch_max(generation, Ordering::SeqCst);
+    Ok(bearer_headers(&token, table_name))
+}
+
+/// The two headers the Zerobus server authenticates a stream with, shared by every
+/// built-in credential provider so the shape is defined once.
+fn bearer_headers(token: &str, table_name: &str) -> HashMap<&'static str, String> {
     let mut headers = HashMap::new();
     headers.insert("authorization", format!("Bearer {}", token));
     headers.insert("x-databricks-zerobus-table-name", table_name.to_string());
-    Ok(headers)
+    headers
 }
 
 /// The default headers provider that uses OAuth 2.0 with Unity Catalog.
@@ -530,6 +583,72 @@ impl HeadersProvider for FederatedTokenProvider {
     }
 }
 
+/// A headers provider that authenticates with a Databricks personal access token (PAT).
+///
+/// **Private Preview:** PAT authentication for Zerobus requires server-side enablement.
+/// Available behind the `pat-auth` feature.
+///
+/// Sends the token as a bearer credential, together with the table name, on every
+/// stream creation. It holds no cache and makes no network calls. The PAT must be
+/// created with the `zerobus` API scope in the workspace that the Zerobus endpoint
+/// belongs to. The SDK cannot refresh a PAT: once it expires or is revoked, creating
+/// or recovering a stream fails with an authentication error.
+///
+/// Usually created for you by [`StreamBuilder::personal_access_token`]. The `Debug`
+/// output redacts the token.
+///
+/// [`StreamBuilder::personal_access_token`]: crate::StreamBuilder::personal_access_token
+///
+/// # Examples
+///
+/// ```no_run
+/// use databricks_zerobus_ingest_sdk::PatHeadersProvider;
+/// use std::sync::Arc;
+///
+/// let token = std::env::var("DATABRICKS_TOKEN").expect("DATABRICKS_TOKEN must be set");
+/// let _provider = Arc::new(PatHeadersProvider::new(
+///     token,
+///     "catalog.schema.table".to_string(),
+/// ));
+/// ```
+#[cfg(feature = "pat-auth")]
+pub struct PatHeadersProvider {
+    token: String,
+    table_name: String,
+}
+
+#[cfg(feature = "pat-auth")]
+impl PatHeadersProvider {
+    /// Creates a provider that sends `token` for streams on `table_name`.
+    pub fn new(token: String, table_name: String) -> Self {
+        Self { token, table_name }
+    }
+}
+
+#[cfg(feature = "pat-auth")]
+impl fmt::Debug for PatHeadersProvider {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PatHeadersProvider")
+            .field("token", &"<redacted>")
+            .field("table_name", &self.table_name)
+            .finish()
+    }
+}
+
+// `invalidate` keeps the default no-op: a PAT has no cached state to drop or re-mint.
+#[cfg(feature = "pat-auth")]
+#[async_trait]
+impl HeadersProvider for PatHeadersProvider {
+    async fn get_headers(&self) -> ZerobusResult<HashMap<&'static str, String>> {
+        Ok(bearer_headers(&self.token, &self.table_name))
+    }
+
+    // A rejected PAT stays rejected, so the one-shot auth retry would only repeat the failure.
+    fn can_refresh(&self) -> bool {
+        false
+    }
+}
+
 /// A headers provider that returns no headers.
 ///
 /// Intended only for local testing against a Zerobus endpoint not enforcing authentication.
@@ -556,24 +675,107 @@ impl HeadersProvider for NoAuthHeadersProvider {
     }
 }
 
+/// Builds the gRPC request metadata from the headers a [`HeadersProvider`]
+/// returned. Reserved keys are matched case-insensitively, as tonic lowercases
+/// every key on insert. The `authorization` value is marked sensitive, so it is
+/// redacted from debug output, and a `-bin` header is sent as binary metadata
+/// (see [`insert_header_metadata`]). `table_name` is used only for logging.
+#[allow(clippy::result_large_err)]
+pub(crate) fn grpc_metadata_from_headers(
+    headers: HashMap<&'static str, String>,
+    table_name: &str,
+) -> ZerobusResult<MetadataMap> {
+    let mut metadata = MetadataMap::new();
+    for (key, value) in headers {
+        if key.eq_ignore_ascii_case("x-databricks-zerobus-table-name") {
+            let table_name = MetadataValue::try_from(value.as_str())
+                .map_err(|e| ZerobusError::InvalidTableName(e.to_string()))?;
+            metadata.insert("x-databricks-zerobus-table-name", table_name);
+        } else if key.eq_ignore_ascii_case("authorization") {
+            let mut auth_value = MetadataValue::try_from(value.as_str()).map_err(|_| {
+                error!(table_name = %table_name, "authorization token is not a valid HTTP header value");
+                ZerobusError::InvalidUCTokenError(
+                    "authorization token is not a valid HTTP header value".to_string(),
+                )
+            })?;
+            auth_value.set_sensitive(true);
+            metadata.insert("authorization", auth_value);
+        } else {
+            insert_header_metadata(&mut metadata, key, &value)?;
+        }
+    }
+    Ok(metadata)
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn binary_provider_metadata_preserves_bytes_and_wire_encoding() {
+        use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
+        use base64::Engine as _;
+        use tonic::metadata::MetadataMap;
+
+        let bytes = b"\0\xff\r\n\x80";
+        for encoded in [STANDARD.encode(bytes), STANDARD_NO_PAD.encode(bytes)] {
+            let mut metadata = MetadataMap::new();
+            insert_header_metadata(&mut metadata, "x-context-bin", &encoded).unwrap();
+            let binary = metadata.get_bin("x-context-bin").unwrap();
+            assert_eq!(binary.to_bytes().unwrap().as_ref(), bytes);
+            assert!(binary.is_sensitive());
+            assert_eq!(
+                metadata.into_headers()["x-context-bin"],
+                STANDARD_NO_PAD.encode(bytes)
+            );
+        }
+    }
+
+    #[test]
+    fn provider_metadata_validates_keys_and_values_without_exposing_values() {
+        use tonic::metadata::MetadataMap;
+
+        let mut metadata = MetadataMap::new();
+        insert_header_metadata(&mut metadata, "x-tenant", "tenant-a").unwrap();
+        assert_eq!(
+            metadata.get("x-tenant").unwrap().to_str().unwrap(),
+            "tenant-a"
+        );
+        insert_header_metadata(&mut metadata, "x-empty-bin", "").unwrap();
+        assert!(metadata
+            .get_bin("x-empty-bin")
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            .is_empty());
+        for (key, value) in [
+            ("invalid name-bin", "YQ=="),
+            ("invalid name", "value-should-not-appear"),
+            ("x-context-bin", "secret!invalid-base64"),
+            ("x-ascii", "secret\ninvalid-ascii"),
+        ] {
+            let error = insert_header_metadata(&mut metadata, key, value)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(key));
+            assert!(!error.contains(value));
+        }
+    }
 
     /// A minimal blocking HTTP mock of the UC `/oidc/v1/token` endpoint. It runs
     /// on its own OS thread (blocking std IO) so the async test can drive the
     /// reqwest-based exchange against it. Each request is answered with a fresh
     /// `dbx-token-<n>` so tests can tell a real mint from a cache hit, and every
     /// request body is captured for assertions on the request shape.
-    struct MockTokenEndpoint {
-        base_url: String,
+    pub(crate) struct MockTokenEndpoint {
+        pub(crate) base_url: String,
         request_bodies: Arc<std::sync::Mutex<Vec<String>>>,
         mint_count: Arc<AtomicUsize>,
     }
 
     impl MockTokenEndpoint {
-        fn start() -> Self {
+        pub(crate) fn start() -> Self {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let base_url = format!("http://{}", listener.local_addr().unwrap());
             let request_bodies = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -602,7 +804,7 @@ mod tests {
             }
         }
 
-        fn mint_count(&self) -> usize {
+        pub(crate) fn mint_count(&self) -> usize {
             self.mint_count.load(Ordering::SeqCst)
         }
 
@@ -915,6 +1117,105 @@ mod tests {
             calls.load(Ordering::SeqCst),
             2,
             "a failed mint must not be cached; the supplier is retried each call"
+        );
+    }
+
+    #[cfg(feature = "pat-auth")]
+    #[tokio::test]
+    async fn pat_provider_sends_bearer_token_and_table_name() {
+        let provider =
+            PatHeadersProvider::new("dapi-secret-token".to_string(), "cat.sch.tbl".to_string());
+
+        let headers = provider.get_headers().await.unwrap();
+
+        assert_eq!(headers.len(), 2, "headers: {:?}", headers.keys());
+        assert_eq!(
+            headers.get("authorization").unwrap(),
+            "Bearer dapi-secret-token"
+        );
+        assert_eq!(
+            headers.get("x-databricks-zerobus-table-name").unwrap(),
+            "cat.sch.tbl"
+        );
+    }
+
+    #[cfg(feature = "pat-auth")]
+    #[test]
+    fn pat_provider_cannot_refresh() {
+        let provider =
+            PatHeadersProvider::new("dapi-secret-token".to_string(), "cat.sch.tbl".to_string());
+
+        assert!(!provider.can_refresh());
+    }
+
+    #[cfg(feature = "pat-auth")]
+    #[test]
+    fn pat_provider_debug_redacts_token() {
+        let provider =
+            PatHeadersProvider::new("dapi-secret-token".to_string(), "cat.sch.tbl".to_string());
+
+        let debug = format!("{provider:?}");
+
+        assert!(!debug.contains("dapi-secret-token"), "debug: {debug}");
+        assert!(debug.contains("cat.sch.tbl"), "debug: {debug}");
+    }
+
+    #[test]
+    fn maps_headers_and_marks_authorization_sensitive() {
+        let headers = HashMap::from([
+            ("authorization", "Bearer token".to_string()),
+            ("x-databricks-zerobus-table-name", "c.s.t".to_string()),
+            ("x-custom", "value".to_string()),
+        ]);
+        let metadata = grpc_metadata_from_headers(headers, "c.s.t").unwrap();
+
+        let auth = metadata.get("authorization").unwrap();
+        assert_eq!(auth, "Bearer token");
+        assert!(auth.is_sensitive());
+        assert_eq!(
+            metadata.get("x-databricks-zerobus-table-name").unwrap(),
+            "c.s.t"
+        );
+        assert_eq!(metadata.get("x-custom").unwrap(), "value");
+    }
+
+    #[test]
+    fn rejects_invalid_header_values_with_the_matching_error() {
+        let invalid = "bad\nvalue".to_string();
+        let error = |key: &'static str| {
+            grpc_metadata_from_headers(HashMap::from([(key, invalid.clone())]), "c.s.t")
+                .unwrap_err()
+        };
+        assert!(matches!(
+            error("x-databricks-zerobus-table-name"),
+            ZerobusError::InvalidTableName(_)
+        ));
+        assert!(matches!(
+            error("authorization"),
+            ZerobusError::InvalidUCTokenError(_)
+        ));
+        assert!(matches!(
+            error("x-custom"),
+            ZerobusError::InvalidArgument(msg) if msg == "Invalid metadata for header 'x-custom'"
+        ));
+    }
+
+    #[test]
+    fn mixed_case_reserved_headers_keep_reserved_handling() {
+        let headers = HashMap::from([
+            ("Authorization", "Bearer secret".to_string()),
+            ("X-Databricks-Zerobus-Table-Name", "bad\nname".to_string()),
+        ]);
+        let err = grpc_metadata_from_headers(headers.clone(), "t").unwrap_err();
+        assert!(matches!(err, ZerobusError::InvalidTableName(_)), "{err:?}");
+
+        let mut headers = headers;
+        headers.insert("X-Databricks-Zerobus-Table-Name", "c.s.t".to_string());
+        let metadata = grpc_metadata_from_headers(headers, "t").unwrap();
+        assert!(metadata.get("authorization").unwrap().is_sensitive());
+        assert_eq!(
+            metadata.get("x-databricks-zerobus-table-name").unwrap(),
+            "c.s.t"
         );
     }
 }

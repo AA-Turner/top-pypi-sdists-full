@@ -31,12 +31,13 @@ endif()
 configure_file(setup.py setup.py)
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/VERSION "${XRootD_VERSION_STRING}")
 
-# On macOS, the name of the wheel depends on the deployment target: the wheel
-# builder inspects the compiled module and raises the platform tag to match
-# its minimum OS version. When a deployment target is set, pass it on to the
-# tag prediction below and to the wheel build, so that the two agree.
+# On macOS, the name of the wheel depends on the deployment target, so we
+# need to set one if it's not already set.
 
-if(APPLE AND CMAKE_OSX_DEPLOYMENT_TARGET)
+if(APPLE)
+  if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET ${CMAKE_SYSTEM_VERSION})
+  endif()
   set(PYXROOTD_ENV ${CMAKE_COMMAND} -E env
     "MACOSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
 endif()
@@ -226,9 +227,11 @@ list(APPEND ENVIRON "XROOTD=$<TARGET_FILE:xrootd>")
 list(APPEND ENVIRON "XRDFS=$<TARGET_FILE:xrdfs>")
 list(APPEND ENVIRON "PYTHONDONTWRITEBYTECODE=1")
 
-foreach(test copy file filesystem glob threads url)
-  add_test(NAME PyXRootD::${test}
-    COMMAND ${Python_EXECUTABLE} -m pytest -p no:cacheprovider
+# CMake gives the launcher (CMAKE_TEST_LAUNCHER) only to the tests of the
+# programs of the project, thus add it to the command of the interpreter.
+foreach(test copy exit file filesystem glob threads url)
+  add_test(NAME python.${test}
+    COMMAND ${CMAKE_TEST_LAUNCHER} ${Python_EXECUTABLE} -m pytest -p no:cacheprovider
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_${test}.py)
-  set_tests_properties(PyXRootD::${test} PROPERTIES ENVIRONMENT "${ENVIRON}")
+  set_tests_properties(python.${test} PROPERTIES ENVIRONMENT "${ENVIRON}")
 endforeach()

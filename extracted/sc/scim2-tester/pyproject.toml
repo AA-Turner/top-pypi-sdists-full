@@ -1,0 +1,228 @@
+[build-system]
+requires = ["uv_build>=0.12.13,<0.14.0"]
+build-backend = "uv_build"
+
+[project]
+name = "scim2-tester"
+version = "0.6.6"
+description = "Check SCIM RFCs server compliance"
+readme = "README.md"
+keywords = [
+    "scim",
+    "scim2",
+    "provisioning",
+    "rfc7643",
+    "rfc7644",
+]
+classifiers = [
+    "Intended Audience :: Developers",
+    "Development Status :: 4 - Beta",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Environment :: Web Environment",
+    "Programming Language :: Python",
+    "Operating System :: OS Independent",
+]
+requires-python = ">= 3.11"
+dependencies = [
+    "scim2-client>=0.14.1",
+    "scim2-models>=0.12.1",
+]
+
+[[project.authors]]
+name = "Yaal Coop"
+email = "contact@yaal.coop"
+
+[project.license]
+file = "LICENSE.md"
+
+[project.urls]
+documentation = "https://scim2-tester.readthedocs.io"
+repository = "https://github.com/python-scim/scim2-tester"
+changelog = "https://scim2-tester.readthedocs.io/en/latest/changelog.html"
+funding = "https://github.com/sponsors/python-scim"
+
+[project.optional-dependencies]
+httpx2 = ["scim2-client[httpx2]>=0.14.1"]
+testing = ["pytest>=9.1.1"]
+
+[tool.uv]
+exclude-newer = "14 days"
+
+[tool.uv.exclude-newer-package]
+scim2-models = false
+scim2-client = false
+scim2-server = false
+scim2-cli = false
+scim2-tester = false
+pytest-scim2-server = false
+
+[tool.uv.build-backend]
+module-root = ""
+
+[tool.coverage.run]
+source = [
+    "scim2_tester",
+    "tests",
+]
+omit = [".tox/*"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 100
+exclude_lines = [
+    "@pytest.mark.skip",
+    "pragma: no cover",
+    "raise NotImplementedError",
+    "except ImportError",
+    "if TYPE_CHECKING:",
+    "if app.debug",
+    '\.\.\.',
+]
+
+[tool.ruff.lint]
+select = [
+    "B",
+    "D",
+    "E",
+    "F",
+    "I",
+    "UP",
+]
+ignore = [
+    "E501",
+    "E722",
+    "D100",
+    "D101",
+    "D102",
+    "D103",
+    "D104",
+    "D105",
+    "D106",
+    "D107",
+    "D203",
+    "D213",
+]
+
+[tool.ruff.lint.isort]
+force-single-line = true
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.mypy]
+plugins = ["pydantic.mypy"]
+files = ["scim2_tester"]
+strict = true
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.tox]
+requires = ["tox>=4.19"]
+env_list = [
+    "style",
+    "py311",
+    "py312",
+    "py313",
+    "py314",
+    "py315",
+    "minversions",
+    "doc",
+    "coverage",
+]
+
+[tool.tox.env_run_base]
+extras = [
+    "httpx2",
+    "testing",
+]
+runner = "uv-venv-lock-runner"
+dependency_groups = ["dev"]
+commands = [[
+    "pytest",
+    "--showlocals",
+    "--full-trace",
+    "{posargs}",
+]]
+
+[tool.tox.env.style]
+runner = "uv-venv-runner"
+commands = [[
+    "prek",
+    "run",
+    "--all-files",
+    "--show-diff-on-failure",
+]]
+
+[tool.tox.env.minversions]
+base_python = ["python3.11"]
+runner = "uv-venv-runner"
+uv_resolution = "lowest-direct"
+
+[tool.tox.env.doc]
+dependency_groups = ["doc"]
+commands = [
+    [
+    "sphinx-build",
+    "-W",
+    "--keep-going",
+    "--builder",
+    "html",
+    "doc",
+    "build/sphinx/html",
+],
+    [
+    "sphinx-build",
+    "-W",
+    "--keep-going",
+    "--builder",
+    "man",
+    "doc",
+    "build/sphinx/html",
+],
+]
+
+[tool.tox.env.coverage]
+commands = [
+    [
+    "pytest",
+    "--cov",
+    "--cov-report",
+    "term:skip-covered",
+    "{posargs}",
+],
+    [
+    "coverage",
+    "html",
+],
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.13.0",
+    "portpicker>=1.6.0",
+    "prek>=0.1.0",
+    "pytest>=9.1.1",
+    "pytest-cov>=6.0.0",
+    "pytest-httpserver>=1.0.10",
+    "pytest-scim2-server>=0.3.0",
+    "scim2-client>=0.12.0",
+    "tox-uv>=1.16.0",
+]
+doc = [
+    "autodoc-pydantic>=2.2.0",
+    "shibuya>=2024.5.15",
+    "sphinx>=7.3.7",
+    "sphinx-issues >= 5.0.0",
+    "sphinx-paramlinks>=0.6.0",
+    "sphinx-reredirects>=1.1.0",
+]

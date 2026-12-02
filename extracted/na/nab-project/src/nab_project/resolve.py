@@ -26,10 +26,12 @@ __lazy_modules__ = (
     "concurrent.futures",
     "itertools",
     "nab_project",
+    "nab_project._resolve.cache",
     "nab_project._resolve.engine",
     "nab_project.conflicts",
     "nab_project.inputs",
     "nab_project.lockfile",
+    "nab_project.workspace",
     "nab_provider.errors",
     "nab_provider.marker_holds",
     "nab_provider.pep508",
@@ -50,7 +52,13 @@ import logging
 import tempfile
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, suppress
+from contextlib import (
+    AbstractContextManager,
+    ExitStack,
+    contextmanager,
+    nullcontext,
+    suppress,
+)
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -89,6 +97,8 @@ from nab_provider.value import (
 from nab_resolver.errors import ResolutionError
 
 from . import pyproject_files
+from ._compat import override
+from ._resolve.cache import resolve_cache_scope
 from ._resolve.engine import (
     EnvSignature,
     InstallContexts,
@@ -112,12 +122,14 @@ from .conflicts import (
 from .fetch import (
     DEFAULT_MAX_CONCURRENCY,
     FetchCoordinator,
+    builds_remote_sdists,
     index_cache_floors,
     index_routes,
 )
 from .input_source import InputFormat, read_input_document
 from .inputs import ResolveInputs
 from .lockfile import LockInput, TargetLock
+from .workspace import workspace_document
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping, Sequence
@@ -125,18 +137,20 @@ if TYPE_CHECKING:
     from packaging.requirements import Requirement
     from packaging.version import Version
 
+    from nab_index.cache import OnDiskCache
     from nab_index.transport import AsyncHttpTransport
     from nab_provider.fetch_port import PrefetchSettings
     from nab_provider.provider import ResolutionStrategy
     from nab_provider.resolver_inputs import MarkerHolds
 
-    from .lock_preferences import LockPreferences
+    from .lock_preferences import SavedPreferences
     from .prepared_input import PreparedProjectInput
 
 
 __all__ = [
     "InstallContexts",
     "ProgressSink",
+    "ResolveBatch",
     "ResolveFork",
     "ResolveResult",
     "TargetResult",
@@ -152,9 +166,60 @@ __all__ = [
 _logger = logging.getLogger(__name__)
 
 
+class ResolveBatch(AbstractContextManager["ResolveBatch"]):
+    """Share index data between sequential resolutions on one HTTP backend.
+
+    Keep one coordinator open while its routing and build policy are compatible.
+    Switching policy or leaving the batch closes its transport and worker.
+    """
+
+    def __init__(self, transport_factory: Callable[[], AsyncHttpTransport]) -> None:
+        """Create transports on demand, after validating a plan's inputs."""
+        self.transport_factory = transport_factory
+        self._stack = ExitStack()
+        self._active: tuple[tuple[object, ...], FetchCoordinator] | None = None
+
+    def close(self) -> None:
+        """Release the active index and its transport."""
+        self._active = None
+        self._stack.close()
+
+    @override
+    def __exit__(self, *args: object) -> None:
+        """Close the active coordinator even if a later plan failed."""
+        self.close()
+
+    def coordinator(
+        self,
+        scope: tuple[object, ...],
+        factory: Callable[[AsyncHttpTransport], FetchCoordinator],
+    ) -> FetchCoordinator:
+        """Reuse the active fetcher while all its source and build settings match."""
+        if self._active is not None and self._active[0] == scope:
+            return self._active[1]
+
+        self.close()
+        transport = self.transport_factory()
+        try:
+            context = factory(transport)
+        except BaseException:
+            _close_transport(transport)
+            raise
+
+        coordinator = self._stack.enter_context(context)
+        self._active = (scope, coordinator)
+        return coordinator
+
+
+def _close_transport(transport: AsyncHttpTransport) -> None:
+    """Close an unclaimed transport outside any event loop on this thread."""
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        executor.submit(asyncio.run, transport.aclose()).result()
+
+
 def resolve_for_targets(  # noqa: PLR0913 - the knobs of a project resolve
     path: Path,
-    transport: AsyncHttpTransport,
+    transport: AsyncHttpTransport | ResolveBatch,
     *,
     targets: Sequence[ResolveTarget],
     inputs: ResolveInputs | None = None,
@@ -166,19 +231,22 @@ def resolve_for_targets(  # noqa: PLR0913 - the knobs of a project resolve
     build_requirements: bool = False,
     include_dependency_requirements: bool = False,
     resolution_strategy: ResolutionStrategy | None = None,
-    lock_preferences: LockPreferences | None = None,
+    lock_preferences: SavedPreferences | None = None,
     reconcile_build_variants: bool = False,
     progress: ProgressSink | None = None,
     max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
     prefetch_settings: PrefetchSettings | None = None,
     build_transport_factory: Callable[[], AsyncHttpTransport] | None = None,
     project_input: PreparedProjectInput | None = None,
+    prepared_metadata: OnDiskCache | None = None,
+    prepare_local_builds: bool = False,
 ) -> ResolveResult:
     """Resolve the project at ``path`` for each of ``targets``.
 
     ``targets`` are the environments the host chose to resolve for and
     ``inputs`` the settings it read out of the project.
-    This call owns ``transport`` and closes it even when preparation fails.
+    This call owns a supplied transport and closes it even when preparation fails.
+    Pass a ResolveBatch to share fetches across sequential calls on one backend.
     ``cache_dir`` and ``offline`` are runtime overrides from the CLI.
     ``prefetch_settings`` overrides the transport's recommended metadata windows.
     ``build_transport_factory`` creates fresh clients for build dependencies;
@@ -220,24 +288,56 @@ def resolve_for_targets(  # noqa: PLR0913 - the knobs of a project resolve
             project_input=project_input,
         )
 
-        coordinator_context = FetchCoordinator(
-            transport,
-            indexes=list(inputs.indexes),
-            cache_dir=cache_dir,
-            offline=offline,
-            start_on_demand=True,
-            index_routes=index_routes(inputs),
-            index_cache_floors=index_cache_floors(inputs),
-            on_fetch=progress.on_fetch if progress is not None else None,
-            build_config=inputs,
-            build_transport_factory=build_transport_factory,
-            max_concurrency=max_concurrency,
-            prefetch_settings=prefetch_settings,
-        )
+        routes = index_routes(inputs)
+        floors = index_cache_floors(inputs)
+
+        def make_coordinator(client: AsyncHttpTransport) -> FetchCoordinator:
+            return FetchCoordinator(
+                client,
+                indexes=list(inputs.indexes),
+                cache_dir=cache_dir,
+                offline=offline,
+                start_on_demand=True,
+                cache_file_filters=not isinstance(transport, ResolveBatch),
+                index_routes=routes,
+                index_cache_floors=floors,
+                on_fetch=progress.on_fetch if progress is not None else None,
+                build_config=inputs,
+                build_transport_factory=build_transport_factory,
+                max_concurrency=max_concurrency,
+                prefetch_settings=prefetch_settings,
+                prepared_metadata=prepared_metadata,
+                prepare_local_builds=prepare_local_builds,
+            )
+
+        coordinator_context: AbstractContextManager[FetchCoordinator]
+        if isinstance(transport, ResolveBatch):
+            # Index evidence follows its route and freshness policy. A remote
+            # or local backend build can resolve its own dependencies.
+            scope = (
+                inputs.indexes,
+                routes,
+                floors,
+                cache_dir,
+                offline,
+                max_concurrency,
+                prefetch_settings,
+                prepared_metadata,
+                prepare_local_builds,
+                progress,
+                (inputs, build_transport_factory)
+                if inputs.local_sources or builds_remote_sdists(inputs)
+                else None,
+            )
+            coordinator_context = nullcontext(
+                transport.coordinator(scope, make_coordinator)
+            )
+        else:
+            coordinator_context = make_coordinator(transport)
     except BaseException:
         # The caller may already be running an event loop on this thread.
-        with ThreadPoolExecutor(max_workers=1) as executor:
-            executor.submit(asyncio.run, transport.aclose()).result()
+        if not isinstance(transport, ResolveBatch):
+            _close_transport(transport)
         raise
 
     with coordinator_context as coordinator:
@@ -252,7 +352,7 @@ def resolve_for_targets(  # noqa: PLR0913 - the knobs of a project resolve
             lock_preferences=lock_preferences,
             reconcile_build_variants=reconcile_build_variants,
             progress=progress,
-            release_refused_wheels=True,
+            release_refused_wheels=not isinstance(transport, ResolveBatch),
             include_dependency_requirements=include_dependency_requirements,
         )
 
@@ -293,6 +393,8 @@ def plan_project_inputs(
     tables = _project_tables(
         path,
         require_static_extras=bool(extras),
+        workspace_members=inputs.workspace_root_members,
+        version_overrides=inputs.local_workspace_versions,
         build_group=inputs.build_group,
         build_requirements=build_requirements,
         input_format=input_format,
@@ -316,7 +418,7 @@ def resolve_with_coordinator(  # noqa: PLR0913 - the knobs of a bare resolve
     forks: Sequence[ResolveFork] | None = None,
     base_requirements: Sequence[Requirement] | None = None,
     resolution_strategy: ResolutionStrategy | None = None,
-    lock_preferences: LockPreferences | None = None,
+    lock_preferences: SavedPreferences | None = None,
     align_across_targets: bool = True,
     reconcile_build_variants: bool = False,
     preferences: Mapping[str, Version] | None = None,
@@ -374,7 +476,10 @@ def resolve_with_coordinator(  # noqa: PLR0913 - the knobs of a bare resolve
     if lookahead_versions is None:
         lookahead_versions = coordinator.prefetch_settings.lookahead_versions
     inputs = ResolveInputs() if inputs is None else inputs
-    with _source_root(cache_dir, inputs) as source_root:
+    with (
+        _source_root(cache_dir, inputs) as source_root,
+        resolve_cache_scope(cache_dir) as cache,
+    ):
         settings = _EngineSettings(
             coordinator=coordinator,
             inputs=inputs,
@@ -409,6 +514,18 @@ def resolve_with_coordinator(  # noqa: PLR0913 - the knobs of a bare resolve
         fork_list = (
             list(forks) if forks is not None else [ResolveFork((), tuple(requirements))]
         )
+        if (
+            cache_dir is not None
+            and len(inputs.local_sources) > 1
+            and len(fork_list) == 1
+            and not fork_list[0].selection
+            and coordinator.can_prepare_build_metadata
+        ):
+            from ._build.preparation import plan_build_input_preparation  # noqa: PLC0415 - optional local-build path
+
+            cache.preparation = plan_build_input_preparation(
+                inputs, fork_list[0].requirements, cache_dir
+            )
         constraints = [parse_requirement(text) for text in inputs.constraints]
 
         return _resolve_with_micro_narrowing(
@@ -496,6 +613,9 @@ def build_lock_input(
 
     declarations = _declared_environments(declaring, consulted)
     return LockInput(
+        workspace_version_overrides=inputs.local_workspace_versions,
+        uv_packages=inputs.uv_packages,
+        workspace_members=inputs.workspace_root_members,
         targets=targets,
         env_base_names=dict(result.env_base_names),
         target_environments=declarations,
@@ -571,12 +691,14 @@ class _ProjectTables(Record):
         "optional",
         "project_name",
         "build_requires",
+        "dynamic_extras",
     )
 
     dependencies: list[Requirement]
     groups: Mapping[str, object]
     optional: Mapping[str, object]
     project_name: str | None
+    dynamic_extras: bool
     build_requires: list[Requirement]
     """``[build-system].requires``, read only when ``[tool.nab].build-group``
     names a group for them.  A ``--build-requirements`` resolve carries them
@@ -589,12 +711,15 @@ class _ProjectTables(Record):
         optional: Mapping[str, object],
         project_name: str | None,
         build_requires: list[Requirement] | FactoryDefault = FACTORY,
+        *,
+        dynamic_extras: bool = False,
     ) -> None:
         self.dependencies = dependencies
         self.groups = groups
         self.optional = optional
         self.project_name = project_name
         self.build_requires = factory_value(build_requires, list)
+        self.dynamic_extras = dynamic_extras
 
 
 def _carried_by(
@@ -620,6 +745,8 @@ def _project_tables(
     path: Path,
     *,
     require_static_extras: bool,
+    workspace_members: Sequence[str],
+    version_overrides: frozenset[str] | None,
     build_group: str | None,
     build_requirements: bool,
     input_format: InputFormat = InputFormat.PROJECT,
@@ -635,13 +762,21 @@ def _project_tables(
     )
     if build_requirements:
         return _tables_for_build_requires(document, path)
+    if version_overrides is not None:
+        document = workspace_document(document, version_overrides)
     return _ProjectTables(
-        dependencies=pyproject_files.project_dependencies(document),
+        dependencies=(
+            [parse_requirement(name) for name in workspace_members]
+            if workspace_members and "project" not in document
+            else pyproject_files.project_dependencies(document)
+        ),
         groups=pyproject_files.dependency_groups(document),
         optional=pyproject_files.project_optional_dependencies(
             document, require_static=require_static_extras
         ),
         project_name=pyproject_files.project_name(document),
+        dynamic_extras="optional-dependencies"
+        in pyproject_files.project_dynamic_fields(document),
         build_requires=(
             pyproject_files.build_system_requires(document, path)
             if build_group is not None
@@ -662,6 +797,8 @@ def complete_project_requirements(
     build_requirements: bool,
 ) -> list[Requirement]:
     """Return the unconditional installation roots for one complete environment."""
+    if overrides := inputs.local_workspace_versions:
+        document = workspace_document(document, overrides)
     roots = (
         pyproject_files.project_dependencies(document)
         if dependencies and "project" in document
@@ -685,7 +822,12 @@ def complete_project_requirements(
         bound[canonicalize_name(extra)] = [str(req) for req in selected]
 
     tables = _ProjectTables(
-        roots, pyproject_files.dependency_groups(document), bound, name
+        roots,
+        pyproject_files.dependency_groups(document),
+        bound,
+        name,
+        dynamic_extras="optional-dependencies"
+        in pyproject_files.project_dynamic_fields(document),
     )
     forks, _ = _plan_forks(path, tables, inputs, targets, extras=extras, groups=groups)
     if len(forks) > 1:
@@ -725,6 +867,8 @@ def inputs_for_build_requirements(inputs: ResolveInputs) -> ResolveInputs:
         default_groups=(),
         base_group=None,
         build_group=None,
+        workspace_version_overrides=None,
+        workspace_root_members=(),
     )
 
 
@@ -790,7 +934,9 @@ def _plan_forks(
         ):
             scanned_group_selections.add(fork.active_groups)
             _check_group_disjointness(
-                _group_requirements_by_group(tables.groups, fork.active_groups, path),
+                _group_requirements_by_group(
+                    tables.groups, fork.active_groups, path, project=tables
+                ),
                 targets,
             )
 
@@ -856,7 +1002,9 @@ def _selector_requirements(
         member = (ConflictKind.EXTRA.value, str(canonicalize_name(extra)))
         selectors[member] = tuple(_extra_requirements(tables, [extra], path))
 
-    per_group = _group_requirements_by_group(tables.groups, fork.active_groups, path)
+    per_group = _group_requirements_by_group(
+        tables.groups, fork.active_groups, path, project=tables
+    )
     for group, requirements in per_group.items():
         member = (ConflictKind.GROUP.value, str(canonicalize_name(group)))
         selectors[member] = tuple(requirements)
@@ -879,7 +1027,9 @@ def _fork_requirements(
     requirements = list(project)
     for group_requirements in selectors.values():
         requirements.extend(group_requirements)
-    requirements.extend(_group_requirements(tables.groups, fork.active_groups, path))
+    requirements.extend(
+        _group_requirements(tables.groups, fork.active_groups, path, project=tables)
+    )
     requirements.extend(_extra_requirements(tables, fork.active_extras, path))
     return requirements
 
@@ -918,9 +1068,11 @@ def _group_requirements(
     groups: Mapping[str, object],
     selected: Sequence[str],
     path: Path,
+    *,
+    project: _ProjectTables | None = None,
 ) -> list[Requirement]:
     """Combine all selected groups in selection order."""
-    per_group = _group_requirements_by_group(groups, selected, path)
+    per_group = _group_requirements_by_group(groups, selected, path, project=project)
     return [requirement for group in selected for requirement in per_group[group]]
 
 
@@ -928,6 +1080,8 @@ def _group_requirements_by_group(
     groups: Mapping[str, object],
     selected: Sequence[str],
     path: Path,
+    *,
+    project: _ProjectTables | None = None,
 ) -> dict[str, list[Requirement]]:
     """Read all selected groups from the same dependency table."""
     if selected and not groups:
@@ -937,7 +1091,17 @@ def _group_requirements_by_group(
         )
         raise LookupError(msg)
 
-    return dict(iter_group_requirements(groups, selected))
+    requirements = iter_group_requirements(groups, selected)
+    if project is None:
+        return dict(requirements)
+
+    optional = None if project.dynamic_extras else project.optional
+    return {
+        group: pyproject_files.expand_group_extras(
+            roots, project.project_name, optional
+        )
+        for group, roots in requirements
+    }
 
 
 def _extra_requirements(
@@ -999,6 +1163,7 @@ def _conflict_check_targets(
     tables: _ProjectTables,
     selected_extras: Sequence[str],
     targets: Sequence[ResolveTarget],
+    group_refs: Sequence[Requirement],
 ) -> list[ResolveTarget]:
     """Return ``targets`` split at the micro boundaries a self-ref marker cuts.
 
@@ -1007,12 +1172,48 @@ def _conflict_check_targets(
     >= "3.10.4"`` answers for the whole minor from that floor and a member
     reached only above the boundary is never seen.
     """
-    markers = self_extra_markers(tables.optional, tables.project_name, selected_extras)
+    extras = list(selected_extras)
+    extras.extend(extra for req in group_refs for extra in sorted(req.extras))
+    markers = self_extra_markers(tables.optional, tables.project_name, extras)
+    markers.extend(req.marker for req in group_refs if req.marker is not None)
     return [
         sliced
         for target in targets
         for sliced in _tileable_boundaries(target, markers).slices(target)
     ]
+
+
+def _group_extra_references(
+    tables: _ProjectTables, groups: Sequence[str]
+) -> list[Requirement]:
+    """Read selected groups' extra aliases, before evaluating their markers."""
+    declared = {canonicalize_name(name) for name in tables.groups}
+    selected = [name for name in groups if canonicalize_name(name) in declared]
+    return [
+        requirement
+        for _, roots in iter_group_requirements(tables.groups, selected)
+        for requirement in roots
+        if pyproject_files.is_group_extra_reference(requirement, tables.project_name)
+    ]
+
+
+def _conflict_active_extras(
+    tables: _ProjectTables,
+    selected: Sequence[str],
+    group_refs: Sequence[Requirement],
+    target: ResolveTarget,
+) -> list[str]:
+    """Include extras enabled by the selected groups in this environment."""
+    extras = list(selected)
+    for requirement in group_refs:
+        if requirement.marker is None or dependency_marker_holds(
+            requirement.marker, target.marker_env
+        ):
+            extras.extend(sorted(requirement.extras))
+
+    return expand_self_extras(
+        tables.optional, tables.project_name, extras, target.marker_env
+    )
 
 
 def _tileable_boundaries(
@@ -1046,10 +1247,11 @@ def _check_conflict_minimums(
     :func:`_conflict_check_targets`).  An environment on which no member is
     active fails even when another environment satisfies the policy.
     """
-    targets = _conflict_check_targets(tables, selected_extras, planned)
+    group_refs = _group_extra_references(tables, active_groups)
+    targets = _conflict_check_targets(tables, selected_extras, planned, group_refs)
     for target in targets:
-        active_extras = expand_self_extras(
-            tables.optional, tables.project_name, selected_extras, target.marker_env
+        active_extras = _conflict_active_extras(
+            tables, selected_extras, group_refs, target
         )
         try:
             validate_conflict_minimums(conflicts, active_extras, active_groups)
@@ -1076,10 +1278,11 @@ def _check_conflict_exclusions(
     a fork, and leaves it in the shared base where two of them meet.
     """
     expanded_groups = expand_group_includes(tables.groups, active_groups)
-    targets = _conflict_check_targets(tables, active_extras, planned)
+    group_refs = _group_extra_references(tables, active_groups)
+    targets = _conflict_check_targets(tables, active_extras, planned, group_refs)
     for target in targets:
-        expanded_extras = expand_self_extras(
-            tables.optional, tables.project_name, active_extras, target.marker_env
+        expanded_extras = _conflict_active_extras(
+            tables, active_extras, group_refs, target
         )
         try:
             validate_conflict_exclusions(conflicts, expanded_extras, expanded_groups)

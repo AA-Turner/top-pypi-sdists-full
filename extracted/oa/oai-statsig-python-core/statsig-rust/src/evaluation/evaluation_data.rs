@@ -6,7 +6,7 @@ use crate::{
     interned_string::InternedString,
     interned_values::InternedStore,
     interned_values::mmap_data_v2::{
-        ArchivedMmapDynamicString, ArchivedMmapReturnable, ArchivedMmapRule, ArchivedMmapSpec,
+        ArchivedMmapDynamicString, ArchivedMmapReturnable, ArchivedMmapRule, MmapSpecHandle,
     },
     specs_response::{
         explicit_params::ExplicitParameters,
@@ -153,7 +153,7 @@ impl SpecAccess<'_> {
 #[derive(Clone, Copy)]
 pub(crate) enum SpecView<'a> {
     Owned(&'a Spec),
-    Archived(&'a ArchivedMmapSpec),
+    Archived(MmapSpecHandle<'a>),
 }
 
 impl<'a> SpecView<'a> {
@@ -169,7 +169,7 @@ impl<'a> SpecView<'a> {
     pub(crate) fn salt(self) -> InternedStrRef<'a> {
         match self {
             Self::Owned(spec) => (&spec.salt).into(),
-            Self::Archived(spec) => InternedStrRef::from_mmap(spec.salt.to_native()),
+            Self::Archived(spec) => InternedStrRef::from_mmap(spec.salt().to_native()),
         }
     }
 
@@ -177,7 +177,7 @@ impl<'a> SpecView<'a> {
         match self {
             Self::Owned(spec) => spec.checksum.as_ref().map(Into::into),
             Self::Archived(spec) => spec
-                .checksum
+                .checksum()
                 .as_ref()
                 .map(|value| InternedStrRef::from_mmap(value.to_native())),
         }
@@ -186,7 +186,7 @@ impl<'a> SpecView<'a> {
     pub(crate) fn entity(self) -> InternedStrRef<'a> {
         match self {
             Self::Owned(spec) => (&spec.entity).into(),
-            Self::Archived(spec) => InternedStrRef::from_mmap(spec.entity.to_native()),
+            Self::Archived(spec) => InternedStrRef::from_mmap(spec.entity().to_native()),
         }
     }
 
@@ -203,7 +203,7 @@ impl<'a> SpecView<'a> {
                 })
                 .unwrap_or_default(),
             Self::Archived(spec) => spec
-                .fields_used
+                .fields_used()
                 .as_ref()
                 .map(|fields| {
                     fields
@@ -225,7 +225,7 @@ impl<'a> SpecView<'a> {
                 .target_app_ids
                 .as_ref()
                 .map(|ids| ids.iter().any(|id| id == app_id)),
-            Self::Archived(spec) => spec.target_app_ids.as_ref().map(|ids| {
+            Self::Archived(spec) => spec.target_app_ids().as_ref().map(|ids| {
                 ids.iter()
                     .any(|hash| InternedStrRef::from_mmap(hash.to_native()).as_str() == app_id)
             }),
@@ -235,7 +235,7 @@ impl<'a> SpecView<'a> {
     pub(crate) fn target_app_ids(self) -> Option<Vec<InternedString>> {
         match self {
             Self::Owned(spec) => spec.target_app_ids.clone(),
-            Self::Archived(spec) => spec.target_app_ids.as_ref().map(|ids| {
+            Self::Archived(spec) => spec.target_app_ids().as_ref().map(|ids| {
                 ids.iter()
                     .map(|hash| InternedStrRef::from_mmap(hash.to_native()).to_interned())
                     .collect()
@@ -246,35 +246,35 @@ impl<'a> SpecView<'a> {
     pub(crate) fn default_value(self) -> ReturnableRef<'a> {
         match self {
             Self::Owned(spec) => ReturnableRef::Owned(&spec.default_value),
-            Self::Archived(spec) => ReturnableRef::Mmap(&spec.default_value),
+            Self::Archived(spec) => ReturnableRef::Mmap(spec.default_value()),
         }
     }
 
     pub(crate) fn enabled(self) -> bool {
         match self {
             Self::Owned(spec) => spec.enabled,
-            Self::Archived(spec) => spec.enabled,
+            Self::Archived(spec) => *spec.enabled(),
         }
     }
 
     pub(crate) fn rules_len(self) -> usize {
         match self {
             Self::Owned(spec) => spec.rules.len(),
-            Self::Archived(spec) => spec.rules.len(),
+            Self::Archived(spec) => spec.rules().len(),
         }
     }
 
     pub(crate) fn rule(self, index: usize) -> RuleRef<'a> {
         match self {
             Self::Owned(spec) => RuleRef::Owned(&spec.rules[index]),
-            Self::Archived(spec) => RuleRef::Mmap(&spec.rules[index]),
+            Self::Archived(spec) => RuleRef::Mmap(&spec.rules()[index]),
         }
     }
 
     pub(crate) fn id_type(self) -> InternedStrRef<'a> {
         match self {
             Self::Owned(spec) => (&spec.id_type).into(),
-            Self::Archived(spec) => InternedStrRef::from_mmap(spec.id_type.to_native()),
+            Self::Archived(spec) => InternedStrRef::from_mmap(spec.id_type().to_native()),
         }
     }
 
@@ -282,7 +282,7 @@ impl<'a> SpecView<'a> {
         match self {
             Self::Owned(spec) => spec.explicit_parameters.clone(),
             Self::Archived(spec) => spec
-                .explicit_parameters
+                .explicit_parameters()
                 .as_ref()
                 .map(InternedStore::get_mmap_explicit_parameters),
         }
@@ -291,42 +291,42 @@ impl<'a> SpecView<'a> {
     pub(crate) fn has_shared_params(self) -> Option<bool> {
         match self {
             Self::Owned(spec) => spec.has_shared_params,
-            Self::Archived(spec) => spec.has_shared_params.as_ref().copied(),
+            Self::Archived(spec) => spec.has_shared_params().as_ref().copied(),
         }
     }
 
     pub(crate) fn is_active(self) -> Option<bool> {
         match self {
             Self::Owned(spec) => spec.is_active,
-            Self::Archived(spec) => spec.is_active.as_ref().copied(),
+            Self::Archived(spec) => spec.is_active().as_ref().copied(),
         }
     }
 
     pub(crate) fn version(self) -> Option<u32> {
         match self {
             Self::Owned(spec) => spec.version,
-            Self::Archived(spec) => spec.version.as_ref().map(|value| value.to_native()),
+            Self::Archived(spec) => spec.version().as_ref().map(|value| value.to_native()),
         }
     }
 
     pub(crate) fn served_version(self) -> Option<u32> {
         match self {
             Self::Owned(spec) => spec.served_version,
-            Self::Archived(spec) => spec.served_version.as_ref().map(|value| value.to_native()),
+            Self::Archived(spec) => spec.served_version(),
         }
     }
 
     pub(crate) fn forward_all_exposures(self) -> Option<bool> {
         match self {
             Self::Owned(spec) => spec.forward_all_exposures,
-            Self::Archived(spec) => spec.forward_all_exposures.as_ref().copied(),
+            Self::Archived(spec) => spec.forward_all_exposures().as_ref().copied(),
         }
     }
 
     pub(crate) fn uses_new_layer_eval(self) -> bool {
         match self {
             Self::Owned(spec) => spec.use_new_layer_eval == Some(true),
-            Self::Archived(spec) => spec.use_new_layer_eval.as_ref() == Some(&true),
+            Self::Archived(spec) => spec.use_new_layer_eval().as_ref() == Some(&true),
         }
     }
 }

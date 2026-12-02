@@ -1,0 +1,54 @@
+# Adopter-side consumer workflow for merging writeback PRs.
+#
+# This file is materialized and managed by Flywheel; do not edit it by hand.
+#
+# Merges a PR labelled `writeback` and authored by an agent identity — the sync's
+# jira_key writeback, the populator's PR, the router's `notes writeback: <slug>` PR
+# — as the loop app (the ruleset's bypass actor, checklist row 2.6a) once every
+# required check the rulesets name is green on its head and, for a router
+# writeback, its implementation PR has merged. No writer arms auto-merge.
+#
+# `check_suite` and `workflow_run` events run only from the default branch's copy
+# of this file: this consumer must be on `main` before it can act on any PR.
+# GitHub never fires `check_suite` for suites GitHub Actions created, so the
+# skeleton's own Actions checks release a writeback PR through `workflow_run`;
+# `check_suite` covers third-party app checks, and `workflow_dispatch` with `pr`
+# re-evaluates any PR by hand.
+#
+# The `schedule` sweeps every open writeback PR each quarter-hour. It is the generic
+# release for required checks the three named `workflow_run` workflows do not
+# cover — an adopter's own CI lane, which this template cannot name: a PR evaluated
+# while that lane was still running answers `checks_pending` and fires no event
+# here when it finishes. The minutes never share one with another skeleton
+# schedule. Every evaluation writes its verdict — merged, or the required checks
+# it is waiting on or that failed — to the run's job summary.
+# Delegates to the local wrapper at .github/workflows/flywheel-writeback-merge.yml.
+
+name: Writeback merge (caller)
+
+on:
+  check_suite:
+    types: [completed]
+  workflow_run:
+    workflows: ["Story post-exec notes gate (caller)", "Story lint (caller)", "Claude Review"]
+    types: [completed]
+  # A merged implementation PR releases the writeback PR its body names.
+  pull_request:
+    types: [closed]
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Writeback PR number to re-evaluate (recovery); empty sweeps every open writeback PR"
+        required: false
+        type: string
+
+jobs:
+  merge:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/flywheel-writeback-merge.yml
+    with:
+      app-id: ${{ vars.FLYWHEEL_LOOP_APP_ID }}
+    secrets: inherit

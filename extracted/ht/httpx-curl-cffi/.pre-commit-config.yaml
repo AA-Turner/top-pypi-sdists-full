@@ -1,0 +1,46 @@
+# See https://pre-commit.com for more information
+# See https://pre-commit.com/hooks.html for more hooks
+# References:
+# https://github.com/run-llama/llama_index/blob/main/.pre-commit-config.yaml
+#
+default_language_version:
+  python: python3
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: fix-byte-order-marker
+      - id: check-merge-conflict
+      - id: check-symlinks
+      - id: check-toml
+      - id: check-yaml
+      - id: detect-private-key
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: trailing-whitespace
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format
+
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v2.4.1
+    hooks:
+      - id: mypy
+
+  # in project venv (unlike isolated mypy above), as pyright requires
+  # installed dependencies to resolve imports (tests/typing_check.py of httpx2)
+  - repo: local
+    hooks:
+      - id: pyright
+        name: pyright
+        entry: uv run --all-groups pyright
+        language: system
+        types_or: [python, pyi]
+        pass_filenames: false
+        require_serial: true

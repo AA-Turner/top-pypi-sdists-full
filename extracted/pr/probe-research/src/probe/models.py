@@ -73,16 +73,12 @@ from .generated.models import (
     RunOut,
     RunPatch,
     RunStatus,
-    Scope,
     SpanBatch,
     SpanCreate,
     StepCreate,
     TokenCreate,
     TokenCreated,
     TokenOut,
-    TrialListOut,
-    TrialOut,
-    TrialPatch,
     UploadGcRequest,
     UploadGcResult,
     ScopedUploadRequest,
@@ -102,6 +98,8 @@ from .generated.models import PaperExpansion, PaperMode
 #: What a scope id or slug names (`GET /v1/scopes/...`): project, experiment or
 #: run. The generator names it after its server module.
 from .generated.models import AppProjectsTwinScopeKind as ScopeKind
+#: A token's auth scope (read, write, admin, ...). A later enum took the bare name `Scope`.
+from .generated.models import ScopeModel as Scope
 from .generated.models import ProjectKind
 
 #: The experiment create body. `/v1/experiments` was retired by 0231 and its
@@ -182,9 +180,6 @@ __all__ = [
     "TokenCreate",
     "TokenCreated",
     "TokenOut",
-    "TrialListOut",
-    "TrialOut",
-    "TrialPatch",
     "UploadGcRequest",
     "UploadGcResult",
     "ScopedUploadRequest",

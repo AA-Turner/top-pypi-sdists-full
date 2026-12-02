@@ -1180,7 +1180,10 @@ fn rules_from_pb_falls_back_to_legacy_pass_percentage() {
     assert_eq!(rules[0].pass_percentage, 42.0);
 }
 
-fn full_dynamic_config_response(envelopes: &[pb::SpecsEnvelope], time: u64) -> ResponseData {
+pub(crate) fn full_dynamic_config_response(
+    envelopes: &[pb::SpecsEnvelope],
+    time: u64,
+) -> ResponseData {
     let mut response = vec![pb::SpecsEnvelope {
         kind: pb::SpecsEnvelopeKind::TopLevel as i32,
         data: Some(

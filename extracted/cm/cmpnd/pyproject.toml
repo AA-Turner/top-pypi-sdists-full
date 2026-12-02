@@ -1,0 +1,388 @@
+[project]
+name = "cmpnd"
+# Static, in-repo version. A change to this line on `main` is what triggers
+# a PyPI release (release-sdk.yml compares it against PyPI and publishes when
+# it's new) — no git tags. Bump with `uv version --bump {minor,patch}` or by
+# hand. Runtime `cmpnd.__version__` reads installed metadata, so it tracks
+# this automatically. See docs/plans/2026-07-02-sdk-pypi-tag-free-publish.md.
+version = "0.124.0"
+description = "DSPy observability and deployment SDK for cmpnd"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+authors = [
+    {name = "cmpnd", email = "hello@cmpnd.ai"}
+]
+keywords = ["dspy", "observability", "tracing", "llm"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+
+dependencies = [
+    # Capped below DSPy 4, a major release no SDK release has been tested against. A
+    # DSPy 3.x release inside the cap reaches users at once, and the newest-DSPy leg of
+    # sdk-latest-dependencies.yml is the first test to run it.
+    "dspy>=3.3.0,<4",
+    # Reached directly by the SDK (cmpnd/optimization.py's poll, cmpnd/datasets.py)
+    # and by the ingest transport this wheel bundles (cmpnd_ingest), whose
+    # only non-stdlib import it is.
+    "httpx>=0.27.0",
+    # httpcore, under httpx, imports it on every request it sends to tell which
+    # async library runs it. Without it the import fails on every request, on the
+    # ingest transport's sender thread, and nothing caches the failure.
+    "sniffio>=1.3.0",
+    "pydantic>=2.0",
+    # Detects TypedDicts from both typing and typing_extensions, and supplies
+    # the spelling Pydantic requires when generated programs run on Python
+    # 3.11.
+    "typing-extensions>=4.1.0",
+    # Still required, and still the fast path — but `cmpnd/ir/xxh64.py` no
+    # longer *needs* it: it falls back to a pure-Python xxh64 that the tests
+    # check against this module, so a platform with no wheel and no compiler can
+    # still compute a program's signature hash. Don't drop the dependency on that
+    # basis; the C module is an order of magnitude faster and every ordinary
+    # install should have it.
+    "xxhash>=3.0.0",
+]
+
+[project.optional-dependencies]
+# Image thumbnailing for oversized image inputs/outputs. Optional and
+# import-guarded: without it, an oversized image degrades to today's text
+# preview. Pillow is heavyweight and most instrumentation captures no images, so
+# it is not a hard dependency.
+images = [
+    "pillow>=10.0",
+]
+# The interactive `cmpnd` shell's IPython front end: Jedi completion, multi-line
+# input, history search and syntax highlighting. Optional, because IPython and its
+# dependency tree would otherwise land in every environment that only traces or
+# deploys programs. Without it, the shell runs on stdlib `code.interact` with
+# rlcompleter and prints one line that names this extra. No upper cap.
+shell = [
+    "ipython>=8.20",
+]
+# The MCP client library, needed only by `cmpnd.mcp_tools` when it connects to a tool
+# server from a notebook. Optional and lazily imported: it pulls a transport stack that
+# an SDK used purely for tracing, deploying and optimizing never touches, and its
+# absence is reported as a sentence naming `cmpnd[mcp]` rather than as a traceback.
+# Uncapped across the 2.0 rename, on two compatibility facts rather than on optimism.
+# `cmpnd.mcp_servers` dials whichever streamable-HTTP transport the installed client
+# exposes, so the rename of `streamablehttp_client` and its change of arguments is
+# absorbed here. `cmpnd.mcp_tools` then converts through `dspy.Tool.from_mcp_tool`,
+# whose converter reads both spellings of the two fields 2.0 renamed
+# (`inputSchema`/`input_schema`, `isError`/`is_error`) — but only from DSPy 3.3.1, which
+# is why this extra floors DSPy above the SDK's own requirement. An older DSPy raises on
+# every tool conversion against a 2.x client.
+mcp = [
+    "mcp>=1.9",
+    "dspy>=3.3.1",
+]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "hypothesis>=6.100",
+    "pytest-xdist>=3.0",
+    "pytest-rerunfailures>=14.0",
+    "ruff>=0.4.0",
+    "basedpyright>=1.39",
+    "jsonschema>=4.0",
+    # The tests import litellm (tests/e2e/fake_lm.py and the modules that reuse it) and
+    # gepa directly. dspy 3.4.1 installs both only below Python 3.15, because both declare
+    # requires-python <3.15. uv ignores that upper bound, so the 3.15 test leg still
+    # installs them.
+    "litellm",
+    # Every litellm release from 1.102.0 imports sre_constants, which Python 3.15
+    # removed, so `import litellm` fails there (BerriAI/litellm#46060). This cap
+    # applies only to the test install. A plain install on Python 3.15 has no
+    # litellm. Delete it once a litellm release imports on Python 3.15.
+    "litellm<1.102; python_version >= '3.15'",
+    "gepa",
+    # litellm's bedrock/ provider imports boto3 in-process, so the client-side
+    # Bedrock stress tests (committee twins) need it in the test env.
+    "boto3>=1.34",
+    # test_reflector_smoke.py builds numpy fixtures. dspy <=3.2.x required numpy
+    # unconditionally so it rode in transitively; dspy 3.3.0 moved numpy behind a
+    # `numpy` extra, so declare it directly as the test dependency it always was.
+    # numpy 2.3 is the first release with cp314 wheels.
+    "numpy>=2.3",
+    # tests/e2e/test_deploy_pandas.py deploys a program and a metric that import pandas,
+    # because the worker's kernel ships it. The SDK reads a function's imports from the
+    # live module before packaging it, so pandas has to be importable on the client.
+    "pandas>=2.2",
+    # Exercises the image-thumbnail path (the `images` extra) so the positive
+    # branch is covered in CI, not just the Pillow-absent fallback.
+    "pillow>=10.0",
+    # Exercises the shell's IPython front end (the `shell` extra) so both REPL
+    # branches are covered in CI.
+    "ipython>=8.20",
+    # The metadata validator the release path runs, brought in-tree so sdk-lint
+    # can check a freshly built wheel + sdist BEFORE release day. Floor is the
+    # first twine whose `packaging` understands `Metadata-Version: 2.5`, which
+    # is what this build backend stamps. It must not outrun the twine inside the
+    # pinned pypa/gh-action-pypi-publish in release-sdk.yml: this check is only
+    # honest while the publisher accepts at least what we accept here.
+    "twine>=7.0",
+]
+# `fake-provider/`, the deterministic stand-in for a model provider that the
+# integration stack points programs at. Carried as an SDK extra so a single
+# `uv run --project python-sdk --extra fake-provider` brings up the SDK and the
+# provider together — no separate venv to forget about.
+fake-provider = [
+    "cmpnd-fake-provider",
+]
+
+[tool.uv.sources]
+cmpnd-fake-provider = { path = "../fake-provider", editable = true }
+
+# One group per DSPy version the test matrix runs, so uv.lock locks a whole tree for
+# each and a test leg installs from the lock with only DSPy varying
+# (`scripts/install-test-env.sh`; AGENTS.md, "DSPy versions under test"). Dependency
+# groups never reach the wheel's metadata, so a user's install still takes
+# `dspy>=3.3.0,<4` above. Each group name is `dspy-` and the version with dots turned to
+# dashes.
+[dependency-groups]
+dspy-3-5-0 = ["dspy==3.5.0"]
+dspy-3-4-1 = ["dspy==3.4.1"]
+dspy-3-4-0 = ["dspy==3.4.0"]
+dspy-3-3-1 = ["dspy==3.3.1"]
+dspy-3-3-0 = ["dspy==3.3.0"]
+# The servers and worker pools tests/test_sender_scenarios.py runs the sender
+# under. Test-only: a dependency group never reaches the wheel's requirements.
+fork-matrix = ["celery", "gevent", "gunicorn", "uvicorn"]
+
+[tool.uv]
+# A plain `uv sync` or `uv run` installs the DSPy the default kernel line runs, 3.5.0
+# (worker-wasm/guest/pins/lines/dspy-3.5.env), so a local run matches a hosted one.
+default-groups = ["dspy-3-5-0"]
+# The groups pin different DSPy versions, so uv resolves a separate fork for each.
+# The mcp extra floors dspy at 3.3.1, so it conflicts with the dspy-3-3-0 group.
+conflicts = [
+    [
+        { group = "dspy-3-5-0" },
+        { group = "dspy-3-4-1" },
+        { group = "dspy-3-4-0" },
+        { group = "dspy-3-3-1" },
+        { group = "dspy-3-3-0" },
+    ],
+    [{ extra = "mcp" }, { group = "dspy-3-3-0" }],
+]
+
+[project.scripts]
+cmpnd = "cmpnd.cli:main"
+
+[project.urls]
+Homepage = "https://cmpnd.ai"
+
+[build-system]
+# Pinned exactly, not ranged, because the build backend decides the wheel's
+# `Metadata-Version` and the publisher decides which ones it will accept — so
+# the two move together or a release fails at upload. hatchling 1.32.0 stamps
+# 2.5, and the twine inside the pinned pypa/gh-action-pypi-publish accepts it;
+# that pairing is what `twine check --strict` in sdk-lint proves on every PR.
+# `==` so a backend bump is a reviewed edit here that runs that check, rather
+# than a silent resolution on release day.
+requires = ["hatchling==1.32.0"]
+build-backend = "hatchling.build"
+
+# `cmpnd` is the one distribution that ships from this directory. Its wheel holds
+# two top-level packages: the SDK (`cmpnd`) and the ingest transport
+# (`cmpnd_ingest`), which `cmpnd` re-exports as `cmpnd.exporter_http` and
+# `cmpnd.retry`.
+[tool.hatch.build.targets.wheel]
+packages = ["cmpnd", "cmpnd_ingest"]
+
+# The sdist carries cmpnd_ingest/ — no exclusion — because building a wheel from
+# the sdist has to reproduce the wheel above, transport included. That is how a
+# `pip install` from source gets it.
+
+[tool.pytest.ini_options]
+# Deliberately minimal: `markers` and `--strict-markers`, nothing else. Setting
+# `testpaths` or a broader `addopts` here would change how every existing
+# invocation resolves (CI lanes, `uv run pytest tests/ -k "not e2e"`, a bare
+# `pytest` from a subdirectory), and this file's job is only to make the marker
+# vocabulary explicit.
+#
+# --strict-markers turns a typo'd marker into an error instead of a silent
+# no-op. That matters most for `forall_workers`: it SELECTS the merge-queue's
+# wasm lane, so a misspelling there would quietly select nothing and report a
+# green lane that ran zero tests. `asyncio` and `flaky` are registered by
+# pytest-asyncio / pytest-rerunfailures, so they are not listed here.
+addopts = "--strict-markers"
+markers = [
+    # Tests that must hold for EVERY worker backend — i.e. that provision,
+    # execute or optimize through a worker, and so can distinguish the
+    # Lambda worker from the wasm worker from the on-prem worker. This is the
+    # selector for the per-worker stress lanes: the set worth running against a
+    # second worker is exactly the set claimed to hold for all of them.
+    #
+    # A stress test that deploys or executes gets this marker. Its absence on
+    # such a test is a bug; its PRESENCE on a test no worker can affect (one
+    # that only exercises client-side tracing, or serve's own health) is worse,
+    # because it costs a second real-provider run to prove nothing.
+    # See docs/plans/2026-07-29-wasm-stress-lane.md.
+    "forall_workers: must hold for every worker backend (reaches a worker)",
+    # The sibling on the same axis, for the other half of what a real-provider lane
+    # owes: a test that spends real provider calls against a live platform but
+    # reaches NO worker — client-side tracing, the exporter, a client-side optimizer
+    # compile, serve's own query surfaces. No worker can change its answer, so it
+    # must run exactly ONCE; running it per worker buys a second bill and a second
+    # flake surface for the same assertion.
+    #
+    # This is the marker's whole job, so it goes on a test that would otherwise be
+    # ORPHANED — real-provider coverage no lane selects. A test that reaches nothing
+    # at all (pure logic over a helper, no network, no provider) gets NEITHER marker:
+    # it is not lane material, it already runs per-PR in the fast SDK lane, and
+    # marking it would put free assertions behind a credentialed lane.
+    "worker_independent: real-provider coverage that reaches no worker (run exactly once)",
+    # A real-model test that drives a coding agent, such as Claude Code, through the
+    # Cmpnd skill. One agent session takes most of the suite job's time budget, so
+    # `release-real-models.sh` leaves these out of the suite and runs them alone with
+    # `release-real-models.sh agent`, in a job in parallel with the suite.
+    "agent: drives a coding agent through the Cmpnd skill (runs in its own real-model job)",
+    # A real-model test that deploys a ReAct program on the DSPy 3.4 line. A live module
+    # deploys with the state the local DSPy saves, and 3.5's ReAct saves predictors 3.4's
+    # cannot load, so `scripts/run-real-models.sh` runs these in a pass of their own on the
+    # locked `dspy-3-4-1` group.
+    "dspy_3_4: deploys on the DSPy 3.4 line, so it runs with DSPy 3.4 installed",
+    # Pre-existing vocabulary, registered here because --strict-markers now
+    # requires it — not introduced by this block.
+    "parity: CLI dual-front-end parity (argparse vs. interactive shell)",
+    "e2e: needs a live platform; excluded from the fast lane via -k 'not e2e'",
+    "integration: crosses a component boundary (SDK ↔ serve ↔ worker)",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
+
+# basedpyright is the project's single typechecker (mypy was an earlier
+# attempt and has been removed). We pin to the pyright-strict bar and
+# silence the "based"-only warning rules that fire en-masse on dynamic
+# Python — narrowing those would need either stubs we don't own or
+# inline ignores. We keep all rules that catch real bugs (Optional
+# access, Argument types, Attribute access, etc.).
+#
+# stubPath points at an in-repo "dspy" stub package covering just the
+# attributes cmpnd reads. We co-maintain dspy, so the stubs stay in
+# sync with the real package by hand. See stubs/dspy/__init__.pyi.
+[tool.basedpyright]
+# `cmpnd` is the SDK source (strict bar). `tests/real_models` and all of `tests/e2e`
+# are checked too, with relaxed rules in the executionEnvironments below — so a
+# stale `cmpnd.*` reference in a test (PR #163 shipped a
+# `cmpnd.identity.program_hash_for_sig` that crashed at runtime; see CMP-154)
+# and a wrong-import (CMP-312 shipped `from cmpnd import optimize as mod` that
+# bound the function, not the module, and only blew up in the runtime e2e lane)
+# get caught at typecheck time. The e2e tree was widened from the single
+# `fake_lm.py` once its remaining noise was triaged into the tests/e2e env
+# overrides below; `reportFunctionMemberAccess` (the rule that catches the
+# CMP-312 wrong-import) and `reportMissingImports` stay on.
+# `tests/load` is in scope for the same reason and one more: the load rigs read
+# the exporter's private counters and monkeypatch its methods, so a rename in the
+# transport turns a rig into a lie rather than an error. It typechecks clean with
+# no relaxations, so it gets no executionEnvironment of its own.
+include = ["cmpnd", "cmpnd_ingest", "examples", "tests/real_models", "tests/e2e", "tests/load"]
+stubPath = "stubs"
+pythonVersion = "3.11"
+reportAny = false
+reportExplicitAny = false
+reportUnknownMemberType = false
+reportUnknownVariableType = false
+reportUnknownArgumentType = false
+reportUnknownParameterType = false
+reportUnannotatedClassAttribute = false
+reportUnusedCallResult = false
+reportImplicitOverride = false
+reportImplicitStringConcatenation = false
+reportPrivateUsage = false
+reportMissingParameterType = false
+# Import cycles are real architectural debt but Python tolerates them at
+# runtime and resolving them is a separate refactor — not a typecheck fix.
+reportImportCycles = false
+
+# The worked examples. In scope because they are shipped source a user copies, so a
+# stale `cmpnd.*` reference or a wrong import there is a broken example rather than a
+# private detail — and out of the strict bar for one rule only, the DSPy dynamic-API
+# false positive the two test environments below relax for the same reason:
+# `dspy.Predict(SomeSignature)` is read as a `callbacks` argument.
+[[tool.basedpyright.executionEnvironments]]
+root = "examples"
+reportArgumentType = false
+
+# The skill bundle's scripts and worked example. In scope for the same reason as
+# `examples`: users copy them. They relax the DSPy dynamic-API false positives, and
+# the example's files import their siblings by bare name because each one runs as
+# a script from its own folder. A task file imports `metric`, `trainset` and
+# `valset` so that `cmpnd optimize` finds them at module scope, and the metric
+# takes the kernel's full signature, so neither reads as unused here.
+[[tool.basedpyright.executionEnvironments]]
+root = "cmpnd/skill_bundle"
+reportArgumentType = false
+reportCallIssue = false
+reportAttributeAccessIssue = false
+reportImplicitRelativeImport = false
+reportUnusedImport = false
+reportUnusedParameter = false
+reportMissingTypeStubs = false
+
+# Test files inherit every rule above and relax a few more. These overrides
+# apply only to files under tests/real_models; `cmpnd` source keeps the strict bar.
+[[tool.basedpyright.executionEnvironments]]
+root = "tests/real_models"
+# DSPy dynamic-API noise: e.g. dspy.Predict("q -> a") is read as a `callbacks`
+# argument. These two rules are what make a full tests/ scope unviable
+# (~850 false positives); reportAttributeAccessIssue stays on.
+reportArgumentType = false
+reportCallIssue = false
+# Test-scaffolding noise: fixtures requested only for their side effects read
+# as unused params, and helper functions kept for manual/ad-hoc runs.
+reportUnusedParameter = false
+reportUnusedFunction = false
+# Tests import the first-party SDK (cmpnd.*), which ships no py.typed marker, so
+# co-analysis flags it as a stubless library. That's irrelevant for test files —
+# cmpnd's own strict pass is unaffected (it never imports itself as a library).
+reportMissingTypeStubs = false
+
+# The full tests/e2e tree. Inherits the stress relaxations (DSPy dynamic-API +
+# scaffolding noise) and relaxes a few more that are pure test-shape noise, not
+# bug signal — so the meaningful checks (reportFunctionMemberAccess,
+# reportMissingImports, reportGeneralTypeIssues, …) keep running over the e2e
+# tests. The relaxed set, with why each is noise here:
+[[tool.basedpyright.executionEnvironments]]
+root = "tests/e2e"
+reportArgumentType = false
+reportCallIssue = false
+reportUnusedParameter = false
+reportUnusedFunction = false
+reportMissingTypeStubs = false
+# DSPy ships partial types with no `.save()` on Predict/custom modules, and the
+# conftest deliberately monkeypatches BatchExporter methods — both read as
+# bad attribute access. (reportFunctionMemberAccess stays ON: it's a distinct
+# rule and the one that catches the CMP-312 wrong-import.)
+reportAttributeAccessIssue = false
+# Tests rarely fully parametrize generics (`dict`, `list` in tiny row helpers).
+reportMissingTypeArgument = false
+# Test control flow legitimately assigns in a loop/branch then reads after.
+reportPossiblyUnboundVariable = false
+# Tuple-unpacking a fixture and using a subset; helper vars kept for clarity.
+reportUnusedVariable = false
+# pytest fixture/parametrize decorators are untyped.
+reportUntypedFunctionDecorator = false
+reportUntypedBaseClass = false
+# Generator-shaped fixtures annotated by their yielded type, not Iterator[...].
+reportReturnType = false
+reportInvalidTypeForm = false
+# Small test stand-in classes (uninitialized attrs, no super().__init__()).
+reportUninitializedInstanceVariable = false
+reportMissingSuperCall = false

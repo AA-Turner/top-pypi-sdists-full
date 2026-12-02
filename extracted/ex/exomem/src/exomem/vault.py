@@ -491,7 +491,27 @@ _FM_OPEN = "(?:\ufeff)?---\\r?\\n"
 _FM_CLOSE = r"(?:\r?\n|(?<=\n))---(?:\r?\n|\Z)"
 _FM_PATTERN = re.compile(r"^" + _FM_OPEN + r"(.*?)" + _FM_CLOSE + r"(.*)", re.DOTALL)
 _FM_OPEN_BYTES = re.compile((r"^" + _FM_OPEN).encode("utf-8"))
+_BYTE_ORDER_MARK = b"\xef\xbb\xbf"
 _FM_CLOSE_BYTES = re.compile(_FM_CLOSE.encode("utf-8"))
+# The grammar above allows one byte-order mark, so a fence behind several never matches it.
+# Such a page opens a fence all the same: its metadata is ambiguous, never proof of none.
+_FM_FENCE_OPENING = re.compile(r"^\ufeff*---\r?\n")
+_FM_FENCE_OPENING_BYTES = re.compile(rb"^(?:\xef\xbb\xbf)*---\r?\n")
+_REPEATED_MARKS_MESSAGE = (
+    "frontmatter fence sits behind more than one byte-order mark: "
+    "remove the extra byte-order marks before the opening fence"
+)
+
+
+def opens_frontmatter_fence(data: str | bytes) -> bool:
+    """Whether a page opens a frontmatter fence behind any run of byte-order marks.
+
+    A caller asks it only after the grammar (`_FM_PATTERN`, `_FM_OPEN_BYTES`) refused the page: then a
+    fence that is still there means unreadable metadata (an unclosed block, or marks beyond the one
+    the grammar skips), which no caller may take as a page without metadata.
+    """
+    pattern = _FM_FENCE_OPENING_BYTES if isinstance(data, bytes) else _FM_FENCE_OPENING
+    return pattern.match(data) is not None
 _LOCK_NAMESPACES = frozenset(
     {"activation-manifest", "semantic-creation", "lexical-catalog-publication"}
 )
@@ -3503,6 +3523,7 @@ class _BatchWorkspace:
                                     device = os.fstat(parent.descriptor).st_dev
                                     chunks = copied.enter_context(contextlib.closing(media_capacity.metered_chunks(
                                         artifact.allocation_vault, device, chunks,
+                                        upload_size=os.fstat(artifact.descriptor).st_size,
                                     )))
                             published = held_fs.publish_bytes(
                                 filesystem,
@@ -7776,7 +7797,7 @@ def _respelled_against_disk(root: Path, relative: str) -> str | None:
     return "/".join(spelled)
 
 
-def canonical_vault_rel(vault_root: Path, rel: str) -> str:
+def canonical_vault_rel(vault_root: Path, rel: str, *, resolved_root: Path | None = None) -> str:
     """Return `rel` re-spelled with the real on-disk casing under `vault_root`.
 
     On a case-insensitive filesystem (Windows NTFS, macOS APFS by default) a
@@ -7802,6 +7823,9 @@ def canonical_vault_rel(vault_root: Path, rel: str) -> str:
     path that escapes the root) returns `rel` unchanged — exactly today's
     behavior. On a case-sensitive filesystem this is an identity transform for
     existing paths.
+
+    A batch caller may supply the resolved form of this same root. Each
+    candidate still goes through the same path and casing checks.
     """
     try:
         root = Path(vault_root)
@@ -7809,7 +7833,9 @@ def canonical_vault_rel(vault_root: Path, rel: str) -> str:
 
         if read.serves(root, rel):
             return resolve_under_vault(root, rel)[1]
-        canonical = (root / rel).resolve().relative_to(root.resolve()).as_posix()
+        candidate = (root / rel).resolve()
+        base = root.resolve() if resolved_root is None else resolved_root
+        canonical = candidate.relative_to(base).as_posix()
     except (OSError, ValueError, VaultPathError):
         return rel
     if not canonical or canonical == ".":
@@ -8328,6 +8354,16 @@ def admit_write_target(vault_root: Path, lexical: str, resolved: Path | None = N
         raise VaultPathError(code="WRITE_REFUSED", reason="target is unavailable") from None
 
 
+def _path_exists(path: Path) -> bool:
+    """Whether ``path`` exists; a name too long for the filesystem names nothing, as Python 3.14 and later answer."""
+    try:
+        return path.exists()
+    except OSError as error:
+        if error.errno == errno.ENAMETOOLONG:
+            return False
+        raise
+
+
 def resolve_under_vault(
     vault_root: Path,
     path: str,
@@ -8447,18 +8483,18 @@ def resolve_under_vault(
             is_dir = not is_file and view.holds_below(key)
         exists = is_file or is_dir
     if must_exist and (
-        not (exists if stored else candidate.exists())
+        not (exists if stored else _path_exists(candidate))
         or (refuse_withheld and _write_target_withheld(vault_root, resolved, vault_resolved))
     ):
         raise VaultPathError(code="NOT_FOUND", reason=missing_path_reason(rel))
-    if must_be_file and (exists if stored else candidate.exists()) and not (
+    if must_be_file and (exists if stored else _path_exists(candidate)) and not (
         is_file if stored else candidate.is_file()
     ):
         raise VaultPathError(
             code="NOT_A_FILE",
             reason=f"path is not a regular file: {rel}",
         )
-    if must_be_dir and (exists if stored else candidate.exists()) and not (
+    if must_be_dir and (exists if stored else _path_exists(candidate)) and not (
         is_dir if stored else candidate.is_dir()
     ):
         raise VaultPathError(
@@ -8651,8 +8687,13 @@ def read_frontmatter_header(
     # A failed opener is ordinary prose, including an arbitrarily long first line.
     header = bytearray()
     header.extend(read(3))
-    if header == b"\xef\xbb\xbf":
-        header.extend(read(3))
+    while header and len(header) % 3 == 0 and header == _BYTE_ORDER_MARK * (len(header) // 3):
+        if len(header) >= max_bytes:
+            raise FrontmatterError("INVALID_FRONTMATTER", "frontmatter exceeds its byte budget")
+        more = read(3)
+        if not more:
+            return b""  # a file of byte-order marks alone is an empty note
+        header.extend(more)
     if not header.endswith(b"---"):
         return b""
     header.extend(read(1))
@@ -8660,6 +8701,8 @@ def read_frontmatter_header(
         header.extend(read(1))
     opening = _FM_OPEN_BYTES.fullmatch(header)
     if opening is None:
+        if opens_frontmatter_fence(bytes(header)):
+            raise FrontmatterError("INVALID_FRONTMATTER", _REPEATED_MARKS_MESSAGE)
         return b""
     start = len(header)
     while True:
@@ -8703,8 +8746,12 @@ def parse_frontmatter(
     m = _FM_PATTERN.match(text)
     if not m:
         # These delimiters are the fixed frontmatter format, not a rule about prose meaning.
-        if custody and text.removeprefix("\ufeff").startswith(("---\n", "---\r\n")):
-            raise FrontmatterError("INVALID_FRONTMATTER", "frontmatter block is not terminated")
+        if custody and opens_frontmatter_fence(text):
+            repeated = text.startswith("\ufeff\ufeff")
+            raise FrontmatterError(
+                "INVALID_FRONTMATTER",
+                _REPEATED_MARKS_MESSAGE if repeated else "frontmatter block is not terminated",
+            )
         return {}, text, None
     fm_text = m.group(1)
     body = m.group(2)

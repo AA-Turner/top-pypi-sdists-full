@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CM1DJQSe.js";import{it as e,ot as t}from"./vendor-vue-core-k_I8bHBE.js";import{t as n}from"./colorPaletteTheme-BFWdinOk.js";function useDocumentDarkTheme(){let r=``;t(()=>{let{style:e}=document.documentElement;r=e.cssText,n(e)}),e(()=>{document.documentElement.style.cssText=r})}export{useDocumentDarkTheme as t};

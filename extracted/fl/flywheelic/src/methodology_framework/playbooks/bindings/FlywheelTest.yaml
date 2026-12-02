@@ -1,0 +1,11 @@
+# Bindings for the Testing Flywheel.
+# Consumed by build_playbook.py to produce a concrete, project-bound playbook.
+# Added in v1.4.0 alongside the existing SCRUM binding in centralized-pipeline-ui.
+
+playbook_bindings:
+  PROJECT_KEY: "METH"
+  REPO: "invovice-cloud/TestFlywheel"
+  REQ_DOC_PATH: "docs/requirements.md"
+  CONFIG_DOC_PATH: ".flywheel/playbook-bindings.yml"
+  STORY_PATH_PATTERN: "docs/stories/**/*.md"
+  PLAYBOOK_ID: "flywheelTest-router"

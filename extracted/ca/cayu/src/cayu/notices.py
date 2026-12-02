@@ -1,0 +1,353 @@
+"""Notices: something an application tells a person about, with no session behind it.
+
+An approval or a question is a session paused on a person. A notice only informs: the
+application raises it when it notices something a person should know (its scheduled work
+keeps failing, a quota is nearly used up) and resolves it once the condition clears::
+
+    await app.raise_notice("nightly-scan", "Nightly scans are failing", text=last_error)
+    ...
+    await app.resolve_notice("nightly-scan")
+
+Both are idempotent by ``key``. Raising a notice that is open, or that a person
+acknowledged, updates its title, text and severity and keeps it one item. Raising it after
+it was resolved, or for the first time, opens a new occurrence: the inbox lists each
+occurrence as its own item. Resolving a resolved or unknown notice changes nothing. A
+person acknowledges an open occurrence from the inbox (``cayu inbox acknowledge``), which
+takes it out of the inbox until the application resolves it and raises it again.
+
+The parts stand alone. :class:`NoticeStore` is the storage contract,
+:class:`InMemoryNoticeStore` is a process-local store for tests, and
+``SQLiteNoticeStore`` (``cayu.storage.notices_sqlite``) and ``PostgresNoticeStore``
+(``cayu.storage.notices_postgres``) keep notices in a table of their own. A
+``CayuApp(notice_store=...)`` lists them in its inbox and hands them to the
+human-attention receiver; nothing in Runtime requires one.
+
+A notice is never refused for being long, since what it reports may be. A stored notice is
+one durable record, bounded by ``DURABLE_EVENT_LIMITS``: the size of record Runtime stores
+and serves whole on its read surfaces. When a title, text or acknowledgement reason would
+take the record past it, the largest of them is cut to fit and ends with a line saying it
+was cut and by which limit, and a warning is logged. ``CayuApp`` redacts title, text and
+reason before the store sees them, so a cut never keeps part of a configured secret; code
+that writes to a ``NoticeStore`` directly passes text that is already redacted. A key is an identifier the stores index and
+the inbox carries in item ids, bounded like a session id (``MAX_SESSION_ID_BYTES``).
+"""
+
+from __future__ import annotations
+
+import logging
+from abc import ABC, abstractmethod
+from collections.abc import Callable, Collection
+from datetime import UTC, datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from cayu._validation import (
+    DURABLE_EVENT_LIMITS,
+    MAX_SESSION_ID_BYTES,
+    require_durable_clean_nonblank,
+    require_durable_nonblank,
+)
+
+NoticeSeverity = Literal["info", "warning", "error"]
+NoticeStatus = Literal["open", "acknowledged", "resolved"]
+NOTICE_SEVERITIES: tuple[NoticeSeverity, ...] = ("info", "warning", "error")
+NOTICE_STATUSES: tuple[NoticeStatus, ...] = ("open", "acknowledged", "resolved")
+#: Longest notice key, in UTF-8 bytes: an identifier the stores index (primary key) and the
+#: inbox carries in item ids, bounded like the session ids it carries the same way.
+NOTICE_KEY_MAX_BYTES = MAX_SESSION_ID_BYTES
+#: Largest stored notice, as compact UTF-8 JSON: one durable record served whole.
+NOTICE_RECORD_MAX_BYTES = DURABLE_EVENT_LIMITS.max_bytes
+#: Ends a field that was cut; it says only what is true of any field cut here.
+_CUT_MARK = (
+    f"\n[Cut to fit this notice within Runtime's {NOTICE_RECORD_MAX_BYTES}-byte durable "
+    "record limit.]"
+)
+#: What may be cut to fit a raised notice; the largest goes first.
+_CUTTABLE = ("text", "title")
+_LOG = logging.getLogger(__name__)
+
+
+class Notice(BaseModel):
+    """One notice as the store keeps it: its current occurrence and state."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    key: str
+    #: Counts the times the notice opened; a new occurrence is a new inbox item.
+    occurrence: int = Field(ge=1)
+    status: NoticeStatus
+    severity: NoticeSeverity
+    title: str
+    text: str | None = None
+    #: When this occurrence opened.
+    raised_at: datetime
+    updated_at: datetime
+    acknowledged_by: str | None = None
+    acknowledged_reason: str | None = None
+    acknowledged_at: datetime | None = None
+    resolved_at: datetime | None = None
+
+
+class NoticeConflict(RuntimeError):
+    """An acknowledgement named an occurrence that is no longer open."""
+
+    def __init__(self, message: str, notice: Notice | None) -> None:
+        super().__init__(message)
+        self.notice = notice
+
+
+def notice_key(value: object) -> str:
+    """Validate a notice key the way every store does."""
+
+    if type(value) is not str:
+        raise TypeError("key must be a string.")
+    value = require_durable_clean_nonblank(value, "key")
+    if len(value.encode("utf-8")) > NOTICE_KEY_MAX_BYTES:
+        raise ValueError(f"key must not exceed {NOTICE_KEY_MAX_BYTES} UTF-8 bytes.")
+    return value
+
+
+def _text(value: object, field_name: str) -> str:
+    if type(value) is not str:
+        raise TypeError(f"{field_name} must be a string.")
+    return require_durable_nonblank(value, field_name)
+
+
+def _record_bytes(notice: Notice) -> int:
+    return len(notice.model_dump_json().encode("utf-8"))
+
+
+def _fitted(notice: Notice, fields: tuple[str, ...]) -> Notice:
+    """``notice`` within ``NOTICE_RECORD_MAX_BYTES``, cutting the largest of ``fields`` first.
+
+    Each field is cut at most once, to the longest prefix that fits, so a short field (an
+    acknowledgement's reason) stays whole while a long one (the text) makes room. A field
+    cut before keeps one marker.
+    """
+
+    remaining = list(fields)
+    while _record_bytes(notice) > NOTICE_RECORD_MAX_BYTES:
+        present = [field for field in remaining if getattr(notice, field) is not None]
+        if not present:
+            raise ValueError(
+                f"Notice {notice.key!r} can't fit the {NOTICE_RECORD_MAX_BYTES}-byte durable "
+                f"record limit even with its {', '.join(fields)} cut."
+            )
+        field = max(present, key=lambda name: len(getattr(notice, name)))
+        remaining.remove(field)
+        value = getattr(notice, field).removesuffix(_CUT_MARK)
+        # The longest prefix whose record fits; JSON escaping makes size non-linear.
+        low, high = 0, len(value)
+        while low < high:
+            middle = (low + high + 1) // 2
+            trial = notice.model_copy(update={field: value[:middle] + _CUT_MARK})
+            if _record_bytes(trial) <= NOTICE_RECORD_MAX_BYTES:
+                low = middle
+            else:
+                high = middle - 1
+        notice = notice.model_copy(update={field: value[:low] + _CUT_MARK})
+        _LOG.warning(
+            "Notice %r: its %s was cut to fit the %d-byte durable record limit.",
+            notice.key,
+            field.removeprefix("acknowledged_"),
+            NOTICE_RECORD_MAX_BYTES,
+        )
+    return notice
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _statuses(statuses: Collection[NoticeStatus]) -> tuple[NoticeStatus, ...]:
+    chosen = tuple(dict.fromkeys(statuses))
+    if not chosen or any(status not in NOTICE_STATUSES for status in chosen):
+        raise ValueError(f"statuses must name some of {', '.join(NOTICE_STATUSES)}.")
+    return chosen
+
+
+class NoticeStore(ABC):
+    """Storage contract for notices, keyed by the application's ``key``."""
+
+    @abstractmethod
+    async def get_notice(self, key: str) -> Notice | None:
+        """The notice's current occurrence, or ``None`` when it was never raised."""
+
+    @abstractmethod
+    async def _list(
+        self, statuses: tuple[NoticeStatus, ...], after: str | None, limit: int
+    ) -> list[Notice]:
+        """Notices in ``statuses`` with a key after ``after``, by key."""
+
+    @abstractmethod
+    async def _count(self, statuses: tuple[NoticeStatus, ...]) -> int:
+        """How many notices are in ``statuses``."""
+
+    @abstractmethod
+    async def _change(
+        self, key: str, change: Callable[[Notice | None], Notice | None]
+    ) -> Notice | None:
+        """Apply ``change`` to the stored notice in one transaction.
+
+        ``change`` returns the notice to store, or ``None`` to leave it as it is; the
+        result is the stored notice afterwards.
+        """
+
+    async def list_notices(
+        self,
+        *,
+        limit: int,
+        statuses: Collection[NoticeStatus] = ("open",),
+        after: str | None = None,
+    ) -> list[Notice]:
+        """One page of notices in ``statuses``, ordered by key, after the key ``after``.
+
+        The caller chooses the page size and pages with ``after`` until a page is short.
+        """
+
+        if type(limit) is not int or limit < 1:
+            raise ValueError("limit must be a positive whole number.")
+        return await self._list(
+            _statuses(statuses), None if after is None else notice_key(after), limit
+        )
+
+    async def count_notices(self, *, statuses: Collection[NoticeStatus] = ("open",)) -> int:
+        return await self._count(_statuses(statuses))
+
+    async def raise_notice(
+        self,
+        key: str,
+        title: str,
+        *,
+        text: str | None = None,
+        severity: NoticeSeverity = "warning",
+    ) -> Notice:
+        """Open the notice, or update the open or acknowledged occurrence of it."""
+
+        key = notice_key(key)
+        title = _text(title, "title")
+        text = None if text is None else _text(text, "text")
+        if severity not in NOTICE_SEVERITIES:
+            raise ValueError(f"severity must be one of {', '.join(NOTICE_SEVERITIES)}.")
+
+        def change(current: Notice | None) -> Notice | None:
+            now = _now()
+            if current is not None and current.status != "resolved":
+                updated = _fitted(
+                    current.model_copy(update={"title": title, "text": text, "severity": severity}),
+                    _CUTTABLE,
+                )
+                if updated == current:
+                    return None
+                return updated.model_copy(update={"updated_at": now})
+            fresh = Notice(
+                key=key,
+                occurrence=1 if current is None else current.occurrence + 1,
+                status="open",
+                severity=severity,
+                title=title,
+                text=text,
+                raised_at=now,
+                updated_at=now,
+            )
+            return _fitted(fresh, _CUTTABLE)
+
+        changed = await self._change(key, change)
+        assert changed is not None
+        return changed
+
+    async def resolve_notice(self, key: str) -> Notice | None:
+        """Resolve the notice; ``None`` when it was never raised."""
+
+        def change(current: Notice | None) -> Notice | None:
+            if current is None or current.status == "resolved":
+                return None
+            now = _now()
+            return current.model_copy(
+                update={"status": "resolved", "resolved_at": now, "updated_at": now}
+            )
+
+        return await self._change(notice_key(key), change)
+
+    async def acknowledge_notice(
+        self, key: str, occurrence: int, *, by: str | None = None, reason: str | None = None
+    ) -> Notice:
+        """Record that a person saw this open occurrence; it then leaves the inbox.
+
+        Acknowledging an occurrence that is already acknowledged returns it unchanged.
+        Any other occurrence, or a resolved one, raises :class:`NoticeConflict`.
+        """
+
+        key = notice_key(key)
+        by = None if by is None else _text(by, "by")
+        reason = None if reason is None else _text(reason, "reason")
+
+        def change(current: Notice | None) -> Notice | None:
+            if current is None or current.occurrence != occurrence or current.status != "open":
+                return None
+            now = _now()
+            acknowledged = current.model_copy(
+                update={
+                    "status": "acknowledged",
+                    "acknowledged_by": by,
+                    "acknowledged_reason": reason,
+                    "acknowledged_at": now,
+                    "updated_at": now,
+                }
+            )
+            # Who acknowledged is an identity and is never cut. The largest free text makes
+            # room: a cut notice's text, and the reason only when it is itself the largest.
+            return _fitted(acknowledged, (*_CUTTABLE, "acknowledged_reason"))
+
+        changed = await self._change(key, change)
+        if changed is None or changed.occurrence != occurrence or changed.status != "acknowledged":
+            raise NoticeConflict("This notice occurrence is no longer open.", changed)
+        return changed
+
+    async def close(self) -> None:  # noqa: B027 - optional hook; stores without resources skip it
+        """Release backend resources. The default store holds none."""
+
+
+class InMemoryNoticeStore(NoticeStore):
+    """Process-local store for tests, with the same rules as the durable stores."""
+
+    def __init__(self) -> None:
+        self._notices: dict[str, Notice] = {}
+
+    async def get_notice(self, key: str) -> Notice | None:
+        return self._notices.get(notice_key(key))
+
+    async def _list(
+        self, statuses: tuple[NoticeStatus, ...], after: str | None, limit: int
+    ) -> list[Notice]:
+        listed = sorted(
+            (notice for notice in self._notices.values() if notice.status in statuses),
+            key=lambda notice: notice.key.encode("utf-8"),
+        )
+        if after is not None:
+            listed = [n for n in listed if n.key.encode("utf-8") > after.encode("utf-8")]
+        return listed[:limit]
+
+    async def _count(self, statuses: tuple[NoticeStatus, ...]) -> int:
+        return sum(notice.status in statuses for notice in self._notices.values())
+
+    async def _change(
+        self, key: str, change: Callable[[Notice | None], Notice | None]
+    ) -> Notice | None:
+        changed = change(self._notices.get(key))
+        if changed is not None:
+            self._notices[key] = changed
+        return self._notices.get(key)
+
+
+__all__ = [
+    "NOTICE_KEY_MAX_BYTES",
+    "NOTICE_RECORD_MAX_BYTES",
+    "InMemoryNoticeStore",
+    "Notice",
+    "NoticeConflict",
+    "NoticeSeverity",
+    "NoticeStatus",
+    "NoticeStore",
+]

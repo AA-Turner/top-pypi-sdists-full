@@ -1,0 +1,54 @@
+[build-system]
+requires = ["hatchling>=1.28.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tinfoil"]
+sbom-files = ["sbom.cdx.json"]
+
+[project]
+name = "tinfoil"
+version = "0.15.0"
+description = "Python client for Tinfoil"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "openai>=3.26.0",
+    "httpx>=0.28",
+    "tinfoil-ehbp>=0.3.0",
+    "requests>=2.31.0",
+    "cryptography>=42.0.0",
+    "pyOpenSSL>=25.0.0",
+    "pyasn1>=0.4.0",
+    "sigstore>=4.3.0",
+    "platformdirs>=4.2.0",
+    "urllib3>=2.8.0",
+    "certifi>=2026.10.19",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "pytest-asyncio>=0.26.0",
+]
+
+[tool.pytest.ini_options]
+markers = [
+    "integration: marks tests as integration tests (require TINFOIL_* env vars)",
+    "asyncio: mark test perfroming async io"
+]
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.uv]
+exclude-newer = "4 days"
+constraint-dependencies = [
+    "idna>=3.15", # GHSA-65pc-fj4g-8rjx
+    "pyjwt>=2.15.0", # GHSA-42vr-xj54-vc7v, GHSA-x33g-cr3x-6449 (via sigstore)
+]
+
+[tool.uv.exclude-newer-package]
+# tinfoil-ehbp is maintained by tinfoil (first-party dependency)
+tinfoil-ehbp = false
+# certifi ships CA trust removals (e.g. the eMudhra distrust in 2026.10.19)
+certifi = false

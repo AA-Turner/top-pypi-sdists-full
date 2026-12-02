@@ -1,0 +1,10 @@
+id: melt-default-names
+language: python
+severity: info
+message: melt without var_name calls the column of old column names "variable", which does not say what they are. Name it, as in var_name="year", and name the values with value_name=.
+rule:
+  kind: call
+  all:
+    - has: { field: function, kind: attribute, has: { field: attribute, regex: ^melt$ } }
+    - not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: ^var_name$ } } } }
+    - not: { has: { field: arguments, has: { kind: dictionary_splat } } }

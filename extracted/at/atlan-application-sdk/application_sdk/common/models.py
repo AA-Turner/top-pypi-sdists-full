@@ -1,9 +1,14 @@
 """Common models for task execution data structures."""
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, TypedDict
+from typing import Any, TypedDict
 
 from typing_extensions import deprecated
+
+__all__ = [
+    "TaskResult",
+    "TaskStatistics",
+]
 
 
 @dataclass
@@ -19,8 +24,8 @@ class TaskStatistics:
 
     total_record_count: int = 0
     chunk_count: int = 0
-    partitions: Optional[List[int]] = None
-    typename: Optional[str] = None
+    partitions: list[int] | None = None
+    typename: str | None = None
 
     def __post_init__(self) -> None:
         if self.partitions is None:
@@ -44,4 +49,4 @@ class TaskResult(TypedDict):
 
     status: str
     message: str
-    metadata: Dict[str, Any]
+    metadata: dict[str, Any]

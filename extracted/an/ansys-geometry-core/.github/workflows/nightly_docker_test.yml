@@ -1,0 +1,371 @@
+name: Unstable build tests and promotion
+on:
+  workflow_dispatch:
+    inputs:
+      promote:
+        description: 'Promote the latest build to stable (if tests pass)'
+        required: false
+        default: false
+        type: boolean
+  schedule: # UTC at 0300, 1100, and 1900
+    - cron: "0 3,11,19 * * *"
+  # Trigger workflow when file is modified
+  push:
+    paths:
+      - '.github/workflows/nightly_docker_test.yml'
+    # Sequence of patterns matched against refs/heads
+    branches-ignore:
+      - 'release/**'
+    # Sequence of patterns matched against refs/tags
+    tags-ignore:
+      - v*
+
+env:
+  MAIN_PYTHON_VERSION: '3.14'
+  ANSRV_GEO_IMAGE_WINDOWS_CORE_TAG: ghcr.io/ansys/geometry:core-windows-latest-unstable
+  ANSRV_GEO_IMAGE_LINUX_CORE_TAG: ghcr.io/ansys/geometry:core-linux-latest-unstable
+  ANSRV_GEO_PORT: 710
+  ANSRV_GEO_LICENSE_SERVER: ${{ secrets.LICENSE_SERVER }}
+  GEO_CONT_NAME: ans_geo_nightly
+  IS_WORKFLOW_RUNNING: true
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {} # Disable default permissions
+
+jobs:
+
+  manifests:
+    name: Check Docker manifests
+    runs-on: ubuntu-latest
+    outputs:
+      skip_core_windows: ${{ steps.services.outputs.skip_core_windows }}
+      skip_core_linux: ${{ steps.services.outputs.skip_core_linux }}
+    permissions:
+      contents: read
+      packages: read # Needs access to the Geometry docker image
+    strategy:
+      matrix:
+        include:
+          - container-stable: "core-windows-latest"
+            container-unstable: "core-windows-latest-unstable"
+            service: "core_windows"
+            service-name: "Windows Core Service"
+          - container-stable: "core-linux-latest"
+            container-unstable: "core-linux-latest-unstable"
+            service: "core_linux"
+            service-name: "Linux Core Service"
+    steps:
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check ${{ matrix.service-name }} manifest
+        id: services
+        env:
+          CONTAINER_STABLE: ${{ matrix.container-stable }}
+          CONTAINER_UNSTABLE: ${{ matrix.container-unstable }}
+          SERVICE: ${{ matrix.service }}
+          SERVICE_NAME: ${{ matrix.service-name }}
+        run: |
+          docker manifest inspect ghcr.io/ansys/geometry:${CONTAINER_STABLE} > ${CONTAINER_STABLE}.json
+          docker manifest inspect ghcr.io/ansys/geometry:${CONTAINER_UNSTABLE} > ${CONTAINER_UNSTABLE}.json || true
+
+          # Verify that the unstable manifest exists - otherwise create an empty file
+          if [ ! -f ${CONTAINER_UNSTABLE}.json ]; then
+            touch ${CONTAINER_UNSTABLE}.json
+          fi
+
+          # Check if the manifests are the same (and if so, create an output that will skip the next job)
+          if diff ${CONTAINER_STABLE}.json ${CONTAINER_UNSTABLE}.json; then
+            echo "${SERVICE_NAME} container manifests are the same... skipping"
+            echo "skip_${SERVICE}=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "${SERVICE_NAME} container manifests are different"
+            echo "skip_${SERVICE}=0" >> "$GITHUB_OUTPUT"
+          fi
+
+  windows-tests:
+    name: Windows Core Service
+    needs: manifests
+    if: needs.manifests.outputs.skip_core_windows == 0
+    runs-on: windows-latest
+    env:
+      PYVISTA_OFF_SCREEN: true
+    strategy:
+      fail-fast: false
+      matrix:
+        use-tracker: ["no", "yes"]
+        include:
+          # Add tracker-label based on use-tracker
+          # Add experimental flag based on docker-image
+          - use-tracker: "no"
+            tracker-label: "Without tracker"
+          - use-tracker: "yes"
+            tracker-label: "With tracker"
+    permissions:
+      contents: read
+      packages: read # Needs access to the Geometry docker image
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup UV
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: ${{ env.MAIN_PYTHON_VERSION }}
+          activate-environment: true
+          # Cache poisoning prevention is already active - zizmor is not capturing it properly
+          enable-cache: ${{ !startsWith(github.ref, 'refs/tags/') }} # zizmor: ignore[cache-poisoning]
+
+      - name: Set up headless display
+        uses: pyvista/setup-headless-display-action@10e6efb97af3cd1523828f0e22c39f0e4567f3e4 # v5.2.0
+
+      - name: Install packages for testing
+        run: uv sync --group tests
+
+      - name: Ensure Docker service is running
+        run: |
+          $maxRetries = 6
+          for ($i = 1; $i -le $maxRetries; $i++) {
+            Start-Service docker -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 10
+            if ((docker info 2>&1 | Out-String) -notmatch 'error') { break }
+            if ($i -eq $maxRetries) { Write-Error "Docker failed to start after $maxRetries attempts"; exit 1 }
+            Write-Host "Docker not ready yet (attempt $i/$maxRetries), retrying..."
+          }
+          Write-Host "Docker is ready"
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download Geometry service container
+        run: |
+          docker pull $env:ANSRV_GEO_IMAGE_WINDOWS_CORE_TAG
+
+      - name: Start Geometry service and verify start
+        env:
+          TRANSPORT_MODE_SELECTION: ${{ secrets.TRANSPORT_MODE_SELECTION }}
+          PORT_MAPPING: "${{ env.ANSRV_GEO_PORT }}:50051"
+        run: |
+          # Write command to file launch.txt for sanitizing purposes
+          echo "docker run --detach --name $env:GEO_CONT_NAME -e LICENSE_SERVER=$env:ANSRV_GEO_LICENSE_SERVER -p $env:PORT_MAPPING $env:ANSRV_GEO_IMAGE_WINDOWS_CORE_TAG $env:TRANSPORT_MODE_SELECTION" | Out-File -FilePath launch.txt
+          # Read the file and execute the command
+          $command = Get-Content -Path launch.txt | Select-String -Pattern "docker run"
+          Invoke-Expression $command.Line
+          # Copy test files into the container so the addin test can find the DLL
+          $copyDest = "$($env:GEO_CONT_NAME):C:/test-files"
+          docker cp tests/integration/files/. $copyDest
+          # Make the container-internal path available to the Python test process
+          "ANSYS_GEOMETRY_TEST_FILES=C:/test-files" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Start-Sleep -Seconds 10
+          uv run python -c "from ansys.geometry.core.connection.validate import validate; validate()"
+
+      - name: Run PyAnsys Geometry tests
+        timeout-minutes: 20 # Sometimes hangs...
+        env:
+          USE_TRACKER: ${{ matrix.use-tracker }}
+        run: |
+          uv run pytest -v -W error::DeprecationWarning:ansys.geometry.core --use-tracker=$env:USE_TRACKER
+
+      - name: Stop the Geometry service
+        if: always()
+        run: |
+          docker stop $env:GEO_CONT_NAME
+          docker logs $env:GEO_CONT_NAME
+          docker rm $env:GEO_CONT_NAME
+
+      - name: Microsoft Teams Notification
+        uses: skitionek/notify-microsoft-teams@944af5529de00d798bc68b8d1c15d8da66c1a4d7 # v1.3.5
+        if: failure()
+        with:
+          webhook_url: ${{ secrets.MSTEAMS_WEBHOOK }}
+          # Message to send to Teams as a webhook notification in JSON Payload format
+          raw: >-
+            {
+              "type": "message",
+              "attachments": [
+                {
+                  "contentType": "application/vnd.microsoft.card.adaptive",
+                  "content": {
+                    "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                    "type": "AdaptiveCard",
+                    "version": "1.0",
+                    "body": [
+                      {
+                        "type": "TextBlock",
+                        "text": "**Windows Core Service unstable build tests are failing**\n\n[View
+            details in GitHub Actions](https://github.com/ansys/pyansys-geometry/actions/runs/${{ github.run_id }})",
+                        "wrap": true
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+
+  linux-tests:
+    name: Linux Core Service
+    needs: manifests
+    if: needs.manifests.outputs.skip_core_linux == 0
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        use-tracker: ["no", "yes"]
+        include:
+          # Add tracker-label based on use-tracker
+          # Add experimental flag based on docker-image
+          - use-tracker: "no"
+            tracker-label: "Without tracker"
+          - use-tracker: "yes"
+            tracker-label: "With tracker"
+    permissions:
+      contents: read
+      packages: read # Needs access to the Geometry docker image
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Login in Github Container registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull and launch geometry service
+        env:
+          TRANSPORT_MODE_SELECTION: ${{ secrets.TRANSPORT_MODE_SELECTION }}
+        run: |
+          docker pull ${ANSRV_GEO_IMAGE_LINUX_CORE_TAG}
+          docker run --detach --name ${GEO_CONT_NAME} -e LICENSE_SERVER=${ANSRV_GEO_LICENSE_SERVER} -p ${ANSRV_GEO_PORT}:50051 ${ANSRV_GEO_IMAGE_LINUX_CORE_TAG} ${TRANSPORT_MODE_SELECTION}
+          docker cp tests/integration/files/. ${GEO_CONT_NAME}:/test-files
+          echo "ANSYS_GEOMETRY_TEST_FILES=/test-files" >> $GITHUB_ENV
+
+      - name: Set up headless display
+        uses: pyvista/setup-headless-display-action@10e6efb97af3cd1523828f0e22c39f0e4567f3e4 # v5.2.0
+
+      - name: Run pytest
+        uses: ansys/actions/tests-pytest@f5e1481b9c128197a30d1dc1dfc52b8cd6865555 # v11.1.5
+        env:
+          ALLOW_PLOTTING: true
+        with:
+          checkout: false
+          python-version: ${{ env.MAIN_PYTHON_VERSION }}
+          group-dependencies-name: "tests"
+          pytest-extra-args: "-W error::DeprecationWarning:ansys.geometry.core --use-tracker=${{ matrix.use-tracker }}"
+
+      - name: Stop the Geometry service
+        if: always()
+        run: |
+          docker stop ${GEO_CONT_NAME}
+          docker logs ${GEO_CONT_NAME}
+          docker rm ${GEO_CONT_NAME}
+
+      - name: Microsoft Teams Notification
+        uses: skitionek/notify-microsoft-teams@944af5529de00d798bc68b8d1c15d8da66c1a4d7 # v1.3.5
+        if: failure()
+        with:
+          webhook_url: ${{ secrets.MSTEAMS_WEBHOOK }}
+          # Message to send to Teams as a webhook notification in JSON Payload format
+          raw: >-
+            {
+              "type": "message",
+              "attachments": [
+                {
+                  "contentType": "application/vnd.microsoft.card.adaptive",
+                  "content": {
+                    "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                    "type": "AdaptiveCard",
+                    "version": "1.0",
+                    "body": [
+                      {
+                        "type": "TextBlock",
+                        "text": "**Linux Core Service unstable build tests are failing**\n\n[View
+            details in GitHub Actions](https://github.com/ansys/pyansys-geometry/actions/runs/${{ github.run_id }})",
+                        "wrap": true
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+
+  promote-windows:
+    needs: windows-tests
+    runs-on: windows-latest
+    name: Promote Windows Core Service container
+    if: ${{ github.event.inputs.promote == 'true' || github.event_name == 'schedule' }}
+    env:
+      WINDOWS_UNSTABLE: ghcr.io/ansys/geometry:core-windows-latest-unstable
+      WINDOWS_STABLE_GHCR: ghcr.io/ansys/geometry:core-windows-latest
+    permissions:
+      packages: write # Required to promote the Geometry docker image
+    steps:
+      - name: Ensure Docker service is running
+        run: |
+          $maxRetries = 6
+          for ($i = 1; $i -le $maxRetries; $i++) {
+            Start-Service docker -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 10
+            if ((docker info 2>&1 | Out-String) -notmatch 'error') { break }
+            if ($i -eq $maxRetries) { Write-Error "Docker failed to start after $maxRetries attempts"; exit 1 }
+            Write-Host "Docker not ready yet (attempt $i/$maxRetries), retrying..."
+          }
+          Write-Host "Docker is ready"
+
+      - name: Login in Github Container registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull Windows latest unstable container
+        run: docker pull $env:WINDOWS_UNSTABLE
+
+      - name: Tag container as latest (stable) for Github Container registry
+        run: docker tag $env:WINDOWS_UNSTABLE $env:WINDOWS_STABLE_GHCR
+
+      - name: Publish latest stable container in ghcr.io
+        run: docker push $env:WINDOWS_STABLE_GHCR
+
+  promote-linux:
+    needs: linux-tests
+    runs-on: ubuntu-latest
+    name: Promote Linux Core Service container
+    if: ${{ github.event.inputs.promote == 'true' || github.event_name == 'schedule' }}
+    env:
+      LINUX_UNSTABLE: ghcr.io/ansys/geometry:core-linux-latest-unstable
+      LINUX_STABLE_GHCR: ghcr.io/ansys/geometry:core-linux-latest
+    permissions:
+      packages: write # Required to promote the Geometry docker image
+    steps:
+      - name: Login in Github Container registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull Linux latest unstable container
+        run: docker pull ${LINUX_UNSTABLE}
+
+      - name: Tag container as latest (stable) for Github Container registry
+        run: docker tag ${LINUX_UNSTABLE} ${LINUX_STABLE_GHCR}
+
+      - name: Publish latest stable container in ghcr.io
+        run: docker push ${LINUX_STABLE_GHCR}

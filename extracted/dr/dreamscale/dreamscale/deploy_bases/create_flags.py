@@ -1,6 +1,7 @@
 """`deployments create`'s robot flags for a base whose family declares its create fields
-(dreamscale_core.create_fields): which flags it takes, each parsed as its field's flag says,
-and the embodiment keys they write. What each value may be stays the base's to check.
+(dreamscale_core.create_fields): which flags it takes, each parsed as its field's flag says and
+checked as that field declares it, and the embodiment keys they write. How a value fits the rest
+of the robot, and which preset a create names, stay the base's to check.
 """
 
 from __future__ import annotations
@@ -8,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from dreamscale_core.create_fields import CreateField
+from dreamscale_core.create_fields import CreateField, normalize_fields
 
 from dreamscale import _deployment_families as manifest
 from dreamscale.deploy_bases import DeployBase, cli, cmd
@@ -63,6 +64,17 @@ def _camera_key_view_crop(field: CreateField, values: list[str]) -> list[dict]:
     return cameras
 
 
+def _arm_side_joints(field: CreateField, values: list[str]) -> list[dict]:
+    arms = []
+    for value in values:
+        side, sep, joints = value.partition(":")
+        side, joints = side.strip(), joints.strip()
+        if not sep or not side or not joints.isdecimal():
+            raise ValueError(f"--arm takes side:joints (e.g. left:6), got {value!r}")
+        arms.append({"side": side, "joints": int(joints)})
+    return arms
+
+
 def _bool_csv_or_none(field: CreateField, value: str) -> list[bool] | None:
     mask = cmd.parse_delta_mask(value)
     return None if mask == cmd.CLEAR else mask
@@ -75,6 +87,7 @@ PARSERS: dict[str, Callable[[CreateField, Any], Any]] = {
     "camera_key_feature": lambda field, values: cmd.parse_feature_cameras(values),
     "camera_key_role": _camera_key_role,
     "camera_key_view_crop": _camera_key_view_crop,
+    "arm_side_joints": _arm_side_joints,
     "bool_csv_or_none": _bool_csv_or_none,
     "store_false": lambda field, value: False,
 }
@@ -86,11 +99,25 @@ def fields(base: DeployBase) -> tuple[CreateField, ...] | None:
     return None if deploy is None else deploy.create_fields
 
 
+def validate_value(field: CreateField, parsed: Any) -> None:
+    """Check a supplied flag's parsed value against its field alone without changing it.
+
+    The base fills in the rest of the robot from Detect or its preset, so the field must
+    accept the value with no other key given. The preset itself is the base's to resolve.
+    """
+    if parsed is None or field.key == "embodiment.preset":
+        return
+    key = field.key.removeprefix("embodiment.")
+    normalize_fields((field,), (), {"embodiment": {key: parsed}})
+
+
 def embodiment(base: DeployBase, given: Mapping[str, Any], **named: Any) -> dict:
     """The embodiment a create's robot flags write, by its fields' keys (``embodiment.`` left
     off): each flag the CLI got (``given``, and the ones a base's create takes by name), parsed
     as its field's flag says. A robot flag no field declares is refused by name before any value
-    is read, unless the base's create reads it itself (``Create.own_flags``)."""
+    is read, unless the base's create reads it itself (``Create.own_flags``). A value its field
+    refuses (Core's ``normalize_fields``) is refused by its flag in that reader's words, before
+    the base reads or uploads the checkpoint."""
     declared = {spelling: field for field in fields(base) or () if field.flag is not None
                 for spelling in (field.flag.name, *field.flag.aliases)}
     # A flag the CLI didn't get is None, False (a switch) or [] (a repeatable option), so a
@@ -116,6 +143,7 @@ def embodiment(base: DeployBase, given: Mapping[str, Any], **named: Any) -> dict
             continue
         try:
             parsed = value if field.flag.parse is None else PARSERS[field.flag.parse](field, value)
+            validate_value(field, parsed)
         except ValueError as error:
             raise cli.typer.BadParameter(str(error), param_hint=f"'{flag}'") from None
         out[field.key.removeprefix("embodiment.")] = parsed

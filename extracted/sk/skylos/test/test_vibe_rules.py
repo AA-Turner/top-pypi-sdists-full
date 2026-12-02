@@ -1188,6 +1188,62 @@ class TestPhantomCall:
         assert l012[0]["name"] == "totals.compute_total"
         assert l012[0]["simple_name"] == "compute_total"
 
+    @pytest.mark.parametrize(
+        "expression",
+        [
+            "any(match(value) for match in matchers)",
+            "[match(value) for match in matchers]",
+            "{match(value) for match in matchers}",
+            "{match(value): flag for _, *unused, match, flag in matchers}",
+            "any(True for match in matchers if match(value))",
+            "any(item for match in matchers for item in match(value))",
+            "any(any(item for item in match(value)) for match in matchers)",
+        ],
+    )
+    def test_repo_comprehension_callable_is_bound(self, expression):
+        findings = scan_repo_code(
+            {
+                "helpers.py": "def _match(value): return value",
+                "app.py": f"def select(value, matchers):\n    return {expression}\n",
+            }
+        )
+
+        assert [f for f in findings if f["rule_id"] == "SKY-L012"] == []
+
+    def test_repo_comprehension_target_does_not_bind_the_outer_scope(self):
+        findings = scan_repo_code(
+            {
+                "helpers.py": "def _match(value): return value",
+                "app.py": (
+                    "def select(value, matchers):\n"
+                    "    selected = any(match(value) for match in matchers)\n"
+                    "    outside = match(value)\n"
+                    "    return selected, outside, [match for match in match(value)]\n"
+                ),
+            }
+        )
+
+        assert [
+            (f["name"], f["line"]) for f in findings if f["rule_id"] == "SKY-L012"
+        ] == [("match", 3), ("match", 4)]
+
+    def test_repo_comprehension_sees_class_names_only_in_the_first_iterable(self):
+        findings = scan_repo_code(
+            {
+                "helpers.py": "def _match(value): return value",
+                "app.py": (
+                    "class Matcher:\n"
+                    "    match = tuple\n"
+                    "    outer = [entry for entry in match(())]\n"
+                    "    inner = [match(()) for entry in (0,)]\n"
+                ),
+            }
+        )
+
+        assert [
+            (f["name"], f["line"]) for f in findings if f["rule_id"] == "SKY-L012"
+        ] == [("match", 4)]
+
     def test_repo_pep695_type_alias_import_not_flagged(self):
         if not hasattr(ast, "TypeAlias"):
             return
@@ -2230,14 +2286,14 @@ class TestMissingNetworkTimeout:
         assert l031
         assert l031[0]["name"] == "requests.get"
 
-    def test_httpx_call_without_timeout_flagged(self):
+    def test_httpx_call_with_default_timeout_is_quiet(self):
         code = """
         import httpx
         def send(payload):
             return httpx.post("https://api.example.com/data", json=payload)
         """
         findings = check_code(MissingNetworkTimeoutRule(), code, filename="app.py")
-        assert any(f["rule_id"] == "SKY-L031" for f in findings)
+        assert not any(f["rule_id"] == "SKY-L031" for f in findings)
 
     def test_urlopen_without_timeout_flagged(self):
         code = """

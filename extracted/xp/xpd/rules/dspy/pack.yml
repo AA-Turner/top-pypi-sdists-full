@@ -1,0 +1,7 @@
+defaultCategory: models
+workflows: [dspy]
+categoryPrefixes: {}
+
+aliases: {}
+members: {}
+packages: []

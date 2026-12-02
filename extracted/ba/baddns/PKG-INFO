@@ -1,0 +1,112 @@
+Metadata-Version: 2.5
+Name: baddns
+Version: 2.5.0
+Summary: Check subdomains for subdomain takeovers and other DNS tomfoolery
+Project-URL: Repository, https://github.com/blacklanternsecurity/baddns
+Project-URL: Homepage, https://github.com/blacklanternsecurity/baddns
+Project-URL: Documentation, https://www.blacklanternsecurity.com/baddns/
+Author-email: liquidsec <paul.mueller08@gmail.com>
+License-Expression: GPL-3.0
+License-File: LICENSE
+Requires-Python: >=3.10
+Requires-Dist: blastdns<2.1,>=1.9.1
+Requires-Dist: blasthttp>=0.9.0
+Requires-Dist: cloudcheck<12,>=11
+Requires-Dist: colorama>=0.4.6
+Requires-Dist: dnspython>=2.4.2
+Requires-Dist: python-dateutil<3,>=2.9.0
+Requires-Dist: python-whois>=0.9.6
+Requires-Dist: pyyaml>=6.0.1
+Requires-Dist: tldextract>=5.1.1
+Requires-Dist: yara-python>=4.5.0
+Description-Content-Type: text/markdown
+
+# BadDNS
+Check subdomains for subdomain takeovers and other DNS tomfoolery
+
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+![License](https://img.shields.io/badge/license-GPLv3-f126ea.svg)
+[![tests](https://github.com/blacklanternsecurity/baddns/actions/workflows/tests.yaml/badge.svg)](https://github.com/blacklanternsecurity/baddns/actions/workflows/tests.yaml)
+[![codecov](https://codecov.io/gh/blacklanternsecurity/baddns/branch/stable/graph/badge.svg)](https://codecov.io/gh/blacklanternsecurity/baddns)
+[![PyPI](https://img.shields.io/pypi/v/baddns)](https://pypi.org/project/baddns)
+[![Pypi Downloads](https://img.shields.io/pypi/dm/baddns)](https://pypi.org/project/baddns)
+
+<p align="left"><img width="300" height="300" src="https://github.com/blacklanternsecurity/baddns/assets/24899338/2ca1fe25-e834-4df8-8b02-8bf8f60f6e31"></p>
+
+BadDNS is a standalone tool and [BBOT](https://github.com/blacklanternsecurity/bbot) module for detecting domain/subdomain takeovers of all kinds, including other DNS issues like NSEC walks and Subdomain Takeovers. 
+
+Check out the [introductory blog](https://blog.blacklanternsecurity.com/p/introducing-baddns) on the BLS substack!
+
+## Installation
+
+We have a [pypi](https://pypi.org/project/baddns/) package, so you can just do `pip install baddns` to make use of the library.
+
+Or use pipx: `pipx install git+https://github.com/blacklanternsecurity/baddns`
+
+## Usage 
+
+After installing with pip, you can just run `baddns` from the command line.
+
+```
+usage: baddns [-h] [-n CUSTOM_NAMESERVERS] [-c CUSTOM_SIGNATURES] [-l] [-s] [-m MODULES] [-d] [-D] [target]
+
+Check subdomains for subdomain takeovers and other DNS tomfoolery
+
+positional arguments:
+  target                subdomain to analyze
+
+options:
+  -h, --help            show this help message and exit
+  -n CUSTOM_NAMESERVERS, --custom-nameservers CUSTOM_NAMESERVERS
+                        Provide a list of custom nameservers separated by comma.
+  -c CUSTOM_SIGNATURES, --custom-signatures CUSTOM_SIGNATURES
+                        Use an alternate directory for loading signatures
+  -l, --list-modules    List available modules and their descriptions.
+  -s, --silent          Only show results, no other output (JSON format)
+  -m MODULES, --modules MODULES
+                        Comma separated list of module names to use. Ex: module1,module2,module3
+  -d, --debug           Enable debug logging
+  -D, --direct          Enable direct mode
+
+```
+## Modules
+|  Name      | Description |
+| ----------- | ----------- |
+| cname      | Check for dangling CNAME records and interrogate them for subdomain takeover opportunities |
+| ns   | Check for dangling NS records, and interrogate them for takeover opportunities |
+| mx   | Check for dangling MX records and assess their base domains for availability |
+| nsec | Enumerate subdomains by NSEC-walking |
+| references | Check HTML content for links or other references that contain a hijackable domain |
+| txt | Check TXT record contents for hijackable domains |
+| zonetransfer | Attempt a DNS zone transfer |
+| dmarc | Check for missing or misconfigured DMARC records |
+| mta-sts | Check for MTA-STS misconfigurations and dangling mta-sts subdomains |
+| wildcard | Check for wildcard DNS records that could enable domain-wide subdomain takeover |
+| spf | Check for missing or misconfigured SPF records and hijackable include/redirect domains |
+
+## Examples
+
+* Simple check
+```
+baddns subdomaintocheck.example.com
+```
+* Specify Module(s)
+```
+baddns -m CNAME subdomaintocheck.example.com
+baddns -m CNAME,NS subdomaintocheck.example.com
+```
+* List available Modules
+```
+baddns -l
+```
+* Custom Nameservers
+```
+baddns -n 1.1.1.1 subdomaintocheck.example.com
+```
+## Documentation 
+
+Please visit our full [documentation](https://www.blacklanternsecurity.com/baddns) for many more details, including information about specific BadDNS modules.
+
+### Acknowledgements
+
+BadDNS Signatures are sourced primarily from [Nuclei Templates](https://github.com/projectdiscovery/nuclei-templates) and from [dnsReaper](https://github.com/punk-security/dnsReaper) by [Punk Security](https://punksecurity.co.uk/), although many have been modified or updated in BadDNS. Much of the research contained in the signatures was originally discussed on the issues page of [can-i-take-over-xyz](https://github.com/EdOverflow/can-i-take-over-xyz).

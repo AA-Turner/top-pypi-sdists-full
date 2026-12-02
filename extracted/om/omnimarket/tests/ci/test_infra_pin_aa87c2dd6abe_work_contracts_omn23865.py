@@ -14,18 +14,19 @@ lock still names the old build.
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 
 import pytest
+
+from omnimarket.handlers.work_contracts.loader import pin_digest
 
 pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LOCK_PATH = REPO_ROOT / "uv.lock"
 INFRA_LOCK_URL = (
-    "omnibase_infra.git?tag=dev-20261125090037-c2bc2ccf8f10"
-    "#c2bc2ccf8f101d2bf2fda1fc2a10c2382b03e495"
+    "omnibase_infra.git?tag=dev-20261128050503-277c1f2fe0b2"
+    "#277c1f2fe0b29bb9d716507c23f87fd6e39540c4"
 )
 CONTRACTS_GLOB = "src/omnimarket/configs/work_contracts/contracts/*.yaml"
 LOCK_PIN_MARKER = "path: uv.lock"
@@ -40,8 +41,8 @@ def test_the_lock_names_the_pinned_infra_build() -> None:
 
 
 def test_every_work_contract_records_the_hash_of_the_lock() -> None:
-    """Every work contract that pins the lock records the hash of the relocked uv.lock."""
-    digest = hashlib.sha256(LOCK_PATH.read_bytes()).hexdigest()
+    """Every work contract that pins the lock records the pin digest of the relocked uv.lock."""
+    digest = pin_digest(LOCK_PATH)
     expected = SHA256_PREFIX + digest
     contracts = sorted(REPO_ROOT.glob(CONTRACTS_GLOB))
     assert len(contracts) >= MIN_CONTRACT_FILES

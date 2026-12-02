@@ -1,5 +1,5 @@
 """proxy: Probe's opt-in rollout proxy (rl-next W35): one local model URL per rollout, its calls forwarded untouched,
-its progress and (while watched) turns recorded through its producer; `probe samples proxy` runs it as a sidecar.
+its progress and (while watched) turns recorded through its producer; `probe episodes proxy` runs it as a sidecar.
 DESIGN.md beside this file."""
 
 from .observer import PROXY_ERROR_REASON

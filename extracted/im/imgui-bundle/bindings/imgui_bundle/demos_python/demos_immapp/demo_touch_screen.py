@@ -1,19 +1,19 @@
 """
-On a touch screen: the gestures of a phone, in the browser
+On a touch screen: the gestures of a phone
 
-The gestures of a phone in the browser: a swipe, a tap, a long press, a pinch, the keyboard.
-On a mobile or a tablet, Hello ImGui turns a finger into what its user expects: a swipe scrolls,
-a tap clicks, a held finger opens a context menu, a pinch scales the app (its font), two fingers pan, and a keyboard button
-appears next to a text field.
+On a phone, a tablet or a touch laptop: a swipe, a tap, a long press, a pinch, the keyboard.
+Hello ImGui turns a finger into what its user expects: a swipe scrolls, a tap clicks, a held finger
+opens a context menu, a pinch scales the app (its font) or zooms a plot, an image or a
+node editor, two fingers pan, and a keyboard button appears next to a text field.
 
-Nothing to write in the app: the gestures come from `RunnerParams.touch_scroll_mode`, `touch_pinch_mode` and
-`touch_long_press_is_right_click`. On a desktop, tick "Simulate a touch source" to try them with the mouse.
+Nothing to write in the app: the gestures come from `RunnerParams.touch_config` (`scroll_mode`, `pinch_scales_font`,
+`long_press_is_right_click`...). On a desktop, tick "Simulate a touch source" to try them with the mouse.
 """
 
 from typing import Any
 
 import numpy as np
-from imgui_bundle import ImVec2, ImVec4, hello_imgui, imgui, immapp, immvision, implot, rich_md
+from imgui_bundle import ImVec2, ImVec4, hello_imgui, imgui, imgui_touch, immapp, immvision, implot, rich_md
 from imgui_bundle import register_demos_assets_folder
 
 register_demos_assets_folder()
@@ -22,34 +22,37 @@ GESTURES = """
 - **Swipe** anywhere, on this text, on the button below or on a scroll bar: the content scrolls, with inertia, and a bounce at the end.
 - **Tap** a button: a click. **Hold** a slider a moment, then drag it.
 - **Hold** a word of this text half a second, until a ring shows, then lift: the menu of a right click (Copy, Select All). The same on the button: its menu.
-- **Pinch** with two fingers: the app (its font) scales.
+- **Pinch** with two fingers: the app (its font) scales. On a plot, an image or a node editor, the pinch zooms it.
 - **Drag with two fingers**: a right drag, which box-selects in the plot.
 - **Tap a text field**, then the keyboard button that appears under it: type, move the caret from the keyboard's space bar.
 
 > [!NOTE]
-> * Those gestures are only available when running an application with hello_imgui or immapp. They are not available when using your own backend / loop (such as with a pure Python backend).
+> * Hello ImGui and ImmApp install them. With your own backend and loop (such as a pure Python backend), add them with [imgui_touch](https://github.com/pthom/imgui_touch): `imgui_touch.setup()`.
 > * They are enabled by default. You do not need to change anything to get them.
-> * Configure them with `RunnerParams.touch_scroll_mode`, `touch_pinch_mode` and `touch_long_press_is_right_click`.
+> * Configure them with `RunnerParams.touch_config` (`scroll_mode`, `pinch_scales_font`, `long_press_is_right_click`...).
 """
 
 PLOTS = """
 - **Box select**: a right drag on a desktop, a **two-finger drag** on a touch screen.
+- **Zoom**: the mouse wheel on a desktop, a **pinch** on a touch screen, around the fingers.
 - **Pan**: a left drag on a desktop. With a finger, **hold** a moment, then drag (a swipe scrolls the page).
 - The guide lines and the box of the second plot: drag them the same way.
 - A double click (a double tap) fits the plot.
+
+> [!NOTE]
+> In Dear ImGui Bundle, ImPlot, ImPlot3D, ImmVision and the node editor take the pinch themselves. Another widget takes it with imgui_touch, right after it: `imgui_touch.item_pinch()` returns the gesture; a widget that zooms with the wheel calls `imgui_touch.set_item_pinch_as_wheel()` instead.
 """
 
 IMAGES = """
 - **The first image** resizes by its bottom right corner: hold the corner, then drag.
 - **The second one** pans by a drag (hold, then drag), and zooms with the mouse wheel or its + / - buttons.
-- A pinch scales the app, not the image.
+- A **pinch** zooms it too, around the fingers.
 """
 
 BUTTON_NAMES = ["Mercury", "Venus", "Earth", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune"]
 PHONE_WIDTH_EM = 26  # on a desktop, the page shows in a column of this width: the layout of a phone
 
 # The state of the widgets
-simulate_touch = False
 clicks = 0
 menu_choice = ""
 slider = 0.5
@@ -82,10 +85,8 @@ def gui() -> None:
 
 
 def page() -> None:
-    global simulate_touch, clicks, menu_choice, slider, text, lines, guide_x, guide_y
+    global clicks, menu_choice, slider, text, lines, guide_x, guide_y
     io = imgui.get_io()
-    if simulate_touch:
-        io.add_mouse_source_event(imgui.MouseSource.touch_screen)
 
     # The help, in a colored child: a swipe inside scrolls it, a swipe elsewhere scrolls the page
     rich_md.render("# On a touch screen")
@@ -99,10 +100,9 @@ def page() -> None:
     imgui.end_child()
     imgui.pop_style_color()
     if not (io.config_flags & imgui.ConfigFlags_.is_touch_screen):
-        # A desktop, in the browser too: the mouse plays the finger (the source applies to the events that follow)
-        changed, simulate_touch = imgui.checkbox("Simulate a touch source", simulate_touch)
-        if changed and not simulate_touch:
-            io.add_mouse_source_event(imgui.MouseSource.mouse)
+        # A desktop, in the browser too: the mouse plays the finger
+        config = imgui_touch.get_config()
+        _, config.simulate_touch = imgui.checkbox("Simulate a touch source", config.simulate_touch)
         imgui.same_line()
         sources = {imgui.MouseSource.mouse: "mouse", imgui.MouseSource.touch_screen: "touch screen", imgui.MouseSource.pen: "pen"}
         imgui.text_disabled(f"(the input is a {sources.get(io.mouse_source, '?')})")

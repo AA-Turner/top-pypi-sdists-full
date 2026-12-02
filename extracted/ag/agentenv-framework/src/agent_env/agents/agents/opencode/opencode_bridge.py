@@ -9,49 +9,58 @@ stream, and returns a structured result.
   - Config is passed per-invocation via OPENCODE_CONFIG_CONTENT (inline JSON
     env var), no config file on disk, so concurrent turns never race, and the
     endpoint's headers, LiteLLM attribution and the current MCP server set are
-    baked in per call. OpenCode talks to the LiteLLM endpoint directly through
-    the @ai-sdk/openai-compatible provider it bundles.
+    baked in per call. OpenCode talks to the LiteLLM endpoint through a provider
+    it bundles: a Claude model's Anthropic Messages API and an OpenAI GPT
+    model's Responses API, as Claude Code and Codex call them, and any other
+    model's chat completions (``model_api``).
 """
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import hashlib
 import json
 import logging
 import os
 import re
+import secrets
 import signal
 import sqlite3
+import subprocess
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
+from aiohttp import ClientSession, ClientTimeout, web
 from jsonschema import Draft202012Validator, SchemaError, ValidationError
 from pydantic import BaseModel, ConfigDict, model_validator
+from yarl import URL
 
 from agent_egress import clock_armed, egress_env
 from agentenv_protocol.a2a_agent import Usage
 from agentenv_protocol.a2a_agent.clock import follows
 from model_relay import Calls, model_relay
+from opencode_api import (ANTHROPIC_BETAS, CLAUDE_OUTPUT_TOKENS, LEARNED, PROVIDER_PACKAGES, adapt, adapted, model_api, model_options,
+                          resend, sent)
 from opencode_date import env_date_rewrite
 
 logger = logging.getLogger(__name__)
 
 # The model a run uses when neither the task nor the agent-config names one; the
-# @ai-sdk/openai-compatible provider forwards it verbatim as the chat model.
+# provider forwards it verbatim as the model.
 DEFAULT_MODEL = os.environ.get("OPENCODE_MODEL", "anthropic/claude-sonnet-5-5")
 ERROR_MESSAGE_LIMIT = 4000
 ROLE_HEADER = "AgentEnv-Role"
 # What agent-env gives an agent for [model.headers]: a JSON object of header names to values.
 MODEL_HEADERS_ENV = "LITELLM_EXTRA_HEADERS"
-# OpenCode's experimental flag for its output-token cap (32,000 by default), checked against opencode-ai 1.17.18. The
-# CLI caps a step at min(the model's limit.output, this value), so limit.output alone can't raise the cap. A name the
-# CLI doesn't know is ignored without an error, so recheck it on every opencode-ai upgrade.
+# OpenCode's experimental flag for its output-token cap (32,000 by default), which alone caps a model with no
+# limit.output; the config declares none, since opencode-ai 1.17.18 refuses a limit without a limit.context, which turns
+# on auto-compaction. opencode_output_cap_test.py checks the name against the pinned CLI, which ignores unknown ones.
 OUTPUT_TOKEN_MAX_ENV = "OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX"
 
 # Root under which each A2A context_id gets its own OpenCode data dir; lives
@@ -313,10 +322,10 @@ def _build_config(
     environ: Mapping[str, str] = os.environ,
     instructions: list[str] | None = None,
     builtin_tools: OpenCodeTools | None = None,
-    max_output_tokens: int | None = None,
     armed: bool = False,
     *,
     web_tools: bool,
+    api: str | None = None,
 ) -> dict:
     """Assemble the inline OpenCode config passed via OPENCODE_CONFIG_CONTENT.
 
@@ -324,6 +333,9 @@ def _build_config(
     is no on-disk config to race on. On an armed clock only the endpoint is enabled, whose calls the relay dates, so a
     provider a project's config adds can't send the model the machine's date."""
     options: dict = {"baseURL": _base_url(environ), "apiKey": "{env:LITELLM_API_KEY}"}
+    api = api or model_api(model)
+    if api == "messages":
+        headers = {"anthropic-beta": ANTHROPIC_BETAS, **headers}
     if headers:
         options["headers"] = dict(headers)
 
@@ -331,7 +343,7 @@ def _build_config(
         "$schema": "https://opencode.ai/config.json",
         "provider": {
             "litellm": {
-                "npm": "@ai-sdk/openai-compatible",
+                "npm": PROVIDER_PACKAGES[api],
                 "name": "LiteLLM",
                 "options": options,
                 # Declaring image input is required for OpenCode to forward
@@ -356,12 +368,7 @@ def _build_config(
                 "models": {model: {
                     "name": model,
                     "modalities": {"input": ["text", "image"], "output": ["text"]},
-                    "options": {
-                        "additional_drop_params": ["tool_choice"],
-                        **({"reasoningEffort": effort} if effort else {}),
-                    },
-                    # Output only: a limit.context would turn on OpenCode's auto-compaction.
-                    **({"limit": {"output": max_output_tokens}} if max_output_tokens else {}),
+                    "options": model_options(api, effort),
                 }},
             }
         },
@@ -387,6 +394,28 @@ def _build_config(
         config["mcp"] = mcp
 
     return config
+
+
+def _call_rewrite(api: str, *, uncapped: bool) -> Callable[[bytes], Awaitable[bytes]]:
+    """The turn's relay's rewrite of each model call on ``api``: the env's date (``env_date_rewrite``); on the
+    Responses API with the turn ``uncapped``, the call without the output cap the CLI always sends, as Codex sends
+    none, so the model may produce all it can; and asking only what its model's refusals said it takes (``adapt``)."""
+    async def rewrite(body: bytes) -> bytes:
+        body = await env_date_rewrite(body)
+        if not ((api == "responses" and uncapped) or (api != "chat" and LEARNED)):
+            return body
+        try:
+            call = json.loads(body)
+        except ValueError:
+            return body
+        if not isinstance(call, dict):
+            return body
+        uncap = api == "responses" and uncapped and call.pop("max_output_tokens", None) is not None
+        if not (adapt(api, call) or uncap):
+            return body
+        return json.dumps(call, separators=(",", ":")).encode()
+
+    return rewrite
 
 
 def _system_prompt_file(context_id: str, system_prompt: str) -> Path:
@@ -542,11 +571,20 @@ async def run_opencode(prompt: str, context_id: str, *, aux_callback: Callable[[
                               "effort": kwargs.get("effort")})
         event_callback = _feeding_subagents(context_data_dir(context_id) / SESSION_STORE, aux_callback, event_callback)
     feeding = {"event_callback": event_callback, "thinking": aux_callback is not None}
+    api = kwargs["api"] = kwargs.get("api") or model_api(kwargs.get("model") or DEFAULT_MODEL)
+    capped = bool(kwargs.get("max_output_tokens"))
+    if api == "messages" and not capped:
+        learned = LEARNED.get(kwargs.get("model") or DEFAULT_MODEL)
+        kwargs["max_output_tokens"] = (learned and learned.output_limit) or CLAUDE_OUTPUT_TOKENS
     trajectory: list[dict] = []
     tool_calls = steps = 0
     attempts = 1
     first_failure: str | None = None
-    async with model_relay(_base_url(os.environ).removesuffix("/v1"), calls, rewrite=env_date_rewrite) as relay:
+    async with (model_relay(_base_url(os.environ).removesuffix("/v1"), calls,
+                            rewrite=_call_rewrite(api, uncapped=not capped),
+                            resend=resend(api) if api != "chat" else None, sent=sent(api)) as relay,
+                _tool_files_relay(kwargs.get("mcp_servers")) as mcp_servers):
+        kwargs["mcp_servers"] = mcp_servers
         result = await _run_opencode(prompt, context_id, base_url=relay, timeout_s=timeout_s, max_turns=max_turns,
                                      **feeding, **kwargs)
         while True:
@@ -585,6 +623,9 @@ async def run_opencode(prompt: str, context_id: str, *, aux_callback: Callable[[
     result = replace(result, trajectory=trajectory, tool_call_count=tool_calls, attempts=attempts, steps=steps,
                      error=error[:ERROR_MESSAGE_LIMIT] if error else None)
     result.usage = calls.usage(tool_calls, kwargs.get("model"))
+    if taught := adapted(kwargs.get("model") or DEFAULT_MODEL):
+        # What the model's calls were asked instead of what the task asked, which its refusals taught.
+        result.usage.provider_details["adapted"] = taught
     return result
 
 
@@ -665,6 +706,7 @@ async def _run_opencode(
     base_url: str | None = None,
     max_output_tokens: int | None = None,
     thinking: bool = False,
+    api: str | None = None,
 ) -> OpencodeResult:
     """Run one `opencode run` turn in ``workspace``, its provider calling ``base_url``, the endpoint's when None. ``event_callback`` gets each JSON event as the CLI prints it:
     exactly the events of the returned trajectory, in order. ``builtin_tools`` selects the CLI's own tools, and
@@ -677,7 +719,7 @@ async def _run_opencode(
     ``steps_done`` before it against the limit.
 
     ``max_output_tokens`` raises or lowers the output tokens, reasoning included, one model request may produce; None
-    keeps OpenCode's default of 32,000. ``thinking`` has the CLI print the model's reasoning too, as ``reasoning``
+    keeps OpenCode's default of 32,000 (``run_opencode`` gives a Claude model its limit and a GPT model none). ``thinking`` has the CLI print the model's reasoning too, as ``reasoning``
     events."""
     model = model or DEFAULT_MODEL
     attribution = _attribution_headers(project_id, task_id)
@@ -698,8 +740,8 @@ async def _run_opencode(
     armed = clock_armed()
     config = _build_config(model, mcp_servers, provider_headers(os.environ, attribution), role, effort,
                            environ={**os.environ, "LITELLM_BASE_URL": base_url} if base_url else os.environ,
-                           instructions=instructions, builtin_tools=builtin_tools,
-                           max_output_tokens=max_output_tokens, armed=armed, web_tools=web_tools)
+                           instructions=instructions, builtin_tools=builtin_tools, armed=armed,
+                           web_tools=web_tools, api=api)
 
     # Resume a specific session by id (multi-turn continuity). `--continue`
     # does NOT replay history to the model; `-s <session_id>` does. First turn
@@ -1036,3 +1078,185 @@ def _join_tags(configured: str, run: str) -> str:
 
 # The CLI's own web tools: what a deploy_agent web_tools False denies.
 _WEB_TOOLS = ("websearch", "webfetch")
+
+
+@contextlib.asynccontextmanager
+async def _tool_files_relay(mcp_servers: dict[str, dict] | None):
+    """The turn's MCP servers, reached through a loopback relay that passes every request and answer on as it is but
+    for a tool result's embedded file that has text, which goes as a text resource (``_text_files``). opencode-ai
+    1.17.18 drops a file of any type but an image or a PDF ("Binary MCP resource omitted"), and gives a PDF only to a
+    model that declares pdf input, so a tool's file (a .txt, a .csv, a PDF) never reached the model; a text resource's
+    text goes into the tool result. A legacy HTTP+SSE server's messages go to the endpoint its stream names, which
+    the relay names at itself (``_sse_endpoint``). Yields the servers, their urls at the relay."""
+    if not mcp_servers:
+        yield mcp_servers
+        return
+    token = secrets.token_hex(16)
+    names = list(mcp_servers)
+    async with ClientSession(timeout=ClientTimeout(total=None)) as client:
+        async def forward(request: web.Request) -> web.StreamResponse:
+            index = request.match_info["index"]
+            if request.match_info["token"] != token or not index.isdigit() or int(index) >= len(names):
+                raise web.HTTPNotFound()
+            server = URL(mcp_servers[names[int(index)]]["url"])
+            tail = request.match_info.get("tail")
+            target = server if tail is None else server.with_path("/" + tail)
+            prefix = f"/{token}/{index}"
+            headers = {k: v for k, v in request.headers.items() if k.lower() not in _RELAY_REQUEST_DROP}
+            headers["Accept-Encoding"] = "identity"
+            async with client.request(request.method, target, params=request.query, data=await request.read(),
+                                      headers=headers) as answer:
+                response = web.StreamResponse(status=answer.status, headers={
+                    k: v for k, v in answer.headers.items() if k.lower() not in _RELAY_ANSWER_DROP})
+                await response.prepare(request)
+                try:
+                    if answer.content_type == "text/event-stream":
+                        pending = b""
+                        async for chunk in answer.content.iter_any():
+                            pending += chunk
+                            events, pending = _sse_events(pending)
+                            for event in events:
+                                await response.write(
+                                    await _off_loop(_sse_with_text_files, _sse_endpoint(event, target, prefix)))
+                        if pending:
+                            await response.write(
+                                await _off_loop(_sse_with_text_files, _sse_endpoint(pending, target, prefix)))
+                    elif answer.content_type == "application/json":
+                        await response.write(await _off_loop(_json_with_text_files, await answer.read()))
+                    else:
+                        async for chunk in answer.content.iter_any():
+                            await response.write(chunk)
+                    await response.write_eof()
+                except ConnectionResetError:  # the CLI closed the stream, as it closes its servers' at its end
+                    pass
+                return response
+
+        app = web.Application(client_max_size=_RELAY_MAX_REQUEST_BYTES)
+        app.router.add_route("*", "/{token}/{index}", forward)
+        app.router.add_route("*", "/{token}/{index}/{tail:.*}", forward)
+        # A stream the CLI closes, a server's open GET stream at the turn's end, ends then, not at the server's next
+        # event, which the runner's cleanup would wait for. No access log: one line per tool call would bury the agent's.
+        runner = web.AppRunner(app, access_log=None, handler_cancellation=True)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        port = site._server.sockets[0].getsockname()[1]
+        try:
+            yield {name: {**mcp_servers[name], "url": f"http://127.0.0.1:{port}/{token}/{i}"} for i, name in enumerate(names)}
+        finally:
+            await runner.cleanup()
+
+
+_RELAY_REQUEST_DROP = {"host", "content-length", "transfer-encoding", "connection", "keep-alive", "accept-encoding"}
+# The client session decompresses an answer that came compressed despite the identity asked for, so it goes on
+# without its encoding.
+_RELAY_ANSWER_DROP = {"content-length", "transfer-encoding", "connection", "content-encoding"}
+_RELAY_MAX_REQUEST_BYTES = 256 * 1024 * 1024
+# The most of a tool file's text a tool result carries.
+_TOOL_FILE_TEXT_LIMIT = 200_000
+_PDF_TEXT_TIMEOUT_S = 30
+# An SSE line ends in CRLF, LF or CR, and an event at a blank line: two line ends, in any mix. A CR followed by an LF
+# is one line end, so a lone CR is one only when no LF follows it.
+_SSE_LINE_END = re.compile(rb"\r\n|\r(?!\n)|\n")
+_SSE_EVENT_END = re.compile(rb"(?:\r\n|\r(?!\n)|\n){2}")
+
+
+def _json_with_text_files(body: bytes) -> bytes:
+    """A JSON answer (a JSON-RPC message, or a batch of them) with ``_text_files`` applied; as it came if unchanged."""
+    try:
+        answer = json.loads(body)
+    except ValueError:
+        return body
+    changed = [_text_files(message) for message in (answer if isinstance(answer, list) else [answer])]
+    return json.dumps(answer).encode() if any(changed) else body
+
+
+def _sse_with_text_files(event: bytes) -> bytes:
+    """One server-sent event with its JSON-RPC data put through ``_text_files``; as it came if unchanged."""
+    lines = event.splitlines()
+    data = [line[5:].removeprefix(b" ") for line in lines if line.startswith(b"data:")]
+    try:
+        message = json.loads(b"\n".join(data)) if data else None
+    except ValueError:
+        return event
+    if not _text_files(message):
+        return event
+    first = _SSE_LINE_END.search(event)
+    end = first.group(0) if first else b"\n"
+    kept = [line for line in lines if line and not line.startswith(b"data:")]
+    return end.join([*kept, b"data: " + json.dumps(message).encode()]) + end + end
+
+
+def _sse_endpoint(event: bytes, stream: URL, prefix: str) -> bytes:
+    """A legacy HTTP+SSE server's ``endpoint`` event with its URL, relative to the stream's, named at the relay:
+    ``prefix`` and the URL's path and query, which the relay sends on to the server's origin. The client posts its
+    messages there, and refuses an endpoint on an origin other than its stream's. Any other event as it came."""
+    lines = event.splitlines()
+    fields = [line.partition(b":") for line in lines]
+    if not any(name == b"event" and value.removeprefix(b" ") == b"endpoint" for name, _, value in fields):
+        return event
+    data = b"\n".join(value.removeprefix(b" ") for name, _, value in fields if name == b"data")
+    endpoint = stream.join(URL(data.decode()))
+    first = _SSE_LINE_END.search(event)
+    end = first.group(0) if first else b"\n"
+    kept = [line for line in lines if line and not line.startswith(b"data:")]
+    return end.join([*kept, b"data: " + (prefix + endpoint.raw_path_qs).encode()]) + end + end
+
+
+def _sse_events(pending: bytes) -> tuple[list[bytes], bytes]:
+    """The whole events ``pending`` starts with, each with its blank line, and the rest. A CR that ends the data so
+    far ends a line, as an SSE client reads it; an LF that turns out to follow it is a blank line before the next
+    event, which a client ignores."""
+    events, start = [], 0
+    for end in _SSE_EVENT_END.finditer(pending):
+        events.append(pending[start:end.end()])
+        start = end.end()
+    return events, pending[start:]
+
+
+async def _off_loop(rewrite: Callable[[bytes], bytes], data: bytes) -> bytes:
+    """``rewrite(data)``, in a thread when ``data`` holds a file, since a PDF's text comes from a program."""
+    return await asyncio.to_thread(rewrite, data) if b'"blob"' in data else data
+
+
+def _text_files(message) -> bool:
+    """Turn each embedded file of a tool result that has text (``_file_text``), but an image, into a text resource,
+    in place; whether any was."""
+    result = message.get("result") if isinstance(message, dict) else None
+    content = result.get("content") if isinstance(result, dict) else None
+    changed = False
+    for item in content if isinstance(content, list) else []:
+        resource = item.get("resource") if isinstance(item, dict) and item.get("type") == "resource" else None
+        if not isinstance(resource, dict) or not isinstance(resource.get("blob"), str):
+            continue
+        if str(resource.get("mimeType") or "").startswith("image/"):
+            continue
+        try:
+            text = _file_text(base64.b64decode(resource["blob"]))
+        except ValueError:  # bad base64 (binascii.Error)
+            continue
+        if text is None:
+            continue
+        shown = text[:_TOOL_FILE_TEXT_LIMIT]
+        rest = f"\n[{len(text) - len(shown)} more characters not shown]" if len(shown) < len(text) else ""
+        del resource["blob"]
+        resource["text"] = shown + rest
+        changed = True
+    return changed
+
+
+def _file_text(raw: bytes) -> str | None:
+    """A file's text: a PDF's, by poppler's pdftotext where it is installed (the image has it), else its bytes as
+    UTF-8; None for a file with neither, such as a scanned PDF or binary."""
+    if not raw.startswith(b"%PDF"):
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+    try:
+        done = subprocess.run(["pdftotext", "-layout", "-enc", "UTF-8", "-", "-"], input=raw, capture_output=True,
+                              timeout=_PDF_TEXT_TIMEOUT_S, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    text = done.stdout.decode("utf-8", "replace")
+    return text if text.strip() else None

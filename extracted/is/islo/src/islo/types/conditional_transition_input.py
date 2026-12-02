@@ -8,17 +8,24 @@ import pydantic
 import typing_extensions
 from ..core.pydantic_utilities import UniversalBaseModel, update_forward_refs
 from ..core.serialization import FieldMetadata
+from .conditional_transition_input_from import ConditionalTransitionInputFrom
 from .conditional_transition_input_params_value import ConditionalTransitionInputParamsValue
+from .conditional_transition_input_to import ConditionalTransitionInputTo
+from .transition_target import TransitionTarget
 
 
 class ConditionalTransitionInput(UniversalBaseModel):
+    allowed: typing.Optional[typing.List[str]] = None
+    from_: typing_extensions.Annotated[
+        ConditionalTransitionInputFrom, FieldMetadata(alias="from"), pydantic.Field(alias="from")
+    ]
     id: str
-    from_: typing_extensions.Annotated[str, FieldMetadata(alias="from"), pydantic.Field(alias="from")]
-    to: str
-    when: "LineConditionInput"
     label: typing.Optional[str] = None
     max_iterations: typing.Optional[int] = None
     params: typing.Optional[typing.Dict[str, ConditionalTransitionInputParamsValue]] = None
+    targets: typing.Optional[typing.Dict[str, TransitionTarget]] = None
+    to: ConditionalTransitionInputTo
+    when: "LineConditionInput"
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
 

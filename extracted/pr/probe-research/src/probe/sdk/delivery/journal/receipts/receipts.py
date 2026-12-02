@@ -261,7 +261,7 @@ class ReceiptsMixin:
             refusal = self._append_headroom() or self._staging_headroom(fields["src_path"])
             if refusal:
                 raise OutboxFull(refusal)
-            op = self._base_op("upload", fields.get("run_ref"))
+            op = self._base_op("upload", fields.get("run_ref"), anchor_run=get_anchor_run(fields))
             staging = self.blobs_dir / f".staging-{op['op_id']}"
             source = Path(fields["src_path"])
             try:
@@ -433,3 +433,4 @@ from probe.sdk.delivery.journal.journal import Journal  # noqa: E402 -- pieces n
 from probe.sdk.delivery.journal.headroom import OutboxFull  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.receipts.index import RECEIPT_INDEX_VERSION  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.uploads import snapshot_file  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.append import get_anchor_run  # noqa: E402 -- pieces need each other; the front door loads this one first

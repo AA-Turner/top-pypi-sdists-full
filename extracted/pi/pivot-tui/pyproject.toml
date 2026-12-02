@@ -1,0 +1,48 @@
+[project]
+name = "pivot-tui"
+version = "0.12.8"
+description = "Textual-based TUI for the Pivot pipeline framework"
+requires-python = ">=3.13,<3.14"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Sami Jawhar", email = "sami@metr.org" }]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Operating System :: POSIX",
+  "Programming Language :: Python :: 3.13",
+]
+dependencies = [
+    "pivot>=0.12.8",
+    "textual>=7.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/sjawhar/pivot"
+Documentation = "https://sjawhar.github.io/pivot/"
+Repository = "https://github.com/sjawhar/pivot"
+Issues = "https://github.com/sjawhar/pivot/issues"
+
+[build-system]
+requires = ["uv_build>=0.9.18,<0.10.0"]
+build-backend = "uv_build"
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=7.0",
+  "pytest-asyncio>=0.24.0",
+  "pytest-mock>=3.15.1",
+]
+
+[tool.uv.sources]
+pivot = { workspace = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-v", "--strict-markers", "--tb=short"]
+markers = [
+  "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+  "integration: marks tests as integration tests",
+]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

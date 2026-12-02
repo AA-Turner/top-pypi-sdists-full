@@ -24,7 +24,7 @@ from tdda.constraints.base import (
     DatasetConstraints,
     FieldConstraints,
     Verification,
-    constraints_from_path_or_dict,
+    constraints_from_path_or_object,
     CONSTRAINT_SUFFIX_MAP,
     PassFailCount,
 )
@@ -622,8 +622,9 @@ def verify_db_table(
         dbtype: Database type (e.g. ``'postgres'``, ``'mysql'``).
         db: Database connection object.
         tablename: Name of the table to verify.
-        constraints_path: Path to a JSON ``.tdda`` file, or an
-            in-memory ``DatasetConstraints`` object.
+        constraints_path: Path to a JSON ``.tdda`` file, an in-memory
+            ``DatasetConstraints`` object, or a dictionary with the
+            structure of a ``.tdda`` file.
         epsilon: Tolerance for min/max constraint checks, as a
             proportion of the constraint value. For example, ``0.01``
             allows values up to 1% larger than a max constraint without
@@ -690,7 +691,7 @@ def verify_db_table(
     if not dbv.table_exists(tablename):
         print('No table %s' % tablename, file=sys.stderr)
         sys.exit(1)
-    constraints = DatasetConstraints(loadpath=constraints_path)
+    constraints = constraints_from_path_or_object(constraints_path)
     return dbv.verify(
         constraints,
         VerificationClass=DatabaseVerification,
@@ -718,8 +719,9 @@ def detect_db_table(
         dbtype: Database type (e.g. ``'postgres'``, ``'mysql'``).
         dbc: Database connection object.
         tablename: Name of the table to check.
-        constraints_path: Path to a JSON ``.tdda`` file, or an
-            in-memory ``DatasetConstraints`` object.
+        constraints_path: Path to a JSON ``.tdda`` file, an in-memory
+            ``DatasetConstraints`` object, or a dictionary with the
+            structure of a ``.tdda`` file.
         destination: Destination for output records.
         epsilon: Tolerance for min/max constraint checks, as a
             proportion of the constraint value. For example, ``0.01``
@@ -756,7 +758,7 @@ def detect_db_table(
         type_checking=type_checking,
         **kwargs,
     )
-    constraints = constraints_from_path_or_dict(constraints_path)
+    constraints = constraints_from_path_or_object(constraints_path)
     return detector.detect(constraints, destination, **kwargs)
 
 

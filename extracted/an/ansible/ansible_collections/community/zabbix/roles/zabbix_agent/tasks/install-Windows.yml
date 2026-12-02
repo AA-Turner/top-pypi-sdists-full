@@ -66,8 +66,8 @@
 
     - name: Download Zabbix Agent
       ansible.windows.win_get_url:
-        url: "{{ zabbix_agent_win_download_url }}"
-        dest: "{{ _zabbix_agent_win_userprofile_path.stdout | trim }}/Downloads/{{ zabbix_agent_win_package }}"
+        url: "{{ zabbix_agent_download_url }}"
+        dest: "{{ _zabbix_agent_win_userprofile_path.stdout | trim }}/Downloads/{{ zabbix_agent_download_filename }}"
         url_username: "{{ zabbix_download_user | default(omit) }}"
         url_password: "{{ zabbix_download_pass | default(omit) }}"
         force: false
@@ -82,19 +82,17 @@
     # Would be sweet if this worked.
     #- name: Install Zabbix Agent
     #  ansible.windows.win_package:
-    #    path: "C:/Users/{{ ansible_user }}/Downloads/{{ zabbix_agent_win_download_package }}"
+    #    path: "C:/Users/{{ ansible_user }}/Downloads/{{ zabbix_agent_download_filename }}"
     #    arguments: "/l*v zabbix.log /i /qn SERVER={{ zabbix_agent_server }}"
     #  register: _res
 
     # https://www.zabbix.com/documentation/current/en/manual/installation/install_from_packages/win_msi
+    # cmd: form needed so MSI public properties with spaces can use the
+    # PROPERTY="value" quoting msiexec requires.
     - name: Install Zabbix Agent
       ansible.windows.win_command:
         chdir: "{{ _zabbix_agent_win_userprofile_path.stdout | trim }}/Downloads"
-        argv:
-          - msiexec
-          - /i
-          #- "/l*v zabbix-install.log"
-          - "{{ zabbix_agent_win_package }}"
-          - /qn
-          - "SERVER={{ zabbix_agent_server }}"
-          - "INSTALLFOLDER={{ zabbix_agent_win_install_dir }}"
+        cmd: >-
+          msiexec /i "{{ zabbix_agent_download_filename }}" /qn
+          SERVER="{{ zabbix_agent_server }}"
+          INSTALLFOLDER="{{ zabbix_agent_win_install_dir | replace('/', '\\') }}"

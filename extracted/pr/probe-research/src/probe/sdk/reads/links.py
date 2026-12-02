@@ -29,13 +29,6 @@ _ROUTES = {
     "paper": "papers",
 }
 
-#: Kinds whose page is NESTED under another entity's: (parent segment, own segment).
-#: A trial's page is the canonical shareable rollout link but needs the RUN id too,
-#: so it cannot be a row in `_ROUTES`.
-_NESTED_ROUTES = {
-    "trial": ("runs", "trials"),
-}
-
 #: Set when the API host does not name the dashboard (self-hosted, hosted MCP). Never guessed.
 DASHBOARD_URL_ENV = "PROBE_DASHBOARD_URL"
 
@@ -97,28 +90,20 @@ def entity_url(
     kind: str,
     entity_id: str | None,
     *,
-    parent_id: str | None = None,
     api_base_url: str | None = None,
     env: Mapping[str, str] | None = None,
 ) -> str | None:
     """Link to one entity's dashboard page, or ``None`` if it has no page. ``env``: as
     `dashboard_base_url`.
 
-    ``None`` for: unroutable kind, missing id, nested kind without ``parent_id``, or
-    unknown dashboard origin; callers say nothing. A half-built `/runs//trials/<id>`
-    looks real and 404s, which a reader blames on the record.
+    ``None`` for: unroutable kind, missing id, or unknown dashboard origin; callers say
+    nothing.
     """
     if not entity_id:
         return None
     base = dashboard_base_url(api_base_url, env=env)
     if not base:
         return None
-    nested = _NESTED_ROUTES.get(str(kind))
-    if nested:
-        parent_route, own_route = nested
-        if not parent_id:
-            return None
-        return f"{base}/{parent_route}/{parent_id}/{own_route}/{entity_id}"
     route = _ROUTES.get(str(kind))
     if not route:
         return None

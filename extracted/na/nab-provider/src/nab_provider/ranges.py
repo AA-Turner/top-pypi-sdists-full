@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 __all__ = ["VersionRange"]
 
+
 # More exclusions make the requirement harder to read than the original range.
 _MAX_EXCLUSIONS = 3
 

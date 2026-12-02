@@ -1,0 +1,301 @@
+name: Release
+
+# Wheels, the sdist and the npm packages are built for every run. Run it by hand
+# (workflow_dispatch) to try the build without publishing. Publishing a GitHub release uploads
+# to PyPI and npm through trusted publishing (OIDC, environments "pypi" and "npm"); no API
+# token is involved.
+
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: What to build
+        type: choice
+        options: [all, windows, npm]
+        default: all
+  release:
+    types: [published]
+
+jobs:
+  # The live view (app/: Buerligons from npm in a page that joins the session): built once, then part of the sdist
+  # and of every wheel, in src/smlibpy/mcp/app
+  app:
+    name: app
+    if: github.event_name == 'release' || inputs.only != 'npm'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24
+      - name: Build the app
+        working-directory: app
+        run: |
+          npm ci
+          npm run build
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: app
+          path: src/smlibpy/mcp/app
+
+  sdist:
+    name: sdist
+    if: github.event_name == 'release' || inputs.only == 'all'
+    needs: app
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: app
+          path: src/smlibpy/mcp/app
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version: "3.12"
+      - name: The release tag matches the package version
+        if: github.event_name == 'release'
+        run: |
+          version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          test "${GITHUB_REF_NAME}" = "v${version}" || { echo "tag ${GITHUB_REF_NAME} but version ${version}"; exit 1; }
+      - name: Build the sdist
+        run: pipx run build --sdist
+      - name: The sdist builds on its own
+        run: |
+          python -m venv "$RUNNER_TEMP/from-sdist"
+          "$RUNNER_TEMP/from-sdist/bin/pip" install dist/*.tar.gz
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/from-sdist/bin/python" -c "import math, smlibpy as s; v = (s.Box(10, 10, 10) - s.Cylinder(2, 20)).volume; print(v); assert abs(v / (1000 - 40 * math.pi) - 1) < 1e-6"
+          "$RUNNER_TEMP/from-sdist/bin/python" -c "from smlibpy.mcp import app; assert (app.PACKAGED / 'index.html').is_file(), 'the live view is not in the package'"
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: dist-sdist
+          path: dist/*.tar.gz
+
+  # A job for each system and Python, side by side: one after the other on one runner, the ten
+  # wheels of macOS (each tested, x86_64 under Rosetta) took about three hours
+  wheels:
+    name: wheels ${{ matrix.os }} ${{ matrix.python }}
+    if: github.event_name == 'release' || inputs.only == 'all'
+    needs: app
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-latest builds arm64 and, cross-compiled, x86_64 (see pyproject.toml)
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+        # (the Pythons of tool.cibuildwheel.build in pyproject.toml)
+        python: [cp310, cp311, cp312, cp313, cp314, cp315]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: app
+          path: src/smlibpy/mcp/app
+      - uses: pypa/cibuildwheel@v4.2.1
+        env:
+          CIBW_BUILD: ${{ matrix.python }}-*
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: dist-wheels-${{ matrix.os }}-${{ matrix.python }}
+          path: wheelhouse/*.whl
+
+  # Windows compiles the kernel far slower than the others; its wheels follow on their own,
+  # into the same release, so the rest need not wait for them. A job for each Python, as for the
+  # others: on one runner the tests' second run (cp311, after cp310's) ran eleven times slower from
+  # its middle on, and three time limits failed; no first run on a runner has slowed down
+  wheels-windows:
+    name: wheels windows-latest ${{ matrix.python }}
+    if: github.event_name == 'release' || inputs.only != 'npm'
+    needs: app
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: [cp310, cp311, cp312, cp313, cp314, cp315]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: app
+          path: src/smlibpy/mcp/app
+      # Ninja uses every core; it needs the compiler's environment, which vcvars64.bat sets up.
+      - name: The compiler's environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$' -and [Environment]::GetEnvironmentVariable($Matches[1]) -ne $Matches[2]) {
+              "$($Matches[1])=$($Matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
+          }
+      # MSVC needs about 55 minutes for the kernel here, and ccache finds nothing to reuse. So the
+      # kernel is compiled on its own, and the wheel links it.
+      - name: The kernel, compiled once
+        run: |
+          cmake -S . -B C:/smlibpy-kernel -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=cl -DSMLIBPY_KERNEL_ONLY=ON
+          cmake --build C:/smlibpy-kernel
+      - uses: pypa/cibuildwheel@v4.2.1
+        env:
+          CIBW_ENVIRONMENT_WINDOWS: CMAKE_GENERATOR=Ninja CXX=cl SMLIBPY_KERNEL_DIR=C:/smlibpy-kernel
+          CIBW_BUILD: ${{ matrix.python }}-win_amd64
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: windows-wheels-${{ matrix.python }}
+          path: wheelhouse/*.whl
+
+  publish:
+    name: publish to PyPI
+    needs: [sdist, wheels]
+    if: github.event_name == 'release' && github.event.action == 'published'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/smlibpy
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Only wheels and the sdist get uploaded
+        run: |
+          ls -l dist
+          test -z "$(find dist -mindepth 1 ! -name '*.whl' ! -name '*.tar.gz')"
+          test -n "$(find dist -name '*.tar.gz')"
+      - uses: pypa/gh-action-pypi-publish@v1.14.2
+
+  # @classcad/smlibwasm: the WebAssembly module and the TypeScript port (js/), published to npm
+  # through trusted publishing (OIDC, environment "npm"; no token is involved) and attached to
+  # the GitHub release with the module's two files; then @classcad/smlibpy-three
+  # (smlibpy-three/), smlibwasm's API for three.js, at the same version and depending on it
+  npm:
+    name: npm package
+    if: github.event_name == 'release' || inputs.only == 'all' || inputs.only == 'npm'
+    runs-on: ubuntu-latest
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@classcad/smlibwasm
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      EMSDK_VERSION: 6.0.12
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: The release tag matches the package version
+        if: github.event_name == 'release'
+        run: |
+          version=$(node -p "require('./js/package.json').version")
+          test "${GITHUB_REF_NAME}" = "v${version}" || { echo "tag ${GITHUB_REF_NAME} but version ${version}"; exit 1; }
+          grep -q "export const version = '${version}'" js/src/index.ts || { echo "js/src/index.ts does not say version ${version}"; exit 1; }
+      - name: smlibpy-three's version is smlibwasm's
+        run: |
+          version=$(node -p "require('./js/package.json').version")
+          three=$(node -p "require('./smlibpy-three/package.json').version")
+          test "${three}" = "${version}" || { echo "smlibpy-three is ${three} but smlibwasm ${version}"; exit 1; }
+          grep -q "export const version = '${version}'" smlibpy-three/src/index.ts || { echo "smlibpy-three/src/index.ts does not say version ${version}"; exit 1; }
+      - uses: actions/cache@v6.1.0
+        with:
+          path: ~/emsdk
+          key: emsdk-${{ env.EMSDK_VERSION }}
+      - name: Emscripten
+        run: |
+          [ -d ~/emsdk ] || git clone --depth 1 --branch "$EMSDK_VERSION" https://github.com/emscripten-core/emsdk.git ~/emsdk
+          ~/emsdk/emsdk install "$EMSDK_VERSION"
+          ~/emsdk/emsdk activate "$EMSDK_VERSION"
+      - name: Build the module
+        run: sh js/scripts/build-wasm.sh
+      - name: Install
+        working-directory: js
+        run: npm ci
+      - name: Test
+        working-directory: js
+        run: npm test
+      # prepack compiles dist afresh and copies the license texts in
+      - name: Pack
+        working-directory: js
+        run: npm pack
+      # smlibpy-three on the smlibwasm built above (js/ by path, as in the repository)
+      - name: smlibpy-three, install and test
+        working-directory: smlibpy-three
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+      # the packed package depends on this release's smlibwasm, not on js/ (prepack refuses the
+      # path), and holds dist compiled afresh and the license text
+      - name: smlibpy-three, pack
+        working-directory: smlibpy-three
+        run: |
+          npm pkg set "dependencies.@classcad/smlibwasm=^$(node -p "require('../js/package.json').version")"
+          npm pack
+      # trusted publishing needs npm 11.5.1 or later; publishing the packed file runs no scripts
+      - name: Publish to npm
+        if: github.event_name == 'release' && github.event.action == 'published'
+        working-directory: js
+        run: |
+          npm install -g npm@11.19.0
+          # (a release cut again publishes nothing twice: npm refuses a version it has, and the
+          # files below still go to the release)
+          version=$(node -p "require('./package.json').version")
+          if npm view "@classcad/smlibwasm@${version}" version >/dev/null 2>&1; then
+            echo "@classcad/smlibwasm ${version} is on npm already: not published again"
+          else
+            npm publish ./classcad-smlibwasm-*.tgz
+          fi
+      # trusted publishing only takes a package npm has: smlibpy-three's first version is published
+      # by hand (the file attached to the release below), and its trusted publisher is then this
+      # workflow, as smlibwasm's is
+      - name: Publish smlibpy-three to npm
+        if: github.event_name == 'release' && github.event.action == 'published'
+        working-directory: smlibpy-three
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if ! npm view @classcad/smlibpy-three name >/dev/null 2>&1; then
+            echo "::warning::@classcad/smlibpy-three is not on npm yet: publish classcad-smlibpy-three-${version}.tgz of this release by hand, then make this workflow its trusted publisher"
+          elif npm view "@classcad/smlibpy-three@${version}" version >/dev/null 2>&1; then
+            echo "@classcad/smlibpy-three ${version} is on npm already: not published again"
+          else
+            npm publish ./classcad-smlibpy-three-*.tgz
+          fi
+      - name: The package and the module as files of the release
+        if: github.event_name == 'release' && github.event.action == 'published'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload --clobber "$GITHUB_REF_NAME" js/classcad-smlibwasm-*.tgz js/wasm/smlibwasm.wasm js/wasm/smlibwasm.mjs smlibpy-three/classcad-smlibpy-three-*.tgz
+
+  publish-windows:
+    name: publish the Windows wheels to PyPI
+    needs: [publish, wheels-windows]
+    if: github.event_name == 'release' && github.event.action == 'published'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/smlibpy
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          pattern: windows-wheels-*
+          path: dist
+          merge-multiple: true
+      - name: Only wheels get uploaded
+        run: |
+          ls -l dist
+          test -z "$(find dist -mindepth 1 ! -name '*.whl')"
+      - uses: pypa/gh-action-pypi-publish@v1.14.2

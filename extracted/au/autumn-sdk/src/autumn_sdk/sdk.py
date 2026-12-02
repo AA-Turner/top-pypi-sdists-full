@@ -526,7 +526,7 @@ class Autumn(BaseSDK):
         :param feature_id: The ID of the feature to track usage for. Required if event_name is not provided.
         :param entity_id: The ID of the entity for entity-scoped balances (e.g., per-seat limits).
         :param event_name: Event name to track usage for. Use instead of feature_id when multiple features should be tracked from a single event.
-        :param value: The amount of usage to record. Defaults to 1. Use negative values to credit balance (e.g., when removing a seat).
+        :param value: The amount of usage to record. Defaults to 1. Use negative values to credit balance (e.g., when removing a seat). Must be between -1e19 and 1e19, exclusive.
         :param properties: Additional properties to attach to this usage event.
         :param idempotency_key: Deduplicates this track: a second track with the same key within 24 hours is ignored, and answered with a 409 `duplicate_idempotency_key`. The key is shared with the edge cache, so a track recorded there and resent to Autumn under the same key counts once.
         :param timestamp: Unix timestamp in milliseconds to use for the usage event. Defaults to the current time.
@@ -647,7 +647,7 @@ class Autumn(BaseSDK):
         :param feature_id: The ID of the feature to track usage for. Required if event_name is not provided.
         :param entity_id: The ID of the entity for entity-scoped balances (e.g., per-seat limits).
         :param event_name: Event name to track usage for. Use instead of feature_id when multiple features should be tracked from a single event.
-        :param value: The amount of usage to record. Defaults to 1. Use negative values to credit balance (e.g., when removing a seat).
+        :param value: The amount of usage to record. Defaults to 1. Use negative values to credit balance (e.g., when removing a seat). Must be between -1e19 and 1e19, exclusive.
         :param properties: Additional properties to attach to this usage event.
         :param idempotency_key: Deduplicates this track: a second track with the same key within 24 hours is ignored, and answered with a 409 `duplicate_idempotency_key`. The key is shared with the edge cache, so a track recorded there and resent to Autumn under the same key counts once.
         :param timestamp: Unix timestamp in milliseconds to use for the usage event. Defaults to the current time.

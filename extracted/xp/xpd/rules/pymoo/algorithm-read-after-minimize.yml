@@ -1,0 +1,64 @@
+id: algorithm-read-after-minimize
+language: python
+severity: error
+message: minimize ran a deep copy of $ALG and left $ALG itself untouched, so $ALG.$ATTR holds nothing from the run. After a run of 10 generations, pop, opt and n_gen were None, result() raised TypeError, and the callback had 0 records. Read $RES.algorithm.$ATTR from the result of minimize.
+rule:
+  kind: attribute
+  all:
+    - has: { field: attribute, pattern: $ATTR, regex: '^(pop|opt|off|n_gen|n_iter|history|callback|result)$' }
+    - has: { field: object, kind: identifier, pattern: $ALG }
+    - not: { inside: { kind: assignment, field: left } }
+    - inside:
+        stopBy: { any: [{ kind: function_definition }, { kind: lambda }, { kind: class_definition }] }
+        all:
+          - not: { any: [{ kind: function_definition }, { kind: lambda }, { kind: class_definition }, { kind: decorated_definition }] }
+          - follows:
+              stopBy: end
+              kind: expression_statement
+              has: { matches: run-of-alg }
+    - not:
+        inside:
+          stopBy: end
+          any:
+            - kind: for_statement
+              has: { field: left, any: [{ pattern: $ALG }, { has: { stopBy: end, kind: identifier, pattern: $ALG } }] }
+            - any: [{ kind: list_comprehension }, { kind: dictionary_comprehension }, { kind: set_comprehension }, { kind: generator_expression }]
+              has: { kind: for_in_clause, has: { field: left, any: [{ pattern: $ALG }, { has: { stopBy: end, kind: identifier, pattern: $ALG } }] } }
+    - not:
+        inside:
+          stopBy: end
+          follows:
+            stopBy: end
+            all:
+              - has: { stopBy: end, kind: assignment, has: { field: left, any: [{ pattern: $ALG }, { has: { stopBy: end, kind: identifier, pattern: $ALG } }] } }
+              - follows:
+                  stopBy: end
+                  kind: expression_statement
+                  has: { matches: run-of-alg }
+    - not:
+        inside:
+          stopBy: end
+          any: [{ kind: for_statement }, { kind: while_statement }, { kind: if_statement }, { kind: with_statement }, { kind: try_statement }]
+          has: { stopBy: end, kind: assignment, has: { field: left, any: [{ pattern: $ALG }, { has: { stopBy: end, kind: identifier, pattern: $ALG } }] } }
+    - not:
+        inside:
+          kind: module
+          stopBy: end
+          has: { stopBy: end, kind: call, has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(setup|next|infill|advance|ask|tell)$' } }, { has: { field: object, pattern: $ALG } }] } }
+    - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: named_expression, has: { field: name, pattern: $ALG } } } }
+utils:
+  run-of-alg:
+    kind: assignment
+    all:
+      - has: { field: left, kind: identifier, pattern: $RES }
+      - has:
+          field: right
+          kind: call
+          all:
+            - has: { field: function, regex: '^minimize$' }
+            - has: { field: arguments, has: { nthChild: { position: 2, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, kind: identifier, pattern: $ALG } }
+            - not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^copy_algorithm$' } } } }
+            - not: { has: { field: arguments, has: { kind: dictionary_splat } } }
+            - matches: pymoo-minimize
+fix: $RES.algorithm.$ATTR
+metadata: { fix: unsafe, since: "0.6" }

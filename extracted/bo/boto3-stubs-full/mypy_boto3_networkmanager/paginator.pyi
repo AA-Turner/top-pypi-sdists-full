@@ -27,6 +27,7 @@ Usage::
         GetNetworkRoutesPaginator,
         GetNetworkTelemetryPaginator,
         GetSitesPaginator,
+        GetSseConnectRoutesPaginator,
         GetTransitGatewayConnectPeerAssociationsPaginator,
         GetTransitGatewayRegistrationsPaginator,
         ListAttachmentNatConfigurationsPaginator,
@@ -42,6 +43,9 @@ Usage::
         ListCoreNetworkRoutingInformationPaginator,
         ListCoreNetworksPaginator,
         ListPeeringsPaginator,
+        ListSSERegionsPaginator,
+        ListSseConnectTransitGatewayAttachmentsPaginator,
+        ListSseConnectsPaginator,
     )
 
     session = Session()
@@ -62,6 +66,7 @@ Usage::
     get_network_routes_paginator: GetNetworkRoutesPaginator = client.get_paginator("get_network_routes")
     get_network_telemetry_paginator: GetNetworkTelemetryPaginator = client.get_paginator("get_network_telemetry")
     get_sites_paginator: GetSitesPaginator = client.get_paginator("get_sites")
+    get_sse_connect_routes_paginator: GetSseConnectRoutesPaginator = client.get_paginator("get_sse_connect_routes")
     get_transit_gateway_connect_peer_associations_paginator: GetTransitGatewayConnectPeerAssociationsPaginator = client.get_paginator("get_transit_gateway_connect_peer_associations")
     get_transit_gateway_registrations_paginator: GetTransitGatewayRegistrationsPaginator = client.get_paginator("get_transit_gateway_registrations")
     list_attachment_nat_configurations_paginator: ListAttachmentNatConfigurationsPaginator = client.get_paginator("list_attachment_nat_configurations")
@@ -77,6 +82,9 @@ Usage::
     list_core_network_routing_information_paginator: ListCoreNetworkRoutingInformationPaginator = client.get_paginator("list_core_network_routing_information")
     list_core_networks_paginator: ListCoreNetworksPaginator = client.get_paginator("list_core_networks")
     list_peerings_paginator: ListPeeringsPaginator = client.get_paginator("list_peerings")
+    list_sse_regions_paginator: ListSSERegionsPaginator = client.get_paginator("list_sse_regions")
+    list_sse_connect_transit_gateway_attachments_paginator: ListSseConnectTransitGatewayAttachmentsPaginator = client.get_paginator("list_sse_connect_transit_gateway_attachments")
+    list_sse_connects_paginator: ListSseConnectsPaginator = client.get_paginator("list_sse_connects")
     ```
 """
 
@@ -118,6 +126,8 @@ from .type_defs import (
     GetNetworkTelemetryResponseTypeDef,
     GetSitesRequestPaginateTypeDef,
     GetSitesResponseTypeDef,
+    GetSseConnectRoutesRequestPaginateTypeDef,
+    GetSseConnectRoutesResponseTypeDef,
     GetTransitGatewayConnectPeerAssociationsRequestPaginateTypeDef,
     GetTransitGatewayConnectPeerAssociationsResponseTypeDef,
     GetTransitGatewayRegistrationsRequestPaginateTypeDef,
@@ -148,6 +158,12 @@ from .type_defs import (
     ListCoreNetworksResponseTypeDef,
     ListPeeringsRequestPaginateTypeDef,
     ListPeeringsResponseTypeDef,
+    ListSseConnectsRequestPaginateTypeDef,
+    ListSseConnectsResponseTypeDef,
+    ListSseConnectTransitGatewayAttachmentsRequestPaginateTypeDef,
+    ListSseConnectTransitGatewayAttachmentsResponseTypeDef,
+    ListSSERegionsRequestPaginateTypeDef,
+    ListSSERegionsResponseTypeDef,
 )
 
 if sys.version_info >= (3, 12):
@@ -171,6 +187,7 @@ __all__ = (
     "GetNetworkRoutesPaginator",
     "GetNetworkTelemetryPaginator",
     "GetSitesPaginator",
+    "GetSseConnectRoutesPaginator",
     "GetTransitGatewayConnectPeerAssociationsPaginator",
     "GetTransitGatewayRegistrationsPaginator",
     "ListAttachmentNatConfigurationsPaginator",
@@ -186,6 +203,9 @@ __all__ = (
     "ListCoreNetworkRoutingInformationPaginator",
     "ListCoreNetworksPaginator",
     "ListPeeringsPaginator",
+    "ListSSERegionsPaginator",
+    "ListSseConnectTransitGatewayAttachmentsPaginator",
+    "ListSseConnectsPaginator",
 )
 
 if TYPE_CHECKING:
@@ -460,6 +480,24 @@ class GetSitesPaginator(_GetSitesPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/paginator/GetSites.html#NetworkManager.Paginator.GetSites.paginate)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/paginators/#getsitespaginator)
+        """
+
+if TYPE_CHECKING:
+    _GetSseConnectRoutesPaginatorBase = Paginator[GetSseConnectRoutesResponseTypeDef]
+else:
+    _GetSseConnectRoutesPaginatorBase = Paginator  # type: ignore[assignment]
+
+class GetSseConnectRoutesPaginator(_GetSseConnectRoutesPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/paginator/GetSseConnectRoutes.html#NetworkManager.Paginator.GetSseConnectRoutes)
+    [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/paginators/#getsseconnectroutespaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[GetSseConnectRoutesRequestPaginateTypeDef]
+    ) -> PageIterator[GetSseConnectRoutesResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/paginator/GetSseConnectRoutes.html#NetworkManager.Paginator.GetSseConnectRoutes.paginate)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/paginators/#getsseconnectroutespaginator)
         """
 
 if TYPE_CHECKING:
@@ -752,4 +790,62 @@ class ListPeeringsPaginator(_ListPeeringsPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/paginator/ListPeerings.html#NetworkManager.Paginator.ListPeerings.paginate)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/paginators/#listpeeringspaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListSSERegionsPaginatorBase = Paginator[ListSSERegionsResponseTypeDef]
+else:
+    _ListSSERegionsPaginatorBase = Paginator  # type: ignore[assignment]
+
+class ListSSERegionsPaginator(_ListSSERegionsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/paginator/ListSSERegions.html#NetworkManager.Paginator.ListSSERegions)
+    [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/paginators/#listsseregionspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListSSERegionsRequestPaginateTypeDef]
+    ) -> PageIterator[ListSSERegionsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/paginator/ListSSERegions.html#NetworkManager.Paginator.ListSSERegions.paginate)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/paginators/#listsseregionspaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListSseConnectTransitGatewayAttachmentsPaginatorBase = Paginator[
+        ListSseConnectTransitGatewayAttachmentsResponseTypeDef
+    ]
+else:
+    _ListSseConnectTransitGatewayAttachmentsPaginatorBase = Paginator  # type: ignore[assignment]
+
+class ListSseConnectTransitGatewayAttachmentsPaginator(
+    _ListSseConnectTransitGatewayAttachmentsPaginatorBase
+):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/paginator/ListSseConnectTransitGatewayAttachments.html#NetworkManager.Paginator.ListSseConnectTransitGatewayAttachments)
+    [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/paginators/#listsseconnecttransitgatewayattachmentspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListSseConnectTransitGatewayAttachmentsRequestPaginateTypeDef]
+    ) -> PageIterator[ListSseConnectTransitGatewayAttachmentsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/paginator/ListSseConnectTransitGatewayAttachments.html#NetworkManager.Paginator.ListSseConnectTransitGatewayAttachments.paginate)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/paginators/#listsseconnecttransitgatewayattachmentspaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListSseConnectsPaginatorBase = Paginator[ListSseConnectsResponseTypeDef]
+else:
+    _ListSseConnectsPaginatorBase = Paginator  # type: ignore[assignment]
+
+class ListSseConnectsPaginator(_ListSseConnectsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/paginator/ListSseConnects.html#NetworkManager.Paginator.ListSseConnects)
+    [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/paginators/#listsseconnectspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListSseConnectsRequestPaginateTypeDef]
+    ) -> PageIterator[ListSseConnectsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/paginator/ListSseConnects.html#NetworkManager.Paginator.ListSseConnects.paginate)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/paginators/#listsseconnectspaginator)
         """

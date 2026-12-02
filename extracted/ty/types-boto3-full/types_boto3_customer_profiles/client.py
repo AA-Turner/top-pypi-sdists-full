@@ -32,6 +32,7 @@ from .paginator import (
     ListDomainObjectTypesPaginator,
     ListEventStreamsPaginator,
     ListEventTriggersPaginator,
+    ListIntentTypesPaginator,
     ListObjectTypeAttributesPaginator,
     ListRecommenderFiltersPaginator,
     ListRecommenderRecipesPaginator,
@@ -48,6 +49,8 @@ from .type_defs import (
     AssociateStreamForSegmentsRequestTypeDef,
     BatchGetCalculatedAttributeForProfileRequestTypeDef,
     BatchGetCalculatedAttributeForProfileResponseTypeDef,
+    BatchGetIntentForProfileRequestTypeDef,
+    BatchGetIntentForProfileResponseTypeDef,
     BatchGetProfileRequestTypeDef,
     BatchGetProfileResponseTypeDef,
     BatchPutProfileObjectRequestTypeDef,
@@ -91,6 +94,7 @@ from .type_defs import (
     DeleteEventTriggerResponseTypeDef,
     DeleteIntegrationRequestTypeDef,
     DeleteIntegrationResponseTypeDef,
+    DeleteIntentDefinitionRequestTypeDef,
     DeleteProfileKeyRequestTypeDef,
     DeleteProfileKeyResponseTypeDef,
     DeleteProfileObjectRequestTypeDef,
@@ -132,6 +136,8 @@ from .type_defs import (
     GetIdentityResolutionJobResponseTypeDef,
     GetIntegrationRequestTypeDef,
     GetIntegrationResponseTypeDef,
+    GetIntentDefinitionRequestTypeDef,
+    GetIntentDefinitionResponseTypeDef,
     GetMatchesRequestTypeDef,
     GetMatchesResponseTypeDef,
     GetObjectTypeAttributeStatisticsRequestTypeDef,
@@ -192,6 +198,8 @@ from .type_defs import (
     ListIdentityResolutionJobsResponseTypeDef,
     ListIntegrationsRequestTypeDef,
     ListIntegrationsResponseTypeDef,
+    ListIntentTypesRequestTypeDef,
+    ListIntentTypesResponseTypeDef,
     ListObjectTypeAttributesRequestTypeDef,
     ListObjectTypeAttributesResponseTypeDef,
     ListObjectTypeAttributeValuesRequestTypeDef,
@@ -232,6 +240,8 @@ from .type_defs import (
     PutDomainObjectTypeResponseTypeDef,
     PutIntegrationRequestTypeDef,
     PutIntegrationResponseTypeDef,
+    PutIntentDefinitionRequestTypeDef,
+    PutIntentDefinitionResponseTypeDef,
     PutProfileObjectRequestTypeDef,
     PutProfileObjectResponseTypeDef,
     PutProfileObjectTypeRequestTypeDef,
@@ -345,6 +355,16 @@ class CustomerProfilesClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/batch_get_calculated_attribute_for_profile.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_customer_profiles/client/#batch_get_calculated_attribute_for_profile)
+        """
+
+    def batch_get_intent_for_profile(
+        self, **kwargs: Unpack[BatchGetIntentForProfileRequestTypeDef]
+    ) -> BatchGetIntentForProfileResponseTypeDef:
+        """
+        Returns intents for a profile.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/batch_get_intent_for_profile.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_customer_profiles/client/#batch_get_intent_for_profile)
         """
 
     def batch_get_profile(
@@ -583,6 +603,16 @@ class CustomerProfilesClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_customer_profiles/client/#delete_integration)
         """
 
+    def delete_intent_definition(
+        self, **kwargs: Unpack[DeleteIntentDefinitionRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes the intent definition for an intent domain in a domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/delete_intent_definition.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_customer_profiles/client/#delete_intent_definition)
+        """
+
     def delete_profile(
         self, **kwargs: Unpack[DeleteProfileRequestTypeDef]
     ) -> DeleteProfileResponseTypeDef:
@@ -801,6 +831,16 @@ class CustomerProfilesClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/get_integration.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_customer_profiles/client/#get_integration)
+        """
+
+    def get_intent_definition(
+        self, **kwargs: Unpack[GetIntentDefinitionRequestTypeDef]
+    ) -> GetIntentDefinitionResponseTypeDef:
+        """
+        Returns the intent definition for an intent domain in a domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/get_intent_definition.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_customer_profiles/client/#get_intent_definition)
         """
 
     def get_matches(self, **kwargs: Unpack[GetMatchesRequestTypeDef]) -> GetMatchesResponseTypeDef:
@@ -1111,6 +1151,17 @@ class CustomerProfilesClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_customer_profiles/client/#list_integrations)
         """
 
+    def list_intent_types(
+        self, **kwargs: Unpack[ListIntentTypesRequestTypeDef]
+    ) -> ListIntentTypesResponseTypeDef:
+        """
+        Returns the Predictive Intent types that you can enable in an intent
+        definition, grouped by intent domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/list_intent_types.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_customer_profiles/client/#list_intent_types)
+        """
+
     def list_object_type_attribute_values(
         self, **kwargs: Unpack[ListObjectTypeAttributeValuesRequestTypeDef]
     ) -> ListObjectTypeAttributeValuesResponseTypeDef:
@@ -1314,6 +1365,16 @@ class CustomerProfilesClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/put_integration.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_customer_profiles/client/#put_integration)
+        """
+
+    def put_intent_definition(
+        self, **kwargs: Unpack[PutIntentDefinitionRequestTypeDef]
+    ) -> PutIntentDefinitionResponseTypeDef:
+        """
+        Creates or updates the intent definition for an intent domain in a domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/put_intent_definition.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_customer_profiles/client/#put_intent_definition)
         """
 
     def put_profile_object(
@@ -1528,6 +1589,17 @@ class CustomerProfilesClient(BaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_event_triggers"]
     ) -> ListEventTriggersPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_customer_profiles/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_intent_types"]
+    ) -> ListIntentTypesPaginator:
         """
         Create a paginator for an operation.
 

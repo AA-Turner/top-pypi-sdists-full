@@ -17,7 +17,7 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
-from application_sdk.common._env import env_str as _env_str
+from application_sdk._env import dapr_components_path
 from application_sdk.errors import DependencyUnavailableError
 from application_sdk.main_errors import DaprNotDetectedError
 from application_sdk.observability.logger_adaptor import get_logger
@@ -157,7 +157,7 @@ async def _log_dapr_components(
     for name, comp in registered.items():
         safe_meta = yaml_details.get(name, {})
         if safe_meta:
-            detail = ", ".join("%s=%s" % (k, v) for k, v in safe_meta.items())
+            detail = ", ".join(f"{k}={v}" for k, v in safe_meta.items())
             # conformance: ignore[L006] one-time startup enumeration over discovered dapr components (small, bounded set), not a hot loop; an existing test pins INFO
             logger.info(
                 "Dapr component: %s (type=%s, version=%s) — %s",
@@ -416,7 +416,7 @@ async def _create_infrastructure() -> InfrastructureContext:
 
         await wait_for_dapr_sidecar()
         dapr_client = AsyncDaprClient()
-        components_dir = Path(_env_str("DAPR_COMPONENTS_PATH", "./components"))
+        components_dir = Path(dapr_components_path())
         registered_components = await _log_dapr_components(dapr_client, components_dir)
         logger.info("Dapr sidecar detected — using Dapr infrastructure")
 

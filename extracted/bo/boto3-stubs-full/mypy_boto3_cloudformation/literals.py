@@ -63,6 +63,7 @@ __all__ = (
     "GeneratedTemplateStatusType",
     "GeneratedTemplateUpdateReplacePolicyType",
     "HandlerErrorCodeType",
+    "HookCategoryType",
     "HookFailureModeType",
     "HookInvocationPointType",
     "HookStatusType",
@@ -160,7 +161,7 @@ BeaconStackOperationStatusType = Literal["FAILED", "IN_PROGRESS", "SUCCEEDED"]
 BeforeValueFromType = Literal["ACTUAL_STATE", "PREVIOUS_DEPLOYMENT_STATE"]
 CallAsType = Literal["DELEGATED_ADMIN", "SELF"]
 CapabilityType = Literal["CAPABILITY_AUTO_EXPAND", "CAPABILITY_IAM", "CAPABILITY_NAMED_IAM"]
-CategoryType = Literal["ACTIVATED", "AWS_TYPES", "REGISTERED", "THIRD_PARTY"]
+CategoryType = Literal["ACTIVATED", "AWS_MANAGED", "AWS_TYPES", "REGISTERED", "THIRD_PARTY"]
 ChangeActionType = Literal["Add", "Dynamic", "Import", "Modify", "Remove", "SyncWithActual"]
 ChangeSetCreateCompleteWaiterName = Literal["change_set_create_complete"]
 ChangeSetHooksStatusType = Literal["PLANNED", "PLANNING", "UNAVAILABLE"]
@@ -247,6 +248,7 @@ HandlerErrorCodeType = Literal[
     "Unknown",
     "UnsupportedTarget",
 ]
+HookCategoryType = Literal["CUSTOM", "MANAGED"]
 HookFailureModeType = Literal["FAIL", "WARN"]
 HookInvocationPointType = Literal["PRE_PROVISION"]
 HookStatusType = Literal[
@@ -464,12 +466,14 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
     "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -479,6 +483,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -491,6 +496,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -523,6 +529,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -566,6 +573,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",

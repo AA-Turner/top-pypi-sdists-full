@@ -1,24 +1,26 @@
 ---
 # defaults file for zabbix_agent
 
-zabbix_agent_version_check: true
+zabbix_agent_version_check: "{{ enable_version_check | default(true) }}"
 
 zabbix_agent2: false
 zabbix_agent_releases_url: "https://services.zabbix.com/updates/v1"
 zabbix_agent_version_minor: "*"
 #zabbix_agent_version_long: 7.4.2
 zabbix_agent_package_remove: false
-zabbix_agent_package: "{{ _zabbix_agent_package | default(zabbix_agent2 | ternary('zabbix-agent2', 'zabbix-agent')) }}"
+zabbix_agent_packages:
+  - "{{ zabbix_agent_package | default(_zabbix_agent_package | default(zabbix_agent2 | ternary('zabbix-agent2', 'zabbix-agent'))) }}"
 zabbix_agent_package_state: present
 zabbix_agent_get_package: "{{ _zabbix_agent_get_package | default('zabbix-get') }}"
 zabbix_agent_sender_package: "{{ _zabbix_agent_sender_package | default('zabbix-sender') }}"
 zabbix_agent_selinux: false
-zabbix_agent_conf: "{{ zabbix_agent2 | ternary('zabbix_agent2.conf', 'zabbix_agentd.conf') }}"
+zabbix_agent_conf_dir: "{{ _zabbix_agent_conf_dir | default('/etc/zabbix') }}"
+zabbix_agent_conf_file: "{{ zabbix_agent_conf_dir }}/{{ zabbix_agent2 | ternary('zabbix_agent2.conf', 'zabbix_agentd.conf') }}"
 zabbix_agent_conf_mode: "0644"
 # Retaining backwards compatability by using the awkwardly named old variable
 zabbix_agent_detect_ip: "{{ not zabbix_agent_dont_detect_ip | default(false) }}" # True
 
-zabbix_agent_pidfile: "{{ _pidfile }}"
+zabbix_agent_pidfile: "{{ _zabbix_agent_pidfile | default('/var/run/zabbix/' ~ zabbix_agent2 | ternary('zabbix_agent2.pid', 'zabbix_agentd.pid')) }}"
 zabbix_agent_service: "{{ _zabbix_agent_service | default(zabbix_agent2 | ternary('zabbix-agent2', 'zabbix-agent')) }}"
 
 zabbix_agent_allowroot: false
@@ -31,11 +33,12 @@ zabbix_agent_enableremotecommands: false
 zabbix_agent_forceactivechecksonstart: false
 zabbix_agent_heartbeatfrequency: 60
 zabbix_agent_hostname: "{{ inventory_hostname }}"
-zabbix_agent_include_dirs: "{{ _zabbix_agent_include_dirs | default(_includes) }}"
+zabbix_agent_include_dirs: "{{ _zabbix_agent_include_dirs | default(zabbix_agent2 | ternary(_zabbix_agent_agent2_includes, _zabbix_agent_agentd_includes)) }}"
 zabbix_agent_include_mode: "0755"
 zabbix_agent_listenip: 0.0.0.0
 zabbix_agent_listenport: 10050
-zabbix_agent_logfile: "{{ _zabbix_agent_logfile | default('/var/log/zabbix/' ~ zabbix_agent2 | ternary('zabbix_agent2.log', 'zabbix_agentd.log')) }}"
+zabbix_agent_log_dir: "{{ _zabbix_agent_log_dir | default('/var/log/zabbix') }}"
+zabbix_agent_log_file: "{{ zabbix_agent_logfile | default(zabbix_agent_log_dir ~ '/' ~ zabbix_agent2 | ternary('zabbix_agent2.log', 'zabbix_agentd.log')) }}"
 zabbix_agent_logfilesize: 100
 zabbix_agent_logtype: file
 zabbix_agent_maxlinespersecond: 20
@@ -49,9 +52,9 @@ zabbix_agent_timeout: 3
 zabbix_agent_tlsaccept: "unencrypted"
 zabbix_agent_tlsconnect: "unencrypted"
 zabbix_agent_tlspsk_auto: false
-zabbix_agent_tlspskfile: "{{ _zabbix_agent_tlspskfile | default('/etc/zabbix/tls_psk_auto.secret') }}"
-zabbix_agent_tlspskidentity_file: "{{ _zabbix_agent_tlspskidentity_file | default('/etc/zabbix/tls_psk_auto.identity') }}"
-zabbix_agent_tls_subject: "{{ _tls_subject }}"
+zabbix_agent_tlspskfile: "{{ zabbix_agent_conf_dir }}/tls_psk_auto.secret"
+zabbix_agent_tlspskidentity_file: "{{ zabbix_agent_conf_dir }}/tls_psk_auto.identity"
+zabbix_agent_tls_subject: "{{ zabbix_agent_tlsservercertsubject | default(omit) }}" # FIXME this is not correct and should be removed with 2.0.0, here only to prevent regression
 
 zabbix_agent_unsafeuserparameters: false
 zabbix_agent_runas_user: zabbix
@@ -81,10 +84,8 @@ zabbix_host_status: enabled # or disabled
 zabbix_agent_proxy: null
 zabbix_agent_inventory_mode: disabled
 zabbix_useuip: 1
-zabbix_host_groups:
-  - Linux servers
-zabbix_agent_link_templates:
-  - Linux by Zabbix agent
+zabbix_host_groups: "{{ _zabbix_agent_host_groups | default(['Linux servers']) }}"
+zabbix_agent_link_templates: "{{ _zabbix_agent_link_templates | default(['Linux by Zabbix agent']) }}"
 
 zabbix_agent_interfaces:
   - type: 1
@@ -99,31 +100,23 @@ zabbix_agent_userparameters_templates_src: "userparameters"
 zabbix_agent_userparameters_scripts_src: "scripts"
 zabbix_agent_chassis: false
 
-zabbix_agent_tls_config:
-  unencrypted: "1"
-  psk: "2"
-  cert: "4"
-
 # IPMI settings
 zabbix_agent_ipmi_authtype: -1
 zabbix_agent_ipmi_privilege: 2
 
+# Download (Windows, macOS)
 zabbix_agent_download_base_url: https://cdn.zabbix.com/zabbix/binaries/stable
+zabbix_agent_download_url: "{{ _zabbix_agent_download_url }}"
+zabbix_agent_download_filename: "{{ _zabbix_agent_download_package }}"
 
-# Windows Related
-zabbix_agent_win_package: "{{ zabbix_agent2 | ternary('zabbix_agent2', 'zabbix_agent') }}-{{ zabbix_agent_version_long }}-windows-{{  _zabbix_agent_win_arch[ansible_facts.architecture2] }}-openssl.msi"
-zabbix_agent_win_download_url: "{{ zabbix_agent_download_base_url }}/{{ zabbix_agent_version }}/{{ zabbix_agent_version_long }}/{{ zabbix_agent_win_package }}"
+# MacOS
+zabbix_agent_mac_install_type: "{{ _zabbix_agent_mac_install_type }}"
 
+# Windows
 zabbix_agent_win_install_dir: "C:/Program Files/{{ zabbix_agent2 | ternary('Zabbix Agent 2', 'Zabbix Agent') }}"
-zabbix_agent_win_install_dir_conf: "{{ zabbix_agent_win_install_dir }}"
 zabbix_agent_win_exe_path: "{{ zabbix_agent_win_install_dir }}/{{ zabbix_agent2 | ternary('zabbix_agent2.exe', 'zabbix_agentd.exe') }}"
 zabbix_agent_win_service: "{{ zabbix_agent2 | ternary('Zabbix Agent 2', 'Zabbix Agent') }}"
-
 zabbix_win_firewall_management: true
-
-# macOS Related
-zabbix_mac_package: "zabbix_agent-{{ zabbix_agent_version_long }}-macos-amd64-openssl.pkg"
-zabbix_mac_download_link: "{{ zabbix_agent_download_base_url }}/{{ zabbix_agent_version }}/{{ zabbix_agent_version_long }}/{{ zabbix_mac_package }}"
 
 # Zabbix Agent Docker facts
 zabbix_agent_docker: false

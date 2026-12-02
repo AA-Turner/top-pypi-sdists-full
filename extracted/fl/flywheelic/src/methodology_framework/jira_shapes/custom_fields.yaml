@@ -1,0 +1,45 @@
+# Canonical Jira custom field definitions for methodology-framework projects.
+#
+# Mirrors the three required custom fields from the SCRUM project.
+# These fields are provisioned by the bootstrap CLI on project adoption.
+#
+# JSON-schema: each field has name, key, type, description, required_at_create,
+# and optional constraints.
+
+schema_version: "1.0"
+
+custom_fields:
+  - name: "Story File"
+    key: "story_file"
+    type: "com.atlassian.jira.plugin.system.customfieldtypes:url"
+    searcherKey: "com.atlassian.jira.plugin.system.customfieldtypes:exacttextsearcher"
+    description: >-
+      URL to the canonical story file in the repo. Set by the outbound sync
+      workflow on story creation. Format:
+      https://github.com/<owner>/<repo>/blob/main/docs/stories/<phase>/<slug>.md
+    required_at_create: false
+    constraints:
+      pattern: "^https://.+"
+
+  - name: "Requirement IDs"
+    key: "requirement_ids"
+    type: "multi-value"
+    description: >-
+      Multi-value field containing the REQ-id(s) this story implements.
+      Values come from the project's use-case registry (e.g. REQ-VIZ-12,
+      REQ-MET-PORT). Set by the outbound sync workflow from story frontmatter.
+    required_at_create: false
+    constraints:
+      allow_custom_values: true
+
+  - name: "Agent Estimate"
+    key: "agent_estimate"
+    type: "numeric"
+    description: >-
+      Estimated agent-hours for the story. Populated from the story frontmatter
+      estimate field (converted to numeric hours). Used for capacity planning
+      and estimate_overrun drift-trigger thresholds.
+    required_at_create: false
+    constraints:
+      min: 0
+      precision: 1

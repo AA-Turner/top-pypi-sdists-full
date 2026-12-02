@@ -11,6 +11,16 @@ from typing import Any, Dict, List, Optional
 import yaml
 
 
+# The schema Anomalo puts every Anomalo View in, so a view's table ref is
+# `<warehouse>.anomalo_views.<name>`.
+ANOMALO_VIEWS_SCHEMA = "anomalo_views"
+
+
+def is_anomalo_view_ref(table_ref: str) -> bool:
+    parts = table_ref.rsplit(".", 2)
+    return len(parts) == 3 and parts[1] == ANOMALO_VIEWS_SCHEMA
+
+
 class StateModel:
     """Base for the models written to and read from state files.
 
@@ -297,6 +307,38 @@ class CheckAction(Action):
             def _repr(check: Check | None) -> str:  # type: ignore[misc]
                 flat = check.to_dict() if check else None
                 return indent(yaml.safe_dump(flat), prefix="    ") if flat else ""
+
+        diff = unified_diff(
+            _repr(self.prev).splitlines(), _repr(self.new).splitlines(), lineterm=""
+        )
+        diff = [line for line in diff if not line.startswith(("+++", "---"))]
+        return indent(os.linesep.join(diff), prefix="  |  ")
+
+
+@dataclass
+class AnomaloViewAction(Action):
+    """Create an Anomalo View that doesn't exist yet, or delete one.
+
+    `prev` and `new` hold the view's SQL. A change to the SQL of an existing view is
+    a `TableConfigAction`, since the SQL travels with the table's configuration.
+    """
+
+    prev: str | None = None
+    new: str | None = None
+    table_ref: str | None = None
+
+    @property
+    def is_delete(self) -> bool:
+        return self.new is None
+
+    def __str__(self) -> str:
+        return f"{'Delete' if self.is_delete else 'Create'} view {self.table_ref}"
+
+    def diff(self, format: str = "yaml") -> str | None:
+        def _repr(sql: str | None) -> str:
+            if sql is None:
+                return ""
+            return indent(yaml.safe_dump({"anomalo_view_sql": sql}), prefix="    ")
 
         diff = unified_diff(
             _repr(self.prev).splitlines(), _repr(self.new).splitlines(), lineterm=""

@@ -58,6 +58,7 @@ _PAGES = (
     ("metadata-policy", "reference/distribution-policy.md"),
     ("assume-universal-deps", "reference/build-policy.md"),
     ("assume-consistent-metadata", "reference/distribution-policy.md"),
+    ("cache-built-metadata", "reference/package-policy.md"),
     ("allow-zip-sdists", "reference/distribution-policy.md"),
     ("build-policy", "reference/build-policy.md"),
     ("build-requires-depth", "reference/build-policy.md"),
@@ -65,6 +66,8 @@ _PAGES = (
     ("marker-environment", "reference/target-environment.md"),
     ("vcs", "how-to/vcs.md"),
     ("workspace", "how-to/workspaces.md"),
+    ("uv-packages", "reference/formats.md"),
+    ("import-uv-packages", "reference/formats.md"),
     ("plans", "reference/lock-plans.md"),
     ("input-sources", "reference/lock-plans.md"),
     ("indexes", "how-to/multi-index.md"),
@@ -104,6 +107,7 @@ _PAGES = (
     ("action", "reference/cli.md"),
     ("key", "reference/cli.md"),
     ("action", "reference/cache.md"),
+    ("kind", "reference/cache.md"),
     ("path", "reference/cli.md"),
     ("output", "reference/formats.md"),
     ("script", "how-to/scripts.md"),
@@ -111,6 +115,7 @@ _PAGES = (
     ("output", "reference/cli.md"),
     ("python", "reference/cli.md"),
     ("upgrade", "reference/cli.md"),
+    ("upgrade-packages", "reference/cli.md"),
     ("locked", "reference/cli.md"),
     ("reproduce", "reference/cli.md"),
     ("settings", "reference/configuration-sources.md"),
@@ -125,6 +130,7 @@ _WRITTEN_LABELS = {
     "marker-environment": "table(marker-var=str)",
     "vcs": "table(vcs-policy)",
     "workspace": "table(members)",
+    "uv-packages": "table(package=bool)",
     "plans": "table(lock-plan)",
     "input-sources": "table(input-source)",
     "indexes": "array-of-tables(name,url,serialization)",
@@ -194,14 +200,14 @@ class TestTheDeclaredTable:
         command = [row for row in ALL if row.commands and not row.is_global]
         file_only = [row for row in ALL if not row.commands]
 
-        assert (len(root), len(command), len(file_only)) == (7, 55, 15)
-        assert len(root) + len(command) + len(file_only) == len(ALL) == 77
+        assert (len(root), len(command), len(file_only)) == (7, 58, 17)
+        assert len(root) + len(command) + len(file_only) == len(ALL) == 82
 
         keyed = [row for row in ALL if row.key]
 
-        assert len(keyed) == 46
-        assert sum(1 for row in keyed if row.cli_flag) == 31
-        assert sum(1 for row in keyed if not row.commands) == 15
+        assert len(keyed) == 49
+        assert sum(1 for row in keyed if row.cli_flag) == 32
+        assert sum(1 for row in keyed if not row.commands) == 17
 
     def test_the_sub_rows_spell_the_two_tables(self) -> None:
         """A sub-row carries no key, so only ``under`` says which one it spells."""
@@ -228,7 +234,7 @@ class TestTheDeclaredTable:
     def test_the_layered_rows_split_by_scope_as_the_registry_does(self) -> None:
         keyed = [row for row in ALL if row.key]
 
-        assert sum(row.scope is Scope.PROJECT for row in keyed) == 31
+        assert sum(row.scope is Scope.PROJECT for row in keyed) == 34
         assert sum(row.scope is Scope.USER for row in keyed) == 15
 
     def test_the_environment_names_are_the_user_keys(self) -> None:
@@ -312,7 +318,7 @@ class TestTheDeclaredTable:
         """
         negatable = [row for row in ALL if row.kind in _BOOL_KINDS]
 
-        assert len(negatable) == 17
+        assert len(negatable) == 18
 
         for row in negatable:
             assert row.negatable is not row.name.startswith("no-"), row.name

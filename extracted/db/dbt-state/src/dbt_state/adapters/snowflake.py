@@ -370,6 +370,10 @@ class SnowflakeAdapterExtension(BaseAdapterExtension):
             round(elapsed_seconds, 1),
         )
 
+    @override
+    def keeps_freshness_when_unresolvable(self, object_type: t.Optional[str]) -> bool:
+        return object_type is not None and object_type.upper() == "BASE TABLE"
+
     def _fetch_last_modified_epochs_from_schemas_in_catalog(
         self, catalog: str, schemas: t.List[str]
     ) -> dict[str, t.Optional[int]]:
@@ -390,7 +394,8 @@ class SnowflakeAdapterExtension(BaseAdapterExtension):
             table_catalog,
             table_schema,
             table_name,
-            DATE_PART(EPOCH_MILLISECOND, last_altered) AS last_modified_epoch
+            DATE_PART(EPOCH_MILLISECOND, last_altered) AS last_modified_epoch,
+            table_type
         FROM "{catalog}".INFORMATION_SCHEMA.TABLES
         WHERE
             {self._sql(schema_filter)}
@@ -399,9 +404,14 @@ class SnowflakeAdapterExtension(BaseAdapterExtension):
         rows = self.execute(query, fetch=True).rows
 
         result: dict[str, t.Optional[int]] = {}
-        for catalog, schema, name, last_modified_epoch in rows:
+        object_types: t.Dict[str, str] = {}
+        for catalog, schema, name, last_modified_epoch, object_type in rows:
             fqn = self._build_fqn_from_row(catalog, schema, name)
             result[fqn] = int(last_modified_epoch) if last_modified_epoch is not None else None
+            if object_type is not None:
+                object_types[fqn] = object_type
+        with self._object_type_cache as cache:
+            cache.fulfill_many(object_types)
 
         return result
 
@@ -460,7 +470,8 @@ class SnowflakeAdapterExtension(BaseAdapterExtension):
                 table_catalog,
                 table_schema,
                 table_name,
-                DATE_PART(EPOCH_MILLISECOND, last_altered) AS last_modified_epoch
+                DATE_PART(EPOCH_MILLISECOND, last_altered) AS last_modified_epoch,
+                table_type
             FROM "{catalog}".INFORMATION_SCHEMA.TABLES
             WHERE
                 {self._sql(filter_expr)}
@@ -477,9 +488,14 @@ class SnowflakeAdapterExtension(BaseAdapterExtension):
             # ensure that we have an entry for all input tables, even if some are missing from information_schema
             # (can happen if theyre views OR we try to fetch last_modified for a table that doesnt exist yet)
             result: dict[str, t.Optional[int]] = {self._sql(t): None for t in table_batch}
-            for catalog, schema, name, last_modified_epoch in rows:
+            object_types: t.Dict[str, str] = {}
+            for catalog, schema, name, last_modified_epoch, object_type in rows:
                 fqn = self._build_fqn_from_row(catalog, schema, name)
                 result[fqn] = int(last_modified_epoch) if last_modified_epoch is not None else None
+                if object_type is not None:
+                    object_types[fqn] = object_type
+            with self._object_type_cache as cache:
+                cache.fulfill_many(object_types)
             return result
         except Exception as e:
             events.fire_warn_event_suboptimal(

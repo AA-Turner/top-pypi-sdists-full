@@ -1,93 +1,62 @@
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import socket
 import time
+import unicodedata
 import uuid
 import warnings
+from collections.abc import Sequence
+from fnmatch import fnmatchcase
 from functools import cmp_to_key
 from http.cookies import SimpleCookie
 from typing import Any
-from typing import Dict
-from typing import List
-from typing import Optional
-from typing import Tuple
-from typing import Union
-from urllib.parse import parse_qs
-from urllib.parse import unquote
-from urllib.parse import urlencode
-from urllib.parse import urljoin
-from urllib.parse import urlparse
+from urllib.parse import ParseResult, parse_qs, unquote, urlencode, urljoin, urlparse
 
-from jwkest import b64d
-from jwkest import jwe
-from jwkest import jws
-from jwkest import safe_str_cmp
-from jwkest.jwe import JWE
-from jwkest.jwe import JWEException
-from jwkest.jwe import NotSupportedAlgorithm
+from jwkest import Invalid, b64d, jwe, jws, safe_str_cmp
+from jwkest.jwe import JWE, JWEException, NotSupportedAlgorithm
 from jwkest.jwk import SYMKey
-from jwkest.jws import NoSuitableSigningKeys
-from jwkest.jws import alg2keytype
+from jwkest.jws import NoSuitableSigningKeys, alg2keytype
 from requests import RequestException
 
 from oic import rndstr
-from oic.exception import FailedAuthentication
-from oic.exception import InvalidRequest
-from oic.exception import MessageException
-from oic.exception import NotForMe
-from oic.exception import ParameterError
-from oic.exception import UnSupported
-from oic.oauth2 import compact
-from oic.oauth2 import error_response
-from oic.oauth2 import redirect_authz_error
+from oic.exception import FailedAuthentication, InvalidRequest, MessageException, NotForMe, ParameterError, UnSupported
+from oic.oauth2 import compact, error_response, redirect_authz_error
 from oic.oauth2.base import PBase
-from oic.oauth2.exception import CapabilitiesMisMatch
-from oic.oauth2.exception import VerificationError
-from oic.oauth2.message import Message
-from oic.oauth2.message import by_schema
-from oic.oauth2.provider import DELIM
-from oic.oauth2.provider import STR
-from oic.oauth2.provider import Endpoint
+from oic.oauth2.exception import CapabilitiesMisMatch, VerificationError
+from oic.oauth2.message import Message, MissingSigningKey, by_schema
+from oic.oauth2.provider import DELIM, STR, Endpoint
 from oic.oauth2.provider import Provider as AProvider
-from oic.oic import PREFERENCE2PROVIDER
-from oic.oic import PROVIDER_DEFAULT
-from oic.oic import Server
-from oic.oic import claims_match
-from oic.oic import scope2claims
-from oic.oic.message import BACK_CHANNEL_LOGOUT_EVENT
-from oic.oic.message import SCOPE2CLAIMS
-from oic.oic.message import AccessTokenResponse
-from oic.oic.message import AuthorizationResponse
-from oic.oic.message import Claims
-from oic.oic.message import ClientRegistrationErrorResponse
-from oic.oic.message import IdToken
-from oic.oic.message import OIDCMessageFactory
-from oic.oic.message import OpenIDRequest
-from oic.oic.message import OpenIDSchema
+from oic.oic import PREFERENCE2PROVIDER, PROVIDER_DEFAULT, Server, claims_match, scope2claims
+from oic.oic.message import (
+    BACK_CHANNEL_LOGOUT_EVENT,
+    SCOPE2CLAIMS,
+    AccessTokenResponse,
+    AuthorizationResponse,
+    Claims,
+    ClientRegistrationErrorResponse,
+    IdToken,
+    OIDCMessageFactory,
+    OpenIDRequest,
+    OpenIDSchema,
+)
 from oic.utils import sort_sign_alg
-from oic.utils.http_util import OAUTH2_NOCACHE_HEADERS
-from oic.utils.http_util import BadRequest
-from oic.utils.http_util import CookieDealer
-from oic.utils.http_util import Created
-from oic.utils.http_util import Response
-from oic.utils.http_util import SeeOther
-from oic.utils.http_util import Unauthorized
+from oic.utils.http_util import (
+    OAUTH2_NOCACHE_HEADERS,
+    BadRequest,
+    CookieDealer,
+    Created,
+    Response,
+    SeeOther,
+)
 from oic.utils.jwt import JWT
-from oic.utils.keyio import KEYS
-from oic.utils.keyio import KeyBundle
-from oic.utils.keyio import KeyJar
-from oic.utils.keyio import dump_jwks
-from oic.utils.keyio import key_export
+from oic.utils.keyio import KEYS, KeyBundle, KeyJar, dump_jwks, key_export
 from oic.utils.sanitize import sanitize
-from oic.utils.sdb import AccessCodeUsed
-from oic.utils.sdb import ExpiredToken
-from oic.utils.sdb import WrongTokenType
-from oic.utils.sdb import session_get
+from oic.utils.sdb import AccessCodeUsed, ExpiredToken, WrongClient, WrongTokenType, session_get
 from oic.utils.session_backend import AuthnEvent
-from oic.utils.settings import OicProviderSettings
-from oic.utils.settings import PyoidcSettings
+from oic.utils.settings import OicProviderSettings, PyoidcSettings
 from oic.utils.template_render import render_template
 from oic.utils.time_util import utc_time_sans_frac
 
@@ -96,6 +65,134 @@ __author__ = "rohe0002"
 logger = logging.getLogger(__name__)
 
 SWD_ISSUER = "http://openid.net/specs/connect/1.0/issuer"
+
+
+# Schemes that must never be registered, not even as a native client "custom scheme".
+# No setting can override this list.
+FORBIDDEN_SCHEMES = (
+    # Script execution and local content
+    "javascript",
+    "data",
+    "vbscript",
+    "file",
+    # Browser-internal schemes
+    "about",
+    "blob",
+    "filesystem",
+    "view-source",
+    "jar",
+    # Windows protocol handlers with a history of exploitation (e.g. Follina CVE-2022-30190)
+    "ms-msdt",
+    "search-ms",
+    "search",
+    "ms-officecmd",
+    # Network shares, may leak NTLM credentials
+    "smb",
+    "ldap",
+    # Non-callback communication schemes
+    "mailto",
+    "tel",
+    "sms",
+    "mms",
+    "callto",
+    "facetime",
+    "facetime-audio",
+    "sip",
+    "sips",
+    "xmpp",
+    "im",
+    "irc",
+    # Legacy network protocols
+    "ftp",
+    "news",
+    "nntp",
+    "telnet",
+    "gopher",
+    # Browser and extension internals
+    "chrome",
+    "chrome-extension",
+    "moz-extension",
+    "resource",
+)
+
+
+def _is_loopback_host(host: str | None, include_unspecified: bool = False) -> bool:
+    """Check whether `host` names the local machine.
+
+    Covers `localhost` and `*.localhost` names (with an optional trailing dot), loopback IPv4/IPv6 addresses
+    including IPv4-mapped IPv6 and the shorthand IPv4 forms accepted by browsers (e.g. `127.1`, `2130706433`).
+
+    :param host: Hostname as returned by `urlparse` (lowercase, without IPv6 brackets)
+    :param include_unspecified: Also treat the unspecified address (`0.0.0.0`, `::`) as local
+    :return: True if the host is local
+    """
+    if not host:
+        return False
+    host = host.rstrip(".")
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        try:
+            ip = ipaddress.IPv4Address(socket.inet_aton(host))
+        except OSError:
+            return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_loopback or (include_unspecified and ip.is_unspecified)
+
+
+def _is_forbidden_char(c: str) -> bool:
+    """Whitespace, ASCII/C1 control characters and invisible format characters (Unicode category Cf)."""
+    return c.isspace() or ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F or unicodedata.category(c) == "Cf"
+
+
+def _parse_registered_uri(
+    uri: str,
+    client_type: str,
+    exc_cls: type[Exception],
+    name: str,
+    native_schemes: Sequence[str] = (),
+) -> ParseResult:
+    """Parse and check a registered (post logout) redirect URI.
+
+    Checks that the URI is a well formed absolute URI without whitespace, that http(s) URIs have a host and
+    a valid port, and that the scheme is acceptable for the client type: web clients may only use http(s),
+    native clients may also use custom schemes. A custom scheme is rejected if it is in `FORBIDDEN_SCHEMES`,
+    otherwise accepted if it contains a "." (RFC 8252 reverse-domain form) or matches one of `native_schemes`.
+
+    :param uri: The URI to check
+    :param client_type: `web` or `native`
+    :param exc_cls: Exception class to raise on failure
+    :param name: Parameter name used in error messages
+    :param native_schemes: `fnmatch` patterns of extra custom schemes allowed for native clients
+    :return: Parsed URI
+    :raises: exc_cls
+    """
+    if not isinstance(uri, str) or any(_is_forbidden_char(c) for c in uri):
+        raise exc_cls("{} must not contain whitespace, control or invisible characters".format(name))
+    try:
+        p = urlparse(uri)
+        p.port  # noqa: B018 # raises ValueError for an invalid port
+    except ValueError as err:
+        raise exc_cls("{} is not a valid URI".format(name)) from err
+    if not p.scheme:
+        raise exc_cls("{} must be an absolute URI".format(name))
+    if p.scheme in ["http", "https"]:
+        if not p.hostname:
+            raise exc_cls("{} must contain a host".format(name))
+    elif client_type != "native":
+        raise exc_cls("{} must use http or https".format(name))
+    elif p.scheme in FORBIDDEN_SCHEMES:
+        raise exc_cls("{} must not use the {} scheme".format(name, p.scheme))
+    elif "." not in p.scheme and not any(fnmatchcase(p.scheme, pattern.lower()) for pattern in native_schemes):
+        raise exc_cls(
+            "{} custom scheme {} must contain a '.' (RFC 8252) or be allowed by the native_redirect_schemes "
+            "setting".format(name, p.scheme)
+        )
+    return p
 
 
 class InvalidRedirectURIError(Exception):
@@ -151,15 +248,15 @@ def code_token_response(**kwargs):
 
 def location_url(response_type, redirect_uri, query):
     if response_type in [["code"], ["token"], ["none"]]:
-        return "%s?%s" % (redirect_uri, query)
+        return "{}?{}".format(redirect_uri, query)
     else:
-        return "%s#%s" % (redirect_uri, query)
+        return "{}#{}".format(redirect_uri, query)
 
 
 def construct_uri(item):
     (base_url, query) = item
     if query:
-        return "%s?%s" % (base_url, urlencode(query))
+        return "{}?{}".format(base_url, urlencode(query))
     else:
         return base_url
 
@@ -253,7 +350,7 @@ class Provider(AProvider):
         post_logout_page=None,
         self_signing_alg="RS256",
         logout_path="",
-        settings: Optional[PyoidcSettings] = None,
+        settings: PyoidcSettings | None = None,
     ):
         self.settings = settings or OicProviderSettings()
         if verify_ssl is not None:
@@ -289,9 +386,7 @@ class Provider(AProvider):
             settings=self.settings,
         )
         # Should be a OIC Server not an OAuth2 server
-        self.server = Server(
-            keyjar=keyjar, message_factory=message_factory, settings=self.settings
-        )
+        self.server = Server(keyjar=keyjar, message_factory=message_factory, settings=self.settings)
         # Same keyjar
         self.keyjar: KeyJar = self.server.keyjar
 
@@ -314,11 +409,11 @@ class Provider(AProvider):
 
         self.force_jws = {"request_object": False, "id_token": False, "userinfo": False}
 
-        self.jwx_def: Dict[str, Dict[str, str]] = {}
+        self.jwx_def: dict[str, dict[str, str]] = {}
 
         self.build_jwx_def()
 
-        self.kid: Dict[str, Dict[str, str]] = {"sig": {}, "enc": {}}
+        self.kid: dict[str, dict[str, str]] = {"sig": {}, "enc": {}}
 
         # Allow custom schema (inheriting from OpenIDSchema) to be used -
         # additional attributes
@@ -349,8 +444,7 @@ class Provider(AProvider):
                     self.jwx_def[_typ][item] = ""
 
     def set_mode(self, mode):
-        """
-        Prepare OP based on parameters that govern how this OP will behave.
+        """Prepare OP based on parameters that govern how this OP will behave.
 
         :param mode:
         :return:
@@ -409,7 +503,7 @@ class Provider(AProvider):
             alg = self.jwx_def["signing_alg"]["id_token"]
 
         if alg:
-            logger.debug("Signing alg: %s [%s]" % (alg, alg2keytype(alg)))
+            logger.debug("Signing alg: %s [%s]", alg, alg2keytype(alg))
         else:
             alg = "none"
 
@@ -434,10 +528,10 @@ class Provider(AProvider):
             except KeyError:
                 _keyjar = self.keyjar
 
-            logger.debug("id_token: %s" % sanitize(_idt.to_dict()))
+            logger.debug("id_token: %s", sanitize(_idt.to_dict()))
             # My signing key if its RS*, can use client secret if HS*
             if alg.startswith("HS"):
-                logger.debug("client_id: %s" % session["client_id"])
+                logger.debug("client_id: %s", session["client_id"])
                 ckey = _keyjar.get_signing_key(alg2keytype(alg), session["client_id"])
                 if not ckey:  # create a new key
                     _secret = self.cdb[session["client_id"]]["client_secret"]
@@ -459,16 +553,15 @@ class Provider(AProvider):
         try:
             return IdToken().from_jwt(id_token, keyjar=self.keyjar)
         except Exception as err:
-            logger.error("Faulty id_token: %s" % id_token)
-            logger.error("Exception: %s" % (err.__class__.__name__,))
+            logger.error("Faulty id_token: %s", id_token)
+            logger.error("Exception: %s", (err.__class__.__name__,))
             id_token = IdToken().from_jwt(id_token, verify=False)
-            logger.error("IdToken: %s" % id_token.to_dict())
+            logger.error("IdToken: %s", id_token.to_dict())
             return redirect_authz_error("invalid_id_token_object", redirect_uri)
 
     @staticmethod
     def get_sector_id(redirect_uri, client_info):
-        """
-        Pick the sector id given a number of factors.
+        """Pick the sector id given a number of factors.
 
         :param redirect_uri: The redirect_uri used
         :param client_info: Information provided by the client in the client registration
@@ -530,15 +623,14 @@ class Provider(AProvider):
         return self.sdb.is_revoke_uid(identity["uid"])
 
     def verify_endpoint(self, request="", cookie=None, **kwargs):
-        """
-        Verify endpoint.
+        """Verify endpoint.
 
         :param request:
         :param cookie:
         :param kwargs:
         :return:
         """
-        logger.debug("verify request: %s" % sanitize(request))
+        logger.debug("verify request: %s", sanitize(request))
 
         if isinstance(request, dict):
             _req = request
@@ -584,7 +676,7 @@ class Provider(AProvider):
             return False
         return True
 
-    def filter_request(self, req):
+    def filter_request(self, req):  # noqa:C901 # was 18
         _cap = self.capabilities
 
         before = req.to_dict()
@@ -618,9 +710,7 @@ class Provider(AProvider):
                 raise InvalidRequest("Contains unsupported response mode")
 
         if "response_type" in req:
-            if not self.match_sp_sep(
-                [" ".join(req["response_type"])], _cap["response_types_supported"]
-            ):
+            if not self.match_sp_sep([" ".join(req["response_type"])], _cap["response_types_supported"]):
                 raise InvalidRequest("Contains unsupported response type")
 
         if before != req.to_dict():
@@ -634,11 +724,10 @@ class Provider(AProvider):
         try:
             return super().auth_init(request)
         except InvalidRequest as err:
-            return error_response("invalid_request", "%s" % err)
+            return error_response("invalid_request", "{}".format(err))
 
     def authorization_endpoint(self, request="", cookie=None, **kwargs):
-        """
-        Authorize the client.
+        """Authorize the client.
 
         :param request: The client request
         """
@@ -647,7 +736,7 @@ class Provider(AProvider):
             return info
 
         areq = info["areq"]
-        logger.info("authorization_request: %s" % (sanitize(areq.to_dict()),))
+        logger.info("authorization_request: %s", sanitize(areq.to_dict()))
 
         _cid = areq["client_id"]
         cinfo = self.cdb[str(_cid)]
@@ -667,9 +756,7 @@ class Provider(AProvider):
 
             kwargs["req_user"] = req_user
 
-        authnres = self.do_auth(
-            info["areq"], info["redirect_uri"], cinfo, request, cookie, **kwargs
-        )
+        authnres = self.do_auth(info["areq"], info["redirect_uri"], cinfo, request, cookie, **kwargs)
 
         if isinstance(authnres, Response):
             return authnres
@@ -691,12 +778,8 @@ class Provider(AProvider):
             salt = rndstr()
             authn_event = self.sdb.get_authentication_event(sid)  # use the last session
             state = str(authn_event.authn_time)
-            aresp["session_state"] = self._compute_session_state(
-                state, salt, areq["client_id"], redirect_uri
-            )
-            headers.append(
-                self.write_session_cookie(state, http_only=False, same_site="None")
-            )
+            aresp["session_state"] = self._compute_session_state(state, salt, areq["client_id"], redirect_uri)
+            headers.append(self.write_session_cookie(state, http_only=False, same_site="None"))
 
         # as per the mix-up draft don't add iss and client_id if they are
         # already in the id_token.
@@ -718,8 +801,7 @@ class Provider(AProvider):
         return SeeOther(str(location), headers=headers)
 
     def userinfo_in_id_token_claims(self, session):
-        """
-        Put userinfo claims in the id token.
+        """Put userinfo claims in the id token.
 
         :param session:
         :return:
@@ -735,16 +817,14 @@ class Provider(AProvider):
         else:
             return None
 
-    def recuperate_keys(self, cid: str, client_info: Dict[str, str]) -> None:
+    def recuperate_keys(self, cid: str, client_info: dict[str, str]) -> None:
         """Try to recuperate lost keys."""
         msg = "Lost keys for %s trying to recuperate!"
         logger.warning(msg, cid)
 
         self.keyjar.issuer_keys[cid] = []
         # Add client secret as a symmetric key
-        self.keyjar.add_symmetric(
-            cid, client_info["client_secret"], usage=["enc", "sig"]
-        )
+        self.keyjar.add_symmetric(cid, client_info["client_secret"], usage=["enc", "sig"])
         # Try to renew from jwks or jwks_uri
         if client_info.get("jwks_uri") is not None:
             self.keyjar.add(cid, client_info["jwks_uri"])
@@ -754,8 +834,7 @@ class Provider(AProvider):
             logger.warning("No keys to recover.")
 
     def encrypt(self, payload, client_info, cid, val_type="id_token", cty=""):
-        """
-        Handle the encryption of a payload.
+        """Handle the encryption of a payload.
 
         Shouldn't get here unless there are encrypt parameters in client info
 
@@ -765,19 +844,19 @@ class Provider(AProvider):
         :return: The encrypted information as a JWT
         """
         try:
-            alg = client_info["%s_encrypted_response_alg" % val_type]
+            alg = client_info["{}_encrypted_response_alg".format(val_type)]
         except KeyError:
             logger.warning("%s NOT defined means no encryption", val_type)
             return payload
         else:
             try:
-                enc = client_info["%s_encrypted_response_enc" % val_type]
+                enc = client_info["{}_encrypted_response_enc".format(val_type)]
             except KeyError as err:  # if not defined-> A128CBC-HS256 (default)
                 logger.warning("undefined parameter: %s", err)
                 logger.info("using default")
                 enc = "A128CBC-HS256"
 
-        logger.debug("alg=%s, enc=%s, val_type=%s" % (alg, enc, val_type))
+        logger.debug("alg=%s, enc=%s, val_type=%s", alg, enc, val_type)
         if cid not in self.keyjar:
             self.recuperate_keys(cid, client_info)
         keys = self.keyjar.get_encrypt_key(owner=cid)
@@ -789,11 +868,8 @@ class Provider(AProvider):
         _jwe = JWE(payload, **kwargs)
         return _jwe.encrypt(keys, context="public")
 
-    def sign_encrypt_id_token(
-        self, sinfo, client_info, areq, code=None, access_token=None, user_info=None
-    ):
-        """
-        Sign and or encrypt a IDToken.
+    def sign_encrypt_id_token(self, sinfo, client_info, areq, code=None, access_token=None, user_info=None):
+        """Sign and or encrypt a IDToken.
 
         :param sinfo: Session information
         :param client_info: Client information
@@ -827,15 +903,12 @@ class Provider(AProvider):
 
         # Then encrypt
         if "id_token_encrypted_response_alg" in client_info:
-            id_token = self.encrypt(
-                id_token, client_info, areq["client_id"], "id_token", "JWT"
-            )
+            id_token = self.encrypt(id_token, client_info, areq["client_id"], "id_token", "JWT")
 
         return id_token
 
     def code_grant_type(self, areq):
-        """
-        Token authorization using Code Grant.
+        """Token authorization using Code Grant.
 
         RFC6749 section 4.1
         """
@@ -851,13 +924,13 @@ class Provider(AProvider):
 
         # assert that the code is valid
         if self.sdb.is_revoked(_access_code):
-            return error_response("invalid_request", descr="Token is revoked")
+            return error_response("invalid_grant", descr="Token is revoked")
 
         # Session might not exist or _access_code malformed
         try:
             _info = _sdb[_access_code]
         except KeyError:
-            return error_response("invalid_request", descr="Code is invalid")
+            return error_response("invalid_grant", descr="Code is invalid")
 
         # If redirect_uri was in the initial authorization request verify that it is here as well
         # Mismatch would raise in oic.oauth2.provider.Provider.token_endpoint
@@ -877,39 +950,32 @@ class Provider(AProvider):
             logger.error("%s", err)
             # Should revoke the token issued to this access code
             _sdb.revoke_all_tokens(_access_code)
-            return error_response("access_denied", descr="Access Code already used")
+            return error_response("invalid_grant", descr="Access Code already used")
 
         if "openid" in _info["scope"]:
             userinfo = self.userinfo_in_id_token_claims(_info)
             try:
-                _idtoken = self.sign_encrypt_id_token(
-                    _info, client_info, areq, user_info=userinfo
-                )
+                _idtoken = self.sign_encrypt_id_token(_info, client_info, areq, user_info=userinfo)
             except (JWEException, NoSuitableSigningKeys) as err:
                 logger.warning("%s", err)
-                return error_response(
-                    "invalid_request", descr="Could not sign/encrypt id_token"
-                )
+                return error_response("invalid_request", descr="Could not sign/encrypt id_token")
 
             _sdb.update_by_token(_access_code, "id_token", _idtoken)
 
         # Refresh the _tinfo
         _tinfo = _sdb[_access_code]
 
-        _log_debug("_tinfo: %s" % sanitize(_tinfo))
+        _log_debug("_tinfo: {}".format(sanitize(_tinfo)))
 
         response_cls = self.server.message_factory.get_response_type("token_endpoint")
         atr = response_cls(**by_schema(response_cls, **_tinfo))
 
-        logger.info("access_token_response: %s" % sanitize(atr.to_dict()))
+        logger.info("access_token_response: %s", sanitize(atr.to_dict()))
 
-        return Response(
-            atr.to_json(), content="application/json", headers=OAUTH2_NOCACHE_HEADERS
-        )
+        return Response(atr.to_json(), content="application/json", headers=OAUTH2_NOCACHE_HEADERS)
 
     def refresh_token_grant_type(self, areq):
-        """
-        Token refresh.
+        """Token refresh.
 
         RFC6749 section 6
         """
@@ -923,39 +989,35 @@ class Provider(AProvider):
         try:
             _info = _sdb.refresh_token(rtoken, client_id=client_id)
         except ExpiredToken:
-            return error_response("invalid_request", descr="Refresh token is expired")
+            return error_response("invalid_grant", descr="Refresh token is expired")
         except WrongTokenType:
-            return error_response("invalid_request", descr="Not a refresh token")
+            return error_response("invalid_grant", descr="Not a refresh token")
+        except WrongClient:
+            logger.error("Refresh token was issued to another client")
+            return error_response("invalid_grant", descr="Invalid refresh token")
 
         if "openid" in _info["scope"] and "authn_event" in _info:
             userinfo = self.userinfo_in_id_token_claims(_info)
             try:
-                _idtoken = self.sign_encrypt_id_token(
-                    _info, client_info, areq, user_info=userinfo
-                )
+                _idtoken = self.sign_encrypt_id_token(_info, client_info, areq, user_info=userinfo)
             except (JWEException, NoSuitableSigningKeys) as err:
                 logger.warning("%s", err)
-                return error_response(
-                    "invalid_request", descr="Could not sign/encrypt id_token"
-                )
+                return error_response("invalid_request", descr="Could not sign/encrypt id_token")
 
             sid = _sdb.access_token.get_key(_info["access_token"])
             _sdb.update(sid, "id_token", _idtoken)
 
-        _log_debug("_info: %s" % sanitize(_info))
+        _log_debug("_info: {}".format(sanitize(_info)))
 
         response_cls = self.server.message_factory.get_response_type("token_endpoint")
         atr = response_cls(**by_schema(response_cls, **_info))
 
-        logger.info("access_token_response: %s" % sanitize(atr.to_dict()))
+        logger.info("access_token_response: %s", sanitize(atr.to_dict()))
 
-        return Response(
-            atr.to_json(), content="application/json", headers=OAUTH2_NOCACHE_HEADERS
-        )
+        return Response(atr.to_json(), content="application/json", headers=OAUTH2_NOCACHE_HEADERS)
 
     def client_credentials_grant_type(self, areq):
-        """
-        Token authorization using client credentials.
+        """Token authorization using client credentials.
 
         RFC6749 section 4.4
         """
@@ -963,8 +1025,7 @@ class Provider(AProvider):
         return error_response("unsupported_grant_type", descr="Unsupported grant_type")
 
     def password_grant_type(self, areq):
-        """
-        Token authorization using Resource owner password credentials.
+        """Token authorization using Resource owner password credentials.
 
         RFC6749 section 4.3
         """
@@ -972,8 +1033,7 @@ class Provider(AProvider):
         return error_response("unsupported_grant_type", descr="Unsupported grant_type")
 
     def _collect_user_info(self, session, userinfo_claims=None):
-        """
-        Collect information about a user.
+        """Collect information about a user.
 
         This can happen in two cases, either when constructing an IdToken or
         when returning user info through the UserInfo endpoint
@@ -1000,9 +1060,9 @@ class Provider(AProvider):
             else:
                 userinfo_claims = None
 
-            logger.debug("userinfo_claim: %s" % sanitize(userinfo_claims.to_dict()))
+            logger.debug("userinfo_claim: %s", sanitize(userinfo_claims.to_dict()))
 
-        logger.debug("Session info: %s" % sanitize(session))
+        logger.debug("Session info: %s", sanitize(session))
 
         if "authn_event" in session:
             uid = AuthnEvent.from_json(session["authn_event"]).uid
@@ -1021,8 +1081,7 @@ class Provider(AProvider):
         return info
 
     def signed_userinfo(self, client_info, userinfo, session):
-        """
-        Create a JWS with the userinfo as payload.
+        """Create a JWS with the userinfo as payload.
 
         :param client_info: Client registration information
         :param userinfo: An OpenIDSchema instance
@@ -1035,12 +1094,10 @@ class Provider(AProvider):
             algo = self.jwx_def["signing_alg"]["userinfo"]
 
         if algo == "none":
-            key: List[KEYS] = []
+            key: list[KEYS] = []
         else:
             if algo.startswith("HS"):
-                key = self.keyjar.get_signing_key(
-                    alg2keytype(algo), client_info["client_id"], alg=algo
-                )
+                key = self.keyjar.get_signing_key(alg2keytype(algo), client_info["client_id"], alg=algo)
             else:
                 # Use my key for signing
                 key = self.keyjar.get_signing_key(alg2keytype(algo), "", alg=algo)
@@ -1050,23 +1107,20 @@ class Provider(AProvider):
         jinfo = userinfo.to_jwt(key, algo)
         if "userinfo_encrypted_response_alg" in client_info:
             # encrypt with clients public key
-            jinfo = self.encrypt(
-                jinfo, client_info, session["client_id"], "userinfo", "JWT"
-            )
+            jinfo = self.encrypt(jinfo, client_info, session["client_id"], "userinfo", "JWT")
         return jinfo
 
     def userinfo_endpoint(self, request="", **kwargs):
-        """
-        Endpoint for collecting the UserInfo.
+        """Endpoint for collecting the UserInfo.
 
         :param request: The request in a string format or as a dictionary
         """
-        logger.debug("userinfo_endpoint: request={}, kwargs={}".format(request, kwargs))
+        logger.debug("userinfo_endpoint: request=%s, kwargs=%s", request, kwargs)
 
         try:
             _token = self._parse_access_token(request, **kwargs)
         except ParameterError:
-            return error_response("invalid_request", descr="Token is malformed")
+            return self.invalid_token_response(error=None)
         return self._do_user_info(_token, **kwargs)
 
     def _parse_access_token(self, request, **kwargs):
@@ -1075,13 +1129,13 @@ class Provider(AProvider):
             if not _token.startswith("Bearer "):
                 raise ParameterError("Token is missing or malformed")
             _token = _token[len("Bearer ") :]
-            logger.debug("Bearer token {} chars".format(len(_token)))
+            logger.debug("Bearer token %s chars", len(_token))
         else:
             args = {"data": request}
             if isinstance(request, dict):
                 args["sformat"] = "dict"
             uireq = self.server.parse_user_info_request(**args)
-            logger.debug("user_info_request: %s" % sanitize(uireq))
+            logger.debug("user_info_request: %s", sanitize(uireq))
             _token = uireq["access_token"].replace(" ", "+")
 
         return _token
@@ -1097,25 +1151,19 @@ class Provider(AProvider):
         try:
             typ, key = _sdb.access_token.type_and_key(token)
         except Exception:
-            return error_response(
-                "invalid_token", descr="Invalid Token", status_code=401
-            )
+            return self.invalid_token_response(descr="Invalid Token")
 
-        _log_debug("access_token type: '%s'" % (typ,))
+        _log_debug("access_token type: '{}'".format(typ))
 
         if typ != "T":
-            logger.error("Wrong token type: {}".format(typ))
-            raise FailedAuthentication("Wrong type of token")
+            logger.error("Wrong token type: %s", typ)
+            return self.invalid_token_response(descr="Wrong type of token")
 
         if _sdb.access_token.is_expired(token):
-            return error_response(
-                "invalid_token", descr="Token is expired", status_code=401
-            )
+            return self.invalid_token_response(descr="Token is expired")
 
         if _sdb.is_revoked(key):
-            return error_response(
-                "invalid_token", descr="Token is revoked", status_code=401
-            )
+            return self.invalid_token_response(descr="Token is revoked")
         session = _sdb[key]
 
         # Scope can translate to userinfo_claims
@@ -1133,9 +1181,7 @@ class Provider(AProvider):
                 content_type = "application/jwt"
             elif "userinfo_encrypted_response_alg" in _cinfo:
                 jinfo = info.to_json()
-                jinfo = self.encrypt(
-                    jinfo, _cinfo, session["client_id"], "userinfo", ""
-                )
+                jinfo = self.encrypt(jinfo, _cinfo, session["client_id"], "userinfo", "")
                 content_type = "application/jwt"
             else:
                 jinfo = info.to_json()
@@ -1162,10 +1208,10 @@ class Provider(AProvider):
                 return error_response("invalid_request", descr="Illegal token")
 
         if self.test_mode:
-            _log_info("check_session_request: %s" % sanitize(request))
+            _log_info("check_session_request: {}".format(sanitize(request)))
         idt = self.server.parse_check_session_request(query=request)
         if self.test_mode:
-            _log_info("check_session_response: %s" % idt.to_dict())
+            _log_info("check_session_response: {}".format(idt.to_dict()))
 
         return Response(idt.to_json(), content="application/json")
 
@@ -1191,17 +1237,15 @@ class Provider(AProvider):
                         if request[_pref] not in self.capabilities[_prov]:
                             raise CapabilitiesMisMatch(_pref)
                     else:
-                        if not set(request[_pref]).issubset(
-                            set(self.capabilities[_prov])
-                        ):
+                        if not set(request[_pref]).issubset(set(self.capabilities[_prov])):
                             raise CapabilitiesMisMatch(_pref)
 
-    def do_client_registration(self, request, client_id, ignore=None):
+    def do_client_registration(self, request, client_id, ignore=None):  # noqa: C901 # was 24
         if ignore is None:
             ignore = []
 
         _cinfo = self.cdb[client_id].copy()
-        logger.debug("_cinfo: %s" % sanitize(_cinfo))
+        logger.debug("_cinfo: %s", sanitize(_cinfo))
 
         for key, val in request.items():
             if key not in ignore:
@@ -1217,7 +1261,7 @@ class Provider(AProvider):
                 return Response(
                     error.to_json(),
                     content="application/json",
-                    status="400 Bad Request",
+                    status_code=400,
                 )
             _cinfo["post_logout_redirect_uris"] = plruri
 
@@ -1226,12 +1270,8 @@ class Provider(AProvider):
                 ruri = self.verify_redirect_uris(request)
                 _cinfo["redirect_uris"] = ruri
             except InvalidRedirectURIError as e:
-                error = ClientRegistrationErrorResponse(
-                    error="invalid_redirect_uri", error_description=str(e)
-                )
-                return Response(
-                    error.to_json(), content="application/json", status_code=400
-                )
+                error = ClientRegistrationErrorResponse(error="invalid_redirect_uri", error_description=str(e))
+                return Response(error.to_json(), content="application/json", status_code=400)
 
         if "sector_identifier_uri" in request:
             try:
@@ -1263,7 +1303,7 @@ class Provider(AProvider):
                 else:
                     return error_response(
                         "invalid_configuration_parameter",
-                        descr="%s pointed to illegal URL" % item,
+                        descr="{} pointed to illegal URL".format(item),
                     )
 
         # Do I have the necessary keys
@@ -1286,21 +1326,20 @@ class Provider(AProvider):
             except KeyError:
                 pass
         except Exception as err:
-            logger.error("Failed to load client keys: %s" % sanitize(request.to_dict()))
+            logger.error("Failed to load client keys: %s", sanitize(request.to_dict()))
             logger.error("%s", err)
-            logger.debug("Verify SSL: {}".format(self.keyjar.verify_ssl))
+            logger.debug("Verify SSL: %s", self.keyjar.verify_ssl)
+            # The exception text (e.g. from fetching jwks_uri) stays in the log
             error = ClientRegistrationErrorResponse(
-                error="invalid_configuration_parameter", error_description="%s" % err
+                error="invalid_configuration_parameter", error_description="Could not load the client keys"
             )
-            return Response(
-                error.to_json(), content="application/json", status="400 Bad Request"
-            )
+            return BadRequest(error.to_json(), content="application/json")
 
         return _cinfo
 
-    @staticmethod
-    def verify_redirect_uris(registration_request):
-        verified_redirect_uris = []
+    def verify_redirect_uris(self, registration_request):
+        native_schemes: list[str] = getattr(self.settings, "native_redirect_schemes", [])
+        verified_redirect_uris: list[tuple[str, dict[str, list[str]] | None]] = []
         try:
             client_type = registration_request["application_type"]
         except KeyError:  # default
@@ -1318,11 +1357,11 @@ class Provider(AProvider):
             must_https = False
 
         for uri in registration_request["redirect_uris"]:
-            p = urlparse(uri)
+            p = _parse_registered_uri(uri, client_type, InvalidRedirectURIError, "redirect_uri", native_schemes)
             if client_type == "native":
                 if p.scheme not in ["http", "https"]:  # Custom scheme
                     pass
-                elif p.scheme == "http" and p.hostname in ["localhost", "127.0.0.1"]:
+                elif p.scheme == "http" and _is_loopback_host(p.hostname):
                     pass
                 else:
                     logger.error(
@@ -1330,12 +1369,12 @@ class Provider(AProvider):
                         p.scheme,
                         p.hostname,
                     )
-                    raise InvalidRedirectURIError(
-                        "Redirect_uri must use custom scheme or http and localhost"
-                    )
+                    raise InvalidRedirectURIError("Redirect_uri must use custom scheme or http and localhost")
             elif must_https and p.scheme != "https":
                 raise InvalidRedirectURIError("None https redirect_uri not allowed")
-            elif p.fragment:
+            elif must_https and _is_loopback_host(p.hostname, include_unspecified=True):
+                raise InvalidRedirectURIError("redirect_uri must not use localhost for implicit or hybrid flow")
+            if p.fragment:
                 raise InvalidRedirectURIError("redirect_uri contains fragment")
 
             query = p.query if p.query else None
@@ -1343,30 +1382,31 @@ class Provider(AProvider):
             if query:
                 verified_redirect_uris.append((base, parse_qs(query)))
             else:
-                verified_redirect_uris.append((base, query))
+                verified_redirect_uris.append((base, None))
 
         return verified_redirect_uris
 
     def _verify_post_logout_uri(self, request):
         """Verify correct format of post_logout_redirect_uris."""
-        plruri = []
+        plruri: list[tuple[str, dict[str, list[str]] | None]] = []
+        client_type = request["application_type"] if "application_type" in request else "web"
+        native_schemes: list[str] = getattr(self.settings, "native_redirect_schemes", [])
         for uri in request["post_logout_redirect_uris"]:
-            part = urlparse(uri)
+            part = _parse_registered_uri(
+                uri, client_type, InvalidPostLogoutUri, "post_logout_redirect_uris", native_schemes
+            )
             if part.fragment:
-                raise InvalidPostLogoutUri(
-                    "post_logout_redirect_uris contains fragment"
-                )
+                raise InvalidPostLogoutUri("post_logout_redirect_uris contains fragment")
             query = part.query if part.query else None
             base = part._replace(query="").geturl()
             if query:
                 plruri.append((base, parse_qs(query)))
             else:
-                plruri.append((base, query))
+                plruri.append((base, None))
         return plruri
 
     def _verify_sector_identifier(self, request):
-        """
-        Verify `sector_identifier_uri` is reachable and that it contains `redirect_uri`s.
+        """Verify `sector_identifier_uri` is reachable and that it contains `redirect_uri`s.
 
         :param request: Provider registration request
         :return: si_redirects, sector_id
@@ -1386,18 +1426,14 @@ class Provider(AProvider):
 
         try:
             si_redirects = json.loads(res.text)
-        except ValueError:
-            raise InvalidSectorIdentifier(
-                "Error deserializing sector_identifier_uri content"
-            )
+        except ValueError as err:
+            raise InvalidSectorIdentifier("Error deserializing sector_identifier_uri content") from err
 
         if "redirect_uris" in request:
             logger.debug("redirect_uris: %s", request["redirect_uris"])
             for uri in request["redirect_uris"]:
                 if uri not in si_redirects:
-                    raise InvalidSectorIdentifier(
-                        "redirect_uri missing from sector_identifiers"
-                    )
+                    raise InvalidSectorIdentifier("redirect_uri missing from sector_identifiers")
 
         return si_redirects, si_url
 
@@ -1410,27 +1446,23 @@ class Provider(AProvider):
             val = []
             for base, query_dict in args[param]:
                 if query_dict:
-                    query_string = urlencode(
-                        [(key, v) for key in query_dict for v in query_dict[key]]
-                    )
-                    val.append("%s?%s" % (base, query_string))
+                    query_string = urlencode([(key, v) for key in query_dict for v in query_dict[key]])
+                    val.append("{}?{}".format(base, query_string))
                 else:
                     val.append(base)
 
             args[param] = val
 
     def create_registration(self, authn=None, request=None, **kwargs):
-        logger.debug("@registration_endpoint: <<%s>>" % sanitize(request))
+        logger.debug("@registration_endpoint: <<%s>>", sanitize(request))
 
-        request_cls = self.server.message_factory.get_request_type(
-            "registration_endpoint"
-        )
+        request_cls = self.server.message_factory.get_request_type("registration_endpoint")
         try:
             request = request_cls().deserialize(request, "json")
         except MessageException:
             request = request_cls().deserialize(request)
 
-        logger.info("registration_request:%s" % sanitize(request.to_dict()))
+        logger.info("registration_request:%s", sanitize(request.to_dict()))
 
         result = self.client_registration_setup(request)
         if isinstance(result, Response):
@@ -1444,8 +1476,7 @@ class Provider(AProvider):
 
     @staticmethod
     def client_secret_expiration_time():
-        """
-        Return client_secret expiration time.
+        """Return client_secret expiration time.
 
         Split for easy customization.
         """
@@ -1456,19 +1487,15 @@ class Provider(AProvider):
             request.verify()
         except MessageException as err:
             if "type" not in request:
-                return error_response("invalid_type", descr="%s" % err)
+                return error_response("invalid_type", descr="{}".format(err))
             else:
-                return error_response(
-                    "invalid_configuration_parameter", descr="%s" % err
-                )
+                return error_response("invalid_configuration_parameter", descr="{}".format(err))
 
         request.rm_blanks()
         try:
             self.match_client_request(request)
         except CapabilitiesMisMatch as err:
-            return error_response(
-                "invalid_request", descr="Don't support proposed %s" % err
-            )
+            return error_response("invalid_request", descr="Don't support proposed {}".format(err))
 
         # create new id och secret
         client_id = rndstr(12)
@@ -1488,7 +1515,7 @@ class Provider(AProvider):
             "client_id": client_id,
             "client_secret": client_secret,
             "registration_access_token": _rat,
-            "registration_client_uri": "%s?client_id=%s" % (reg_enp, client_id),
+            "registration_client_uri": "{}?client_id={}".format(reg_enp, client_id),
             "client_secret_expires_at": self.client_secret_expiration_time(),
             "client_id_issued_at": utc_time_sans_frac(),
             "client_salt": rndstr(8),
@@ -1502,10 +1529,8 @@ class Provider(AProvider):
         if isinstance(_cinfo, Response):
             return _cinfo
 
-        response_cls = self.server.message_factory.get_response_type(
-            "registration_endpoint"
-        )
-        args = dict([(k, v) for k, v in _cinfo.items() if k in response_cls.c_param])
+        response_cls = self.server.message_factory.get_response_type("registration_endpoint")
+        args = {k: v for k, v in _cinfo.items() if k in response_cls.c_param}
 
         self.comb_uri(args)
         response = response_cls(**args)
@@ -1521,7 +1546,7 @@ class Provider(AProvider):
         except AttributeError:  # Not all databases can be sync'ed
             pass
 
-        logger.info("registration_response: %s" % sanitize(response.to_dict()))
+        logger.info("registration_response: %s", sanitize(response.to_dict()))
 
         return response
 
@@ -1537,8 +1562,7 @@ class Provider(AProvider):
         return error_response("Unsupported method", descr="Unsupported HTTP method")
 
     def read_registration(self, authn, request, **kwargs):
-        """
-        Read all information this server has on a client.
+        """Read all information this server has on a client.
 
         Authorization is done by using the access token that was return as
         part of the client registration result.
@@ -1548,39 +1572,31 @@ class Provider(AProvider):
         :param kwargs: Any other arguments
         :return:
         """
-        logger.debug("authn: %s, request: %s" % (sanitize(authn), sanitize(request)))
+        logger.debug("authn: %s, request: %s", sanitize(authn), sanitize(request))
 
         # verify the access token, has to be key into the client information
         # database.
         if not authn.startswith("Bearer "):
-            return error_response("invalid_request")
+            return self.invalid_token_response(error=None)
         token = authn[len("Bearer ") :]
 
         # Get client_id from request
         _info = parse_qs(request)
         cid = _info.get("client_id")
         if cid is None:
-            return Unauthorized()
+            return error_response("invalid_request", descr="Missing client_id")
         client_id = cid[0]
 
         cdb_entry = self.cdb.get(client_id)
         if cdb_entry is None:
-            return Unauthorized()
+            return self.invalid_token_response()
         reg_token = cdb_entry.get("registration_access_token", "")
         if not safe_str_cmp(reg_token, token):
-            return Unauthorized()
+            return self.invalid_token_response()
 
-        logger.debug("Client '%s' reads client info" % client_id)
-        response_cls = self.server.message_factory.get_response_type(
-            "registration_endpoint"
-        )
-        args = dict(
-            [
-                (k, v)
-                for k, v in self.cdb[client_id].items()
-                if k in response_cls.c_param
-            ]
-        )
+        logger.debug("Client '%s' reads client info", client_id)
+        response_cls = self.server.message_factory.get_response_type("registration_endpoint")
+        args = {k: v for k, v in self.cdb[client_id].items() if k in response_cls.c_param}
 
         self.comb_uri(args)
         response = response_cls(**args)
@@ -1592,8 +1608,7 @@ class Provider(AProvider):
         )
 
     def alter_registration(self, authn, request, **kwargs):
-        """
-        Alter the client info on server side.
+        """Alter the client info on server side.
 
         :param authn: Authorization HTTP header
         :param request: Query part of the request
@@ -1606,8 +1621,7 @@ class Provider(AProvider):
         )
 
     def delete_registration(self, authn, request, **kwargs):
-        """
-        Delete the client info on server side.
+        """Delete the client info on server side.
 
         :param authn: Authorization HTTP header
         :param request: Query part of the request
@@ -1620,8 +1634,7 @@ class Provider(AProvider):
         )
 
     def provider_features(self, provider_config=None):
-        """
-        Specify what the server capabilities are.
+        """Specify what the server capabilities are.
 
         :return: ProviderConfigurationResponse instance
         """
@@ -1635,7 +1648,7 @@ class Provider(AProvider):
         _provider_info["scopes_supported"] = list(set(_scopes))
 
         # Add claims
-        _claims: List[str] = []
+        _claims: list[str] = []
         for _cl in SCOPE2CLAIMS.values():
             _claims.extend(_cl)
         if self.extra_claims is not None:
@@ -1652,17 +1665,17 @@ class Provider(AProvider):
 
         # Add signing alg values
         for typ in ["userinfo", "id_token", "request_object"]:
-            _provider_info["%s_signing_alg_values_supported" % typ] = sign_algs
+            _provider_info["{}_signing_alg_values_supported".format(typ)] = sign_algs
 
         # Add encryption alg values
         algs = jwe.SUPPORTED["alg"]
         for typ in ["userinfo", "id_token", "request_object"]:
-            _provider_info["%s_encryption_alg_values_supported" % typ] = algs
+            _provider_info["{}_encryption_alg_values_supported".format(typ)] = algs
 
         # Add encryption enc values
         encs = jwe.SUPPORTED["enc"]
         for typ in ["userinfo", "id_token", "request_object"]:
-            _provider_info["%s_encryption_enc_values_supported" % typ] = encs
+            _provider_info["{}_encryption_enc_values_supported".format(typ)] = encs
 
         # Add acr_values
         if self.authn_broker:
@@ -1677,21 +1690,19 @@ class Provider(AProvider):
 
         _log_debug("@discovery_endpoint")
 
-        request = self.server.message_factory.get_request_type(
-            "discovery_endpoint"
-        )().deserialize(request, "urlencoded")
-        _log_debug("discovery_request:%s" % (sanitize(request.to_dict()),))
+        request = self.server.message_factory.get_request_type("discovery_endpoint")().deserialize(
+            request, "urlencoded"
+        )
+        _log_debug("discovery_request:{}".format(sanitize(request.to_dict())))
 
         if request["service"] != SWD_ISSUER:
             return BadRequest("Unsupported service")
 
         # verify that the principal is one of mine
 
-        _response = self.server.message_factory.get_response_type("discovery_endpoint")(
-            locations=[self.baseurl]
-        )
+        _response = self.server.message_factory.get_response_type("discovery_endpoint")(locations=[self.baseurl])
 
-        _log_debug("discovery_response:%s" % (sanitize(_response.to_dict()),))
+        _log_debug("discovery_response:{}".format(sanitize(_response.to_dict())))
 
         headers = [("Cache-Control", "no-store")]
         (key, timestamp) = handle
@@ -1699,9 +1710,7 @@ class Provider(AProvider):
             cookie = self.cookie_func(key, self.cookie_name, "disc", self.sso_ttl)
             headers.append(cookie)
 
-        return Response(
-            _response.to_json(), content="application/json", headers=headers
-        )
+        return Response(_response.to_json(), content="application/json", headers=headers)
 
     def aresp_check(self, aresp, areq):
         # Use of the nonce is REQUIRED for all requests where an ID Token is
@@ -1718,16 +1727,12 @@ class Provider(AProvider):
                 "action": kwargs["redirect_uri"],
                 "inputs": kwargs["aresp"].to_dict(),
             }
-            return Response(
-                self.template_renderer("form_post", context), headers=kwargs["headers"]
-            )
+            return Response(self.template_renderer("form_post", context), headers=kwargs["headers"])
         return None
 
-    def create_authn_response(self, areq, sid):
+    def create_authn_response(self, areq, sid):  # noqa: C901 # was 18
         # create the response
-        aresp = self.server.message_factory.get_response_type(
-            "authorization_endpoint"
-        )()
+        aresp = self.server.message_factory.get_response_type("authorization_endpoint")()
         try:
             aresp["state"] = areq["state"]
         except KeyError:
@@ -1759,7 +1764,7 @@ class Provider(AProvider):
             if "token" in rtype:
                 _dic = self.sdb.upgrade_to_token(issue_refresh=False, key=sid)
 
-                logger.debug("_dic: %s" % sanitize(_dic))
+                logger.debug("_dic: %s", sanitize(_dic))
                 for key, val in _dic.items():
                     if key in aresp.parameters() and val is not None:
                         aresp[key] = val
@@ -1783,7 +1788,7 @@ class Provider(AProvider):
 
                 client_info = self.cdb[str(areq["client_id"])]
 
-                hargs: Dict[str, str] = {}
+                hargs: dict[str, str] = {}
                 rt_set = set(areq["response_type"])
                 if {"code", "id_token", "token"}.issubset(rt_set):
                     hargs = {"code": _code, "access_token": _access_token}
@@ -1794,14 +1799,10 @@ class Provider(AProvider):
 
                 # or 'code id_token'
                 try:
-                    id_token = self.sign_encrypt_id_token(
-                        _sinfo, client_info, areq, user_info=user_info, **hargs
-                    )
+                    id_token = self.sign_encrypt_id_token(_sinfo, client_info, areq, user_info=user_info, **hargs)
                 except (JWEException, NoSuitableSigningKeys) as err:
                     logger.warning("%s", err)
-                    return error_response(
-                        "invalid_request", descr="Could not sign/encrypt id_token"
-                    )
+                    return error_response("invalid_request", descr="Could not sign/encrypt id_token")
 
                 aresp["id_token"] = id_token
                 _sinfo["id_token"] = id_token
@@ -1813,8 +1814,7 @@ class Provider(AProvider):
         return aresp, fragment_enc
 
     def key_setup(self, local_path, vault="keys", sig=None, enc=None):
-        """
-        Prepare keys for presentation.
+        """Prepare keys for presentation.
 
         :param local_path: The path to where the JWKs should be stored
         :param vault: Where the private key will be stored
@@ -1833,8 +1833,7 @@ class Provider(AProvider):
         )
 
     def endsession_endpoint(self, request="", **kwargs):
-        """
-        Endpoint for EndSession.
+        """Endpoint for EndSession.
 
         :param request:
         :param kwargs:
@@ -1843,8 +1842,7 @@ class Provider(AProvider):
         return self.end_session_endpoint(request, **kwargs)
 
     def do_key_rollover(self, jwks, kid_template):
-        """
-        Handle key roll-over.
+        """Handle key roll-over.
 
         Import new keys and inactivating the ones in the keyjar that are of the same type and usage.
 
@@ -1877,8 +1875,7 @@ class Provider(AProvider):
             dump_jwks(self.keyjar[""], self.jwks_name)
 
     def remove_inactive_keys(self, more_then: int = 3600):
-        """
-        Remove all keys that has been inactive 'more_then' seconds.
+        """Remove all keys that has been inactive 'more_then' seconds.
 
         :param more_then: An integer (default = 3600 seconds == 1 hour)
         """
@@ -1891,9 +1888,8 @@ class Provider(AProvider):
             if len(kb) == 0:
                 self.keyjar.issuer_keys[""].remove(kb)
 
-    def get_by_sub_and_(self, sub: str, key: str, val: Any) -> Optional[str]:
-        """
-        Get a session ID based on subject ID and an attribute value pair.
+    def get_by_sub_and_(self, sub: str, key: str, val: Any) -> str | None:
+        """Get a session ID based on subject ID and an attribute value pair.
 
         Matches sessions based on a subject identifier (sub) and
         one other claim (key) having value (val).
@@ -1913,11 +1909,8 @@ class Provider(AProvider):
 
     # Below are LOGOUT related methods
 
-    def verify_post_logout_redirect_uri(
-        self, esreq: Message, client_id: str
-    ) -> Optional[str]:
-        """
-        Verify a post logout URI.
+    def verify_post_logout_redirect_uri(self, esreq: Message, client_id: str) -> str | None:
+        """Verify a post logout URI.
 
         :param esreq: End session request
         :param client_id: The Client ID
@@ -1943,11 +1936,10 @@ class Provider(AProvider):
         self,
         uid: str,
         esr: Message,
-        cookie: Optional[List[Tuple[str, str]]],
-        redirect_uri: Optional[str],
+        cookie: list[tuple[str, str]] | None,
+        redirect_uri: str | None,
     ) -> Response:
-        """
-        Show a page to the user, that asks whether logout should be performed.
+        """Show a page to the user, that asks whether logout should be performed.
 
         :param uid: User ID
         :param esr: EndSessionRequest instance
@@ -1978,15 +1970,12 @@ class Provider(AProvider):
             "redirect": redirect,
             "action": "/" + EndSessionEndpoint("").etype,
         }
-        return Response(
-            self.template_renderer("verify_logout", context), headers=headers
-        )
+        return Response(self.template_renderer("verify_logout", context), headers=headers)
 
     def _get_uid_from_cookie(
-        self, cookie: Optional[Union[str, SimpleCookie]]
-    ) -> Tuple[Optional[CookieDealer], Optional[str], Optional[str]]:
-        """
-        Get cookie_dealer, client_id and uid from cookie.
+        self, cookie: str | SimpleCookie | None
+    ) -> tuple[CookieDealer | None, str | None, str | None]:
+        """Get cookie_dealer, client_id and uid from cookie.
 
         :param cookie: Received cookie
         :return: Tuple containing CookieDealer instance, client ID and User ID
@@ -2005,11 +1994,8 @@ class Provider(AProvider):
 
         return cookie_dealer, client_id, uid
 
-    def do_back_channel_logout(
-        self, cinfo: dict, sub: str, sid: str
-    ) -> Optional[Tuple[str, str]]:
-        """
-        Prepare information to be used to do a back-channel logout.
+    def do_back_channel_logout(self, cinfo: dict, sub: str, sid: str) -> tuple[str, str] | None:
+        """Prepare information to be used to do a back-channel logout.
 
         :param cinfo: Client information
         :param sub: Subject identifier
@@ -2041,9 +2027,8 @@ class Provider(AProvider):
 
         return back_channel_logout_uri, sjwt
 
-    def clean_sessions(self, usids: List[str]):
-        """
-        Remove Session IDs from the session DB.
+    def clean_sessions(self, usids: list[str]):
+        """Remove Session IDs from the session DB.
 
         :param usids: List of session IDs
         """
@@ -2052,11 +2037,8 @@ class Provider(AProvider):
         for sid in usids:
             del _sdb[sid]
 
-    def logout_info_for_all_clients(
-        self, uid: Optional[str] = "", sid: Optional[str] = ""
-    ) -> Dict:
-        """
-        Collect information necessary to logout one user from all clients he/she has been using.
+    def logout_info_for_all_clients(self, uid: str | None = "", sid: str | None = "") -> dict:
+        """Collect information necessary to logout one user from all clients he/she has been using.
 
         One of uid and sid MUST be provided. If uid is provided sid is ignored.
         NO changes are made to the session DB.
@@ -2089,15 +2071,12 @@ class Provider(AProvider):
                 bc_logouts[_cid] = self.do_back_channel_logout(_cdb[_cid], _sub, _csid)
             if "frontchannel_logout_uri" in _cdb[_cid]:
                 # Construct an IFrame
-                fc_iframes[_cid] = self.do_front_channel_logout_iframe(
-                    _cdb[_cid], _iss, _csid
-                )
+                fc_iframes[_cid] = self.do_front_channel_logout_iframe(_cdb[_cid], _iss, _csid)
 
         return {"back_channel": bc_logouts, "front_channel": fc_iframes}
 
-    def logout_info_for_one_client(self, session_id: str, client_id: str) -> Dict:
-        """
-        Collect information necessary to log out from client.
+    def logout_info_for_one_client(self, session_id: str, client_id: str) -> dict:
+        """Collect information necessary to log out from client.
 
         Note that if a client has both back channel and front channel logout registered both
         will be handled.
@@ -2105,7 +2084,7 @@ class Provider(AProvider):
         :param client_id: Client ID
         :return: Dictionary with back_channel and front_channel logout info.
         """
-        logout_spec: Dict[str, Dict[str, Union[None, str, Tuple[str, str]]]] = {
+        logout_spec: dict[str, dict[str, None | str | tuple[str, str]]] = {
             "back_channel": {},  # back-channel logout information
             "front_channel": {},  # front-channel logout information
         }
@@ -2113,27 +2092,22 @@ class Provider(AProvider):
         if "backchannel_logout_uri" in self.cdb[client_id]:
             _subject_id = self.sdb[session_id]["sub"]
             logout_spec["back_channel"] = {
-                client_id: self.do_back_channel_logout(
-                    self.cdb[client_id], _subject_id, session_id
-                )
+                client_id: self.do_back_channel_logout(self.cdb[client_id], _subject_id, session_id)
             }
         elif "frontchannel_logout_uri" in self.cdb[client_id]:
             # Construct an IFrame
-            _iframe = self.do_front_channel_logout_iframe(
-                self.cdb[client_id], self.name, session_id
-            )
+            _iframe = self.do_front_channel_logout_iframe(self.cdb[client_id], self.name, session_id)
             logout_spec["front_channel"] = {client_id: _iframe}
 
         return logout_spec
 
-    def end_session_endpoint(
+    def end_session_endpoint(  # noqa: C901 # was 25
         self,
         request: str = "",
-        cookie: Optional[Union[str, SimpleCookie]] = None,
+        cookie: str | SimpleCookie | None = None,
         **kwargs,
     ) -> Response:
-        """
-        Handle a RP initiated Logout request.
+        """Handle a RP initiated Logout request.
 
         :param request: The logout request
         :param cookie:
@@ -2161,9 +2135,11 @@ class Provider(AProvider):
         sid = ""
 
         if "id_token_hint" in esr:
-            id_token_hint = IdToken().from_jwt(
-                esr["id_token_hint"], keyjar=self.keyjar, verify=True
-            )
+            try:
+                id_token_hint = IdToken().from_jwt(esr["id_token_hint"], keyjar=self.keyjar, verify=True)
+            except (Invalid, MessageException, MissingSigningKey) as err:
+                logger.warning("Verification error on id_token_hint: %s", err)
+                return error_response("invalid_request", "Bad Id Token hint")
             far_away = 86400 * 30  # 30 days
 
             if client_id:
@@ -2172,9 +2148,7 @@ class Provider(AProvider):
                 args = {}
 
             try:
-                id_token_hint.verify(
-                    iss=self.baseurl, skew=far_away, nonce_storage_time=far_away, **args
-                )
+                id_token_hint.verify(iss=self.name, skew=far_away, nonce_storage_time=far_away, **args)
             except (VerificationError, NotForMe) as err:
                 logger.warning("Verification error on id_token_hint: %s", err)
                 return error_response("invalid_request", "Bad Id Token hint")
@@ -2203,9 +2177,7 @@ class Provider(AProvider):
                     break
 
             if not matching_client_id:
-                return error_response(
-                    "invalid_request", "Could not find a matching client ID"
-                )
+                return error_response("invalid_request", "Could not find a matching client ID")
 
         if not client_id:
             return error_response("invalid_request", "Could not find client ID")
@@ -2223,19 +2195,15 @@ class Provider(AProvider):
             except KeyError:
                 if self.post_logout_page is None:
                     logger.warning("No post logout page configured for %s", client_id)
-                    return error_response(
-                        "server_error", "Have no post logout page configured"
-                    )
+                    return error_response("server_error", "Have no post logout page configured")
                 else:
                     redirect_uri = self.post_logout_page
             else:
                 if len(_ruri) == 1:
                     _base, _query = _ruri[0]
                     if _query:
-                        query_string = urlencode(
-                            [(key, v) for key in _query for v in _query[key]]
-                        )
-                        redirect_uri = "%s?%s" % (_base, query_string)
+                        query_string = urlencode([(key, v) for key in _query for v in _query[key]])
+                        redirect_uri = "{}?{}".format(_base, query_string)
                     else:
                         redirect_uri = _base
                 else:
@@ -2258,9 +2226,7 @@ class Provider(AProvider):
             self.events.store("object args", "{}".format(payload))
 
         # From me to me
-        _jws = JWT(
-            self.keyjar, iss=self.name, lifetime=86400, sign_alg=self.signing_alg
-        )
+        _jws = JWT(self.keyjar, iss=self.name, lifetime=86400, sign_alg=self.signing_alg)
         sjwt = _jws.pack(aud=[self.name], **payload)
 
         location = "{}?{}".format(self.logout_verify_url, urlencode({"sjwt": sjwt}))
@@ -2272,13 +2238,10 @@ class Provider(AProvider):
         try:
             return verifier.unpack(sjwt)
         except Exception as err:
-            raise ValueError(err)
+            raise ValueError(err) from err
 
-    def do_verified_logout(
-        self, sid: str, client_id: str, alla: bool = False, **kwargs
-    ) -> Union[dict, Dict[str, list]]:
-        """
-        Perform back channel logout and prepares the information needed for front channel logout.
+    def do_verified_logout(self, sid: str, client_id: str, alla: bool = False, **kwargs) -> dict | dict[str, list]:
+        """Perform back channel logout and prepares the information needed for front channel logout.
 
         :param sid: Session ID
         :param client_id: Client ID
@@ -2292,9 +2255,7 @@ class Provider(AProvider):
             # Find all the session IDs this user has gotten
             sids = session_get(self.sdb, "uid", uid)
         else:
-            logout_spec = self.logout_info_for_one_client(
-                session_id=sid, client_id=client_id
-            )
+            logout_spec = self.logout_info_for_one_client(session_id=sid, client_id=client_id)
             sids = [sid]
 
         if self.events:
@@ -2302,12 +2263,8 @@ class Provider(AProvider):
 
         if not logout_spec["back_channel"] and not logout_spec["front_channel"]:
             # kill cookies
-            kaka1 = self.write_session_cookie(
-                "removed", http_only=False, same_site="None"
-            )
-            kaka2 = self.cookie_func(
-                "", typ="sso", cookie_name=self.sso_cookie_name, kill=True
-            )
+            kaka1 = self.write_session_cookie("removed", http_only=False, same_site="None")
+            kaka2 = self.cookie_func("", typ="sso", cookie_name=self.sso_cookie_name, kill=True)
             return {"cookie": [kaka1, kaka2]}
 
         # take care of Back channel logout first
@@ -2316,7 +2273,7 @@ class Provider(AProvider):
             headers = {"Content-Type": "application/x-www-form-urlencoded"}
             for _cid, spec in logout_spec["back_channel"].items():
                 _url, sjwt = spec
-                logger.info("logging out from {} at {}".format(_cid, _url))
+                logger.info("logging out from %s at %s", _cid, _url)
 
                 try:
                     resp = self.httpc.http_request(
@@ -2327,14 +2284,14 @@ class Provider(AProvider):
                     )
                 except Exception as err:
                     # Can't be more specific because I don't know which http client are used
-                    logger.error("failed to logout from {}".format(_cid))
+                    logger.error("failed to logout from %s", _cid)
                     if self.events:
                         self.events.store("exception", "{}: {}".format(_cid, str(err)))
                     failed.append(_cid)
                     continue
 
                 if resp.status_code < 300:
-                    logger.info("Logged out from {}".format(_cid))
+                    logger.info("Logged out from %s", _cid)
                 else:
                     _errstr = "failed to logout from {}".format(_cid)
                     if self.events:
@@ -2349,14 +2306,12 @@ class Provider(AProvider):
 
         # kill cookies
         kaka1 = self.write_session_cookie("removed", http_only=False, same_site="None")
-        kaka2 = self.cookie_func(
-            "", typ="sso", cookie_name=self.sso_cookie_name, kill=True
-        )
+        kaka2 = self.cookie_func("", typ="sso", cookie_name=self.sso_cookie_name, kill=True)
         res = {"cookie": [kaka1, kaka2]}
 
         if logout_spec["front_channel"]:
             for _cid in logout_spec["front_channel"].keys():
-                logger.info("Adding logout iframe for {}".format(_cid))
+                logger.info("Adding logout iframe for %s", _cid)
             res["iframe"] = list(logout_spec["front_channel"].values())
 
         # Clean out all sessions
@@ -2365,11 +2320,8 @@ class Provider(AProvider):
         return res
 
     @staticmethod
-    def do_front_channel_logout_iframe(
-        client_info: Dict, issuer: str, session_id: str
-    ) -> Optional[str]:
-        """
-        Construct a front channel logout IFrame.
+    def do_front_channel_logout_iframe(client_info: dict, issuer: str, session_id: str) -> str | None:
+        """Construct a front channel logout IFrame.
 
         :param client_info: Client info
         :param issuer: Issuer ID
@@ -2396,9 +2348,7 @@ class Provider(AProvider):
                 _np = p._replace(query="")
                 frontchannel_logout_uri = _np.geturl()
 
-            _iframe = '<iframe src="{}?{}">'.format(
-                frontchannel_logout_uri, urlencode(_query)
-            )
+            _iframe = '<iframe src="{}?{}">'.format(frontchannel_logout_uri, urlencode(_query))
         else:
             _iframe = '<iframe src="{}">'.format(frontchannel_logout_uri)
 

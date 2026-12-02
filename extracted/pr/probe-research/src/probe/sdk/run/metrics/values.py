@@ -104,9 +104,10 @@ _FLATTEN_MAX_DEPTH = 16
 
 #: How many distinct keys nested dicts may mint over one run (#2009 review). A
 #: dict keyed by DATA -- ``{"per_example_loss": {example_id: v}}`` -- mints a
-#: series per id; past the server's per-run series cap it refuses the whole
-#: batch, ``loss`` included. Past this budget the offending mapping stays one
-#: step attribute instead.
+#: series per id, and every series grows the run toward the server's 100 GB
+#: per-run metric size cap, past which it refuses whole batches, ``loss``
+#: included. Past this budget the offending mapping stays one step attribute
+#: instead.
 _NESTED_KEY_BUDGET = 1_000
 
 #: The longest key flattening may build. A mapping whose children would pass it

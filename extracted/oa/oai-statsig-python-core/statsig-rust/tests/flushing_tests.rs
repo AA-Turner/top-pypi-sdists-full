@@ -1,13 +1,9 @@
 mod utils;
-use serde_json::Value;
-#[cfg(feature = "testing")]
-use statsig_rust::output_logger::LogLevel;
 use statsig_rust::{
     DynamicConfigEvaluationOptions, ExperimentEvaluationOptions, FeatureGateEvaluationOptions,
     Statsig, StatsigOptions, StatsigUser,
 };
 use std::{
-    io::Read,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -181,20 +177,28 @@ async fn test_core_apis_exposure_logging_disabled() {
 }
 
 #[cfg(feature = "testing")]
-#[tokio::test]
+// Both events are queued before the scheduled flush can run.
+#[tokio::test(flavor = "current_thread")]
 async fn test_flushing_backoff_and_metadata() {
-    std::env::set_var("STATSIG_TEST_OVERRIDE_TICK_INTERVAL_MS", "1");
-    std::env::set_var("STATSIG_TEST_OVERRIDE_MIN_FLUSH_INTERVAL_MS", "1");
-    std::env::set_var("STATSIG_TEST_OVERRIDE_MAX_FLUSH_INTERVAL_MS", "4");
+    use utils::{env_var_guard::EnvVarGuard, mock_scrapi::decode_event_batch};
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
 
-    let mock_scrapi = MockScrapi::new().await;
+    let _tick = EnvVarGuard::set("STATSIG_TEST_OVERRIDE_TICK_INTERVAL_MS", "1".into());
+    let _min = EnvVarGuard::set("STATSIG_TEST_OVERRIDE_MIN_FLUSH_INTERVAL_MS", "1".into());
+    let _max = EnvVarGuard::set("STATSIG_TEST_OVERRIDE_MAX_FLUSH_INTERVAL_MS", "4".into());
 
-    mock_scrapi
-        .stub(EndpointStub {
-            method: Method::POST,
-            status: 502,
-            ..EndpointStub::with_endpoint(Endpoint::LogEvent)
-        })
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(502))
+        .up_to_n_times(3)
+        .mount(&server)
+        .await;
+    let success = Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"success": true})),
+        )
+        .expect(1)
+        .mount_as_scoped(&server)
         .await;
 
     let statsig = Statsig::new(
@@ -203,77 +207,49 @@ async fn test_flushing_backoff_and_metadata() {
             specs_adapter: Some(Arc::new(MockSpecsAdapter::with_data(
                 "tests/data/eval_proj_dcs.json",
             ))),
-            log_event_url: Some(mock_scrapi.url_for_endpoint(Endpoint::LogEvent)),
-            output_log_level: Some(LogLevel::Debug),
+            log_event_url: Some(format!("{}/v1/log_event", server.uri())),
+            disable_remote_telemetry: Some(true),
             disable_country_lookup: Some(true),
             ..StatsigOptions::new()
         })),
     );
 
     statsig.initialize().await.unwrap();
+    let user = StatsigUser::with_user_id("test_user");
+    statsig.log_event(&user, "first", None, None);
+    statsig.log_event(&user, "second", None, None);
 
-    let user = StatsigUser::with_user_id("test_user".to_string());
-    statsig.log_event(&user, "event_name", None, None);
+    tokio::time::timeout(Duration::from_secs(5), success.wait_until_satisfied())
+        .await
+        .expect("logger did not retry the failed batch");
+    statsig.shutdown().await.unwrap();
 
-    assert_eventually!(|| mock_scrapi
-        .get_requests_for_endpoint(Endpoint::LogEvent)
-        .len()
-        > 3);
+    let encoding = if cfg!(any(feature = "with_zstd", feature = "pyo3_event_zstd")) {
+        "zstd"
+    } else {
+        "gzip"
+    };
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 4);
+    let mut first_events = None;
+    for (retry, request) in requests.iter().enumerate() {
+        assert_eq!(request.url.path(), "/v1/log_event");
+        assert_eq!(request.headers["statsig-event-count"], "2");
+        assert_eq!(request.headers["statsig-retry-count"], retry.to_string());
+        assert_eq!(request.headers["content-encoding"], encoding);
+        let payload = decode_event_batch(&request.body);
+        let metadata = &payload["statsigMetadata"];
+        assert_eq!(metadata["flushType"], "scheduled:max_time");
+        assert!(metadata["flushingIntervalMs"].as_u64().unwrap() >= [1, 2, 4, 4][retry]);
 
-    let log_event_requests = mock_scrapi.get_requests_for_endpoint(Endpoint::LogEvent);
-    assert_flushing_interval_and_scheduled_batch(&log_event_requests, 0, 1);
-    assert_flushing_interval_and_scheduled_batch(&log_event_requests, 1, 2);
-    assert_flushing_interval_and_scheduled_batch(&log_event_requests, 2, 4);
-
-    let _ = statsig.shutdown().await;
-
-    std::env::remove_var("STATSIG_TEST_OVERRIDE_TICK_INTERVAL_MS");
-    std::env::remove_var("STATSIG_TEST_OVERRIDE_MIN_FLUSH_INTERVAL_MS");
-    std::env::remove_var("STATSIG_TEST_OVERRIDE_MAX_FLUSH_INTERVAL_MS");
-}
-
-#[cfg(feature = "testing")]
-fn assert_flushing_interval_and_scheduled_batch(
-    requests: &[wiremock::Request],
-    index: usize,
-    expected_threshold_interval: u64,
-) {
-    let json_data = decompress_json(&requests[index].body).expect("Failed to decompress JSON");
-    let statsig_metadata = json_data
-        .get("statsigMetadata")
-        .expect("Missing statsigMetadata field");
-
-    let actual_interval = statsig_metadata
-        .get("flushingIntervalMs")
-        .and_then(|v| v.as_u64())
-        .expect("Missing or invalid flushingIntervalMs field");
-
-    assert!(
-        actual_interval >= expected_threshold_interval,
-        "Expected loggingInterval >= {expected_threshold_interval}, but got {actual_interval} at index {index}"
-    );
-
-    assert_eq!(
-        statsig_metadata.get("flushType").and_then(|v| v.as_str()),
-        Some("scheduled:max_time"),
-        "Unexpected flushType to be 'scheduled' at index {index}"
-    );
-}
-
-#[cfg(any(feature = "with_zstd", feature = "pyo3_event_zstd"))]
-pub fn decompress_json(compressed: &[u8]) -> Result<Value, Box<dyn std::error::Error>> {
-    let mut decoder = zstd::Decoder::new(compressed)?;
-    let mut decompressed = String::new();
-    decoder.read_to_string(&mut decompressed)?;
-    let json: Value = serde_json::from_str(&decompressed)?;
-    Ok(json)
-}
-
-#[cfg(not(any(feature = "with_zstd", feature = "pyo3_event_zstd")))]
-pub fn decompress_json(compressed: &[u8]) -> Result<Value, Box<dyn std::error::Error>> {
-    let mut decoder = flate2::read::GzDecoder::new(compressed);
-    let mut decompressed = String::new();
-    decoder.read_to_string(&mut decompressed)?;
-    let json: Value = serde_json::from_str(&decompressed)?;
-    Ok(json)
+        let events = payload["events"].as_array().unwrap();
+        if let Some(first) = &first_events {
+            assert_eq!(events, first);
+        } else {
+            assert_eq!(events.len(), 2);
+            assert_eq!(events[0]["eventName"], "first");
+            assert_eq!(events[1]["eventName"], "second");
+            first_events = Some(events.clone());
+        }
+    }
 }

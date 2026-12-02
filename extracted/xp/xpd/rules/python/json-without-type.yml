@@ -1,0 +1,18 @@
+id: json-without-type
+language: python
+severity: warning
+message: This returns Any to the caller, so nothing names the shape of the data. Read the fields here, and return a NamedTuple, such as Quote(**json.loads(body)).
+rule:
+  kind: call
+  any:
+    - pattern: json.loads($$$ARGS)
+    - pattern: json.load($$$ARGS)
+  inside:
+    any:
+      - kind: return_statement
+      - kind: subscript
+        inside:
+          any:
+            - kind: return_statement
+            - kind: subscript
+              inside: { kind: return_statement }

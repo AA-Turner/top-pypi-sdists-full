@@ -1,0 +1,17 @@
+defaultCategory: numerics
+workflows: [data-prep]
+categoryPrefixes:
+  numpy.ctypeslib: workflow
+  numpy.f2py: workflow
+  numpy.lib.format: data
+  numpy.lib.npyio: data
+  numpy.ma.testutils: evaluation
+  numpy.random: statistics
+  numpy.testing: evaluation
+  numpy.typing: workflow
+
+aliases:
+  np: numpy
+
+members:
+  assert_allclose: numpy.testing

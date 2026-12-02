@@ -1,0 +1,23 @@
+id: divide-by-shift
+language: python
+severity: warning
+message: pct_change() is the change from the earlier row as a share of it. Write $S.pct_change().
+rule:
+  any:
+    - pattern: $S / $S.shift() - 1
+    - pattern: ($S - $S.shift()) / $S.shift()
+fix: $S.pct_change()
+metadata: { fix: unsafe }
+---
+id: divide-by-shift
+language: python
+severity: warning
+message: pct_change($N) is the change from the earlier row as a share of it. Write $S.pct_change($N).
+rule:
+  any:
+    - pattern: $S / $S.shift($N) - 1
+    - pattern: ($S - $S.shift($N)) / $S.shift($N)
+constraints:
+  N: { any: [{ kind: integer }, { kind: identifier }] }
+fix: $S.pct_change($N)
+metadata: { fix: unsafe }

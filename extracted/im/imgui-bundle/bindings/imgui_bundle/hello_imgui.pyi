@@ -39,6 +39,7 @@ from imgui_bundle.imgui import (
 )
 
 from imgui_bundle.imgui import test_engine
+from imgui_bundle import imgui_touch
 
 # Notebook convenience API (injected at runtime)
 from . import hello_imgui_nb as nb  # noqa: F401
@@ -51,9 +52,11 @@ ImGuiDefaultSettings = imgui_default_settings  # noqa: F821
 
 ImGuiDockNodeFlags_ = DockNodeFlags_
 ImGuiDockNodeFlags = DockNodeFlags
+ImGuiTouchConfig = imgui_touch.Config
 
 DockSpaceName = str
 ImGuiTestEngine = test_engine.TestEngine
+CallbackId = int  # C++: ImGuiID
 
 VoidFunction = Callable[[], None]
 AnyEventCallback = Callable[[Any], None]
@@ -272,7 +275,7 @@ def dpi_window_size_factor() -> float:
 #
 # The frame buffer size is the size of the internal buffer used by the rendering backend.
 # It might be bigger than the actual window size.
-# `ImVec2 ImGui::GetIO().DisplayFramebufferScale` is a factor by which the frame buffer size is bigger than the window size.
+# `imgui.get_io().display_framebuffer_scale` (an ImVec2) is a factor by which the frame buffer size is bigger than the window size.
 # It is set by the platform backend after it was initialized, and typically reflects the scaling ratio between
 # physical pixels and screen coordinates.
 #
@@ -291,7 +294,7 @@ def dpi_window_size_factor() -> float:
 # with the correct size, taking into account the DPI scaling.
 #
 #### Using Dear ImGui
-# `ImGui::GetIO().Fonts->AddFontFromFileTTF()` loads a font with a given size, in *physical pixels*.
+# The font atlas, `imgui.get_io().fonts`, loads a font with a given size, in *physical pixels*.
 # KKDYNFONT: TBC...
 #
 ### Reproducible physical window sizes (in mm or inches)
@@ -900,8 +903,10 @@ class FontLoadingParams:
 def load_font(
     font_filename: str, font_size: float, params: Optional[FontLoadingParams] = None
 ) -> ImFont:
-    """Python bindings defaults:
-    If params is None, then its default value will be: initialized with default value
+    """Loads a font (from the assets by default), with the loading parameters above
+
+    Python bindings defaults:
+        If params is None, then its default value will be: initialized with default value
     """
     pass
 
@@ -1163,6 +1168,15 @@ class WindowGeometry:
     #  Note: this flag is intended to be used during execution, not at startup
     #  (use sizeAuto at startup).
     resize_app_window_at_next_frame: bool = False
+
+    # bool followMonitorScale = false;    /* original C++ signature */
+    # `follow_monitor_scale`: _bool_, default=False (experimental, Windows with GLFW only; with SDL, the window keeps
+    #  its size in pixels).
+    #  If True, the window and the GUI follow a change of scale when the window moves to a monitor
+    #  with another scale: Windows resizes the window, and the fonts and the style follow.
+    #  During a drag, the content is redrawn once when the window reaches the other monitor.
+    #  If False, the window keeps its size in pixels.
+    follow_monitor_scale: bool = False
     def __init__(
         self,
         size: Optional[ScreenSize] = None,
@@ -1174,6 +1188,7 @@ class WindowGeometry:
         monitor_idx: int = 0,
         full_screen_mode: FullScreenMode = FullScreenMode.no_full_screen,
         resize_app_window_at_next_frame: bool = False,
+        follow_monitor_scale: bool = False,
     ) -> None:
         """Auto-generated default constructor with named params
 
@@ -1240,6 +1255,7 @@ class AppWindowParams:
     # `hidden`: _bool, default = false_. Should the window be hidden.
     # This is taken into account dynamically (you can show/hide the window with this).
     # Full screen windows cannot be hidden.
+    # The environment variable HELLOIMGUI_TEST_HIDDEN_WINDOWS=1 hides every window (for automated tests, screenshots).
     hidden: bool = False
 
     # bool topMost = false;    /* original C++ signature */
@@ -1714,6 +1730,65 @@ class DefaultIconFont(enum.IntEnum):
 
 # --------------------------------------------------------------------------------------------------------------------
 
+# enum class CallbackSlot    /* original C++ signature */
+class CallbackSlot(enum.IntEnum):
+    """The slots of RunnerCallbacks where add-ons may add their own callbacks (RunnerCallbacks::AddCallback), beside the
+    app's own function (which a plain assignment replaces).
+    """
+
+    # PostInit_AddPlatformBackendCallbacks,    /* original C++ signature */
+    post_init_add_platform_backend_callbacks = enum.auto()  # (= 0)
+    # PostInit,    /* original C++ signature */
+    post_init = enum.auto()  # (= 1)
+    # SetupImGuiConfig,    /* original C++ signature */
+    setup_imgui_config = enum.auto()  # (= 2)
+    # SetupImGuiStyle,    /* original C++ signature */
+    setup_imgui_style = enum.auto()  # (= 3)
+    # RegisterTests,    /* original C++ signature */
+    register_tests = enum.auto()  # (= 4)
+    # PreNewFrame,    /* original C++ signature */
+    pre_new_frame = enum.auto()  # (= 5)
+    # PostNewFrame,    /* original C++ signature */
+    post_new_frame = enum.auto()  # (= 6)
+    # BeforeImGuiRender,    /* original C++ signature */
+    before_imgui_render = enum.auto()  # (= 7)
+    # BeforeSwap,    /* original C++ signature */
+    before_swap = enum.auto()  # (= 8)
+    # AfterSwap,    /* original C++ signature */
+    after_swap = enum.auto()  # (= 9)
+    # PostRenderDockableWindows,    /* original C++ signature */
+    post_render_dockable_windows = enum.auto()  # (= 10)
+    # ThemeChanged,    /* original C++ signature */
+    theme_changed = enum.auto()  # (= 11)
+    # BeforeExit,    /* original C++ signature */
+    before_exit = enum.auto()  # (= 12)
+    # BeforeExit_PostCleanup,    /* original C++ signature */
+    before_exit_post_cleanup = enum.auto()  # (= 13)
+
+    # Synonyms
+    # BeforeGui = PostNewFrame,          /* original C++ signature */
+    before_gui = (
+        enum.auto()
+    )  # (= PostNewFrame)  # the frame has started (ImGui::NewFrame), nothing is drawn yet
+    # AfterGui = BeforeImGuiRender,      /* original C++ signature */
+    after_gui = (
+        enum.auto()
+    )  # (= BeforeImGuiRender)  # after the whole GUI (menus, windows, status bar), before ImGui::Render
+
+# enum class CallbackOrder    /* original C++ signature */
+class CallbackOrder(enum.IntEnum):
+    """Where an added callback runs, relative to the slot's own function (the app's).
+    Default: before it in the setup slots and PreNewFrame, after it elsewhere (in reverse order in the exit slots).
+    """
+
+    # Default,    /* original C++ signature */
+    default = enum.auto()  # (= 0)
+    # Before,    /* original C++ signature */
+    before = enum.auto()  # (= 1)
+    # After,    /* original C++ signature */
+    # }
+    after = enum.auto()  # (= 2)
+
 # struct RunnerCallbacks    /* original C++ signature */
 class RunnerCallbacks:
     """RunnerCallbacks is a struct that contains the callbacks
@@ -1790,6 +1865,8 @@ class RunnerCallbacks:
         """`enqueue_post_init`: Add a function that will be called once after OpenGL
         and ImGui are inited, but before the backend callback are initialized.
         (this will modify the `post_init` callback by appending the new callback (using `sequence_functions`)
+        Note: the function joins the app's own `post_init`. If the app assigns `post_init` afterwards, it is lost.
+        A library should use `add_callback(CallbackSlot.post_init, ...)` instead, which keeps it.
         """
         pass
     # VoidFunction LoadAdditionalFonts = ImGuiDefaultSettings::LoadDefaultFont_WithFontAwesomeIcons;    /* original C++ signature */
@@ -1857,6 +1934,8 @@ class RunnerCallbacks:
         """`enqueue_before_exit`: Add a function that will be called once before exiting
          (when OpenGL and ImGui are still inited)
         (this will modify the `before_exit` callback by appending the new callback (using `sequence_functions`)
+         Note: the function joins the app's own `before_exit`. If the app assigns `before_exit` afterwards, it is lost.
+         A library should use `add_callback(CallbackSlot.before_exit, ...)` instead, which keeps it.
         """
         pass
     # VoidFunction BeforeExit_PostCleanup = EmptyVoidFunction();    /* original C++ signature */
@@ -1935,6 +2014,65 @@ class RunnerCallbacks:
     any_backend_event_callback: AnyEventCallback = empty_event_callback()
 
     # --------------- Mobile callbacks -------------------
+
+    # --------------- Add-on callbacks -------------------
+    # Each slot above (`post_init`, `before_exit`...) holds one function: the app's.
+    # A library or an add-on adds its own functions to a slot with `add_callback`.
+    # They are kept apart: assigning the slot (`callbacks.post_init = f`) replaces only the app's function.
+    #
+    # When they run, relative to the app's function (CallbackOrder::Default):
+    #   - in the setup slots and PreNewFrame: before it (the app can use what they set up);
+    #   - in the exit slots: after it, in reverse order of addition (the app first releases what depends on them);
+    #   - in the other slots: after it.
+
+    # CallbackId AddCallback(CallbackSlot slot, const VoidFunction& callback, const std::string& owner = "",    /* original C++ signature */
+    #                            CallbackOrder order = CallbackOrder::Default);
+    def add_callback(
+        self,
+        slot: CallbackSlot,
+        callback: VoidFunction,
+        owner: str = "",
+        order: CallbackOrder = CallbackOrder.default,
+    ) -> CallbackId:
+        """`add_callback`: adds a callback to a slot. `owner` names who added it (e.g. "immapp"), for RemoveCallbacks."""
+        pass
+    # CallbackId CallSoon(const VoidFunction& callback, int afterFrames = 1,    /* original C++ signature */
+    #                         CallbackSlot slot = CallbackSlot::BeforeGui, const std::string& owner = "");
+    def call_soon(
+        self,
+        callback: VoidFunction,
+        after_frames: int = 1,
+        slot: CallbackSlot = CallbackSlot.before_gui,
+        owner: str = "",
+    ) -> CallbackId:
+        """`call_soon`: calls `callback` once, at the first call of `slot` in a frame at least `after_frames` frames after
+        this call (0: as soon as possible, this frame if the slot is still to come; 1: the next frame). The slots called
+        once (PostInit, BeforeExit...) ignore the count. While it waits, the app does not idle.
+        A font or DPI change goes to CallbackSlot::PreNewFrame (before the frame starts).
+        """
+        pass
+    # CallbackId CallLater(const VoidFunction& callback, double seconds,    /* original C++ signature */
+    #                          CallbackSlot slot = CallbackSlot::BeforeGui, const std::string& owner = "");
+    def call_later(
+        self,
+        callback: VoidFunction,
+        seconds: float,
+        slot: CallbackSlot = CallbackSlot.before_gui,
+        owner: str = "",
+    ) -> CallbackId:
+        """`call_later`: calls `callback` once, at the first call of `slot` once `seconds` have passed (an idling app wakes
+        up for it).
+        """
+        pass
+    # void RemoveCallback(CallbackId id);    /* original C++ signature */
+    def remove_callback(self, id: CallbackId) -> None:
+        """`remove_callback`: removes an added callback (a CallSoon or CallLater that has not run yet is canceled)"""
+        pass
+    # void RemoveCallbacks(const std::string& owner);    /* original C++ signature */
+    def remove_callbacks(self, owner: str) -> None:
+        """`remove_callbacks`: removes all the callbacks added by `owner`"""
+        pass
+
     def __init__(
         self,
         show_gui: Optional[VoidFunction] = None,
@@ -2938,38 +3076,6 @@ class FpsIdling:
 
 # --------------------------------------------------------------------------------------------------------------------
 
-# enum class TouchScrollMode    /* original C++ signature */
-class TouchScrollMode(enum.IntEnum):
-    """TouchScrollMode: whether a finger that drags the content of a window scrolls it (the swipe, with inertia and a
-    bounce at the end), as on a phone. See RunnerParams::touchScrollMode.
-    """
-
-    # Auto,          /* original C++ signature */
-    auto = (
-        enum.auto()
-    )  # (= 0)  # only when the input is a touch screen (io.MouseSource)
-    # Always,        /* original C++ signature */
-    always = (
-        enum.auto()
-    )  # (= 1)  # also with the mouse (left button), e.g. to test on a desktop
-    # Disabled    /* original C++ signature */
-    # }
-    disabled = enum.auto()  # (= 2)
-
-# enum class TouchPinchMode    /* original C++ signature */
-class TouchPinchMode(enum.IntEnum):
-    """TouchPinchMode: what two fingers do (in the browser; a desktop touch screen reports no second finger).
-    Two fingers that spread or close are a pinch; two fingers that move together are a right drag (the pan of a node
-    editor, the box of a plot). See RunnerParams::touchPinchMode.
-    """
-
-    # FontScale,      /* original C++ signature */
-    font_scale = (
-        enum.auto()
-    )  # (= 0)  # the pinch scales the font (ImGui's style.FontScaleMain), as on a phone; the two-finger drag is a right drag
-    # Disabled        /* original C++ signature */
-    disabled = enum.auto()  # (= 1)  # neither
-
 # struct RunnerParams    /* original C++ signature */
 class RunnerParams:
     """RunnerParams contains the settings and callbacks needed to run an application."""
@@ -3115,41 +3221,14 @@ class RunnerParams:
     # (only used on emscripten: 0 stands for "let the app or the browser decide")
     emscripten_fps: int = 0
 
-    # TouchScrollMode touchScrollMode = TouchScrollMode::Auto;    /* original C++ signature */
-    # `touch_scroll_mode`: _TouchScrollMode, default = TouchScrollMode::Auto_.
-    # Scroll a window by dragging its content with a finger (a swipe, with inertia), as on a phone, even from a
-    # button: a tap still clicks it (when the finger lifts), and a short hold then a drag goes to the widget
-    # (a slider, a text selection). Auto: only when the input is a touch screen (io.MouseSource);
-    # Always: also with the mouse (left button), e.g. to try the phone behaviour on a desktop; Disabled: never.
-    touch_scroll_mode: TouchScrollMode = TouchScrollMode.auto
-
-    # bool touchLongPressIsRightClick = true;    /* original C++ signature */
-    # `touch_long_press_is_right_click`: _bool, default = true_.
-    # On a touch screen (never with a mouse): a finger still for half a second, then lifted, is a right click (the
-    # context menus), as Windows' press-and-hold; a ring around the finger shows when the lift will right click. The
-    # release reaches no widget, so that a long press on a button is not a click. A move after the ring cancels it:
-    # the widget under the finger keeps its press (a slider dragged after a pause, a text selection that grows).
-    touch_long_press_is_right_click: bool = True
-
-    # bool touchThinScrollbars = true;    /* original C++ signature */
-    # `touch_thin_scrollbars`: _bool, default = true_.
-    # On a touch screen (ImGuiConfigFlags_IsTouchScreen): thin scroll bars (0.3 em, rounded), indicators rather than
-    # controls, since a swipe scrolls anywhere (on a bar too). Applied at each frame (after a theme, a pinch).
-    # A hold on a bar hands its thumb over, drawn wider over the content while held (as on iOS).
-    # False keeps the theme's bars.
-    touch_thin_scrollbars: bool = True
-
-    # TouchPinchMode touchPinchMode = TouchPinchMode::FontScale;    /* original C++ signature */
-    # `touch_pinch_mode`: _TouchPinchMode, default = TouchPinchMode::FontScale_.
-    # Two fingers that pinch scale the font (ImGui's style.FontScaleMain) while they stay on the screen; two fingers
-    # that move together are a right drag.
-    touch_pinch_mode: TouchPinchMode = TouchPinchMode.font_scale
-
-    # bool touchPinchInterruptsWidgets = false;    /* original C++ signature */
-    # `touch_pinch_interrupts_widgets`: _bool, default = false_.
-    # When the second finger lands while a widget holds the first one (a slider dragged after a hold, a text
-    # selection): the widget keeps its drag and the pinch is ignored (False), or the pinch takes over (True).
-    touch_pinch_interrupts_widgets: bool = False
+    # ImGuiTouchConfig touchConfig;    /* original C++ signature */
+    # `touch_config`: _ImGuiTouchConfig (from imgui_touch)_.
+    # The touch layer, as on a phone: the swipe (a finger drags the content, with inertia and a bounce), the long
+    # press as a right click, thin scroll bars, the pinch (the font scales). See ImGuiTouchConfig in imgui_touch.h.
+    # To try the swipe with a mouse, set its scroll mode to Always (C++: `ImGuiTouchScrollMode_Always`,
+    # Python: `imgui_touch.ScrollMode_.always`).
+    # Applied when it changes (a change through ImGuiTouch::GetConfig() then stays).
+    touch_config: ImGuiTouchConfig
 
     # bool wheelSession = true;    /* original C++ signature */
     # `wheel_session`: _bool, default = true_.
@@ -3184,11 +3263,7 @@ class RunnerParams:
         dpi_aware_params: Optional[DpiAwareParams] = None,
         use_imgui_test_engine: bool = False,
         emscripten_fps: int = 0,
-        touch_scroll_mode: TouchScrollMode = TouchScrollMode.auto,
-        touch_long_press_is_right_click: bool = True,
-        touch_thin_scrollbars: bool = True,
-        touch_pinch_mode: TouchPinchMode = TouchPinchMode.font_scale,
-        touch_pinch_interrupts_widgets: bool = False,
+        touch_config: Optional[ImGuiTouchConfig] = None,
         wheel_session: bool = True,
     ) -> None:
         """Auto-generated default constructor with named params
@@ -3204,6 +3279,7 @@ class RunnerParams:
                 * rendererBackendOptions: RendererBackendOptions()
                 * fpsIdling: FpsIdling()
                 * dpiAwareParams: DpiAwareParams()
+                * touchConfig: ImGuiTouchConfig()
         """
         pass
 
@@ -3544,14 +3620,14 @@ def init_gl_loader() -> bool:
     """
     pass
 
-# void SetTapOpensUrl(ImVec2 rectMin, ImVec2 rectMax, const std::string& url);    /* original C++ signature */
-def set_tap_opens_url(rect_min: ImVec2Like, rect_max: ImVec2Like, url: str) -> None:
-    """`set_tap_opens_url(rect_min, rect_max, url)`: in the browser, on a touch screen, a tap on this rectangle (screen
-    coordinates) opens the url in a new tab. Call it each frame while the button or the link is shown (several
-    rectangles per frame: the links of a text).
-    A browser allows a new tab only from inside its touch handler, where ImGui has not seen the tap yet (it comes
-    two frames later): the page opens the tab itself. The tap then reaches the widget too, which should do nothing
-    more on a touch screen (io.MouseSource == ImGuiMouseSource_TouchScreen). Does nothing outside the browser.
+# bool SetTapOpensUrl(ImVec2 rectMin, ImVec2 rectMax, const std::string& url);    /* original C++ signature */
+def set_tap_opens_url(rect_min: ImVec2Like, rect_max: ImVec2Like, url: str) -> bool:
+    """`set_tap_opens_url(rect_min, rect_max, url)`: in the browser, a tap or a click on this rectangle (screen coordinates)
+    opens the url in a new tab, whatever the browser and the pointer. Call it each frame while the button or the link
+    is shown (several rectangles per frame: the links of a text). Returns True when the page takes the link: the
+    caller then does nothing on the click. False outside the browser: the caller opens the url itself on the click.
+    (imgui_touch's ImGuiTouch::SetRectOpensUrl: the page opens the tab from inside the tap's own handler, the only place
+    every browser allows one; ImGui sees the click two frames later, too late for WebKit.)
     """
     pass
 

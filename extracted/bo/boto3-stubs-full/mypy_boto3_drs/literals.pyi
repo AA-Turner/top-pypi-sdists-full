@@ -60,6 +60,7 @@ __all__ = (
     "ListRecoveryPlanStepsPaginatorName",
     "ListRecoveryPlansPaginatorName",
     "ListStagingAccountsPaginatorName",
+    "MultiAzEnabledTypeType",
     "OriginEnvironmentType",
     "PITPolicyRuleUnitsType",
     "PaginatorName",
@@ -240,6 +241,7 @@ ListRecoveryPlanExecutionsPaginatorName = Literal["list_recovery_plan_executions
 ListRecoveryPlanStepsPaginatorName = Literal["list_recovery_plan_steps"]
 ListRecoveryPlansPaginatorName = Literal["list_recovery_plans"]
 ListStagingAccountsPaginatorName = Literal["list_staging_accounts"]
+MultiAzEnabledTypeType = Literal["MULTI_AZ_ENABLED_VOLUME"]
 OriginEnvironmentType = Literal["AWS", "ON_PREMISES"]
 PITPolicyRuleUnitsType = Literal["DAY", "HOUR", "MINUTE"]
 ProductCodeModeType = Literal["DISABLED", "ENABLED"]
@@ -304,7 +306,7 @@ ReplicationConfigurationDataPlaneRoutingType = Literal["PRIVATE_IP", "PUBLIC_IP"
 ReplicationConfigurationDefaultLargeStagingDiskTypeType = Literal["AUTO", "GP2", "GP3", "ST1"]
 ReplicationConfigurationEbsEncryptionType = Literal["CUSTOM", "DEFAULT", "NONE"]
 ReplicationConfigurationReplicatedDiskStagingDiskTypeType = Literal[
-    "AUTO", "GP2", "GP3", "IO1", "SC1", "ST1", "STANDARD"
+    "AUTO", "GP2", "GP3", "IO1", "IO2", "SC1", "ST1", "STANDARD"
 ]
 ReplicationDirectionType = Literal["FAILBACK", "FAILOVER"]
 ReplicationStatusType = Literal["ERROR", "IN_PROGRESS", "PROTECTED", "STOPPED"]
@@ -333,12 +335,14 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
     "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -348,6 +352,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -360,6 +365,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -392,6 +398,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -435,6 +442,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",

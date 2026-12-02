@@ -55,7 +55,7 @@ class Images:
             ImagesRetrieveResponse,
             self._client.request(
                 "GET",
-                f"/api/images/{_path_parameter(image_id, explode=False, allow_reserved=False)}",
+                f"/v1/images/{_path_parameter(image_id, explode=False, allow_reserved=False)}",
                 timeout=timeout,
                 extra_headers=extra_headers,
                 auth=("Authorization", "Bearer "),
@@ -91,7 +91,7 @@ class Images:
             ImagesUpdateResponse,
             self._client.request(
                 "PATCH",
-                f"/api/images/{_path_parameter(image_id, explode=False, allow_reserved=False)}",
+                f"/v1/images/{_path_parameter(image_id, explode=False, allow_reserved=False)}",
                 timeout=timeout,
                 extra_headers=extra_headers,
                 auth=("Authorization", "Bearer "),
@@ -121,7 +121,7 @@ class Images:
             ImagesDeleteResponse,
             self._client.request(
                 "DELETE",
-                f"/api/images/{_path_parameter(image_id, explode=False, allow_reserved=False)}",
+                f"/v1/images/{_path_parameter(image_id, explode=False, allow_reserved=False)}",
                 timeout=timeout,
                 extra_headers=extra_headers,
                 auth=("Authorization", "Bearer "),
@@ -134,11 +134,11 @@ class Images:
         *,
         model_id: str
         | Literal[
-            "qwen",
             "gemma",
             "nemotron",
             "moondream",
             "wevisone",
+            "lens",
             "florence2",
             "owlv2",
             "yoloe26x",
@@ -188,7 +188,7 @@ class Images:
 
         Args:
             image_id (str): Image ID
-            model_id (str | Literal["qwen", "gemma", "nemotron", "moondream", "wevisone", "florence2", "owlv2", "yoloe26x", "sam3", "sam3.1", "groundingdino", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "gemini-4-carbon", "gemini-4-argon", "gemini-4-neon", "grok-4.7", "kimi-k3", "kimi-k3.1-pro", "muse-wonder-1.0", "muse-spark-1.3", "muse-ember-1.0", "mimo-v2.6-pro", "qwen4-max", "gpt-6-luna", "claude-haiku-5-5", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite", "glm-5.3-flash", "deepseek-flash", "mimo-v2.6-flash", "minimax-m3.1-flash", "hy4", "hy4-flash"]): modelId request value.
+            model_id (str | Literal["gemma", "nemotron", "moondream", "wevisone", "lens", "florence2", "owlv2", "yoloe26x", "sam3", "sam3.1", "groundingdino", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "gemini-4-carbon", "gemini-4-argon", "gemini-4-neon", "grok-4.7", "kimi-k3", "kimi-k3.1-pro", "muse-wonder-1.0", "muse-spark-1.3", "muse-ember-1.0", "mimo-v2.6-pro", "qwen4-max", "gpt-6-luna", "claude-haiku-5-5", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite", "glm-5.3-flash", "deepseek-flash", "mimo-v2.6-flash", "minimax-m3.1-flash", "hy4", "hy4-flash"]): modelId request value.
             visual_prompts (Sequence[dict[str, Any]], optional): Seed labels (bbox, segments, or obb) for yoloe26x detection, segmentation or mask-derived OBB; classId is the dataset class index
             reference_image_id (str, optional): Dataset image the visual prompts are drawn on, when not the predicted image; required for batch annotation
             confidence (float, optional): Confidence threshold
@@ -207,7 +207,7 @@ class Images:
             ImagesPredictResponse,
             self._client.request(
                 "POST",
-                f"/api/images/{_path_parameter(image_id, explode=False, allow_reserved=False)}/predict",
+                f"/v1/images/{_path_parameter(image_id, explode=False, allow_reserved=False)}/predict",
                 timeout=timeout,
                 extra_headers=extra_headers,
                 auth=("Authorization", "Bearer "),
@@ -254,7 +254,7 @@ class Images:
             ImagesFindSimilarImagesResponse,
             self._client.request(
                 "GET",
-                f"/api/images/{_path_parameter(image_id, explode=False, allow_reserved=False)}/similar",
+                f"/v1/images/{_path_parameter(image_id, explode=False, allow_reserved=False)}/similar",
                 timeout=timeout,
                 extra_headers=extra_headers,
                 auth=("Authorization", "Bearer "),
@@ -296,7 +296,7 @@ class Images:
             ImagesUpdateBulkResponse,
             self._client.request(
                 "PATCH",
-                "/api/images/bulk",
+                "/v1/images/bulk",
                 timeout=timeout,
                 extra_headers=extra_headers,
                 auth=("Authorization", "Bearer "),
@@ -330,7 +330,7 @@ class Images:
             ImagesDeleteBulkResponse,
             self._client.request(
                 "DELETE",
-                "/api/images/bulk",
+                "/v1/images/bulk",
                 timeout=timeout,
                 extra_headers=extra_headers,
                 auth=("Authorization", "Bearer "),
@@ -364,7 +364,7 @@ class Images:
             ImagesUrlsResponse,
             self._client.request(
                 "POST",
-                "/api/images/urls",
+                "/v1/images/urls",
                 timeout=timeout,
                 extra_headers=extra_headers,
                 auth=("Authorization", "Bearer "),
@@ -401,7 +401,7 @@ class AsyncImages:
             ImagesRetrieveResponse,
             await self._client.request(
                 "GET",
-                f"/api/images/{_path_parameter(image_id, explode=False, allow_reserved=False)}",
+                f"/v1/images/{_path_parameter(image_id, explode=False, allow_reserved=False)}",
                 timeout=timeout,
                 extra_headers=extra_headers,
                 auth=("Authorization", "Bearer "),
@@ -437,7 +437,7 @@ class AsyncImages:
             ImagesUpdateResponse,
             await self._client.request(
                 "PATCH",
-                f"/api/images/{_path_parameter(image_id, explode=False, allow_reserved=False)}",
+                f"/v1/images/{_path_parameter(image_id, explode=False, allow_reserved=False)}",
                 timeout=timeout,
                 extra_headers=extra_headers,
                 auth=("Authorization", "Bearer "),
@@ -467,7 +467,7 @@ class AsyncImages:
             ImagesDeleteResponse,
             await self._client.request(
                 "DELETE",
-                f"/api/images/{_path_parameter(image_id, explode=False, allow_reserved=False)}",
+                f"/v1/images/{_path_parameter(image_id, explode=False, allow_reserved=False)}",
                 timeout=timeout,
                 extra_headers=extra_headers,
                 auth=("Authorization", "Bearer "),
@@ -480,11 +480,11 @@ class AsyncImages:
         *,
         model_id: str
         | Literal[
-            "qwen",
             "gemma",
             "nemotron",
             "moondream",
             "wevisone",
+            "lens",
             "florence2",
             "owlv2",
             "yoloe26x",
@@ -534,7 +534,7 @@ class AsyncImages:
 
         Args:
             image_id (str): Image ID
-            model_id (str | Literal["qwen", "gemma", "nemotron", "moondream", "wevisone", "florence2", "owlv2", "yoloe26x", "sam3", "sam3.1", "groundingdino", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "gemini-4-carbon", "gemini-4-argon", "gemini-4-neon", "grok-4.7", "kimi-k3", "kimi-k3.1-pro", "muse-wonder-1.0", "muse-spark-1.3", "muse-ember-1.0", "mimo-v2.6-pro", "qwen4-max", "gpt-6-luna", "claude-haiku-5-5", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite", "glm-5.3-flash", "deepseek-flash", "mimo-v2.6-flash", "minimax-m3.1-flash", "hy4", "hy4-flash"]): modelId request value.
+            model_id (str | Literal["gemma", "nemotron", "moondream", "wevisone", "lens", "florence2", "owlv2", "yoloe26x", "sam3", "sam3.1", "groundingdino", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "gemini-4-carbon", "gemini-4-argon", "gemini-4-neon", "grok-4.7", "kimi-k3", "kimi-k3.1-pro", "muse-wonder-1.0", "muse-spark-1.3", "muse-ember-1.0", "mimo-v2.6-pro", "qwen4-max", "gpt-6-luna", "claude-haiku-5-5", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite", "glm-5.3-flash", "deepseek-flash", "mimo-v2.6-flash", "minimax-m3.1-flash", "hy4", "hy4-flash"]): modelId request value.
             visual_prompts (Sequence[dict[str, Any]], optional): Seed labels (bbox, segments, or obb) for yoloe26x detection, segmentation or mask-derived OBB; classId is the dataset class index
             reference_image_id (str, optional): Dataset image the visual prompts are drawn on, when not the predicted image; required for batch annotation
             confidence (float, optional): Confidence threshold
@@ -553,7 +553,7 @@ class AsyncImages:
             ImagesPredictResponse,
             await self._client.request(
                 "POST",
-                f"/api/images/{_path_parameter(image_id, explode=False, allow_reserved=False)}/predict",
+                f"/v1/images/{_path_parameter(image_id, explode=False, allow_reserved=False)}/predict",
                 timeout=timeout,
                 extra_headers=extra_headers,
                 auth=("Authorization", "Bearer "),
@@ -600,7 +600,7 @@ class AsyncImages:
             ImagesFindSimilarImagesResponse,
             await self._client.request(
                 "GET",
-                f"/api/images/{_path_parameter(image_id, explode=False, allow_reserved=False)}/similar",
+                f"/v1/images/{_path_parameter(image_id, explode=False, allow_reserved=False)}/similar",
                 timeout=timeout,
                 extra_headers=extra_headers,
                 auth=("Authorization", "Bearer "),
@@ -642,7 +642,7 @@ class AsyncImages:
             ImagesUpdateBulkResponse,
             await self._client.request(
                 "PATCH",
-                "/api/images/bulk",
+                "/v1/images/bulk",
                 timeout=timeout,
                 extra_headers=extra_headers,
                 auth=("Authorization", "Bearer "),
@@ -676,7 +676,7 @@ class AsyncImages:
             ImagesDeleteBulkResponse,
             await self._client.request(
                 "DELETE",
-                "/api/images/bulk",
+                "/v1/images/bulk",
                 timeout=timeout,
                 extra_headers=extra_headers,
                 auth=("Authorization", "Bearer "),
@@ -710,7 +710,7 @@ class AsyncImages:
             ImagesUrlsResponse,
             await self._client.request(
                 "POST",
-                "/api/images/urls",
+                "/v1/images/urls",
                 timeout=timeout,
                 extra_headers=extra_headers,
                 auth=("Authorization", "Bearer "),

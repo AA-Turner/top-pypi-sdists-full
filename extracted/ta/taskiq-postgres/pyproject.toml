@@ -1,0 +1,180 @@
+[project]
+name = "taskiq-postgres"
+version = "0.11.0"
+description = "PostgreSQL integration for taskiq"
+summary = "PostgreSQL integration for taskiq"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Information Technology",
+    "Framework :: AsyncIO",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Topic :: Software Development :: Libraries",
+    "Topic :: Software Development",
+    "Topic :: System :: Networking",
+    "Typing :: Typed",
+    "Operating System :: OS Independent",
+]
+keywords = [
+    "taskiq",
+    "tasks",
+    "distributed",
+    "async",
+    "postgresql",
+]
+requires-python = ">=3.11,<3.16"
+dependencies = ["taskiq>=0.13.0"]
+
+[[project.authors]]
+name = "Anfimov Dima"
+email = "lovesolaristics@gmail.com"
+
+[project.urls]
+"Bug Tracker" = "https://github.com/danfimov/taskiq-postgres/issues"
+Repository = "https://github.com/danfimov/taskiq-postgres/"
+
+[project.optional-dependencies]
+aiopg = ["aiopg>=1.4.0"]
+asyncpg = ["asyncpg>=0.32.0"]
+psqlpy = ["psqlpy>=0.13.1"]
+psycopg = ["psycopg[binary,pool]>=3.3.9"]
+
+[dependency-groups]
+dev = [
+    { include-group = "lint" },
+    { include-group = "test" },
+    { include-group = "docs" },
+    "prek>=0.5.2",
+]
+lint = [
+    "ruff>=0.16.7",
+    "codespell>=2.4.3",
+    "zizmor>=1.30.1",
+    "ty>=0.0.80",
+    "mypy>=2.3.1",
+    "asyncpg-stubs>=0.31.0",
+]
+test = [
+    "polyfactory>=3.3.0",
+    "pytest>=9.1.1",
+    "pytest-asyncio>=1.4.0",
+    "pytest-cov>=7.1.0",
+    "sqlalchemy-utils>=0.42.1",
+    "uvloop>=0.22.1",
+]
+docs = [
+    "mkdocstrings-python>=2.0.8",
+    "zensical>=0.0.62",
+]
+
+[build-system]
+requires = ["uv_build>=0.12,<0.13"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "taskiq_pg"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "unit: marks unit tests",
+    "integration: marks tests with real infrastructure env",
+]
+filterwarnings = ["ignore:coroutine 'PSQLPyBroker._notification_handler' was never awaited:RuntimeWarning"]
+
+[tool.coverage.report]
+exclude_lines = [
+    "# pragma: no cover",
+    "def __repr__",
+    "def __str__",
+    "def __unicode__",
+    "if tp.TYPE_CHECKING:",
+]
+show_missing = true
+skip_empty = true
+omit = [
+    "*/__init__.py",
+    "venv/*",
+    "tests/*",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "TRY301",
+    "ANN401",
+    "FBT001",
+    "FBT002",
+    "D104",
+    "D100",
+    "D203",
+    "D212",
+    "COM812",
+    "EM101",
+    "TRY003",
+    "CPY001",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = [
+    "D103",
+    "D100",
+    "FBT001",
+    "FBT002",
+    "S101",
+    "S311",
+    "S608",
+    "RUF",
+    "PLR2004",
+    "ANN",
+]
+"tests/test_linting.py" = ["S603"]
+"examples/*" = [
+    "T201",
+    "D",
+    "ANN",
+    "INP001",
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.isort]
+known-local-folder = ["taskiq_pg"]
+lines-after-imports = 2
+
+[tool.ruff.lint.pylint]
+max-args = 9
+
+[tool.mypy]
+python_version = "3.11"
+modules = "taskiq_pg"
+exclude_gitignore = true
+platform = "linux"
+follow_imports = "normal"
+ignore_missing_imports = false
+mypy_path = "stubs"
+disallow_untyped_defs = true
+warn_return_any = true
+warn_unreachable = true
+warn_no_return = true
+warn_unused_ignores = true
+warn_redundant_casts = true

@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2023 The Naja authors <https://github.com/najaeda/naja/blob/main/AUTHORS>
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Same workspace-relative-path + data pattern as
+# test/nl/formats/verilog/frontend/BUILD.bazel.
+# ENABLE_SV_CONSTRUCTOR_PERF_REPORT defaults OFF in CMake; not wired up
+# here either.
+
+
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+cc_test(
+    name = "snlSVConstructorTests",
+    srcs = [
+        "SNLSVConstructorTestSimple.cpp",
+        "SNLSVConstructorTestMemoryInference.cpp",
+        "SNLSVConstructorTestGenerateMemory.cpp",
+        "SNLSVConstructorTestAlwaysComb.cpp",
+        "SNLSVConstructorTestSequentialOverlap.cpp",
+        "SNLSVConstructorTestElab.cpp",
+        "SNLSVIntentTest.cpp",
+    ],
+    copts = ["-std=c++20"],
+    data = ["//test/nl/formats/systemverilog:benchmarks"],
+    defines = [
+        'SNL_SV_BENCHMARKS_PATH=\\"test/nl/formats/systemverilog/benchmarks\\"',
+        'SNL_SV_DUMPER_TEST_PATH=\\".\\"',
+    ],
+    deps = [
+        "@sv-lang//:libsvlang",  # SNLSVIntentTest uses the Slang AST directly.
+        "//src/dnl:naja_dnl",
+        "//src/metrics:naja_metrics",
+        "//src/nl/formats/systemverilog:naja_snl_systemverilog_test",
+        "//src/nl/formats/verilog:naja_snl_verilog",
+        "@googletest//:gtest_main",
+    ],
+)

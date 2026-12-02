@@ -243,11 +243,21 @@ class SnapshotMixin:
         # the metadata merge is client-side (read-modify-write) because RunPatch
         # REPLACES metadata. Single-writer per run is the operating assumption
         # (probe exec holds the run lock; SDK runs are process-bound).
-        launch_block = _launch.build_launch_block(
+        fields = get_launch_fields(self)
+        with fields.lock:  # held to the queueing below: a later launch PATCH never carries an older view
+            return self._send_launch_block(fields, content_hash, argv=argv, cwd=cwd, is_strict=strict)
+
+    def _send_launch_block(
+        self, fields, content_hash: str | None, *, argv: list[str] | None, cwd: str | None, is_strict: bool | None
+    ) -> dict:
+        """`_pin_env_ref` under the launch fields' lock: the fresh block, with what other parts of the run
+        added to it (`config_inputs`, config-file errors), PATCHed with the env_ref."""
+        launch_block = fields.build_block(_launch.build_launch_block(
             argv=argv,
             cwd=cwd,
             config=(self._data or {}).get("config"),
-        )
+        ))
+        fields.last_block = launch_block
         current_meta = dict((self._data or {}).get("metadata") or {})
         patch_body: dict = {"metadata": {**current_meta, "launch": launch_block}}
         if content_hash is not None:
@@ -265,7 +275,7 @@ class SnapshotMixin:
         # backend that accepts the field, ignores it and answers 200 -- only runs
         # when a row comes back. A queued write is the normal path, so it is logged,
         # not warned (a warning on every run); `probe run check` verifies it.
-        data = self._client.write("PATCH", path_for(WriteOp.RUN_PATCH, self.id), patch_body, strict=strict)
+        data = self._client.write("PATCH", path_for(WriteOp.RUN_PATCH, self.id), patch_body, strict=is_strict)
         if data is None and content_hash is not None:
             logger.debug(ENV_REF_QUEUED)
         if data:
@@ -275,7 +285,7 @@ class SnapshotMixin:
                     "Probe API did not persist run.env_ref after snapshot "
                     f"(expected {content_hash}, got {data.get('env_ref')!r})"
                 )
-                if strict is True or (strict is None and not self._client.fail_open):
+                if is_strict is True or (is_strict is None and not self._client.fail_open):
                     raise errors.CapabilityUnavailable("run.env_ref", message)
                 warnings.warn(message, stacklevel=3)
         return launch_block
@@ -493,6 +503,7 @@ class SnapshotMixin:
         return not pending.is_settled
 
 
+from probe.sdk.run.launch.fields import get_launch_fields  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.files.snapshot_queue import PendingSnapshot  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.files.code_upload import CODE_STORAGE_ARCHIVE, CODE_STORAGE_ARTIFACTS, _warn_credential_skips  # noqa: E402 -- pieces need each other; the front door loads this one first
 

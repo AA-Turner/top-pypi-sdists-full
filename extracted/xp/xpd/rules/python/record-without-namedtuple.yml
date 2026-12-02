@@ -1,0 +1,25 @@
+id: record-without-namedtuple
+language: python
+severity: warning
+message: This frozen record can be a NamedTuple. Write class Name(NamedTuple), which holds the same fields, is cheaper to define and to build, and needs no decorator.
+rule:
+  kind: class_definition
+  inside:
+    kind: decorated_definition
+    has:
+      kind: decorator
+      any:
+        - regex: ^@((dataclasses|pydantic\.dataclasses)\.)?dataclass\(.*\bfrozen\s*=\s*True
+        - regex: ^@(attrs?\.)?frozen\b
+        - regex: ^@(attrs?\.)?(define|s|attrs)\(.*\bfrozen\s*=\s*True
+  not:
+    any:
+      - has: { field: superclasses, kind: argument_list }
+      - has:
+          stopBy: end
+          any:
+            - pattern: field($$$ARGS)
+            - pattern: dataclasses.field($$$ARGS)
+            - pattern: attrs.field($$$ARGS)
+            - pattern: attr.ib($$$ARGS)
+            - { kind: identifier, regex: ^(__post_init__|__attrs_post_init__|InitVar)$ }

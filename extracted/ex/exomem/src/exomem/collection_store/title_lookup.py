@@ -29,14 +29,19 @@ from . import (
 from .native_layout import NativeLayout
 from .native_projections import NativeProjectionPlan
 
-_LIMITS = runtime.QueryLimits(profile="records")
+
+def _limits() -> runtime.QueryLimits:
+    """The Records query limits, read per call like the other Records readers, so the profile in force applies."""
+    return runtime.QueryLimits(profile="records")
+
+
 _MAX_PAGE = 100  # The Records filtered-page load target.
 _PAGE_RESERVE = 6 * 1024  # Coverage, summary and the opaque continuation share the wire budget.
 _PAGE_WIRE_BYTES = runtime.MAX_RESULT_BYTES - _PAGE_RESERVE
 
 
 def deadline():
-    return runtime.current_deadline() or runtime.Deadline(_LIMITS.timeout_ms)
+    return runtime.current_deadline() or runtime.Deadline(_limits().timeout_ms)
 
 
 def check_ownership():
@@ -49,7 +54,7 @@ _FILTER_INSTEAD = "Query one collection with a filter on its title field instead
 # Outcomes that a retry cannot change name the change that would. Any other code is transient.
 _SUMMARIES = {  # nosemgrep: ep-word-dict -- keyed by the closed refusal codes this module raises, not vocabulary.
     "TITLE_LOOKUP_NOT_SET_UP": "No Records collection here is set up for exact-title lookup. " + _FILTER_INSTEAD
-                               + " To set one up, add title_lookup and a one-field index on its title to the manifest.",
+                               + " To set one up, declare title_lookup in the manifest with a one-field index on its title.",
     "TITLE_LOOKUP_INCOMPLETE": "No Records collection set up for exact-title lookup could be checked in full. "
                                + _FILTER_INSTEAD,
     "TITLE_LOOKUP_UNSUPPORTED": "Exact-title lookup is not available for this collection or connection. "
@@ -175,7 +180,8 @@ def _scope(session, request, store_path):
         catalogue.update((f"file:{path}", "not_supported") for _title, path, _cid in files())
     declared = []
     for manifest, contract, key_scheme in _visible_manifests(session, proof, request.selector, files):
-        if manifest.title_lookup is None:
+        # The exact lookup reads a one-field title index, so a declaration without one is not set up yet.
+        if manifest.title_lookup is None or not manifest.title_lookup.indexed:
             catalogue[manifest.collection_id] = "not_set_up"
         else:
             declared.append((manifest, contract, key_scheme))
@@ -438,7 +444,7 @@ def lookup(writer, values, *, private):
         raise QueryError("QUERY_VALUE_INVALID", f"Set limit between 1 and {_MAX_PAGE}.")
     request = _Release(title, selector, limit, dt.datetime.now(dt.UTC).isoformat(), private, {})
     try:
-        with runtime.read_session(writer.root, writer.handle.path, limits=_LIMITS, deadline=deadline()) as session:
+        with runtime.read_session(writer.root, writer.handle.path, limits=_limits(), deadline=deadline()) as session:
             codec = cursors._codec(session)
             token = codec.open(values["continuation"]) if values.get("continuation") is not None else None
             if token is not None:
@@ -481,7 +487,7 @@ def revalidate(writer, payload, evidence):
     """Reprove the whole release, including empty collections and the unseen lookahead."""
     try:
         with (policy.outside_request_policy_snapshot(),
-              runtime.read_session(writer.root, writer.handle.path, limits=_LIMITS, deadline=deadline()) as session):
+              runtime.read_session(writer.root, writer.handle.path, limits=_limits(), deadline=deadline()) as session):
             operation = session._authorization
             operation._validate_metadata_binding(payload, writer.handle, evidence)
             binding, _partial, _scopes = _scope(session, evidence.title_lookup, writer.handle.path)

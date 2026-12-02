@@ -10,7 +10,7 @@ and runs it once on a server before it serves; a server starts when a robot conn
 sessions_cmd.py: async inner + sync wrapper, client closed in finally.
 
 `--base pi0.5` (the default) deploys a π0.5 fine-tune (openpi or LeRobot) instead: a preset robot
-(`--preset bimanual_yam|so101|arx5|blank`) or `--camera key=slot`, the checkpoint
+(`--preset bimanual_yam|so101|arx5|custom`) or `--camera key=slot`, the checkpoint
 (`--path checkpoints/55000`, default the latest), its geometry and its RTC method, each
 detected from the repo where it can be and editable. Run it with
 `dreamscale.connect("pi0.5", deployment="ckpt_…")`.
@@ -389,10 +389,6 @@ def run_base(row: dict) -> str | None:
     return base or None
 
 
-def _id_line(checkpoint: dict) -> list[str]:
-    return [f"  id:       {checkpoint['id']}"] if checkpoint.get("slug") else []
-
-
 def _describe(checkpoint: dict) -> list[str]:
     base = deploy_base_of(checkpoint)
     source = checkpoint.get("source") or {}
@@ -420,28 +416,35 @@ def _describe(checkpoint: dict) -> list[str]:
         rtc = f"prefix up to {checkpoint['rtc_max_prefix_steps']} actions"
     else:
         rtc = None
-    facts = base.show.facts(checkpoint) if base is not None and base.show.facts else []
-    named = base.label if base is not None else checkpoint.get("base_model") or checkpoint["model"]
-    lines = [
-        f"{_title(checkpoint)}  ({named})",
-        *_id_line(checkpoint),
-        f"  robot:    {robot_line(checkpoint)}",
-        *(f"  {fact.label + ':':<9} {fact.text}" for fact in facts),
-        *([f"  rtc:      {rtc}"] if rtc else []),
-        f"  region:   {region_line(checkpoint)}",
-        f"  status:   {checkpoint['status']}"
-        + ("  [default]" if checkpoint.get("default") else ""),
-        f"  source:   {where}",
-        f"  size:     {_gb(checkpoint.get('size_bytes'))}",
-    ]
+    before = {"id": checkpoint["id"]} if checkpoint.get("slug") else {}
+    before["robot"] = robot_line(checkpoint)
+    after = {
+        **({"rtc": rtc} if rtc else {}),
+        "region": region_line(checkpoint),
+        "status": checkpoint["status"] + ("  [default]" if checkpoint.get("default") else ""),
+        "source": where,
+        "size": _gb(checkpoint.get("size_bytes")),
+    }
     if autoscaling(checkpoint):
-        lines.append(f"  robots:   {robots_line(checkpoint)} (scales automatically)")
+        after["robots"] = f"{robots_line(checkpoint)} (scales automatically)"
     if checkpoint.get("keep_warm") is not None:
-        lines.append(f"  warm:     {keep_warm_line(checkpoint)}")
+        after["warm"] = keep_warm_line(checkpoint)
     error = checkpoint.get("error")
     if error:
-        lines += [f"  error:    {error['code']}: {error['message']}", f"  fix:      {error['fix']}"]
-    return lines
+        after["error"] = f"{error['code']}: {error['message']}"
+        after["fix"] = error["fix"]
+
+    if base is not None and base.show.facts is not None:
+        facts = [(fact.label, fact.text) for fact in base.show.facts(checkpoint)]
+    else:
+        rows = (checkpoint.get("details") or {}).get("rows") or []
+        shared = before.keys() | after.keys()
+        facts = [(row["label"], row["text"]) for row in rows
+                 if row["key"] not in shared and row["label"].casefold() not in shared]
+    named = base.label if base is not None else checkpoint.get("base_model") or checkpoint["model"]
+    fields = [*before.items(), *facts, *after.items()]
+    return [f"{_title(checkpoint)}  ({named})",
+            *(f"  {label + ':':<9} {text}" for label, text in fields)]
 
 
 KEEP_WARM_VALUES = ("off", "10m", "30m", "1h", "2h", "6h", "12h", "always")

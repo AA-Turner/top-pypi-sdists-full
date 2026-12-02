@@ -16,8 +16,8 @@ from typing import Any, Dict, Iterator, List
 import pytest
 from fastapi.testclient import TestClient
 
-from agent_runtimes.apps import sessions
-from agent_runtimes.apps.session_store import FileSessionStore, use_session_store
+from agent_runtimes.agents import sessions
+from agent_runtimes.agents.session_store import FileSessionStore, use_session_store
 from agent_runtimes.tests.test_app_sessions import (  # noqa: F401 - fixtures
     ASSISTANT,
     Runtime,
@@ -31,7 +31,7 @@ OPENED = {
     "kind": "session",
     "summary": "started",
     "payload": {
-        "app": "notes-assistant",
+        "agentspec": "notes-assistant",
         "state": "open",
         "agent": "notes-assistant",
         "harness": None,
@@ -109,15 +109,15 @@ def test_the_resume_rebuilds_turns_rows_files_rules_and_facts(
     runtime: Runtime,  # noqa: F811 - the fixture
     remote: TestClient,  # noqa: F811 - the fixture
 ) -> None:
-    runtime.make("notes-assistant", ASSISTANT, {"app_uid": "app-1", "version": 3})
+    runtime.make("notes-assistant", ASSISTANT, {"agentspec_uid": "app-1", "version": 3})
     asyncio.run(
         store.append(
-            "session-r001", ENTRIES, app_uid="app-1", opened_by="ada", version=3
+            "session-r001", ENTRIES, agentspec_uid="app-1", opened_by="ada", version=3
         )
     )
     resumed = events_of(
         remote.post(
-            "/api/v1/apps/sessions/session-r001/resume",
+            "/api/v1/agents/sessions/session-r001/resume",
             headers=as_("ada"),
             json={"agent": "notes-assistant"},
         )
@@ -160,11 +160,11 @@ def test_the_resume_rebuilds_turns_rows_files_rules_and_facts(
     )
     # The session's Rules, in force again.
     rules = remote.get(
-        "/api/v1/apps/sessions/session-r001/rules", headers=as_("ada")
+        "/api/v1/agents/sessions/session-r001/rules", headers=as_("ada")
     ).json()
     assert [r["name"] for r in rules["session_rules"]] == ["no-delete"]
     # Its title and lineage, the record's.
-    said = remote.get("/api/v1/apps/sessions/session-r001", headers=as_("ada")).json()
+    said = remote.get("/api/v1/agents/sessions/session-r001", headers=as_("ada")).json()
     assert said["title"] == "The refactor" and said["lineage"]["forked_from"] == {
         "uid": "session-r000",
         "at_turn": 1,
@@ -177,7 +177,7 @@ def test_an_ended_session_is_not_resumed_naming_clone(
     runtime: Runtime,  # noqa: F811 - the fixture
     remote: TestClient,  # noqa: F811 - the fixture
 ) -> None:
-    runtime.make("notes-assistant", ASSISTANT, {"app_uid": "app-1", "version": 3})
+    runtime.make("notes-assistant", ASSISTANT, {"agentspec_uid": "app-1", "version": 3})
     asyncio.run(
         store.append(
             "session-r002",
@@ -185,13 +185,13 @@ def test_an_ended_session_is_not_resumed_naming_clone(
                 *ENTRIES[:-1],
                 {"kind": "ended", "payload": {"state": "ended", "by": "end"}},
             ],
-            app_uid="app-1",
+            agentspec_uid="app-1",
             opened_by="ada",
             version=3,
         )
     )
     refused = remote.post(
-        "/api/v1/apps/sessions/session-r002/resume",
+        "/api/v1/agents/sessions/session-r002/resume",
         headers=as_("ada"),
         json={"agent": "notes-assistant"},
     )
@@ -208,10 +208,10 @@ def test_the_file_store_rebuilds_without_a_token_and_the_record_store_asks_for_o
     """A local resume — the REPL's, a seat's on a self-hosted runtime —
     reads the file store's own files: no bearer is needed. The record
     store reads ai-agents for the bearer, and asks for one."""
-    runtime.make("notes-assistant", ASSISTANT, {"app_uid": "app-1", "version": 3})
+    runtime.make("notes-assistant", ASSISTANT, {"agentspec_uid": "app-1", "version": 3})
     asyncio.run(
         store.append(
-            "session-r003", ENTRIES, app_uid="app-1", opened_by="ada", version=3
+            "session-r003", ENTRIES, agentspec_uid="app-1", opened_by="ada", version=3
         )
     )
     app, instance = sessions.agent_app("notes-assistant")
@@ -243,14 +243,14 @@ def test_a_file_given_and_a_rule_added_are_on_the_record(
 ) -> None:
     from agent_runtimes.tests.test_app_sessions import data_url, uploaded
 
-    runtime.make("notes-assistant", ASSISTANT, {"app_uid": "app-1", "version": 3})
+    runtime.make("notes-assistant", ASSISTANT, {"agentspec_uid": "app-1", "version": 3})
     events_of(
         remote.post(
-            "/api/v1/apps/sessions",
+            "/api/v1/agents/sessions",
             headers=as_("ada"),
             json={
                 "agent": "notes-assistant",
-                "app_uid": "app-1",
+                "agentspec_uid": "app-1",
                 "version": 3,
                 "opener": "One",
                 "session": "session-r003",
@@ -273,7 +273,7 @@ def test_a_file_given_and_a_rule_added_are_on_the_record(
     # A file travels with an AG-UI run, as a page's block sends it.
     events_of(
         remote.post(
-            "/api/v1/apps/agents/notes-assistant/ag-ui/",
+            "/api/v1/agents/agents/notes-assistant/ag-ui/",
             headers=as_("ada"),
             json={
                 "threadId": "session-r003",
@@ -292,13 +292,13 @@ def test_a_file_given_and_a_rule_added_are_on_the_record(
         and filed["payload"]["size"] == 8
     )
     added = remote.post(
-        "/api/v1/apps/sessions/session-r003/rules",
+        "/api/v1/agents/sessions/session-r003/rules",
         headers=as_("ada"),
         json={"name": "no-delete", "decision": "deny", "classes": ["delete"]},
     )
     assert added.status_code == 200, added.text
     remote.delete(
-        "/api/v1/apps/sessions/session-r003/rules/no-delete", headers=as_("ada")
+        "/api/v1/agents/sessions/session-r003/rules/no-delete", headers=as_("ada")
     )
     ruled = [
         e["payload"]

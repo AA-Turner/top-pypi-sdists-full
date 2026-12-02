@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: Apache-2.0
+"Provides callbacks for attending decode rows during prefill."
+
+from __future__ import annotations
+
+import copy
+from collections.abc import Callable
+from typing import Any
+
+import torch
+
+from tkv.runtime.verify_pad import _STEP_STAMPS
+
+#: Per-step views, by (s0, s1), cached on the step's metadata.
+_VIEWS_ATTR = "_tq_decode_row_views"
+
+
+def _decode_view(attn_metadata: Any, s0: int, s1: int, kv_lens) -> Any:
+    views = getattr(attn_metadata, _VIEWS_ATTR, None)
+    if views is None:
+        views = {}
+        try:
+            setattr(attn_metadata, _VIEWS_ATTR, views)
+        except (AttributeError, TypeError):
+            pass
+    hit = views.get((s0, s1))
+    if hit is not None:
+        return hit
+    n = s1 - s0
+    table = attn_metadata.block_table[s0:s1]
+    dev = table.device
+    view = copy.copy(attn_metadata)
+    for stamp in (*_STEP_STAMPS, _VIEWS_ATTR):
+        if stamp in getattr(view, "__dict__", {}):
+            delattr(view, stamp)
+    view.seq_lens = attn_metadata.seq_lens[s0:s1]
+    view.block_table = table
+    view.query_start_loc = torch.arange(n + 1, device=dev, dtype=torch.int32)
+    view.max_query_len = 1
+    view.max_seq_len = max(int(k) for k in kv_lens[s0:s1])
+    view.num_actual_tokens = n
+    view._tq_min_query_len = 1
+    view._tq_query_lens = (1,) * n
+    view._tq_seq_lens = tuple(int(k) for k in kv_lens[s0:s1])
+    view._tq_bypass_safe = False
+    i32 = dict(device=dev, dtype=torch.int32)
+    view._tq_indptr = torch.empty(n + 1, **i32)
+    view._tq_indices = torch.empty(int(table.numel()), **i32)
+    view._tq_lpl = torch.empty(n, **i32)
+    views[(s0, s1)] = view
+    return view
+
+
+def decode_rows_for(
+    core: Any,
+    q_actual: torch.Tensor,
+    q_rot: torch.Tensor,
+    kv_cache: torch.Tensor,
+    attn_metadata: Any,
+    out_3d: torch.Tensor,
+    *,
+    ancestor_mask: torch.Tensor | None = None,
+) -> Callable[[int, int, int, int], bool] | None:
+    "Return a callback for attending decode rows, or None when unavailable."
+    decode = getattr(core, "_decode_attend", None)
+    prefill = getattr(core, "_prefill_attend", None)
+    if decode is None or not getattr(prefill, "routes_decode_rows", False):
+        return None
+    if ancestor_mask is not None or getattr(core, "_fuse_oscar", False):
+        return None
+    # A relative bias and a per-token sink are indexed by the step's packed tokens; the decode
+    # kernel sees one run's rows only, so such a step's runs all go through the prefill launches
+    # (which take each run's own slice of both).
+    impl = getattr(decode, "_impl", None)
+    sink = getattr(impl, "_attn_sink", None)
+    if getattr(impl, "_rel_bias", None) is not None or (sink is not None and sink.dim() == 2):
+        return None
+    if core._head_size != core._d_pad:
+        return None
+    if q_rot.is_cuda and torch.cuda.is_current_stream_capturing():
+        return None
+    kv_lens = getattr(attn_metadata, "_tq_seq_lens", None)
+    if getattr(attn_metadata, "_tq_query_lens", None) is None or kv_lens is None:
+        return None
+    # The decode kernel rotates Q itself when the fused prologue is on, as it
+    # does in a pure decode step; otherwise it reads the rotated Q.
+    q_in = q_actual if getattr(core, "_fuse_q_rot", False) else q_rot
+
+    def decode_rows(s0: int, s1: int, r0: int, r1: int) -> bool:
+        view = _decode_view(attn_metadata, s0, s1, kv_lens)
+        return bool(decode(q_in[r0:r1], kv_cache, view, out_3d[r0:r1]))
+
+    return decode_rows

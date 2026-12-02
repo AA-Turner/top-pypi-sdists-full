@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from mypy_boto3_s3tables.literals import CompressionCodecType
+    from mypy_boto3_s3tables.literals import ChannelErrorCodeType
 
-    data: CompressionCodecType = "gzip"
+    data: ChannelErrorCodeType = "kms_access_denied"
     ```
 """
 
@@ -23,6 +23,9 @@ else:
 
 
 __all__ = (
+    "ChannelErrorCodeType",
+    "ChannelStateType",
+    "ChecksumAlgorithmType",
     "CompressionCodecType",
     "DataFileFormatType",
     "FindingCategoryType",
@@ -32,6 +35,7 @@ __all__ = (
     "IncompatibleValuesPolicyType",
     "JobStatusType",
     "ListNamespacesPaginatorName",
+    "ListStorageLensConfigurationsPaginatorName",
     "ListTableBucketsPaginatorName",
     "ListTableMigrationsPaginatorName",
     "ListTablesPaginatorName",
@@ -44,6 +48,7 @@ __all__ = (
     "OpenTableFormatType",
     "PaginatorName",
     "PartitionDateSourceType",
+    "PayloadFormatType",
     "ReplicationStatusType",
     "ResourceServiceName",
     "S3TablesServiceName",
@@ -51,6 +56,9 @@ __all__ = (
     "SchemaV2FieldTypeType",
     "ServiceName",
     "StorageClassType",
+    "StorageLensMetricsCategoryTypeType",
+    "StorageLensOutputFormatType",
+    "StorageLensOutputSchemaVersionType",
     "TableBucketMaintenanceTypeType",
     "TableBucketTypeType",
     "TableMaintenanceJobTypeType",
@@ -62,6 +70,9 @@ __all__ = (
 )
 
 
+ChannelErrorCodeType = Literal["kms_access_denied", "kms_key_disabled", "kms_key_not_found"]
+ChannelStateType = Literal["active", "failing"]
+ChecksumAlgorithmType = Literal["CRC32", "CRC32C", "CRC64NVME", "SHA1", "SHA256"]
 CompressionCodecType = Literal["gzip", "snappy", "uncompressed", "zstd"]
 DataFileFormatType = Literal["parquet"]
 FindingCategoryType = Literal["access", "data", "internal", "metadata"]
@@ -71,6 +82,7 @@ IcebergSortDirectionType = Literal["asc", "desc"]
 IncompatibleValuesPolicyType = Literal["fail", "setNull"]
 JobStatusType = Literal["Disabled", "Failed", "Not_Yet_Run", "Successful"]
 ListNamespacesPaginatorName = Literal["list_namespaces"]
+ListStorageLensConfigurationsPaginatorName = Literal["list_storage_lens_configurations"]
 ListTableBucketsPaginatorName = Literal["list_table_buckets"]
 ListTableMigrationsPaginatorName = Literal["list_table_migrations"]
 ListTablesPaginatorName = Literal["list_tables"]
@@ -103,10 +115,16 @@ MigrationStateType = Literal[
 MigrationTypeType = Literal["start", "sync"]
 OpenTableFormatType = Literal["ICEBERG"]
 PartitionDateSourceType = Literal["DeliveryTime", "EventTime"]
+PayloadFormatType = Literal["AVRO", "JSON"]
 ReplicationStatusType = Literal["completed", "failed", "pending"]
 SSEAlgorithmType = Literal["AES256", "aws:kms"]
 SchemaV2FieldTypeType = Literal["struct"]
 StorageClassType = Literal["INTELLIGENT_TIERING", "STANDARD"]
+StorageLensMetricsCategoryTypeType = Literal[
+    "ActivityMetrics", "MaintenanceMetrics", "StorageMetrics"
+]
+StorageLensOutputFormatType = Literal["CSV", "Parquet"]
+StorageLensOutputSchemaVersionType = Literal["V_1"]
 TableBucketMaintenanceTypeType = Literal["icebergUnreferencedFileRemoval"]
 TableBucketTypeType = Literal["aws", "customer"]
 TableMaintenanceJobTypeType = Literal[
@@ -133,12 +151,14 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
     "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -148,6 +168,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -160,6 +181,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -192,6 +214,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -235,6 +258,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -569,5 +594,9 @@ ResourceServiceName = Literal[
     "cloudformation", "cloudwatch", "dynamodb", "ec2", "glacier", "iam", "s3", "sns", "sqs"
 ]
 PaginatorName = Literal[
-    "list_namespaces", "list_table_buckets", "list_table_migrations", "list_tables"
+    "list_namespaces",
+    "list_storage_lens_configurations",
+    "list_table_buckets",
+    "list_table_migrations",
+    "list_tables",
 ]

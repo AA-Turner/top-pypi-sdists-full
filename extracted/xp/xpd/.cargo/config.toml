@@ -1,0 +1,5 @@
+[env]
+GGML_METAL = "OFF"
+
+[alias]
+xtask = "run --quiet --example xtask --"

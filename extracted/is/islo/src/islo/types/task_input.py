@@ -10,6 +10,7 @@ from .task_step_input import TaskStepInput
 
 class TaskInput(UniversalBaseModel):
     name: str
+    params: typing.Optional[typing.Dict[str, typing.Any]] = None
     sandbox: typing.Optional[SandboxConfig] = None
     steps: typing.List[TaskStepInput]
 

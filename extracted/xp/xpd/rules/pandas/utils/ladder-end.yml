@@ -1,0 +1,6 @@
+id: ladder-end
+language: python
+rule:
+  any:
+    - not: { kind: comment }
+    - matches: cell-marker

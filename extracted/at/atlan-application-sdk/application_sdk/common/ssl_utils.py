@@ -3,14 +3,29 @@
 In ``common`` rather than ``clients``: the API host builds its object store with
 these, and importing anything under ``application_sdk.clients`` runs that
 package's ``__init__``, which loads the SQL client. ``application_sdk.clients.ssl_utils``
-re-exports every name here.
+is the deprecated old path: it re-exports ``get_ssl_context`` and
+``create_ssl_context_with_custom_certs``, and serves its other names with a
+deprecation warning until v4.0.0.
 """
 
 import functools
 import os
 import ssl
 
+import certifi
+
 from application_sdk._logging import get_logger
+
+__all__ = [
+    "CERT_FILE_EXTENSIONS",
+    "create_ssl_context_with_custom_certs",
+    "get_certificate_files",
+    "get_custom_ca_cert_bytes",
+    "get_ssl_cert_dir",
+    "get_ssl_context",
+    "SSL_CERT_DIR",
+]
+
 
 logger = get_logger(__name__)
 
@@ -130,21 +145,16 @@ def _get_default_ca_bundle_path() -> str | None:
     Get the path to the default CA certificate bundle.
 
     Tries multiple sources in order:
-    1. certifi package (if available) - provides Mozilla CA bundle
+    1. certifi package - provides Mozilla CA bundle
     2. SSL default verify paths from the system
 
     Returns:
         Path to the default CA bundle file, or None if not found.
     """
-    try:
-        import certifi  # noqa: PLC0415 — optional dep: certifi
-
-        certifi_path = certifi.where()
-        if certifi_path and os.path.isfile(certifi_path):
-            logger.debug("Using certifi CA bundle: %s", certifi_path)
-            return certifi_path
-    except ImportError:
-        logger.debug("certifi not available, falling back to system CA paths")
+    certifi_path = certifi.where()
+    if certifi_path and os.path.isfile(certifi_path):
+        logger.debug("Using certifi CA bundle: %s", certifi_path)
+        return certifi_path
 
     default_paths = ssl.get_default_verify_paths()
 

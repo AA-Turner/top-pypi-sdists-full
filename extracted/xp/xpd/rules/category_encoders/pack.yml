@@ -1,0 +1,7 @@
+defaultCategory: features
+workflows: [feature-engineering]
+categoryPrefixes:
+  category_encoders.datasets: data
+
+aliases:
+  ce: category_encoders

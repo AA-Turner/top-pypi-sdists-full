@@ -1,0 +1,38 @@
+[project.optional-dependencies]
+tus = ["tuspy>=1.1.0,<2"]
+
+[tool.setuptools.package-data]
+harbor_client = ["py.typed", "_openapi.json.gz", "**/*.pyi"]
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "harbor-framework-client"
+version = "0.3.0"
+description = "Typed synchronous and asynchronous clients for the Harbor API."
+readme = "README.md"
+requires-python = ">=3.12"
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Typing :: Typed"
+]
+dependencies = [
+    "requests>=2.31.0",
+    "pydantic>=2.14.0,<3",
+    "httpx>=0.27.0",
+    "jsonschema>=4.23.0"
+]
+
+[project.urls]
+Homepage = "https://harborframework.com"
+Issues = "https://github.com/harbor-framework/harbor-client/issues"
+Repository = "https://github.com/harbor-framework/harbor-client"

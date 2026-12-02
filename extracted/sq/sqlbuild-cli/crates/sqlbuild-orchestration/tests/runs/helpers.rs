@@ -1,0 +1,757 @@
+//! Run fixtures exercise native queues and Recall against isolated real databases.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::api::errors::ApiError;
+use crate::authorization::main::people::bootstrap_user::bootstrap_user;
+use crate::authorization::main::roles::assign_builtin_role::assign_builtin_role;
+use crate::credentials::main::identities::create_principal::create_principal;
+use crate::credentials::models::{AuditContext, BuiltinRole, RoleAssignmentRequest, RoleKey};
+use crate::credentials::tests::location_helpers::create_location;
+use crate::declarations::models::PoolSlots;
+use crate::runs::_helpers::requests::publication::publish_request;
+use crate::runs::main::listings::list_run_nodes::list_run_nodes;
+use crate::runs::models::{
+    AdhocCheck, AdhocCheckRequest, AdhocRunRequest, RunCommand, RunKind, RunOrigin, RunRequest,
+};
+use crate::runs::tests::test_types::{AdhocCommandTestCase, AdhocPeople};
+use crate::snapshots::main::publication::publish_snapshot::publish_snapshot;
+use crate::snapshots::models::{SnapshotInput, SnapshotNode};
+use crate::store::errors::ControlError;
+use crate::store::main::begin::begin;
+use crate::store::main::commit::commit;
+use crate::store::main::query::query;
+use crate::store::models::{ControlStore, Parameter, TransactionMode};
+use chrono::TimeDelta;
+use serde_json::{Value, json};
+use sqlbuild_recall::records::main::artifact_rows::artifact_rows;
+use sqlbuild_recall::records::main::event_object_row::event_object_row;
+use sqlbuild_recall::records::main::output_row::output_row;
+use sqlbuild_recall::records::main::sha256_hex::sha256_hex;
+use sqlbuild_recall::records::models::{
+    ArtifactInput, OutputChunk, OutputStream, RecallRow, RowEnvelope,
+};
+use uuid::Uuid;
+
+use crate::runs::main::execution::advance_groups::advance_groups;
+use crate::runs::main::execution::claim_next_run::claim_next_run;
+use crate::runs::main::requests::request_job_run::request_job_run;
+use crate::runs::models::{JobRunRequest, RunClaim};
+use crate::runs::tests::claim_helpers::succeed;
+use crate::scheduler::models::SchedulerLease;
+use crate::scheduler::tests::contracts::helpers::acquire_lease;
+use crate::store::main::append_recall::append_recall;
+
+pub(crate) async fn request_run(
+    store: &ControlStore,
+    request: &RunRequest,
+) -> Result<bool, ControlError> {
+    let transaction = begin(store, TransactionMode::Write).await?;
+    let (transaction, applied) = publish_request(transaction, request).await?;
+    commit(transaction).await?;
+    Ok(applied)
+}
+
+/// Publishes every request in one transaction, for fixtures with thousands of runs.
+pub(crate) async fn request_runs(store: &ControlStore, requests: &[RunRequest]) {
+    let mut transaction = begin(store, TransactionMode::Write).await.expect("begin");
+    for request in requests {
+        (transaction, _) = publish_request(transaction, request)
+            .await
+            .expect("queue request");
+    }
+    commit(transaction).await.expect("commit requests");
+}
+
+/// The nodes a run selects, as its page reads them: the run's own node rows.
+pub(crate) async fn selected_nodes(store: &ControlStore, run_id: Uuid) -> BTreeSet<String> {
+    list_run_nodes(store, run_id)
+        .await
+        .expect("run nodes")
+        .into_iter()
+        .map(|node| node.node_key)
+        .collect()
+}
+
+pub(crate) fn snapshot(location_id: Uuid) -> SnapshotInput {
+    SnapshotInput {
+        location_id,
+        target: "development".into(),
+        generation: 1,
+        git_revision: None,
+        git_dirty: false,
+        git_author: None,
+        image_id: Some("sha256:synthetic-orders-image".into()),
+        environment_hash: "orders-environment".into(),
+        sqb_version: "1.0.0".into(),
+        nodes: ["customers", "inventory", "orders", "products"]
+            .into_iter()
+            .map(|name| {
+                (
+                    name.into(),
+                    SnapshotNode {
+                        kind: "model".into(),
+                        definition: json!({"materialization": "table"}),
+                        raw_sql: Some("select 1 as id".into()),
+                        compiled_sql: Some("select 1 as id".into()),
+                        python_source: None,
+                    },
+                )
+            })
+            .collect(),
+        documents: BTreeMap::new(),
+    }
+}
+
+pub(crate) fn request(
+    (location_id, snapshot_id): (Uuid, Uuid),
+    id: u128,
+    priority: i64,
+    nodes: &[&str],
+) -> RunRequest {
+    let selection: BTreeSet<String> = nodes.iter().map(|name| (*name).into()).collect();
+    let run_id = Uuid::from_u128(id);
+    RunRequest {
+        run_id,
+        location_id,
+        target: "development".into(),
+        snapshot_id,
+        image_id: Some("sha256:synthetic-orders-image".into()),
+        kind: RunKind::Adhoc,
+        command: RunCommand::Build,
+        origin: RunOrigin::Manual,
+        job_key: None,
+        parent_run_id: None,
+        root_run_id: run_id,
+        trigger_id: None,
+        tick_id: None,
+        rerun_of_run_id: None,
+        requested_by: "test-operator".into(),
+        priority,
+        write_set: selection.clone(),
+        selection,
+        settings: BTreeMap::new(),
+        window: None,
+        pools: BTreeMap::new(),
+        narrowing: None,
+        jobs: BTreeMap::new(),
+        job_settings: BTreeMap::new(),
+        retry: None,
+        member_attempt: None,
+        chain_run_id: None,
+        stale_reads: Vec::new(),
+    }
+}
+
+pub(crate) async fn queue(store: &ControlStore, request: &RunRequest) {
+    assert!(
+        request_run(store, request)
+            .await
+            .expect("queue pinned request")
+    );
+    assert!(
+        !request_run(store, request)
+            .await
+            .expect("retry pinned request")
+    );
+    let mut changed = request.clone();
+    changed.priority += 1;
+    assert!(
+        request_run(store, &changed).await.is_err(),
+        "a reused run ID cannot change its request"
+    );
+}
+
+/// Rows of `sql` as JSON, read in their own transaction.
+pub(crate) async fn rows(
+    store: &ControlStore,
+    sql: &str,
+    parameters: Vec<Parameter>,
+) -> Vec<Value> {
+    let transaction = begin(store, TransactionMode::Read).await.expect("read");
+    let (transaction, rows) = query(transaction, sql, parameters).await.expect("query");
+    commit(transaction).await.expect("commit");
+    rows.into_iter().map(|row| json!(row)).collect()
+}
+
+/// A JSON column, which SQLite returns as text and PostgreSQL as JSON.
+pub(crate) fn json_column(value: &Value) -> Value {
+    value.as_str().map_or(value.clone(), |text| {
+        serde_json::from_str(text).expect("JSON column")
+    })
+}
+
+/// A project role that may view and build every node by hand, but not rerun.
+const BUILDER_ROLE: &str = "orders_builder";
+
+/// The ad-hoc fixture's snapshot: two models, a seed, a read-only source, a customers source loaded after accounts, and a role that may build by hand.
+pub(crate) fn adhoc_snapshot(location_id: Uuid) -> SnapshotInput {
+    let mut input = snapshot(location_id);
+    input.nodes = [
+        "model:orders",
+        "model:customers",
+        "seed:currencies",
+        "source:shop.orders",
+    ]
+    .into_iter()
+    .map(published_node)
+    .collect();
+    let (key, mut managed) = published_node("source:shop.customers");
+    managed.definition =
+        json!({"entry": {"loader": "load_customers"}, "loads": ["source:shop.accounts"]});
+    input.nodes.insert(key, managed);
+    let (key, mut upstream) = published_node("source:shop.accounts");
+    upstream.definition = json!({"entry": {"loader": "load_accounts"}});
+    input.nodes.insert(key, upstream);
+    input
+        .nodes
+        .get_mut("model:customers")
+        .expect("customers model")
+        .definition = json!({"materialization": "table", "deps": ["source:shop.customers"]});
+    let keys: Vec<String> = input.nodes.keys().cloned().collect();
+    input.documents.insert(
+        "roles".into(),
+        json!({BUILDER_ROLE: {"description": "Build orders by hand", "grants": [
+            {"nodes": ["path:"], "permissions": ["view", "run.adhoc"], "resolved_nodes": {"path:": keys}},
+        ]}}),
+    );
+    input
+}
+
+/// Two models, a seed, a read-only source, a customers source loaded after accounts and one person per role under test.
+pub(crate) async fn adhoc_fixture(
+    store: &ControlStore,
+    context: &AuditContext,
+) -> (Uuid, Uuid, AdhocPeople) {
+    let location_id = create_location(store, "orders", "test-owner")
+        .await
+        .expect("location");
+    let published = publish_snapshot(store, &adhoc_snapshot(location_id))
+        .await
+        .expect("publish");
+    let admin = bootstrap_user(store, context, "orders-admin")
+        .await
+        .expect("administrator");
+    let developer = person_with(
+        store,
+        (context, admin),
+        "orders-developer",
+        &[BuiltinRole::Developer],
+    )
+    .await;
+    let operator = person_with(
+        store,
+        (context, admin),
+        "orders-operator",
+        &[BuiltinRole::Operator],
+    )
+    .await;
+    let stranger = person_with(store, (context, admin), "orders-stranger", &[]).await;
+    let builder = person_with(store, (context, admin), "orders-builder", &[]).await;
+    assign_builtin_role(
+        store,
+        (context, admin),
+        &RoleAssignmentRequest {
+            principal_id: builder,
+            role: RoleKey::Custom(BUILDER_ROLE.into()),
+            location_id: Some(location_id),
+            target: None,
+            revoke: false,
+        },
+    )
+    .await
+    .expect("assign the builder role");
+    (
+        location_id,
+        published.snapshot_id,
+        AdhocPeople {
+            admin,
+            developer,
+            operator,
+            stranger,
+            builder,
+        },
+    )
+}
+
+fn published_node(key: &str) -> (String, SnapshotNode) {
+    let kind = key.split_once(':').expect("kind").0;
+    (
+        key.to_owned(),
+        SnapshotNode {
+            kind: kind.into(),
+            definition: json!({"materialization": "table"}),
+            raw_sql: None,
+            compiled_sql: Some("select 1 as id".into()),
+            python_source: None,
+        },
+    )
+}
+
+async fn person_with(
+    store: &ControlStore,
+    (context, admin): (&AuditContext, Uuid),
+    name: &str,
+    roles: &[BuiltinRole],
+) -> Uuid {
+    let person = create_principal(store, context, name)
+        .await
+        .expect("person");
+    for role in roles.iter().copied() {
+        assign_builtin_role(
+            store,
+            (context, admin),
+            &RoleAssignmentRequest {
+                principal_id: person,
+                role: role.into(),
+                location_id: None,
+                target: None,
+                revoke: false,
+            },
+        )
+        .await
+        .expect("assign role");
+    }
+    person
+}
+
+/// The case's command as a dry run in the fixture's location.
+pub(crate) fn adhoc_check(
+    location_id: Uuid,
+    test_case: &AdhocCommandTestCase,
+) -> AdhocCheckRequest {
+    AdhocCheckRequest {
+        location_id,
+        target: "development".into(),
+        command: test_case
+            .command
+            .iter()
+            .map(|token| (*token).to_owned())
+            .collect(),
+        priority: test_case.priority,
+    }
+}
+
+/// The case's command as a launch with its own run ID.
+pub(crate) fn adhoc_launch(
+    location_id: Uuid,
+    test_case: &AdhocCommandTestCase,
+    run_id: Uuid,
+) -> AdhocRunRequest {
+    let check = adhoc_check(location_id, test_case);
+    AdhocRunRequest {
+        run_id,
+        location_id,
+        target: check.target,
+        command: check.command,
+        reason: test_case.reason.into(),
+        priority: test_case.priority,
+    }
+}
+
+/// What a dry run decided, in the shape the cases name it.
+pub(crate) fn check_projection(check: &AdhocCheck) -> Value {
+    json!({
+        "selection": check.selection,
+        "write_set": check.write_set,
+        "permissions": check.permissions.iter().map(|permission| json!([permission.action, permission.allowed])).collect::<Vec<Value>>(),
+        "error": check.error,
+        "launchable": check.launchable,
+    })
+}
+
+/// Whether a launch applied, or the HTTP status its refusal reaches people with.
+pub(crate) fn launch_outcome(result: Result<bool, ControlError>) -> Result<bool, u16> {
+    result.map_err(|error| ApiError::from(error).status.as_u16())
+}
+
+/// One SQL text every logged run shares.
+const SHARED_LOG_SQL: &str = "select order_id from orders";
+
+fn log_envelope(invocation_id: String) -> RowEnvelope {
+    RowEnvelope {
+        invocation_id,
+        invocation_started_at: "2026-01-02T03:04:05Z".into(),
+        producer_version: "test".into(),
+    }
+}
+
+fn log_sql_rows(envelope: &RowEnvelope, sql: &str) -> [RecallRow; 2] {
+    artifact_rows(
+        envelope,
+        &ArtifactInput {
+            digest: format!("sha256:{}", sha256_hex(sql.as_bytes())),
+            kind: "sql".into(),
+            media_type: "text/x-sql".into(),
+            content: sql.as_bytes().to_vec(),
+            seen_at: "2026-01-02T03:04:05Z".into(),
+            ref_id: "statement".into(),
+            role: "executed_sql".into(),
+            statement_id: Some("statement".into()),
+            resource_id: None,
+        },
+    )
+}
+
+/// The claim's output, and a nested session's event and SQL: one text shared by every run, one its own.
+fn worker_log(claim: Uuid, index: u128) -> Vec<RecallRow> {
+    let worker = log_envelope(format!("worker/{claim}"));
+    let session = log_envelope(format!("worker/{claim}/session"));
+    let mut rows = vec![output_row(
+        &worker,
+        &OutputChunk {
+            sequence: 0,
+            stream: OutputStream::Stdout,
+            occurred_at: "2026-01-02T03:04:05Z".into(),
+            data: b"building orders\n".to_vec(),
+            byte_offset: 0,
+            dropped_before: 0,
+            omitted: None,
+        },
+    )];
+    rows.push(
+        event_object_row(
+            &session,
+            json!({"event_id": "completed", "event_type": "statement_completed", "schema_version": 1,
+                "occurred_at": "2026-01-02T03:04:05Z", "producer": "sqlbuild", "invocation_sequence": 1,
+                "statement_id": "statement", "payload": {"duration_ms": 1.5}})
+            .as_object()
+            .expect("event object"),
+        )
+        .expect("statement event"),
+    );
+    rows.extend(log_sql_rows(&session, SHARED_LOG_SQL));
+    rows.extend(log_sql_rows(
+        &session,
+        &format!("select {index} as order_id"),
+    ));
+    rows
+}
+
+/// The worker invocation of run `index`, which its claim names.
+pub(crate) fn logged_worker(index: u128) -> String {
+    format!(
+        "worker/{}",
+        Uuid::new_v5(&Uuid::from_u128(index), b"run_claimed")
+    )
+}
+
+/// Claims ad-hoc run `index` through the scheduler and stores its worker log.
+async fn claim_logged_run(
+    store: &ControlStore,
+    (location, snapshot_id): (Uuid, Uuid),
+    lease: &SchedulerLease,
+    index: u128,
+) -> RunClaim {
+    let run_request = request((location, snapshot_id), index, 0, &["orders"]);
+    assert!(request_run(store, &run_request).await.expect("request"));
+    let claim = claim_next_run(
+        store,
+        lease,
+        &BTreeMap::new(),
+        Some((location, "development")),
+    )
+    .await
+    .expect("claim")
+    .expect("queued run");
+    let mut transaction = begin(store, TransactionMode::Write).await.expect("begin");
+    for row in worker_log(claim.claim_id, index) {
+        (transaction, _) = append_recall(transaction, &row).await.expect("append");
+    }
+    commit(transaction).await.expect("commit");
+    claim
+}
+
+/// Ad-hoc runs 1, 2, ... of `location`, each claimed through the scheduler with a worker log. Runs with hours finish through the worker lifecycle, one at a time because each writes `orders`, and are then dated that many hours ago; the null entries, which come last, keep running.
+pub(crate) async fn seed_logged_runs(
+    store: &ControlStore,
+    scope: (Uuid, Uuid),
+    ended_hours_ago: &[Value],
+) {
+    let lease = acquire_lease(store, (Uuid::now_v7(), None))
+        .await
+        .expect("elect")
+        .expect("leader");
+    let finished: Vec<i64> = ended_hours_ago.iter().filter_map(Value::as_i64).collect();
+    for (position, hours) in finished.iter().enumerate() {
+        let claim = claim_logged_run(store, scope, &lease, position as u128 + 1).await;
+        succeed(store, &claim).await;
+        let transaction = begin(store, TransactionMode::Write).await.expect("begin");
+        let ended_at = transaction.now - TimeDelta::hours(*hours);
+        let (transaction, _) = query(
+            transaction,
+            "UPDATE sqb_runs SET ended_at=$1 WHERE run_id=$2",
+            vec![
+                Parameter::Time(ended_at),
+                Parameter::Id(claim.request.run_id),
+            ],
+        )
+        .await
+        .expect("date run");
+        commit(transaction).await.expect("commit");
+    }
+    for position in finished.len()..ended_hours_ago.len() {
+        claim_logged_run(store, scope, &lease, position as u128 + 1).await;
+    }
+}
+
+/// A published snapshot node of `kind` with only its `definition`.
+pub(crate) fn snapshot_node(kind: &str, definition: serde_json::Value) -> SnapshotNode {
+    SnapshotNode {
+        kind: kind.into(),
+        definition,
+        raw_sql: None,
+        compiled_sql: None,
+        python_source: None,
+    }
+}
+
+/// One slot of each pool, with a project limit of 100 above every test's server cap, so the caps govern.
+pub(crate) fn one_slot_each(pools: &[&str]) -> serde_json::Value {
+    let mut slots = serde_json::Map::new();
+    for pool in pools {
+        slots.insert(
+            (*pool).to_owned(),
+            serde_json::json!({"amount": 1, "limit": 100}),
+        );
+    }
+    serde_json::Value::Object(slots)
+}
+
+/// `amount` slots of a pool whose project limit is `limit`.
+pub(crate) fn pool_slots(amount: u32, limit: u32) -> PoolSlots {
+    PoolSlots {
+        amount: std::num::NonZeroU32::new(amount).expect("positive amount"),
+        limit: std::num::NonZeroU32::new(limit).expect("positive limit"),
+    }
+}
+
+/// IDs that differ by a case's small numbers, so cases read as `target 1, snapshot 2`.
+pub(crate) fn cache_id(number: u8) -> Uuid {
+    Uuid::from_u128(u128::from(number) + 1)
+}
+
+/// The cached publication of `snapshot` in target `scope`, built as `marked(snapshot)`, its mark, and whether this lookup built it.
+pub(crate) async fn cache_lookup(
+    slots: &std::sync::Mutex<crate::runs::types::SnapshotSlots>,
+    (scope, snapshot): (u8, u8),
+) -> (u8, bool) {
+    let built = std::cell::Cell::new(false);
+    let ((), value) = crate::runs::_helpers::lifecycle::publications::cached(
+        slots,
+        ((cache_id(scope), "development".into()), cache_id(snapshot)),
+        (),
+        |()| async {
+            built.set(true);
+            Ok(((), marked(snapshot)))
+        },
+    )
+    .await
+    .expect("cached value");
+    (mark(&value), built.get())
+}
+
+/// An empty publication whose only node key is `mark`, so a lookup shows which build it got.
+pub(crate) fn marked(mark: u8) -> crate::runs::models::CachedPublication {
+    use crate::runs::types::CommandPlanner;
+    crate::runs::models::CachedPublication {
+        prepared: crate::runs::tests::test_types::ExactKeyPlanner
+            .prepare(Vec::new(), Default::default()),
+        writers: std::collections::BTreeMap::new(),
+        node_keys: std::iter::once(mark.to_string()).collect(),
+    }
+}
+
+/// The mark `marked` gave a publication.
+pub(crate) fn mark(publication: &crate::runs::models::CachedPublication) -> u8 {
+    publication
+        .node_keys
+        .first()
+        .and_then(|key| key.parse().ok())
+        .expect("a marked publication")
+}
+
+/// A selection evaluation as `(count, page, next offset, refusal message)`.
+pub(crate) fn selection_outcome(
+    evaluation: &crate::runs::models::SelectionEvaluation,
+) -> (u64, Vec<String>, Option<u32>, Option<String>) {
+    (
+        evaluation.count,
+        evaluation.keys.clone(),
+        evaluation.next_offset,
+        evaluation
+            .error
+            .as_ref()
+            .map(|problem| problem.message.clone()),
+    )
+}
+
+/// An expected selection in [`selection_outcome`]'s owned form.
+pub(crate) fn owned_selection(
+    (count, keys, next, error): crate::runs::tests::test_types::ExpectedSelection,
+) -> (u64, Vec<String>, Option<u32>, Option<String>) {
+    (
+        count,
+        keys.iter().map(|key| (*key).to_owned()).collect(),
+        next,
+        error.map(str::to_owned),
+    )
+}
+
+/// Give every stored run request the `concurrency_groups` field releases before 0.245 wrote, as a store upgraded from one still holds.
+pub(crate) async fn age_stored_requests(store: &ControlStore) {
+    for row in rows(
+        store,
+        "SELECT run_id, request_json FROM sqb_runs",
+        Vec::new(),
+    )
+    .await
+    {
+        let mut request: Value = json_column(&row["request_json"]);
+        request["concurrency_groups"] = json!(["orders"]);
+        let run_id: Uuid = serde_json::from_value(row["run_id"].clone()).expect("run ID");
+        let transaction = begin(store, TransactionMode::Write).await.expect("write");
+        let (transaction, _) = query(
+            transaction,
+            "UPDATE sqb_runs SET request_json=$1 WHERE run_id=$2",
+            vec![Parameter::Json(request), Parameter::Id(run_id)],
+        )
+        .await
+        .expect("age the stored request");
+        commit(transaction).await.expect("commit");
+    }
+}
+
+/// Set a queued run's node to `status`, as a worker's report would have left it.
+pub(crate) async fn set_node_status(
+    store: &ControlStore,
+    (run_id, node_key): (Uuid, &str),
+    status: &str,
+) {
+    let transaction = begin(store, TransactionMode::Write).await.expect("begin");
+    let (transaction, _) = query(
+        transaction,
+        "UPDATE sqb_run_nodes SET status=$3 WHERE run_id=$1 AND node_key=$2",
+        vec![
+            Parameter::Id(run_id),
+            Parameter::Text(node_key.to_owned()),
+            Parameter::Text(status.to_owned()),
+        ],
+    )
+    .await
+    .expect("set the node status");
+    commit(transaction).await.expect("commit");
+}
+
+/// Record an attached check of `run_id` that finished with `status`, as a worker's check result does.
+pub(crate) async fn insert_check(
+    store: &ControlStore,
+    (run_id, node_key): (Uuid, &str),
+    status: &str,
+) {
+    let transaction = begin(store, TransactionMode::Write).await.expect("begin");
+    let (transaction, _) = query(
+        transaction,
+        "INSERT INTO sqb_run_nodes (run_id, node_key, status, writes, kind) VALUES ($1,$2,$3,FALSE,'check')",
+        vec![
+            Parameter::Id(run_id),
+            Parameter::Text(node_key.to_owned()),
+            Parameter::Text(status.to_owned()),
+        ],
+    )
+    .await
+    .expect("record the check");
+    commit(transaction).await.expect("commit");
+}
+
+/// How a refusal says the build goes beyond the runs it names, without the decision a response adds.
+pub(crate) fn beyond_rerun(reason: &str) -> Option<&str> {
+    reason
+        .split_once("covers only a build of the runs it names, and ")
+        .and_then(|(_, beyond)| beyond.split("; decision ").next())
+}
+
+/// Make `name` read `deps` in `input`, as a compiled model's `ref` calls do.
+pub(crate) fn set_deps(input: &mut SnapshotInput, name: &str, deps: &[&str]) {
+    input.nodes.get_mut(name).expect("node").definition["deps"] = json!(deps);
+}
+
+/// DuckShop's group version case: its jobs, its group, and the group once a version drops `marts_job`.
+pub(crate) fn group_version_case() -> Value {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../benchmarks/duckshop/edge_cases/orchestration/group_version_skip.json");
+    serde_json::from_str(&std::fs::read_to_string(path).expect("DuckShop group versions"))
+        .expect("group version case")
+}
+
+/// A published `nightly_job_group` that stages customers with `staging_job` and then builds orders with `marts_job`, requested and started with `staging_job` built: the snapshot input it published, the group's run ID, the staging claim and the scheduler lease.
+pub(crate) async fn group_after_staging(
+    store: &ControlStore,
+    location: Uuid,
+    pin_version: bool,
+) -> (SnapshotInput, Uuid, RunClaim, SchedulerLease) {
+    let mut input = snapshot(location);
+    input.nodes.get_mut("orders").expect("orders").definition["deps"] = json!(["customers"]);
+    let case: Value = group_version_case();
+    let mut groups: Value = case["groups"].clone();
+    groups["nightly_job_group"]["pin_version"] = json!(pin_version);
+    input.documents.insert("jobs".into(), case["jobs"].clone());
+    input.documents.insert("groups".into(), groups);
+    publish_snapshot(store, &input).await.expect("publish");
+    let context = AuditContext {
+        actor: "test-operator".into(),
+        granting_role: "control-store-owner".into(),
+        request_id: Uuid::now_v7(),
+        ip_address: None,
+    };
+    let group: Uuid = Uuid::now_v7();
+    request_job_run(
+        store,
+        (&context, None),
+        &JobRunRequest {
+            run_id: group,
+            location_id: location,
+            target: "development".into(),
+            job_key: "nightly_job_group".into(),
+            reason: "Build the nightly group".into(),
+            priority: 0,
+            window: None,
+            full_refresh: false,
+            select: Vec::new(),
+            exclude: Vec::new(),
+        },
+    )
+    .await
+    .expect("request group");
+    let lease = acquire_lease(store, (Uuid::now_v7(), None))
+        .await
+        .expect("elect")
+        .expect("leader");
+    let limits = BTreeMap::new();
+    let scope = (location, "development");
+    advance_groups(store, &lease, (&limits, scope))
+        .await
+        .expect("start group");
+    let staging = claim_next_run(store, &lease, &limits, Some(scope))
+        .await
+        .expect("claim staging")
+        .expect("staging ready");
+    succeed(store, &staging).await;
+    advance_groups(store, &lease, (&limits, scope))
+        .await
+        .expect("advance after staging");
+    (input, group, staging, lease)
+}
+
+/// Publishes `input` again as `generation`, with customers' SQL changed.
+pub(crate) async fn republish_customers(
+    store: &ControlStore,
+    input: &mut SnapshotInput,
+    generation: i64,
+) {
+    input.generation = generation;
+    let customers = input.nodes.get_mut("customers").expect("customers");
+    customers.raw_sql = Some(format!("select {generation} as id"));
+    customers.compiled_sql = Some(format!("select {generation} as id"));
+    publish_snapshot(store, input).await.expect("republish");
+}

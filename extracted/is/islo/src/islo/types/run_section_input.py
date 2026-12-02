@@ -4,25 +4,30 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import UniversalBaseModel
+from .machine_author_prompt import MachineAuthorPrompt
 from .run_section_input_timeout import RunSectionInputTimeout
 from .sandbox_config import SandboxConfig
 from .task_input import TaskInput
 
 
 class RunSectionInput(UniversalBaseModel):
+    concurrency: typing.Optional[int] = None
     fail_fast: typing.Optional[bool] = None
     fanout: typing.Optional[bool] = None
-    concurrency: typing.Optional[int] = None
+    machine_author_prompt: typing.Optional[MachineAuthorPrompt] = None
+    region: typing.Optional[str] = None
+    resume_on_start: typing.Optional[bool] = None
+    sandbox: typing.Optional[SandboxConfig] = None
+    tasks: typing.List[TaskInput]
+    teardown_on_complete: typing.Optional[bool] = None
+    timeout: typing.Optional[RunSectionInputTimeout] = pydantic.Field(default=None)
+    """
+    Default step timeout: positive seconds or one s, m, h duration.
+    """
+
     workdir: typing.Optional[str] = pydantic.Field(default=None)
     """
     Working directory for every exec and run_agent step. Defaults to ".". Falls back to run.sandbox.workdir when omitted.
     """
-
-    timeout: typing.Optional[RunSectionInputTimeout] = None
-    region: typing.Optional[str] = None
-    teardown_on_complete: typing.Optional[bool] = None
-    resume_on_start: typing.Optional[bool] = None
-    sandbox: typing.Optional[SandboxConfig] = None
-    tasks: typing.List[TaskInput]
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)

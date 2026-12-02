@@ -94,8 +94,10 @@ class AppState:
         self.view = "split"          # "split": the source and the page; "page": the page alone
         self.page_width = 1.0        # the page's share of the stage's width ("page" view): a narrow page, shown
         self.theme = "dark"          # "dark" or "light"
+        self.page_scroll = 0.0       # the page's scroll, as a share of its height: a cue scrolls it slowly
         self.page_id = 0             # a new id: a fresh document (no fold, no search, at the top)
         self._theme_applied = "dark"
+        self._scroll_applied = 0.0
 
     def reset_page(self) -> None:
         self.page_id += 1
@@ -136,7 +138,7 @@ class PageGeometry:
 app_state = AppState()
 page = PageGeometry()
 editor = ed.TextEditor()
-editor.set_language(ed.TextEditor.Language.markdown())
+editor.set_language(ed.TextEditor.lookup_language("Markdown"))
 editor.set_show_line_numbers_enabled(False)
 editor.set_show_whitespaces_enabled(False)
 editor.set_word_wrap_enabled(True)
@@ -254,6 +256,7 @@ lesson.param(name="source", owner=app_state)
 lesson.param(name="view", owner=app_state)
 lesson.param(name="page_width", owner=app_state, range=(0.2, 1.0))
 lesson.param(name="theme", owner=app_state)
+lesson.param(name="page_scroll", owner=app_state, range=(0.0, 1.0))
 lesson.action(name="reset_page", function=app_state.reset_page)
 lesson.constant(name="upto", value=upto)
 lesson.constant(name="part", value=part)
@@ -292,7 +295,10 @@ def gui_source(size: ImVec2) -> None:
         editor.scroll_to_line(cursor.line, ed.TextEditor.Scroll.align_middle)
         _editor_text = after
         page.follow_end = True
+    code_font = rich_md.get_code_font()           # a monospaced font
+    imgui.push_font(code_font.font, code_font.size)
     editor.render("##source", size)
+    imgui.pop_font()
     page.editor_rect = (imgui.get_item_rect_min(), imgui.get_item_rect_max())
     text = editor.get_text()
     if text != _editor_text:                      # edited by the learner: the lesson lets it be for a while
@@ -316,6 +322,9 @@ def gui_page(size: ImVec2) -> None:
         if page.follow_end:                      # the text grows at its end: the page follows, as a terminal
             imgui.set_scroll_here_y(1.0)
             page.follow_end = False
+        if app_state.page_scroll != app_state._scroll_applied:   # a cue scrolls the page (the learner's wheel is free)
+            imgui.set_scroll_y(app_state.page_scroll * imgui.get_scroll_max_y())
+            app_state._scroll_applied = app_state.page_scroll
         page.record()
     page.page_rect = (start, start + size)
     lesson.widget("page_width")

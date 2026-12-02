@@ -1,0 +1,14 @@
+id: apply-pd-series
+language: python
+severity: warning
+message: apply(pd.Series) builds one Series per row. Build the frame once with pd.DataFrame($S.tolist(), index=$S.index).
+rule:
+  any:
+    - pattern: $S.apply(pd.Series)
+    - pattern: "$S.apply(lambda $X: pd.Series($X))"
+constraints:
+  S: { matches: column }
+utils:
+  column: { kind: subscript, has: { field: subscript, kind: string } }
+fix: pd.DataFrame($S.tolist(), index=$S.index)
+metadata: { fix: unsafe }

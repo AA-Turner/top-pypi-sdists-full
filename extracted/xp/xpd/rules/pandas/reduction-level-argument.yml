@@ -1,0 +1,20 @@
+id: reduction-level-argument
+language: python
+severity: error
+message: The level argument of $R was removed and raises TypeError on pandas 3. Write $X.groupby(level=$L).$R().
+rule: { pattern: $X.$R(level=$L) }
+constraints:
+  R: { regex: ^(sum|mean|min|max|median|std|var|prod|count|any|all|sem|skew|kurt)$ }
+fix: $X.groupby(level=$L).$R()
+metadata: { fix: unsafe }
+---
+id: reduction-level-argument
+language: python
+severity: error
+message: The level argument of $R was removed and raises TypeError on pandas 3. Group by the level first, as in df.groupby(level=0).$R().
+rule:
+  pattern: $X.$R($$$ARGS)
+  has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: ^level$ } } }
+  not: { pattern: $X.$R(level=$L) }
+constraints:
+  R: { regex: ^(sum|mean|min|max|median|std|var|prod|count|any|all|sem|skew|kurt)$ }

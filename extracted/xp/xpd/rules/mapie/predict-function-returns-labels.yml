@@ -1,0 +1,22 @@
+id: predict-function-returns-labels
+language: python
+severity: error
+message: BinaryClassificationController needs a function that returns the probability of each class, and $M.predict returns labels, so calibrate raises IndexError. Pass $M.predict_proba.
+rule:
+  kind: attribute
+  pattern: $M.predict
+  any:
+    - nthChild: 1
+      inside:
+        kind: argument_list
+        inside: { kind: call, has: { field: function, regex: '(^|\.)BinaryClassificationController$' } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^predict_function$' }
+        inside:
+          kind: argument_list
+          inside: { kind: call, has: { field: function, regex: '(^|\.)BinaryClassificationController$' } }
+  not: { matches: expected-to-raise }
+fix: $M.predict_proba
+metadata: { fix: unsafe }

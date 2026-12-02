@@ -1,0 +1,1183 @@
+//! Per-message client handlers: refresh/snapshot builders, input, resize,
+//! subscribe, mouse, focus, paste, selection, clipboard.
+
+use super::*;
+
+/// The admission outcome shared by the four upload verbs: the session's
+/// pipe, or the refusal reply (read-only connection, or no mux backing).
+enum UploadAdmission {
+    Pipe(std::sync::Arc<dyn UploadForwarder>),
+    Refused(Box<ServerMessage>),
+}
+
+impl StreamingServer {
+    /// Build the refresh reply from the session's current visible terminal
+    /// state: the `Refresh` frame, and — for a connection that draws cell
+    /// borders, when the session holds any — the border snapshot that
+    /// rebuilds its border state for the new screen, both read under one
+    /// lock so they describe the same terminal. Pure (no side effects, no
+    /// async) so the tungstenite and axum WebSocket handlers share one
+    /// implementation.
+    pub(super) fn build_refresh_replies(
+        terminal_for_refresh: &Arc<RwLock<Terminal>>,
+        with_borders: bool,
+    ) -> Vec<ServerMessage> {
+        let terminal = terminal_for_refresh.read();
+        let content = terminal.export_visible_screen_styled();
+        let (cols, rows) = terminal.size();
+        let mut replies = vec![ServerMessage::refresh(cols as u16, rows as u16, content)];
+        if with_borders {
+            if let Some(borders) = StreamSessionState::border_snapshot_message_locked(&terminal) {
+                replies.push(borders);
+            }
+        }
+        replies
+    }
+
+    /// Build a semantic-snapshot message (or an error message for an invalid
+    /// scope). Pure (no side effects, no async) so the tungstenite and axum
+    /// WebSocket handlers share one implementation.
+    ///
+    /// Returns `Some(msg)` for a valid scope (including the snapshot payload),
+    /// `Some(error_msg)` for an invalid scope string, and `None` only when a
+    /// valid scope produced no payload (currently never).
+    pub(super) fn build_snapshot_message(
+        terminal_for_refresh: &Arc<RwLock<Terminal>>,
+        scope: &str,
+        max_commands: Option<u32>,
+    ) -> ServerMessage {
+        use crate::terminal::semantic_snapshot::SnapshotScope;
+        match scope {
+            "visible" => {
+                let terminal = terminal_for_refresh.read();
+                ServerMessage::semantic_snapshot(
+                    terminal.get_semantic_snapshot_json(SnapshotScope::Visible),
+                )
+            }
+            "recent" => {
+                let n = max_commands.unwrap_or(10) as usize;
+                let terminal = terminal_for_refresh.read();
+                ServerMessage::semantic_snapshot(
+                    terminal.get_semantic_snapshot_json(SnapshotScope::Recent(n)),
+                )
+            }
+            "full" => {
+                let terminal = terminal_for_refresh.read();
+                ServerMessage::semantic_snapshot(
+                    terminal.get_semantic_snapshot_json(SnapshotScope::Full),
+                )
+            }
+            other => ServerMessage::error(format!(
+                "Invalid snapshot scope '{}': must be 'visible', 'recent', or 'full'",
+                other
+            )),
+        }
+    }
+
+    /// Handle one decoded `ClientMessage` from a connected client.
+    ///
+    /// This is the single arm-set for client-message dispatch, shared by every
+    /// WebSocket transport (the tungstenite `run_ws_session` loop and the
+    /// axum HTTP-served loop). Each arm delegates to one per-variant handler
+    /// below (`handle_input`, `handle_resize`, …; `RequestRefresh` and
+    /// `SnapshotRequest` already live in their pure `build_*` builders). The
+    /// match is exhaustive over `ClientMessage` with no wildcard arm on
+    /// purpose: adding a variant must be handled here — once — and forgetting
+    /// an arm is a compile error instead of a silently dropped message.
+    /// (ARC-001: the axum path previously dropped
+    /// Mouse/FocusChange/Paste/SelectionRequest/ClipboardRequest via a
+    /// `_ => {}` wildcard.)
+    ///
+    /// `ctx` is the connection's identity and write permission.
+    /// `subscriptions` and `rate_limiter` are the caller's per-connection
+    /// state, mutated in place. Returns the direct replies to send back to
+    /// this client; messages that only write to the PTY or broadcast to the
+    /// session produce no direct reply.
+    ///
+    /// The function is async for exactly one reason: the four upload verbs
+    /// run their pipe ops on the blocking pool (`upload_op_off_runtime`)
+    /// so a wedged daemon stalls only that connection's loop, never a
+    /// tokio worker. Every other arm is synchronous work on terminal or
+    /// per-connection state.
+    pub(super) async fn handle_client_message(
+        self: &Arc<Self>,
+        session: &Arc<StreamSessionState>,
+        ctx: ConnCtx<'_>,
+        subscriptions: &mut Option<
+            std::collections::HashSet<crate::streaming::protocol::EventType>,
+        >,
+        rate_limiter: &mut Option<InputRateLimiter>,
+        msg: crate::streaming::protocol::ClientMessage,
+    ) -> Vec<ServerMessage> {
+        let ConnCtx {
+            transport_label,
+            client_id,
+            read_only,
+        } = ctx;
+        // Input on a session whose PTY writer is detached (never attached,
+        // or detached by shutdown) has nowhere to go: it is dropped, logged
+        // and counted in dropped_messages, and the connection stays open.
+        // Closing it would not help: the session is still writer-less when
+        // the client reconnects, so a reconnecting client loops.
+        if !read_only
+            && !Self::session_has_writer(session)
+            && matches!(
+                msg,
+                crate::streaming::protocol::ClientMessage::Input { .. }
+                    | crate::streaming::protocol::ClientMessage::Paste { .. }
+                    | crate::streaming::protocol::ClientMessage::Mouse { .. }
+                    | crate::streaming::protocol::ClientMessage::FocusChange { .. }
+            )
+        {
+            crate::debug_error!(
+                "STREAMING",
+                "Dropping input from {} {} on session {} with no PTY writer",
+                transport_label,
+                client_id,
+                session.id
+            );
+            session
+                .metrics
+                .dropped_messages
+                .fetch_add(1, Ordering::Relaxed);
+            return Vec::new();
+        }
+        let mut replies = Vec::new();
+        match msg {
+            crate::streaming::protocol::ClientMessage::ViewerIdentity { kind } => {
+                session.viewer_identity(client_id, &kind);
+            }
+            crate::streaming::protocol::ClientMessage::CellBorderSupport { features } => {
+                // A fresh declaration is answered with the session's
+                // border snapshot (None, i.e. nothing, without borders):
+                // the frame replaces the client's whole border state, so
+                // a viewer that declares after connecting — and never
+                // requests a refresh — still learns the session's table.
+                if session.viewer_cell_border_support(client_id, &features) {
+                    replies.extend(session.border_snapshot_message());
+                }
+            }
+            crate::streaming::protocol::ClientMessage::Input { data } => {
+                Self::handle_input(
+                    session,
+                    transport_label,
+                    client_id,
+                    read_only,
+                    rate_limiter,
+                    data,
+                );
+            }
+            crate::streaming::protocol::ClientMessage::Resize { cols, rows } => {
+                Self::handle_resize(session, transport_label, client_id, read_only, cols, rows);
+            }
+            crate::streaming::protocol::ClientMessage::Ping => {
+                replies.push(Self::handle_ping());
+            }
+            crate::streaming::protocol::ClientMessage::RequestRefresh => {
+                let with_borders = session.viewer_declares_cell_borders(client_id);
+                replies.extend(Self::build_refresh_replies(&session.terminal, with_borders));
+            }
+            crate::streaming::protocol::ClientMessage::Subscribe { events } => {
+                Self::handle_subscribe(subscriptions, events);
+            }
+            crate::streaming::protocol::ClientMessage::Mouse {
+                col,
+                row,
+                button,
+                shift,
+                ctrl,
+                alt,
+                event_type,
+            } => {
+                Self::handle_mouse(
+                    session,
+                    read_only,
+                    MouseInput {
+                        col,
+                        row,
+                        button,
+                        shift,
+                        ctrl,
+                        alt,
+                        event_type,
+                    },
+                );
+            }
+            crate::streaming::protocol::ClientMessage::FocusChange { focused } => {
+                Self::handle_focus_change(session, read_only, focused);
+            }
+            crate::streaming::protocol::ClientMessage::Paste { content } => {
+                Self::handle_paste(
+                    session,
+                    transport_label,
+                    client_id,
+                    read_only,
+                    rate_limiter,
+                    content,
+                );
+            }
+            crate::streaming::protocol::ClientMessage::SelectionRequest {
+                start_col,
+                start_row,
+                end_col,
+                end_row,
+                mode,
+            } => {
+                self.handle_selection_request(
+                    session,
+                    ctx,
+                    (start_col, start_row),
+                    (end_col, end_row),
+                    mode,
+                );
+            }
+            crate::streaming::protocol::ClientMessage::ClipboardRequest {
+                operation,
+                content,
+                target,
+            } => {
+                replies.extend(
+                    self.handle_clipboard_request(session, ctx, operation, content, target),
+                );
+            }
+            crate::streaming::protocol::ClientMessage::SnapshotRequest {
+                scope,
+                max_commands,
+            } => {
+                let msg = Self::build_snapshot_message(&session.terminal, &scope, max_commands);
+                replies.push(msg);
+            }
+            crate::streaming::protocol::ClientMessage::UploadBegin {
+                filename,
+                total_bytes,
+            } => {
+                replies.extend(
+                    self.handle_upload_begin(
+                        session,
+                        transport_label,
+                        client_id,
+                        read_only,
+                        &filename,
+                        total_bytes,
+                    )
+                    .await,
+                );
+            }
+            crate::streaming::protocol::ClientMessage::UploadChunk { data } => {
+                replies.extend(
+                    self.handle_upload_chunk(session, transport_label, client_id, read_only, &data)
+                        .await,
+                );
+            }
+            crate::streaming::protocol::ClientMessage::UploadCommit => {
+                replies.extend(
+                    self.handle_upload_commit(session, transport_label, client_id, read_only)
+                        .await,
+                );
+            }
+            crate::streaming::protocol::ClientMessage::UploadAbort => {
+                replies.extend(
+                    self.handle_upload_abort(session, transport_label, client_id, read_only)
+                        .await,
+                );
+            }
+            crate::streaming::protocol::ClientMessage::MuxTreeRequest => {
+                // Read-only by construction: the reply reads the tree
+                // watcher's cache — no daemon command, no selection or
+                // sizing touched. Without a watcher there is no tree
+                // source, and the requester is told so instead of waiting.
+                match self.tree_snapshot() {
+                    Some(tree) => replies.push(tree),
+                    None => replies.push(ServerMessage::Error {
+                        message: "mux tree unavailable (no daemon attached)".to_string(),
+                        code: Some("mux_tree_unavailable".to_string()),
+                    }),
+                }
+            }
+            crate::streaming::protocol::ClientMessage::PaneCreateRequest {
+                correlation_id,
+                session_id,
+                name,
+            } => {
+                self.handle_pane_create(
+                    session,
+                    transport_label,
+                    client_id,
+                    read_only,
+                    &correlation_id,
+                    &session_id,
+                    name.as_deref(),
+                    &mut replies,
+                );
+            }
+        }
+        replies
+    }
+
+    // --- Client uploads (mux-backed sessions) ---------------------------
+    // Module rule (QA-001): every blocking interaction with the mux
+    // session factory — session creation, metadata resolution, upload
+    // pipe ops — runs on the blocking pool, never on a tokio worker. The
+    // pipe's op queue is a std mpsc bounded by the reply deadline, so a
+    // wedged daemon must stall only that one connection's loop.
+
+    /// The sync upload refusal reply: nothing was staged, so the daemon
+    /// id is 0 and the reason rides `error`.
+    fn upload_refusal(reason: String) -> ServerMessage {
+        ServerMessage::UploadFinished {
+            upload_id: 0,
+            path: None,
+            error: Some(reason),
+        }
+    }
+
+    /// The read-only upload refusal shared by all four verbs.
+    fn upload_read_only_refusal() -> ServerMessage {
+        Self::upload_refusal("read-only connections cannot upload".to_string())
+    }
+
+    /// The shared pipe admission for the four upload verbs (QA-007):
+    /// resolve the session's `upload_pipe`, refusing through the shared
+    /// error-report shape when the session has no mux backing.
+    fn upload_pipe_or_refusal(
+        self: &Arc<Self>,
+        session: &Arc<StreamSessionState>,
+        transport_label: &str,
+        client_id: uuid::Uuid,
+        verb: &'static str,
+    ) -> UploadAdmission {
+        match self
+            .session_factory
+            .as_ref()
+            .and_then(|factory| factory.upload_pipe(&session.id))
+        {
+            Some(pipe) => UploadAdmission::Pipe(pipe),
+            None => {
+                crate::debug_error!(
+                    "STREAMING",
+                    "Upload{verb} from {} {} refused: session {} has no mux upload pipe",
+                    transport_label,
+                    client_id,
+                    session.id
+                );
+                UploadAdmission::Refused(Box::new(Self::upload_refusal(
+                    "uploads require a mux-backed pane session".to_string(),
+                )))
+            }
+        }
+    }
+
+    /// Run one upload pipe op on the blocking pool (QA-001). `op` owns
+    /// the pipe plus the verb's arguments and builds the replies; a join
+    /// failure becomes the shared error-report shape.
+    async fn upload_op_off_runtime<F>(op: F) -> Vec<ServerMessage>
+    where
+        F: FnOnce() -> Vec<ServerMessage> + Send + 'static,
+    {
+        match tokio::task::spawn_blocking(op).await {
+            Ok(replies) => replies,
+            Err(join_err) => vec![Self::upload_refusal(format!(
+                "upload worker join failed: {join_err}"
+            ))],
+        }
+    }
+
+    /// `UploadBegin`: open the session's daemon-side staging and reply
+    /// `upload_started` (or an `upload_finished` error).
+    async fn handle_upload_begin(
+        self: &Arc<Self>,
+        session: &Arc<StreamSessionState>,
+        transport_label: &str,
+        client_id: uuid::Uuid,
+        read_only: bool,
+        filename: &str,
+        total_bytes: u64,
+    ) -> Vec<ServerMessage> {
+        if read_only {
+            return vec![Self::upload_read_only_refusal()];
+        }
+        let pipe = match self.upload_pipe_or_refusal(session, transport_label, client_id, "Begin") {
+            UploadAdmission::Pipe(pipe) => pipe,
+            UploadAdmission::Refused(refusal) => return vec![*refusal],
+        };
+        let label = transport_label.to_string();
+        let filename = filename.to_string();
+        Self::upload_op_off_runtime(move || match pipe.begin(&filename, total_bytes) {
+            Ok(upload_id) => vec![ServerMessage::UploadStarted { upload_id }],
+            Err(err) => {
+                crate::debug_error!(
+                    "STREAMING",
+                    "UploadBegin from {} {} failed: {}",
+                    label,
+                    client_id,
+                    err
+                );
+                vec![Self::upload_refusal(err.to_string())]
+            }
+        })
+        .await
+    }
+
+    /// `UploadChunk`: cap-check and forward one chunk. A rejected chunk
+    /// (daemon cap or wire cap) aborts the upload daemon-side and reports
+    /// `upload_finished`; silence is progress. The wire cap fires before
+    /// the pipe lookup so the refusal never depends on daemon state.
+    async fn handle_upload_chunk(
+        self: &Arc<Self>,
+        session: &Arc<StreamSessionState>,
+        transport_label: &str,
+        client_id: uuid::Uuid,
+        read_only: bool,
+        data: &[u8],
+    ) -> Vec<ServerMessage> {
+        if read_only {
+            return vec![Self::upload_read_only_refusal()];
+        }
+        if data.len() > MAX_UPLOAD_CHUNK_BYTES {
+            crate::debug_error!(
+                "STREAMING",
+                "UploadChunk from {} {} refused: {} bytes > {} cap",
+                transport_label,
+                client_id,
+                data.len(),
+                MAX_UPLOAD_CHUNK_BYTES
+            );
+            return vec![Self::upload_refusal(format!(
+                "chunk of {} bytes exceeds the {}-byte per-chunk cap",
+                data.len(),
+                MAX_UPLOAD_CHUNK_BYTES
+            ))];
+        }
+        let pipe = match self.upload_pipe_or_refusal(session, transport_label, client_id, "Chunk") {
+            UploadAdmission::Pipe(pipe) => pipe,
+            UploadAdmission::Refused(refusal) => return vec![*refusal],
+        };
+        let label = transport_label.to_string();
+        let data = data.to_vec();
+        Self::upload_op_off_runtime(move || {
+            if let Err(err) = pipe.chunk(&data) {
+                crate::debug_error!(
+                    "STREAMING",
+                    "UploadChunk from {} {} failed: {}",
+                    label,
+                    client_id,
+                    err
+                );
+                return vec![ServerMessage::UploadFinished {
+                    upload_id: pipe.upload_id().unwrap_or(0),
+                    path: None,
+                    error: Some(err.to_string()),
+                }];
+            }
+            Vec::new()
+        })
+        .await
+    }
+
+    /// `UploadCommit`: seal the staged file and paste its path into the
+    /// session's pane. The path (or the failure) rides `upload_finished`.
+    async fn handle_upload_commit(
+        self: &Arc<Self>,
+        session: &Arc<StreamSessionState>,
+        transport_label: &str,
+        client_id: uuid::Uuid,
+        read_only: bool,
+    ) -> Vec<ServerMessage> {
+        if read_only {
+            return vec![Self::upload_read_only_refusal()];
+        }
+        let pipe = match self.upload_pipe_or_refusal(session, transport_label, client_id, "Commit")
+        {
+            UploadAdmission::Pipe(pipe) => pipe,
+            UploadAdmission::Refused(refusal) => return vec![*refusal],
+        };
+        Self::upload_op_off_runtime(move || match pipe.commit() {
+            Ok(path) => vec![ServerMessage::UploadFinished {
+                upload_id: pipe.upload_id().unwrap_or(0),
+                path: Some(path),
+                error: None,
+            }],
+            Err(err) => vec![ServerMessage::UploadFinished {
+                upload_id: pipe.upload_id().unwrap_or(0),
+                path: None,
+                error: Some(err.to_string()),
+            }],
+        })
+        .await
+    }
+
+    /// `UploadAbort`: drop the staging slot (its spool file is deleted
+    /// daemon-side) and report the settlement.
+    async fn handle_upload_abort(
+        self: &Arc<Self>,
+        session: &Arc<StreamSessionState>,
+        transport_label: &str,
+        client_id: uuid::Uuid,
+        read_only: bool,
+    ) -> Vec<ServerMessage> {
+        if read_only {
+            return vec![Self::upload_read_only_refusal()];
+        }
+        let pipe = match self.upload_pipe_or_refusal(session, transport_label, client_id, "Abort") {
+            UploadAdmission::Pipe(pipe) => pipe,
+            UploadAdmission::Refused(refusal) => return vec![*refusal],
+        };
+        Self::upload_op_off_runtime(move || match pipe.abort() {
+            Ok(()) => vec![ServerMessage::UploadFinished {
+                upload_id: pipe.upload_id().unwrap_or(0),
+                path: None,
+                error: Some("aborted".to_string()),
+            }],
+            Err(err) => vec![ServerMessage::UploadFinished {
+                upload_id: pipe.upload_id().unwrap_or(0),
+                path: None,
+                error: Some(err.to_string()),
+            }],
+        })
+        .await
+    }
+
+    /// True when a PTY writer is attached to the session. Input-bearing
+    /// handlers check this before touching terminal state so a session whose
+    /// process has exited never mutates the terminal (e.g. mouse click
+    /// tracking) or counts bytes for a PTY nobody will read.
+    pub(super) fn session_has_writer(session: &Arc<StreamSessionState>) -> bool {
+        session.pty_writer.read().is_some()
+    }
+
+    /// The sync pane-create refusal reply: nothing was created, so the
+    /// named code carries the reason (`pane_create_disabled`,
+    /// `pane_create_read_only`, `pane_create_no_daemon`,
+    /// `pane_create_failed`).
+    fn pane_create_refusal(code: &str, reason: String) -> ServerMessage {
+        ServerMessage::Error {
+            message: reason,
+            code: Some(code.to_string()),
+        }
+    }
+
+    /// Longest window name a `PaneCreateRequest` may carry (card
+    /// 01a1d0d5), in bytes.
+    pub(crate) const MAX_PANE_CREATE_NAME_BYTES: usize = 64;
+
+    /// Validate an optional window name: bounded and free of control
+    /// characters (card 01a1d0d5 criterion 1), so it rides the daemon's
+    /// `new-window -n` grammar safely.
+    fn validate_pane_create_name(name: Option<&str>) -> std::result::Result<(), String> {
+        let Some(name) = name else {
+            return Ok(());
+        };
+        if name.len() > Self::MAX_PANE_CREATE_NAME_BYTES {
+            return Err(format!(
+                "exceeds the {}-byte bound",
+                Self::MAX_PANE_CREATE_NAME_BYTES
+            ));
+        }
+        if name.chars().any(char::is_control) {
+            return Err("contains control characters".to_string());
+        }
+        Ok(())
+    }
+
+    /// `PaneCreateRequest`: create one default-shell window (a single new
+    /// pane) on the session factory's mux daemon, gated by the opt-in
+    /// `allow_pane_create` config flag. Default-shell only — no command
+    /// passthrough, no split-window. The verb blocks on daemon I/O,
+    /// bounded by the reply deadline, stalling this one connection's loop
+    /// and never other sessions (the upload verbs' shape).
+    ///
+    /// The refusal ladder is ordered least-revealing first: a disabled
+    /// server always answers `pane_create_disabled` (even to read-only
+    /// connections), a read-only connection on an enabled server answers
+    /// `pane_create_read_only`, and only then is the daemon path probed.
+    ///
+    /// Uncertain-response rule: the daemon verb is not transactional with
+    /// the reply — a drop between `new-window` and the reply leaves the
+    /// pane existing. A client that sees neither `pane_created` nor an
+    /// error must re-query the topology (mux tree snapshot) rather than
+    /// retry blind; `correlation_id` exists so a late reply can still be
+    /// matched to its request.
+    #[allow(clippy::too_many_arguments)]
+    fn handle_pane_create(
+        self: &Arc<Self>,
+        session: &Arc<StreamSessionState>,
+        transport_label: &str,
+        client_id: uuid::Uuid,
+        read_only: bool,
+        correlation_id: &str,
+        mux_session: &str,
+        name: Option<&str>,
+        replies: &mut Vec<ServerMessage>,
+    ) {
+        if !self.config.allow_pane_create {
+            replies.push(Self::pane_create_refusal(
+                "pane_create_disabled",
+                "pane creation is disabled on this server".to_string(),
+            ));
+            return;
+        }
+        if read_only {
+            crate::debug_error!(
+                "STREAMING",
+                "PaneCreateRequest with name {name:?} from {} {} refused: read-only connection",
+                transport_label,
+                client_id
+            );
+            replies.push(Self::pane_create_refusal(
+                "pane_create_read_only",
+                "read-only connections cannot create panes".to_string(),
+            ));
+            return;
+        }
+        if let Err(reason) = Self::validate_pane_create_name(name) {
+            crate::debug_error!(
+                "STREAMING",
+                "PaneCreateRequest from {} {} refused: invalid name: {reason}",
+                transport_label,
+                client_id
+            );
+            replies.push(Self::pane_create_refusal(
+                "pane_create_failed",
+                format!("invalid pane name: {reason}"),
+            ));
+            return;
+        }
+        let Some(factory) = self.session_factory.as_ref() else {
+            crate::debug_error!(
+                "STREAMING",
+                "PaneCreateRequest from {} {} refused: session {} has no mux factory",
+                transport_label,
+                client_id,
+                session.id
+            );
+            replies.push(Self::pane_create_refusal(
+                "pane_create_no_daemon",
+                "pane creation requires a mux-backed session".to_string(),
+            ));
+            return;
+        };
+        match factory.pane_create(mux_session, name) {
+            Ok((window_id, pane_id)) => {
+                replies.push(ServerMessage::PaneCreated {
+                    correlation_id: correlation_id.to_string(),
+                    session_id: mux_session.to_string(),
+                    window_id,
+                    pane_id,
+                });
+            }
+            Err(err) => {
+                crate::debug_error!(
+                    "STREAMING",
+                    "PaneCreateRequest from {} {} failed: {}",
+                    transport_label,
+                    client_id,
+                    err
+                );
+                replies.push(Self::pane_create_refusal(
+                    "pane_create_failed",
+                    err.to_string(),
+                ));
+            }
+        }
+    }
+
+    /// The one client→PTY write path (QA-110), shared by every
+    /// input-bearing handler: enqueue onto the session's serialized input
+    /// path. One blocking drain task owns the PTY writes, so arrival order
+    /// is write order, and no async worker can be stalled by a blocking PTY
+    /// write (SEC-005). No handler may reach the session channel directly —
+    /// a second write site is how the Mouse/FocusChange arms drifted before
+    /// QA-110.
+    pub(super) fn enqueue_input(session: &Arc<StreamSessionState>, bytes: Vec<u8>) {
+        session.enqueue_pty_input(bytes);
+    }
+
+    /// `Input`: cap, rate-limit, and write keystrokes to the PTY through the
+    /// shared input path.
+    pub(super) fn handle_input(
+        session: &Arc<StreamSessionState>,
+        transport_label: &str,
+        client_id: uuid::Uuid,
+        read_only: bool,
+        rate_limiter: &mut Option<InputRateLimiter>,
+        data: String,
+    ) {
+        if read_only {
+            return;
+        }
+        if data.len() > MAX_INPUT_PAYLOAD_BYTES {
+            crate::debug_error!(
+                "STREAMING",
+                "Dropping oversize Input from {} {} ({} bytes > {} cap)",
+                transport_label,
+                client_id,
+                data.len(),
+                MAX_INPUT_PAYLOAD_BYTES
+            );
+            session
+                .metrics
+                .dropped_messages
+                .fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        if let Some(ref mut limiter) = rate_limiter {
+            if !limiter.try_consume(data.len()) {
+                crate::debug_error!(
+                    "STREAMING",
+                    "Rate limit exceeded for {} {}",
+                    transport_label,
+                    client_id
+                );
+                session
+                    .metrics
+                    .dropped_messages
+                    .fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+        }
+        if Self::session_has_writer(session) {
+            session
+                .metrics
+                .input_bytes
+                .fetch_add(data.len(), Ordering::Relaxed);
+            Self::enqueue_input(session, data.into_bytes());
+        } else {
+            // The no-writer guard in `handle_client_message` drops input
+            // before dispatch; reaching here means the writer detached
+            // between that check and this one. Count it so the metric never
+            // reports a drop-free session the logs disagree with.
+            crate::debug_error!(
+                "STREAMING",
+                "Input from {} {} dropped: session {} lost its PTY writer mid-dispatch",
+                transport_label,
+                client_id,
+                session.id
+            );
+            session
+                .metrics
+                .dropped_messages
+                .fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// `Resize`: validate the requested size and forward it to the session's
+    /// resize channel. Invalid sizes are logged and dropped.
+    pub(super) fn handle_resize(
+        session: &Arc<StreamSessionState>,
+        transport_label: &str,
+        client_id: uuid::Uuid,
+        read_only: bool,
+        cols: u16,
+        rows: u16,
+    ) {
+        if read_only {
+            return;
+        }
+        if let Err(e) = validate_terminal_size(cols, rows) {
+            crate::debug_error!(
+                "STREAMING",
+                "{} {} sent invalid resize: {}",
+                transport_label,
+                client_id,
+                e
+            );
+        } else {
+            let _ = session.resize_tx.send((cols, rows));
+        }
+    }
+
+    /// `Ping`: keepalive, answered with a single `Pong` reply.
+    pub(super) fn handle_ping() -> ServerMessage {
+        ServerMessage::pong()
+    }
+
+    /// `Subscribe`: replace the caller's per-connection event set.
+    pub(super) fn handle_subscribe(
+        subscriptions: &mut Option<
+            std::collections::HashSet<crate::streaming::protocol::EventType>,
+        >,
+        events: Vec<crate::streaming::protocol::EventType>,
+    ) {
+        *subscriptions = Some(events.into_iter().collect());
+    }
+
+    /// `Mouse`: translate the event into a mouse-report escape sequence and
+    /// send it through the shared input path.
+    pub(super) fn handle_mouse(
+        session: &Arc<StreamSessionState>,
+        read_only: bool,
+        input: MouseInput,
+    ) {
+        let MouseInput {
+            col,
+            row,
+            button,
+            shift,
+            ctrl,
+            alt,
+            event_type,
+        } = input;
+        if read_only {
+            return;
+        }
+        if Self::session_has_writer(session) {
+            let bytes = {
+                let mut terminal = session.terminal.write();
+                // Build modifiers bitmask: shift=1, meta/alt=2, ctrl=4
+                let mods = if shift { 1u8 } else { 0 }
+                    | if alt { 2 } else { 0 }
+                    | if ctrl { 4 } else { 0 };
+                // `button` is raw SGR code space (see MouseInput docs), but a
+                // logical Move (button 0 left-held, 3 buttonless) is accepted
+                // too: bit 32 marks every motion report, and the OR is
+                // idempotent for clients that already send raw 32/35.
+                let button = if event_type == crate::streaming::protocol::MouseEventType::Move {
+                    button | 32
+                } else {
+                    button
+                };
+                let pressed = event_type != crate::streaming::protocol::MouseEventType::Release;
+                let mouse_event = crate::mouse::MouseEvent::new(
+                    button,
+                    col as usize,
+                    row as usize,
+                    pressed,
+                    mods,
+                );
+                terminal.report_mouse(mouse_event)
+            };
+            if !bytes.is_empty() {
+                session
+                    .metrics
+                    .input_bytes
+                    .fetch_add(bytes.len(), Ordering::Relaxed);
+                // QA-110: same serialized input path as keystrokes —
+                // a mouse report may not overtake or trail the
+                // keystrokes around it.
+                Self::enqueue_input(session, bytes);
+            }
+        }
+    }
+
+    /// `FocusChange`: emit the focus in/out report when the terminal has
+    /// focus tracking enabled, through the shared input path.
+    pub(super) fn handle_focus_change(
+        session: &Arc<StreamSessionState>,
+        read_only: bool,
+        focused: bool,
+    ) {
+        if read_only {
+            return;
+        }
+        if Self::session_has_writer(session) {
+            let bytes = {
+                let terminal = session.terminal.write();
+                if terminal.focus_tracking() {
+                    if focused {
+                        terminal.report_focus_in()
+                    } else {
+                        terminal.report_focus_out()
+                    }
+                } else {
+                    Vec::new()
+                }
+            };
+            if !bytes.is_empty() {
+                session
+                    .metrics
+                    .input_bytes
+                    .fetch_add(bytes.len(), Ordering::Relaxed);
+                // QA-110: same serialized input path as keystrokes.
+                Self::enqueue_input(session, bytes);
+            }
+        }
+    }
+
+    /// Paste text with every ESC (U+001B) and C1 CSI (U+009B) character
+    /// removed. Inside bracketed paste the payload is supposed to be opaque
+    /// text, and either introducer can begin the `ESC[201~` end marker (or
+    /// any other CSI), so a payload carrying one could close the paste early
+    /// and deliver the rest as typed input — a trailing newline then executes
+    /// a command (card 01a1dfd8, mux-xr SEC-001). Stripping the characters
+    /// rather than the marker makes every end-marker spelling impossible and
+    /// cannot be defeated by a splice nesting (`ESC[20 ESC[201~ 1~`); it is
+    /// lossy for pastes that legitimately contain escape bytes, accepted by
+    /// the filer. Characters, not raw bytes: 0x9B is a legal UTF-8
+    /// continuation byte, so byte-level stripping would corrupt multibyte
+    /// text. The unbracketed branch keeps its payload raw — the application
+    /// declined paste framing there, so the bytes are typed input by design
+    /// and its escapes are parsed as the application's own input semantics.
+    fn strip_paste_controls(content: &str) -> String {
+        content
+            .chars()
+            .filter(|c| *c != '\u{1b}' && *c != '\u{9b}')
+            .collect()
+    }
+
+    /// `Paste`: cap, rate-limit, then send the pasted text — wrapped in
+    /// bracketed-paste markers when enabled, with the payload stripped of
+    /// paste-breakout controls in that case — as one frame through the
+    /// shared input path.
+    pub(super) fn handle_paste(
+        session: &Arc<StreamSessionState>,
+        transport_label: &str,
+        client_id: uuid::Uuid,
+        read_only: bool,
+        rate_limiter: &mut Option<InputRateLimiter>,
+        content: String,
+    ) {
+        if read_only {
+            return;
+        }
+        if content.len() > MAX_PASTE_PAYLOAD_BYTES {
+            crate::debug_error!(
+                "STREAMING",
+                "Dropping oversize Paste from {} {} ({} bytes > {} cap)",
+                transport_label,
+                client_id,
+                content.len(),
+                MAX_PASTE_PAYLOAD_BYTES
+            );
+            session
+                .metrics
+                .dropped_messages
+                .fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        if let Some(ref mut limiter) = rate_limiter {
+            if !limiter.try_consume(content.len()) {
+                crate::debug_error!(
+                    "STREAMING",
+                    "Rate limit exceeded for {} {}",
+                    transport_label,
+                    client_id
+                );
+                session
+                    .metrics
+                    .dropped_messages
+                    .fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+        }
+        if Self::session_has_writer(session) {
+            // Copy the bracketed-paste markers and payload out under
+            // the terminal guard, then drop the guard before the
+            // (blocking) PTY write (SEC-005).
+            let (start, end, payload) = {
+                let terminal = session.terminal.write();
+                if terminal.bracketed_paste() {
+                    (
+                        terminal.bracketed_paste_start().to_vec(),
+                        terminal.bracketed_paste_end().to_vec(),
+                        Self::strip_paste_controls(&content).into_bytes(),
+                    )
+                } else {
+                    (Vec::new(), Vec::new(), content.into_bytes())
+                }
+            };
+            // input_bytes counts the pasted payload only; the bracket
+            // markers are transport framing, not user input.
+            session
+                .metrics
+                .input_bytes
+                .fetch_add(payload.len(), Ordering::Relaxed);
+            // QA-110: one frame through the serialized input path, so
+            // the bracket markers can never split from their payload
+            // and the paste keeps its place among other input.
+            let mut frame = Vec::with_capacity(start.len() + payload.len() + end.len());
+            frame.extend_from_slice(&start);
+            frame.extend_from_slice(&payload);
+            frame.extend_from_slice(&end);
+            Self::enqueue_input(session, frame);
+        } else {
+            // Same mid-dispatch detach race as `handle_input`'s else arm.
+            crate::debug_error!(
+                "STREAMING",
+                "Paste from {} {} dropped: session {} lost its PTY writer mid-dispatch",
+                transport_label,
+                client_id,
+                session.id
+            );
+            session
+                .metrics
+                .dropped_messages
+                .fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// `SelectionRequest`: apply the selection to the terminal and broadcast
+    /// the resulting selection change to the session (no direct reply).
+    /// `start` and `end` are `(col, row)` cell positions.
+    pub(super) fn handle_selection_request(
+        self: &Arc<Self>,
+        session: &Arc<StreamSessionState>,
+        ctx: ConnCtx<'_>,
+        start: (u16, u16),
+        end: (u16, u16),
+        mode: String,
+    ) {
+        let ConnCtx {
+            transport_label,
+            client_id,
+            read_only,
+        } = ctx;
+        let ((start_col, start_row), (end_col, end_row)) = (start, end);
+        if read_only {
+            return;
+        }
+        let (term_cols, term_rows) = {
+            let terminal = session.terminal.read();
+            terminal.size()
+        };
+        if usize::from(start_row) >= term_rows
+            || usize::from(end_row) >= term_rows
+            || usize::from(start_col) > term_cols
+            || usize::from(end_col) > term_cols
+        {
+            crate::debug_error!(
+                "STREAMING",
+                "{} {} sent out-of-range selection {},{}-{},{}",
+                transport_label,
+                client_id,
+                start_col,
+                start_row,
+                end_col,
+                end_row
+            );
+            return;
+        }
+        let selection_msg = {
+            let mut terminal = session.terminal.write();
+            if mode == "clear" {
+                terminal.clear_selection();
+                Some(ServerMessage::selection_cleared())
+            } else if mode == "word" {
+                terminal.select_word_at(start_col as usize, start_row as usize);
+                if let Some(sel) = terminal.get_selection() {
+                    let text = terminal.get_selected_text();
+                    Some(ServerMessage::selection_changed(
+                        Some(sel.start.0 as u16),
+                        Some(sel.start.1 as u16),
+                        Some(sel.end.0 as u16),
+                        Some(sel.end.1 as u16),
+                        text,
+                        "chars".to_string(),
+                        false,
+                    ))
+                } else {
+                    None
+                }
+            } else if mode == "line" {
+                terminal.select_line(start_row as usize);
+                if let Some(sel) = terminal.get_selection() {
+                    let text = terminal.get_selected_text();
+                    Some(ServerMessage::selection_changed(
+                        Some(sel.start.0 as u16),
+                        Some(sel.start.1 as u16),
+                        Some(sel.end.0 as u16),
+                        Some(sel.end.1 as u16),
+                        text,
+                        "line".to_string(),
+                        false,
+                    ))
+                } else {
+                    None
+                }
+            } else {
+                let sel_mode = match mode.as_str() {
+                    "block" => SelectionMode::Block,
+                    "line" => SelectionMode::Line,
+                    _ => SelectionMode::Character,
+                };
+                terminal.set_selection(
+                    (start_col as usize, start_row as usize),
+                    (end_col as usize, end_row as usize),
+                    sel_mode,
+                );
+                let text = terminal.get_selected_text();
+                Some(ServerMessage::selection_changed(
+                    Some(start_col),
+                    Some(start_row),
+                    Some(end_col),
+                    Some(end_row),
+                    text,
+                    mode,
+                    false,
+                ))
+            }
+        };
+        if let Some(msg) = selection_msg {
+            self.send_to_session(&session.id, msg);
+        }
+    }
+
+    /// `ClipboardRequest`: "set" stores the text and broadcasts the sync to
+    /// the session when `allow_clipboard_write` is on (same gate as OSC 52
+    /// writes; denied silently like them); "get" replies with the clipboard
+    /// contents when reads are allowed.
+    pub(super) fn handle_clipboard_request(
+        self: &Arc<Self>,
+        session: &Arc<StreamSessionState>,
+        ctx: ConnCtx<'_>,
+        operation: String,
+        content: Option<String>,
+        target: Option<String>,
+    ) -> Vec<ServerMessage> {
+        let ConnCtx {
+            transport_label,
+            client_id,
+            read_only,
+        } = ctx;
+        let mut replies = Vec::new();
+        if read_only {
+            return replies;
+        }
+        match operation.as_str() {
+            "set" => {
+                if let Some(ref text) = content {
+                    let mut terminal = session.terminal.write();
+                    if !terminal.allow_clipboard_write() {
+                        crate::debug_error!(
+                            "STREAMING",
+                            "Clipboard write denied for {} {}: allow_clipboard_write is off",
+                            transport_label,
+                            client_id
+                        );
+                    } else {
+                        terminal.set_clipboard(Some(text.clone()));
+                        self.send_to_session(
+                            &session.id,
+                            ServerMessage::clipboard_sync("set".to_string(), text.clone(), target),
+                        );
+                    }
+                }
+            }
+            "get" => {
+                let clipboard = {
+                    let terminal = session.terminal.write();
+                    if !terminal.allow_clipboard_read() {
+                        crate::debug_error!(
+                            "STREAMING",
+                            "Clipboard read denied for {} {}: allow_clipboard_read is off",
+                            transport_label,
+                            client_id
+                        );
+                        None
+                    } else {
+                        Some(terminal.clipboard().unwrap_or_default().to_string())
+                    }
+                };
+                let Some(clipboard) = clipboard else {
+                    return replies;
+                };
+                replies.push(ServerMessage::clipboard_sync(
+                    "get_response".to_string(),
+                    clipboard,
+                    target,
+                ));
+            }
+            _ => {}
+        }
+        replies
+    }
+}

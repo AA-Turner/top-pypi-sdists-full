@@ -1,5 +1,5 @@
-use crate::networking::retry::{RetryPolicy, retryable_state_error};
-use crate::networking::{HttpMethod, NetworkError};
+use crate::networking::retry::RetryPolicy;
+use crate::networking::{HttpMethod, NetworkError, ReadKind};
 use std::collections::HashMap;
 use std::io::Read;
 use std::sync::{
@@ -380,7 +380,7 @@ impl RemoteConfigValueHydrator {
                             },
                             Some(reference.metadata.byte_length),
                             false,
-                            true,
+                            ReadKind::Value,
                             index,
                         )
                         .await
@@ -413,7 +413,10 @@ impl RemoteConfigValueHydrator {
                     self.log_phase_latency(started_at.elapsed(), HydrationPhase::Verify);
                     result
                 },
-                |error| retryable_state_error(error).then_some(u32::MAX),
+                |error| {
+                    self.network
+                        .read_retry_decision(error, retry.policy.attempts)
+                },
                 |_| false,
                 || {
                     if retry

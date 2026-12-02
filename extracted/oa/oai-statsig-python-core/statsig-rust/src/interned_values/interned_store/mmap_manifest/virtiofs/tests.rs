@@ -18,7 +18,10 @@ fn identity() -> MmapArtifactIdentity {
 
 #[test]
 fn device_translation_preserves_generation_checks() {
-    let manifest = MmapManifest { v2: identity() };
+    let manifest = MmapManifest {
+        session_update_modes: true,
+        v2: identity(),
+    };
     let mut current = identity();
     fn matches(
         setting: Option<&str>,
@@ -98,10 +101,14 @@ fn translated_virtiofs_publication_is_committed() {
     identity.device ^= 1;
     std::fs::write(
         &manifest_path,
-        serde_json::to_vec(&MmapManifest { v2: identity }).unwrap(),
+        serde_json::to_vec(&MmapManifest {
+            session_update_modes: true,
+            v2: identity,
+        })
+        .unwrap(),
     )
     .unwrap();
 
     let publication = inspect_mmap_v2_publication(&manifest_path, &artifact_path).unwrap();
-    assert!(matches!(publication, MmapV2Publication::Committed(_)));
+    assert!(matches!(publication, MmapV2Publication::Committed { .. }));
 }

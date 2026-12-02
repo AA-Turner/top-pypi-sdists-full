@@ -1,0 +1,12 @@
+id: orjson-loads-decoded
+language: python
+severity: warning
+message: orjson reads UTF-8 bytes directly, and a str has to be turned back into UTF-8 before it is read. Pass the bytes, as orjson.loads($X).
+rule:
+  any:
+    - pattern: orjson.loads($X.decode())
+    - pattern: orjson.loads($X.decode($ENCODING))
+constraints:
+  ENCODING: { regex: "^(encoding\\s*=\\s*)?[\"'](?i:utf[-_]?8)[\"']$" }
+fix: orjson.loads($X)
+metadata: { fix: unsafe }

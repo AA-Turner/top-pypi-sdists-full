@@ -10,10 +10,11 @@ def register_reviewer(container: punq.Container) -> None:
     """
     from teddy_executor.core.ports.inbound.plan_reviewer import IPlanReviewer
     from teddy_executor.core.ports.outbound import (
+        IAgentCatalog,
         IConfigService,
         IFileSystemManager,
+        ISessionManager,
         ISystemEnvironment,
-        IWebScraper,
     )
     from teddy_executor.adapters.outbound.console_tooling import (
         ConsoleToolingHelper,
@@ -24,14 +25,19 @@ def register_reviewer(container: punq.Container) -> None:
         from teddy_executor.adapters.inbound.textual_plan_reviewer import (
             TextualPlanReviewer,
         )
+        from teddy_executor.core.services.web_content_service import WebContentService
+        from teddy_executor.core.utils.interrupt_guard import InterruptGuard
 
         return TextualPlanReviewer(
             system_env=container.resolve(ISystemEnvironment),
             file_system=container.resolve(IFileSystemManager),
             console_tooling=container.resolve(ConsoleToolingHelper),
             action_dispatcher=container.resolve(ActionDispatcher),
-            web_scraper=container.resolve(IWebScraper),
+            web_content_service=container.resolve(WebContentService),
             config_service=container.resolve(IConfigService),
+            agent_catalog=container.resolve(IAgentCatalog),
+            session_manager=container.resolve(ISessionManager),
+            interrupt_guard=container.resolve(InterruptGuard),
         )
 
     container.register(IPlanReviewer, factory=tui_factory)

@@ -1,0 +1,201 @@
+//! Which commands and flags an ad-hoc run accepts; anything not listed is refused.
+
+/// Verbs a person may plan; workers launch only those the control plane lists.
+pub(crate) const ADHOC_VERBS: [&str; 6] = ["build", "test", "seed", "audit", "freshness", "load"];
+
+/// The verb that runs only the loaders of managed sources, planned as a build of those sources.
+pub(crate) const LOAD_VERB: &str = "load";
+
+/// The build settings a load runs with: loaders on, no tests or audits, as `sqb load` does.
+pub(crate) const LOAD_BUILD_SETTINGS: [(&str, bool); 3] = [
+    (LOAD_SOURCES_DEST, true),
+    ("run_tests", false),
+    ("run_audits", false),
+];
+
+/// The destination `--load` and `--no-load` share.
+pub(crate) const LOAD_SOURCES_DEST: &str = "load_sources";
+
+/// The destination `--reload` sets; it implies loading.
+pub(crate) const RELOAD_DEST: &str = "reload";
+
+/// The destination `--vars` sets; its JSON object becomes the run's `vars` setting.
+pub(crate) const VARS_DEST: &str = "vars";
+
+/// The converter that reads `--vars` as a JSON object.
+pub(crate) const VARS_CONVERTER: &str = "parse_cli_vars";
+
+/// The verb whose settings must also form valid job settings.
+pub(crate) const BUILD_VERB: &str = "build";
+
+/// Verbs that select SQL unit tests by `test:` or by name, as on the command line.
+pub(crate) const UNIT_TEST_VERBS: [&str; 2] = ["build", "test"];
+
+/// The published kind of a SQL unit test.
+pub(crate) const SQL_TEST_KIND: &str = "sql_test";
+
+/// The verb that runs only the seeds of its selection.
+pub(crate) const SEED_VERB: &str = "seed";
+
+/// The verb that observes sources, including those upstream of selected models.
+pub(crate) const FRESHNESS_VERB: &str = "freshness";
+
+/// The parser destination holding the verb itself, which is not a setting.
+pub(crate) const COMMAND_DEST: &str = "command";
+
+/// The destination holding the kinds `--changed=` counts; the job setting carries them as `changed`.
+pub(crate) const CHANGED_COUNTS_DEST: &str = "changed_counts";
+
+/// The job setting `--changed` becomes.
+pub(crate) const CHANGED_DEST: &str = "changed";
+
+/// The destination `--no-python` clears; only a build with Python nodes resolves them.
+pub(crate) const INCLUDE_PYTHON_DEST: &str = "include_python";
+
+/// Parser destinations that carry selectors, resolved to exact node keys on the server.
+pub(crate) const SELECTOR_DESTS: [&str; 3] = ["select", "exclude", "positional_select"];
+
+/// Destinations an ad-hoc run may set; the control plane gates history rewrites and warehouses.
+pub(crate) const ALLOWED_DESTS: [&str; 32] = [
+    "max_microbatches",
+    "changed",
+    "reach",
+    "run_tests",
+    "run_audits",
+    "ignore_audit_failures",
+    "include_python",
+    "fail_fast",
+    "concurrency",
+    "test_timeout",
+    "selection_diagnostics",
+    "verbose",
+    "case",
+    "inspect",
+    "state",
+    "fail_on_error",
+    "fail_on_stale",
+    "full_refresh",
+    "start_cursor",
+    "end_cursor",
+    "start_cursor_ts",
+    "end_cursor_ts",
+    "start_cursor_int",
+    "end_cursor_int",
+    "allow_snapshot_full_refresh",
+    "allow_snapshot_schema_change",
+    "allow_table_type_downgrade",
+    "allow_retention_decrease",
+    "warehouse",
+    "load_sources",
+    "reload",
+    "vars",
+];
+
+/// Parser converters that take whole numbers; the table names them as Python does.
+pub(crate) const INTEGER_CONVERTERS: [&str; 2] = ["int", POSITIVE_INTEGER_CONVERTER];
+
+/// The converter that also refuses zero and negative numbers.
+pub(crate) const POSITIVE_INTEGER_CONVERTER: &str = "_positive_integer";
+
+/// Refused destinations: the flag people typed and why an ad-hoc run cannot honour it.
+pub(crate) const REFUSED_DESTS: [(&str, &str, &str); 24] = [
+    (
+        "select_file",
+        "--select-file",
+        "it reads a file on the worker",
+    ),
+    (
+        "allow_missing_migration_origin",
+        "--allow-missing-migration-origin",
+        "it can lose data",
+    ),
+    ("defer_to", "--defer-to", "it reads another target"),
+    (
+        "defer_sources_to",
+        "--defer-sources-to",
+        "it reads another target",
+    ),
+    (
+        "defer_clone_from",
+        "--defer-clone-from",
+        "it clones from another target",
+    ),
+    (
+        "no_sql_validation",
+        "--no-sql-analysis",
+        "workers always verify the published SQL",
+    ),
+    ("no_cache", "--no-cache", "workers manage their own cache"),
+    (
+        "discover",
+        "--discover",
+        "workers run the discovered sets the snapshot saved",
+    ),
+    (
+        "target",
+        "--target",
+        "the run's target is the one you are viewing",
+    ),
+    (
+        "project_dir",
+        "--project-dir",
+        "workers run the published project",
+    ),
+    (
+        "dbt_project_dir",
+        "--dbt-project-dir",
+        "workers run the published project",
+    ),
+    (
+        "dbt_profiles_dir",
+        "--dbt-profiles-dir",
+        "workers run the published project",
+    ),
+    (
+        "dbt_target",
+        "--dbt-target",
+        "workers run the published project",
+    ),
+    (
+        "dbt_target_path",
+        "--dbt-target-path",
+        "workers run the published project",
+    ),
+    ("json", "--json", "workers own the run's output"),
+    (
+        "json_output",
+        "--json-output",
+        "workers own the run's output",
+    ),
+    (
+        "event_output",
+        "--event-output",
+        "workers own the run's output",
+    ),
+    ("manifest", "--manifest", "workers own the run's output"),
+    ("no_color", "--no-color", "workers own the run's output"),
+    ("debug", "--debug", "it prints executed SQL"),
+    ("help", "--help", "help is not a run"),
+    ("version", "--version", "it is not a run"),
+    ("since", "--since", "it needs the worker's Git checkout"),
+    ("explain", "--explain", "it needs the worker's Git checkout"),
+];
+
+/// Replacements suggested for a selector value nothing matches: at most this many, at least this similar.
+pub(crate) const SUGGESTION_LIMIT: usize = 3;
+pub(crate) const SUGGESTION_CUTOFF: f64 = 0.6;
+
+/// The folder of a node at the project root, which no `path:` selector names.
+pub(crate) const PROJECT_FOLDER: &str = ".";
+
+/// `kind:function` selects both function kinds; the vocabulary lists it with their combined count.
+pub(crate) const FUNCTION_KIND_ALIAS: &str = "function";
+pub(crate) const FUNCTION_KINDS: [&str; 2] = ["udf", "table_fn"];
+
+/// The selector type of a bare name, and of a bare name with glob characters, as a refusal reports them.
+pub(crate) const NAME_SELECTOR: &str = "name";
+pub(crate) const GLOB_SELECTOR: &str = "glob";
+pub(crate) const GLOB_CHARACTERS: [char; 3] = ['*', '?', '['];
+
+/// The key prefix of a published load, whose deps may name Python nodes.
+pub(crate) const LOAD_KEY_PREFIX: &str = "load:";

@@ -40,7 +40,6 @@ from AOT_biomaps.AOT_Acoustic.AcousticTools import (
     gpu_mem_checkpoint,
     resample_host_history_gpu,
     calculate_hilbert_memmap_gpu,
-    _resample_axis,
     allocate_pinned_staging_buffers,
     calculate_envelope,
     calculate_envelope_squared,
@@ -49,7 +48,8 @@ from AOT_biomaps.AOT_Acoustic.AcousticTools import (
     get_iq_envelope_kernel,
     get_transfer_chunk_frames,
     loadmat,
-    resample_bandlimited
+    resample_bandlimited,
+    _resample_axis
 )
 from AOT_biomaps.AOT_Medium import Medium
 from AOT_biomaps.Settings import Params
@@ -694,7 +694,6 @@ class AcousticField(ABC):
         # ------------------------------------------------------------------
         # 1. Validation and acquisition parameters
         # ------------------------------------------------------------------
-
         if not CUPY_AVAILABLE or not KWAVE_STREAMING_AVAILABLE:
             raise RuntimeError("The streaming k-Wave path requires CuPy and k-Wave Simulation.")
 
@@ -860,7 +859,6 @@ class AcousticField(ABC):
                 # --------------------------------------------------------------
                 # 7.5 Host writer
                 # --------------------------------------------------------------
-
                 free_host_slots = queue.Queue(maxsize=n_host_buffers)
                 for slot in range(n_host_buffers):
                     free_host_slots.put(slot)
@@ -869,152 +867,67 @@ class AcousticField(ABC):
                 writer_errors = []
 
                 def host_writer_worker():
-
                     with cp.cuda.Device(int(GPUdevice)):
-
                         while True:
-
                             job = writer_queue.get()
-
                             if job is None:
                                 writer_queue.task_done()
                                 break
-
                             slot, global_start, frame_count, keepalive = job
-
                             try:
                                 host_done_events[slot].synchronize()
-
-                                np.copyto(
-                                    cpu_output[
-                                        global_start:global_start + frame_count
-                                    ],
-                                    host_staging[slot][:frame_count],
-                                )
-
+                                np.copyto(cpu_output[global_start:global_start + frame_count], host_staging[slot][:frame_count])
                             except Exception as exc:
                                 writer_errors.append(exc)
-
                             finally:
                                 keepalive = None
                                 job = None
-
                                 free_host_slots.put(slot)
                                 writer_queue.task_done()
 
-                writer_thread = threading.Thread(
-                    target=host_writer_worker,
-                    name="AOT-kWave-host-writer",
-                    daemon=True,
-                )
-
+                writer_thread = threading.Thread(target=host_writer_worker, name="AOT-kWave-host-writer", daemon=True)
                 writer_thread.start()
-
                 last_scheduled_end = 0
 
                 if show_log:
-                    print(
-                        f"[AOT-biomaps] Asynchronous output: "
-                        f"{ring_frames} native frames, "
-                        f"{n_segments} segments x {chunk_frames} frames, "
-                        f"{n_host_buffers} pinned buffers, "
-                        f"{chunk_frames * target_frame_bytes / 2**20:.1f} MiB per buffer."
-                    )
+                    print(f"[AOT-biomaps] Asynchronous output: {ring_frames} native frames, {n_segments} segments x {chunk_frames} frames, {n_host_buffers} pinned buffers, {chunk_frames * target_frame_bytes / 2**20:.1f} MiB per buffer.")
 
                 # --------------------------------------------------------------
                 # 7.6 Segment scheduling
                 # --------------------------------------------------------------
-
                 def schedule_segment(segment_id, global_start, frame_count):
-
                     nonlocal last_scheduled_end
-
                     if writer_errors:
-                        raise RuntimeError(
-                            "Asynchronous host writer failed."
-                        ) from writer_errors[0]
-
+                        raise RuntimeError("Asynchronous host writer failed.") from writer_errors[0]
                     host_slot = free_host_slots.get()
-
                     if writer_errors:
                         free_host_slots.put(host_slot)
-                        raise RuntimeError(
-                            "Asynchronous host writer failed."
-                        ) from writer_errors[0]
+                        raise RuntimeError("Asynchronous host writer failed.") from writer_errors[0]
 
                     ready_events[segment_id].record(compute_stream)
-
                     device_start = segment_id * chunk_frames * n_voxels
                     device_stop = device_start + frame_count * n_voxels
-
-                    device_chunk = gpu_output[
-                        device_start:device_stop
-                    ].reshape(frame_count, Nz, Nx)
-
+                    device_chunk = gpu_output[device_start:device_stop].reshape(frame_count, Nz, Nx)
                     keepalive = None
 
                     if spatial_resampling:
-
-                        resample_stream.wait_event(
-                            ready_events[segment_id]
-                        )
-
+                        resample_stream.wait_event(ready_events[segment_id])
                         with resample_stream:
-
-                            processed_chunk = _resample_axis(
-                                device_chunk,
-                                target_Nz,
-                                axis=1,
-                                xp=cp,
-                            )
-
-                            processed_chunk = _resample_axis(
-                                processed_chunk,
-                                target_Nx,
-                                axis=2,
-                                xp=cp,
-                            )
-
-                            processed_chunk = cp.ascontiguousarray(
-                                processed_chunk
-                            )
+                            processed_chunk = resample_bandlimited(device_chunk, axis=1, M=target_Nz, xp=cp)
+                            processed_chunk = resample_bandlimited(processed_chunk, axis=2, M=target_Nx, xp=cp)
+                            processed_chunk = cp.ascontiguousarray(processed_chunk)
 
                         keepalive = processed_chunk
-
-                        segment_done_events[segment_id].record(
-                            resample_stream
-                        )
-
-                        copy_stream.wait_event(
-                            segment_done_events[segment_id]
-                        )
-
-                        processed_chunk.get(
-                            out=host_staging[host_slot][:frame_count],
-                            stream=copy_stream,
-                            blocking=False,
-                        )
-
+                        segment_done_events[segment_id].record(resample_stream)
+                        copy_stream.wait_event(segment_done_events[segment_id])
+                        processed_chunk.get(out=host_staging[host_slot][:frame_count], stream=copy_stream, blocking=False)
                     else:
-
-                        copy_stream.wait_event(
-                            ready_events[segment_id]
-                        )
-
-                        device_chunk.get(
-                            out=host_staging[host_slot][:frame_count],
-                            stream=copy_stream,
-                            blocking=False,
-                        )
-
-                        segment_done_events[segment_id].record(
-                            copy_stream
-                        )
-
+                        copy_stream.wait_event(ready_events[segment_id])
+                        device_chunk.get(out=host_staging[host_slot][:frame_count], stream=copy_stream, blocking=False)
+                        segment_done_events[segment_id].record(copy_stream)
                     host_done_events[host_slot].record(copy_stream)
                     writer_queue.put((host_slot, global_start, frame_count, keepalive))
                     last_scheduled_end = global_start + frame_count
-
             else:
                 gpu_output = gpu_output.reshape(n_output_max, Nz, Nx) # Complete output fits in VRAM.
 
@@ -1136,8 +1049,8 @@ class AcousticField(ABC):
                                 global_stop = min(global_start + spatial_chunk_frames, n_rows)
                                 frame_count = global_stop - global_start
                                 device_chunk = gpu_output[global_start:global_stop]
-                                processed_chunk = _resample_axis(device_chunk, target_Nz, axis=1, xp=cp)
-                                processed_chunk = _resample_axis(processed_chunk, target_Nx, axis=2, xp=cp)
+                                processed_chunk = resample_bandlimited(device_chunk, axis=1, M=target_Nz, xp=cp)
+                                processed_chunk = resample_bandlimited(processed_chunk, axis=2, M=target_Nx, xp=cp)
                                 processed_chunk = cp.ascontiguousarray(processed_chunk) # Detach the result from the native source before writing into the compacted destination.
                                 destination_start = global_start * target_n_voxels
                                 destination_stop = destination_start + frame_count * target_n_voxels
@@ -1166,8 +1079,8 @@ class AcousticField(ABC):
                                 for global_start in range(0, n_rows, spatial_chunk_frames):
                                     global_stop = min(global_start + spatial_chunk_frames, n_rows)
                                     device_chunk = gpu_output[global_start:global_stop]
-                                    processed_chunk = _resample_axis(device_chunk, target_Nz, axis=1, xp=cp)
-                                    processed_chunk = _resample_axis(processed_chunk, target_Nx, axis=2, xp=cp)
+                                    processed_chunk = resample_bandlimited(device_chunk, axis=1, M=target_Nz, xp=cp)
+                                    processed_chunk = resample_bandlimited(processed_chunk, axis=2, M=target_Nx, xp=cp)
                                     processed_chunk = cp.ascontiguousarray(processed_chunk)
                                     cp.copyto(spatial_gpu_output[global_start:global_stop], processed_chunk)
 
@@ -1181,8 +1094,8 @@ class AcousticField(ABC):
                                 for global_start in range(0, n_rows, spatial_chunk_frames):
                                     global_stop = min(global_start + spatial_chunk_frames, n_rows)
                                     device_chunk = gpu_output[global_start:global_stop]
-                                    processed_chunk = _resample_axis(device_chunk, target_Nz, axis=1, xp=cp)
-                                    processed_chunk = _resample_axis(processed_chunk, target_Nx, axis=2, xp=cp)
+                                    processed_chunk = resample_bandlimited(device_chunk, axis=1, M=target_Nz, xp=cp)
+                                    processed_chunk = resample_bandlimited(processed_chunk, axis=2, M=target_Nx, xp=cp)
                                     processed_chunk = cp.ascontiguousarray(processed_chunk)
                                     cpu_spatial_output[global_start:global_stop] = cp.asnumpy(processed_chunk)
                             compute_stream.synchronize()
@@ -1259,21 +1172,19 @@ class AcousticField(ABC):
             elif not output_on_gpu:
                 del gpu_output
 
-        # ----------------------------------------------------------------------
-        # 13. Final temporal resampling
-        # ----------------------------------------------------------------------
-        with cp.cuda.Device(int(GPUdevice)):
-            output = raw_output
-            xp = cp if output_on_gpu else np
-            # Spatial resampling has already been performed on GPU for the streaming path and the complete-output path.
-            if not spatial_resampling_done:
-                output = _resample_axis(output, sizes[1], axis=1, xp=xp)
-                output = _resample_axis(output, sizes[2], axis=2, xp=xp)
-
-            output = _resample_axis(output, sizes[0], axis=0, xp=xp) # Temporal resampling remains a single operation after assembly.
-            target_shape = tuple(int(size) for size in sizes)
-            if tuple(output.shape) != target_shape:
-                raise RuntimeError(f"Final output shape mismatch: got {tuple(output.shape)}, expected {target_shape}.")
+            # ----------------------------------------------------------------------
+            # 13. Final spatial and temporal resampling
+            # ----------------------------------------------------------------------
+            with cp.cuda.Device(int(GPUdevice)):
+                output = raw_output
+                xp = cp if output_on_gpu else np
+                if not spatial_resampling_done: # Spatial resampling if it has not already been performed
+                    output = _resample_axis(output, sizes[1], axis=1, xp=xp)
+                    output = _resample_axis(output, sizes[2], axis=2, xp=xp)
+                output = _resample_axis(output, sizes[0], axis=0, xp=xp) # Temporal resampling
+                target_shape = tuple(int(size) for size in sizes) # Validate final dimensions
+                if tuple(output.shape) != target_shape:
+                    raise RuntimeError(f"Final output shape mismatch: got {tuple(output.shape)}, expected {target_shape}.")
 
             # ------------------------------------------------------------------
             # 14. Honor keep_on_gpu after final resampling

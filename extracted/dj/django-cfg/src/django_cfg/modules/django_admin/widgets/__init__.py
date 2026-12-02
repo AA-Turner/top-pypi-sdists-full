@@ -1,0 +1,43 @@
+"""
+Widget system for Django Admin.
+
+NOTE: JSONEditorWidget is lazily imported to avoid circular import issues with
+django-json-widget, which accesses settings at module level.
+"""
+
+from .registry import WidgetRegistry
+
+__all__ = [
+    "WidgetRegistry",
+    "JSONEditorWidget",
+    # Geo widgets
+    "CountrySelectWidget",
+    "CitySelectWidget",
+    "LocationSelectWidget",
+]
+
+
+def __getattr__(name):
+    """
+    Lazy import for widgets that depend on Django settings.
+
+    These widgets depend on libraries that access settings.DEBUG or other Django settings
+    at import time, causing ImproperlyConfigured errors when importing django_cfg
+    outside of Django runtime (e.g., in api/config.py).
+
+    Using PEP 562 lazy imports allows these widgets to be imported only
+    when actually needed (i.e., when Django is properly configured).
+    """
+    if name == "JSONEditorWidget":
+        from .json_editor_widget import JSONEditorWidget
+        return JSONEditorWidget
+    elif name == "CountrySelectWidget":
+        from .location_widget import CountrySelectWidget
+        return CountrySelectWidget
+    elif name == "CitySelectWidget":
+        from .location_widget import CitySelectWidget
+        return CitySelectWidget
+    elif name == "LocationSelectWidget":
+        from .location_widget import LocationSelectWidget
+        return LocationSelectWidget
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

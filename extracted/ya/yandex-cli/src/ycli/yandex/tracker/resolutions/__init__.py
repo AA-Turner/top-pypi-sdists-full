@@ -1,1 +1,0 @@
-"""Tracker /resolutions resource package."""

@@ -1,0 +1,1966 @@
+//! Python bindings for terminal streaming
+
+use pyo3::exceptions::PyRuntimeError;
+use pyo3::prelude::*;
+use pyo3::types::PyBytes;
+
+#[cfg(feature = "streaming")]
+use crate::streaming::session::OutputChunk;
+#[cfg(feature = "streaming")]
+use crate::streaming::{StreamingConfig, StreamingServer, TlsConfig};
+#[cfg(feature = "streaming")]
+use std::sync::Arc;
+
+#[cfg(feature = "streaming")]
+type ResizeReceiver =
+    std::sync::Arc<tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<(u16, u16)>>>;
+
+/// Python wrapper for StreamingConfig
+#[cfg(feature = "streaming")]
+#[pyclass(name = "StreamingConfig", from_py_object)]
+pub struct PyStreamingConfig {
+    inner: StreamingConfig,
+}
+
+#[cfg(feature = "streaming")]
+impl Clone for PyStreamingConfig {
+    fn clone(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+        }
+    }
+}
+
+#[cfg(feature = "streaming")]
+#[pymethods]
+impl PyStreamingConfig {
+    #[new]
+    #[pyo3(signature = (max_clients=1000, send_initial_screen=true, keepalive_interval=30, default_read_only=true, initial_cols=0, initial_rows=0, enable_http=false, web_root="./web_term", max_clients_per_session=0, input_rate_limit_bytes_per_sec=1048576, enable_system_stats=false, system_stats_interval_secs=5, api_key=None, allow_api_key_in_query=false, allowed_origins=None, kitty_file_media="temp_only", allow_pane_create=false, csp_connect_origins=None, allow_legacy_password_hashes=false))]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Python keyword arguments, one per StreamingConfig field; a struct would change the Python API"
+    )]
+    fn new(
+        max_clients: usize,
+        send_initial_screen: bool,
+        keepalive_interval: u64,
+        default_read_only: bool,
+        initial_cols: u16,
+        initial_rows: u16,
+        enable_http: bool,
+        web_root: &str,
+        max_clients_per_session: usize,
+        input_rate_limit_bytes_per_sec: usize,
+        enable_system_stats: bool,
+        system_stats_interval_secs: u64,
+        api_key: Option<String>,
+        allow_api_key_in_query: bool,
+        allowed_origins: Option<Vec<String>>,
+        kitty_file_media: &str,
+        allow_pane_create: bool,
+        csp_connect_origins: Option<Vec<String>>,
+        allow_legacy_password_hashes: bool,
+    ) -> PyResult<Self> {
+        let kitty_file_media = crate::graphics::kitty::FileMediaMode::from_name(kitty_file_media)
+            .ok_or_else(|| {
+            pyo3::exceptions::PyValueError::new_err(format!(
+                "Invalid kitty_file_media {:?}: expected \"off\", \"temp_only\", or \"all\"",
+                kitty_file_media
+            ))
+        })?;
+        if let Some(origins) = &csp_connect_origins {
+            for origin in origins {
+                if let Err(why) = crate::streaming::server::validate_csp_connect_origin(origin) {
+                    return Err(pyo3::exceptions::PyValueError::new_err(why));
+                }
+            }
+        }
+        Ok(Self {
+            inner: StreamingConfig {
+                max_clients,
+                send_initial_screen,
+                keepalive_interval,
+                default_read_only,
+                enable_http,
+                web_root: web_root.to_string(),
+                initial_cols,
+                initial_rows,
+                tls: None, // TLS configuration via set_tls_from_files/set_tls_from_pem
+                http_basic_auth: None, // HTTP Basic Auth not exposed to Python (use CLI flags instead)
+                max_sessions: 10,
+                session_idle_timeout: 900,
+                presets: std::collections::HashMap::new(),
+                max_clients_per_session,
+                input_rate_limit_bytes_per_sec,
+                enable_system_stats,
+                system_stats_interval_secs,
+                api_key,
+                allow_api_key_in_query,
+                allowed_origins,
+                kitty_file_media,
+                allow_pane_create,
+                csp_connect_origins,
+                allow_legacy_password_hashes,
+            },
+        })
+    }
+
+    /// Get the maximum number of clients
+    ///
+    /// Returns:
+    ///     int: Maximum number of simultaneous clients allowed
+    ///
+    /// Example:
+    ///     >>> config = StreamingConfig()
+    ///     >>> config.max_clients
+    ///     1000
+    ///     >>> config.max_clients = 4
+    ///     >>> config.max_clients
+    ///     4
+    #[getter]
+    fn max_clients(&self) -> usize {
+        self.inner.max_clients
+    }
+
+    /// Set the maximum number of clients
+    ///
+    /// Args:
+    ///     max_clients: New maximum number of simultaneous clients
+    #[setter]
+    fn set_max_clients(&mut self, max_clients: usize) {
+        self.inner.max_clients = max_clients;
+    }
+
+    /// Get whether to send initial screen
+    ///
+    /// Returns:
+    ///     bool: True if new clients receive the current screen contents
+    ///
+    /// Example:
+    ///     >>> config = StreamingConfig()
+    ///     >>> config.send_initial_screen
+    ///     True
+    ///     >>> config.send_initial_screen = False
+    ///     >>> config.send_initial_screen
+    ///     False
+    #[getter]
+    fn send_initial_screen(&self) -> bool {
+        self.inner.send_initial_screen
+    }
+
+    /// Set whether to send initial screen
+    ///
+    /// Args:
+    ///     send_initial_screen: True to send new clients the current screen
+    #[setter]
+    fn set_send_initial_screen(&mut self, send_initial_screen: bool) {
+        self.inner.send_initial_screen = send_initial_screen;
+    }
+
+    /// Get keepalive interval in seconds
+    ///
+    /// Returns:
+    ///     int: Seconds between WebSocket keepalive pings
+    ///
+    /// Example:
+    ///     >>> config = StreamingConfig()
+    ///     >>> config.keepalive_interval
+    ///     30
+    ///     >>> config.keepalive_interval = 60
+    ///     >>> config.keepalive_interval
+    ///     60
+    #[getter]
+    fn keepalive_interval(&self) -> u64 {
+        self.inner.keepalive_interval
+    }
+
+    /// Set keepalive interval in seconds
+    ///
+    /// Args:
+    ///     keepalive_interval: Seconds between WebSocket keepalive pings
+    #[setter]
+    fn set_keepalive_interval(&mut self, keepalive_interval: u64) {
+        self.inner.keepalive_interval = keepalive_interval;
+    }
+
+    /// Get whether clients may create panes on the backing mux daemon
+    ///
+    /// Returns:
+    ///     bool: True if writable clients may create panes (default False)
+    ///
+    /// Example:
+    ///     >>> config = StreamingConfig()
+    ///     >>> config.allow_pane_create
+    ///     False
+    ///     >>> config.allow_pane_create = True
+    ///     >>> config.allow_pane_create
+    ///     True
+    #[getter]
+    fn allow_pane_create(&self) -> bool {
+        self.inner.allow_pane_create
+    }
+
+    /// Set whether clients may create panes on the backing mux daemon
+    ///
+    /// Args:
+    ///     allow_pane_create: True to let writable clients create panes
+    #[setter]
+    fn set_allow_pane_create(&mut self, allow_pane_create: bool) {
+        self.inner.allow_pane_create = allow_pane_create;
+    }
+
+    /// Get whether legacy htpasswd password hashes are accepted for auth
+    ///
+    /// Only applies to Rust-configured HTTP Basic Auth (the Python binding
+    /// does not expose Basic Auth credentials); bcrypt is always accepted.
+    ///
+    /// Returns:
+    ///     bool: True if {SHA}/$1$/$apr1$ hashes may verify (default False)
+    ///
+    /// Example:
+    ///     >>> config = StreamingConfig()
+    ///     >>> config.allow_legacy_password_hashes
+    ///     False
+    ///     >>> config.allow_legacy_password_hashes = True
+    ///     >>> config.allow_legacy_password_hashes
+    ///     True
+    #[getter]
+    fn allow_legacy_password_hashes(&self) -> bool {
+        self.inner.allow_legacy_password_hashes
+    }
+
+    /// Set whether legacy htpasswd password hashes are accepted for auth
+    ///
+    /// Args:
+    ///     allow_legacy_password_hashes (bool): True to let HTTP Basic Auth
+    ///         verify legacy htpasswd hashes ({SHA}, $1$, $apr1$); False
+    ///         (the default) refuses them outright. Enabling logs a loud
+    ///         deprecation warning on first use; support is scheduled for
+    ///         removal two minor releases after the default refusal landed.
+    #[setter]
+    fn set_allow_legacy_password_hashes(&mut self, allow_legacy_password_hashes: bool) {
+        self.inner.allow_legacy_password_hashes = allow_legacy_password_hashes;
+    }
+
+    /// Get the opt-in HTTPS origins appended to the CSP's connect-src
+    ///
+    /// For custom web roots that fetch public APIs directly. Values use the
+    /// strict https://host[:port] form and are validated at config time.
+    ///
+    /// Returns:
+    ///     list[str] | None: Origins appended to connect-src (default None)
+    ///
+    /// Example:
+    ///     >>> config = StreamingConfig()
+    ///     >>> config.csp_connect_origins is None
+    ///     True
+    ///     >>> config.csp_connect_origins = ["https://api.zippopotam.us", "https://api.weather.gov"]
+    ///     >>> config.csp_connect_origins
+    ///     ['https://api.zippopotam.us', 'https://api.weather.gov']
+    #[getter]
+    fn csp_connect_origins(&self) -> Option<Vec<String>> {
+        self.inner.csp_connect_origins.clone()
+    }
+
+    /// Set the opt-in HTTPS origins appended to the CSP's connect-src
+    ///
+    /// Args:
+    ///     csp_connect_origins (list[str] | None): HTTPS origins in the
+    ///         strict https://host[:port] form; None clears the allowlist.
+    ///         Raises ValueError naming any invalid origin.
+    #[setter]
+    fn set_csp_connect_origins(
+        &mut self,
+        csp_connect_origins: Option<Vec<String>>,
+    ) -> PyResult<()> {
+        if let Some(origins) = &csp_connect_origins {
+            for origin in origins {
+                if let Err(why) = crate::streaming::server::validate_csp_connect_origin(origin) {
+                    return Err(pyo3::exceptions::PyValueError::new_err(why));
+                }
+            }
+        }
+        self.inner.csp_connect_origins = csp_connect_origins;
+        Ok(())
+    }
+
+    /// Get default read-only mode
+    ///
+    /// Returns:
+    ///     bool: True if clients start in read-only mode by default.
+    ///     Defaults to True (SEC-001): new clients watch until input is
+    ///     explicitly enabled with `default_read_only = False`.
+    ///
+    /// Example:
+    ///     >>> config = StreamingConfig()
+    ///     >>> config.default_read_only
+    ///     True
+    ///     >>> config.default_read_only = False
+    ///     >>> config.default_read_only
+    ///     False
+    #[getter]
+    fn default_read_only(&self) -> bool {
+        self.inner.default_read_only
+    }
+
+    /// Set default read-only mode
+    ///
+    /// Args:
+    ///     default_read_only: True for clients to start read-only by default
+    #[setter]
+    fn set_default_read_only(&mut self, default_read_only: bool) {
+        self.inner.default_read_only = default_read_only;
+    }
+
+    /// Get initial terminal columns (0 = use terminal's current size)
+    ///
+    /// Returns:
+    ///     int: Initial column count, or 0 to adopt the terminal's size
+    ///
+    /// Example:
+    ///     >>> config = StreamingConfig()
+    ///     >>> config.initial_cols
+    ///     0
+    ///     >>> config.initial_cols = 120
+    ///     >>> config.initial_cols
+    ///     120
+    #[getter]
+    fn initial_cols(&self) -> u16 {
+        self.inner.initial_cols
+    }
+
+    /// Set initial terminal columns (0 = use terminal's current size)
+    ///
+    /// Args:
+    ///     initial_cols: Initial column count, or 0 to adopt the terminal's size
+    #[setter]
+    fn set_initial_cols(&mut self, initial_cols: u16) {
+        self.inner.initial_cols = initial_cols;
+    }
+
+    /// Get initial terminal rows (0 = use terminal's current size)
+    ///
+    /// Returns:
+    ///     int: Initial row count, or 0 to adopt the terminal's size
+    ///
+    /// Example:
+    ///     >>> config = StreamingConfig()
+    ///     >>> config.initial_rows
+    ///     0
+    ///     >>> config.initial_rows = 40
+    ///     >>> config.initial_rows
+    ///     40
+    #[getter]
+    fn initial_rows(&self) -> u16 {
+        self.inner.initial_rows
+    }
+
+    /// Set initial terminal rows (0 = use terminal's current size)
+    ///
+    /// Args:
+    ///     initial_rows: Initial row count, or 0 to adopt the terminal's size
+    #[setter]
+    fn set_initial_rows(&mut self, initial_rows: u16) {
+        self.inner.initial_rows = initial_rows;
+    }
+
+    /// Get whether HTTP static file serving is enabled
+    ///
+    /// Returns:
+    ///     bool: True if the HTTP server serves the web frontend
+    ///
+    /// Example:
+    ///     >>> config = StreamingConfig()
+    ///     >>> config.enable_http
+    ///     False
+    ///     >>> config.enable_http = True
+    ///     >>> config.enable_http
+    ///     True
+    #[getter]
+    fn enable_http(&self) -> bool {
+        self.inner.enable_http
+    }
+
+    /// Set whether HTTP static file serving is enabled
+    ///
+    /// Args:
+    ///     enable_http: True to serve the web frontend over HTTP
+    #[setter]
+    fn set_enable_http(&mut self, enable_http: bool) {
+        self.inner.enable_http = enable_http;
+    }
+
+    /// Get the web root directory for static files
+    ///
+    /// Returns:
+    ///     str: Directory the HTTP server serves static files from
+    ///
+    /// Example:
+    ///     >>> config = StreamingConfig()
+    ///     >>> config.web_root
+    ///     './web_term'
+    ///     >>> config.web_root = "/srv/web_term"
+    ///     >>> config.web_root
+    ///     '/srv/web_term'
+    #[getter]
+    fn web_root(&self) -> String {
+        self.inner.web_root.clone()
+    }
+
+    /// Set the web root directory for static files
+    ///
+    /// Args:
+    ///     web_root: Directory the HTTP server serves static files from
+    #[setter]
+    fn set_web_root(&mut self, web_root: String) {
+        self.inner.web_root = web_root;
+    }
+
+    /// Get the maximum number of concurrent sessions
+    ///
+    /// Returns:
+    ///     int: Maximum number of concurrent terminal sessions
+    ///
+    /// Example:
+    ///     >>> config = StreamingConfig()
+    ///     >>> config.max_sessions
+    ///     10
+    ///     >>> config.max_sessions = 5
+    ///     >>> config.max_sessions
+    ///     5
+    #[getter]
+    fn max_sessions(&self) -> usize {
+        self.inner.max_sessions
+    }
+
+    /// Set the maximum number of concurrent sessions
+    ///
+    /// Args:
+    ///     max_sessions: Maximum number of concurrent terminal sessions
+    #[setter]
+    fn set_max_sessions(&mut self, max_sessions: usize) {
+        self.inner.max_sessions = max_sessions;
+    }
+
+    /// Get the idle session timeout in seconds (0 = never timeout)
+    ///
+    /// Returns:
+    ///     int: Seconds before an idle session is reaped, or 0 for never
+    ///
+    /// Example:
+    ///     >>> config = StreamingConfig()
+    ///     >>> config.session_idle_timeout
+    ///     900
+    ///     >>> config.session_idle_timeout = 60
+    ///     >>> config.session_idle_timeout
+    ///     60
+    #[getter]
+    fn session_idle_timeout(&self) -> u64 {
+        self.inner.session_idle_timeout
+    }
+
+    /// Set the idle session timeout in seconds (0 = never timeout)
+    ///
+    /// Args:
+    ///     session_idle_timeout: Seconds before an idle session is reaped, or 0 for never
+    #[setter]
+    fn set_session_idle_timeout(&mut self, session_idle_timeout: u64) {
+        self.inner.session_idle_timeout = session_idle_timeout;
+    }
+
+    /// Get the maximum clients per session (0 = unlimited)
+    ///
+    /// Returns:
+    ///     int: Maximum clients attached to one session, or 0 for unlimited
+    ///
+    /// Example:
+    ///     >>> config = StreamingConfig()
+    ///     >>> config.max_clients_per_session
+    ///     0
+    ///     >>> config.max_clients_per_session = 2
+    ///     >>> config.max_clients_per_session
+    ///     2
+    #[getter]
+    fn max_clients_per_session(&self) -> usize {
+        self.inner.max_clients_per_session
+    }
+
+    /// Set the maximum clients per session (0 = unlimited)
+    ///
+    /// Args:
+    ///     max_clients_per_session: Maximum clients attached to one session, or 0 for unlimited
+    #[setter]
+    fn set_max_clients_per_session(&mut self, max_clients_per_session: usize) {
+        self.inner.max_clients_per_session = max_clients_per_session;
+    }
+
+    /// Get the input rate limit in bytes per second (0 = unlimited).
+    /// Defaults to 1048576 (1 MiB/s; audit finding SEC-003).
+    ///
+    /// Returns:
+    ///     int: Per-client input limit in bytes/second, or 0 for unlimited
+    ///
+    /// Example:
+    ///     >>> config = StreamingConfig()
+    ///     >>> config.input_rate_limit_bytes_per_sec
+    ///     1048576
+    ///     >>> config.input_rate_limit_bytes_per_sec = 65536
+    ///     >>> config.input_rate_limit_bytes_per_sec
+    ///     65536
+    #[getter]
+    fn input_rate_limit_bytes_per_sec(&self) -> usize {
+        self.inner.input_rate_limit_bytes_per_sec
+    }
+
+    /// Set the input rate limit in bytes per second (0 = unlimited)
+    ///
+    /// Args:
+    ///     input_rate_limit_bytes_per_sec: Per-client input limit in bytes/second, or 0 for unlimited
+    #[setter]
+    fn set_input_rate_limit_bytes_per_sec(&mut self, input_rate_limit_bytes_per_sec: usize) {
+        self.inner.input_rate_limit_bytes_per_sec = input_rate_limit_bytes_per_sec;
+    }
+
+    /// Get whether system stats collection is enabled
+    ///
+    /// Returns:
+    ///     bool: True if CPU/memory stats are streamed to clients
+    ///
+    /// Example:
+    ///     >>> config = StreamingConfig()
+    ///     >>> config.enable_system_stats
+    ///     False
+    ///     >>> config.enable_system_stats = True
+    ///     >>> config.enable_system_stats
+    ///     True
+    #[getter]
+    fn enable_system_stats(&self) -> bool {
+        self.inner.enable_system_stats
+    }
+
+    /// Set whether system stats collection is enabled
+    ///
+    /// Args:
+    ///     enable_system_stats: True to stream CPU/memory stats to clients
+    #[setter]
+    fn set_enable_system_stats(&mut self, enable_system_stats: bool) {
+        self.inner.enable_system_stats = enable_system_stats;
+    }
+
+    /// Get the system stats collection interval in seconds
+    ///
+    /// Returns:
+    ///     int: Seconds between system stats updates
+    ///
+    /// Example:
+    ///     >>> config = StreamingConfig()
+    ///     >>> config.system_stats_interval_secs
+    ///     5
+    ///     >>> config.system_stats_interval_secs = 10
+    ///     >>> config.system_stats_interval_secs
+    ///     10
+    #[getter]
+    fn system_stats_interval_secs(&self) -> u64 {
+        self.inner.system_stats_interval_secs
+    }
+
+    /// Set the system stats collection interval in seconds
+    ///
+    /// Args:
+    ///     system_stats_interval_secs: Seconds between system stats updates
+    #[setter]
+    fn set_system_stats_interval_secs(&mut self, system_stats_interval_secs: u64) {
+        self.inner.system_stats_interval_secs = system_stats_interval_secs;
+    }
+
+    /// Get the API key for authentication (None if not set)
+    ///
+    /// Returns:
+    ///     str | None: Current API key, or None if authentication is off
+    ///
+    /// Example:
+    ///     >>> config = StreamingConfig()
+    ///     >>> config.api_key is None
+    ///     True
+    ///     >>> config.api_key = "secret"
+    ///     >>> config.api_key
+    ///     'secret'
+    #[getter]
+    fn api_key(&self) -> Option<String> {
+        self.inner.api_key.clone()
+    }
+
+    /// Set the API key for authentication (None to disable)
+    ///
+    /// Args:
+    ///     api_key: New API key, or None to disable authentication
+    #[setter]
+    fn set_api_key(&mut self, api_key: Option<String>) {
+        self.inner.api_key = api_key;
+    }
+
+    /// Get whether API key authentication via query parameter is allowed
+    ///
+    /// Returns:
+    ///     bool: True if the API key may be passed as a query parameter
+    ///
+    /// Example:
+    ///     >>> config = StreamingConfig()
+    ///     >>> config.allow_api_key_in_query
+    ///     False
+    ///     >>> config.allow_api_key_in_query = True
+    ///     >>> config.allow_api_key_in_query
+    ///     True
+    #[getter]
+    fn allow_api_key_in_query(&self) -> bool {
+        self.inner.allow_api_key_in_query
+    }
+
+    /// Set whether to allow API key authentication via query parameter.
+    /// Disabled by default because query params are logged by proxies and saved in browser history.
+    ///
+    /// Args:
+    ///     allow: True to accept the API key as a query parameter
+    #[setter]
+    fn set_allow_api_key_in_query(&mut self, allow: bool) {
+        self.inner.allow_api_key_in_query = allow;
+    }
+
+    /// Get the allowed browser origins allowlist (None = local/non-browser only).
+    ///
+    /// Returns:
+    ///     list[str] | None: Allowed origins, or None for local/non-browser only
+    ///
+    /// Example:
+    ///     >>> config = StreamingConfig()
+    ///     >>> config.allowed_origins is None
+    ///     True
+    ///     >>> config.allowed_origins = ["https://app.example.com"]
+    ///     >>> config.allowed_origins
+    ///     ['https://app.example.com']
+    #[getter]
+    fn allowed_origins(&self) -> Option<Vec<String>> {
+        self.inner.allowed_origins.clone()
+    }
+
+    /// Set the allowed browser origins for WebSocket and CORS (SEC-005).
+    /// When None, only non-browser clients and local (loopback) browser origins
+    /// are accepted. Set to a list of origin strings (e.g.
+    /// ["https://app.example.com"]) to allow specific remote browser origins.
+    ///
+    /// Args:
+    ///     origins: Allowed origin strings, or None for local/non-browser only
+    #[setter]
+    fn set_allowed_origins(&mut self, origins: Option<Vec<String>>) {
+        self.inner.allowed_origins = origins;
+    }
+
+    /// Get the Kitty graphics file-media mode applied to session terminals.
+    ///
+    /// Returns:
+    ///     str: "off", "temp_only", or "all"
+    ///
+    /// Example:
+    ///     >>> config = StreamingConfig()
+    ///     >>> config.kitty_file_media
+    ///     'temp_only'
+    ///     >>> config.kitty_file_media = "off"
+    ///     >>> config.kitty_file_media
+    ///     'off'
+    #[getter]
+    fn kitty_file_media(&self) -> String {
+        self.inner.kitty_file_media.as_str().to_string()
+    }
+
+    /// Set the Kitty graphics file-media mode applied to every session
+    /// terminal the server creates (SEC-101). PTY output is untrusted:
+    /// the default "temp_only" allows only a spec-named temp file to be
+    /// loaded (and deleted after it decodes); "all" also permits "t=f"
+    /// reads of arbitrary paths; "off" refuses both.
+    ///
+    /// Args:
+    ///     mode: One of "off", "temp_only", "all"
+    ///
+    /// Raises:
+    ///     ValueError: If mode is not one of the accepted names
+    #[setter]
+    fn set_kitty_file_media(&mut self, mode: &str) -> PyResult<()> {
+        self.inner.kitty_file_media = crate::graphics::kitty::FileMediaMode::from_name(mode)
+            .ok_or_else(|| {
+                pyo3::exceptions::PyValueError::new_err(format!(
+                    "Invalid kitty_file_media {:?}: expected \"off\", \"temp_only\", or \"all\"",
+                    mode
+                ))
+            })?;
+        Ok(())
+    }
+
+    /// Configure TLS from separate certificate and key files
+    ///
+    /// Args:
+    ///     cert_path: Path to PEM certificate file (may contain certificate chain)
+    ///     key_path: Path to PEM private key file
+    ///
+    /// Raises:
+    ///     RuntimeError: If files cannot be read or parsed
+    ///
+    /// Example:
+    ///     ```python
+    ///     config = StreamingConfig()
+    ///     try:
+    ///         config.set_tls_from_files("/nonexistent/cert.pem", "/nonexistent/key.pem")
+    ///     except RuntimeError:
+    ///         pass  # unreadable files raise; TLS stays off
+    ///     assert not config.tls_enabled
+    ///     ```
+    fn set_tls_from_files(&mut self, cert_path: &str, key_path: &str) -> PyResult<()> {
+        let tls_config = TlsConfig::from_files(cert_path, key_path)
+            .map_err(|e| PyRuntimeError::new_err(format!("Failed to load TLS config: {}", e)))?;
+        self.inner.tls = Some(tls_config);
+        Ok(())
+    }
+
+    /// Configure TLS from a combined PEM file
+    ///
+    /// Args:
+    ///     pem_path: Path to PEM file containing both certificate chain and private key
+    ///
+    /// Raises:
+    ///     RuntimeError: If file cannot be read or parsed
+    ///
+    /// Example:
+    ///     ```python
+    ///     config = StreamingConfig()
+    ///     try:
+    ///         config.set_tls_from_pem("/nonexistent/server.pem")
+    ///     except RuntimeError:
+    ///         pass  # an unreadable file raises; TLS stays off
+    ///     assert not config.tls_enabled
+    ///     ```
+    fn set_tls_from_pem(&mut self, pem_path: &str) -> PyResult<()> {
+        let tls_config = TlsConfig::from_pem(pem_path)
+            .map_err(|e| PyRuntimeError::new_err(format!("Failed to load TLS config: {}", e)))?;
+        self.inner.tls = Some(tls_config);
+        Ok(())
+    }
+
+    /// Check if TLS is configured
+    ///
+    /// Returns:
+    ///     bool: True if TLS is configured, False otherwise
+    ///
+    /// Example:
+    ///     >>> StreamingConfig().tls_enabled
+    ///     False
+    #[getter]
+    fn tls_enabled(&self) -> bool {
+        self.inner.tls.is_some()
+    }
+
+    /// Disable TLS (clear TLS configuration)
+    ///
+    /// Example:
+    ///     >>> config = StreamingConfig()
+    ///     >>> config.disable_tls()
+    ///     >>> config.tls_enabled
+    ///     False
+    fn disable_tls(&mut self) {
+        self.inner.tls = None;
+    }
+}
+
+#[cfg(feature = "streaming")]
+crate::python_bindings::common::impl_repr!(PyStreamingConfig, |s| {
+    let tls_status = if s.inner.tls.is_some() {
+        ", tls=enabled"
+    } else {
+        ""
+    };
+    let api_key_status = if s.inner.api_key.is_some() {
+        ", api_key=***"
+    } else {
+        ""
+    };
+    format!(
+            "StreamingConfig(max_clients={}, send_initial_screen={}, keepalive_interval={}, default_read_only={}, initial_cols={}, initial_rows={}, enable_http={}, web_root='{}'{}{}, enable_system_stats={}, system_stats_interval_secs={})",
+            s.inner.max_clients,
+            s.inner.send_initial_screen,
+            s.inner.keepalive_interval,
+            s.inner.default_read_only,
+            s.inner.initial_cols,
+            s.inner.initial_rows,
+            s.inner.enable_http,
+            s.inner.web_root,
+            tls_status,
+            api_key_status,
+            s.inner.enable_system_stats,
+            s.inner.system_stats_interval_secs,
+        )
+});
+
+/// Python wrapper for StreamingServer
+#[cfg(feature = "streaming")]
+#[pyclass(name = "StreamingServer")]
+pub struct PyStreamingServer {
+    server: Option<Arc<StreamingServer>>,
+    runtime: Arc<tokio::runtime::Runtime>,
+    addr: String,
+    resize_rx: Option<ResizeReceiver>,
+}
+
+#[cfg(feature = "streaming")]
+#[pymethods]
+impl PyStreamingServer {
+    /// Create a new streaming server
+    ///
+    /// Args:
+    ///     pty_terminal: The PyPtyTerminal instance to stream (mutable to set callback)
+    ///     addr: The address to bind to (e.g., "127.0.0.1:8080")
+    ///     config: Optional StreamingConfig for server configuration
+    ///
+    /// Returns:
+    ///     StreamingServer: A new server (call start() to begin serving)
+    ///
+    /// Example:
+    ///     ```python
+    ///     pty = PtyTerminal(80, 24)
+    ///     server = StreamingServer(pty, "127.0.0.1:0", StreamingConfig(max_clients=4))
+    ///     assert server.max_clients() == 4
+    ///     ```
+    #[new]
+    #[pyo3(signature = (pty_terminal, addr, config=None))]
+    fn new(
+        pty_terminal: &mut crate::python_bindings::pty::PyPtyTerminal,
+        addr: String,
+        config: Option<PyStreamingConfig>,
+    ) -> PyResult<Self> {
+        let runtime = tokio::runtime::Runtime::new().map_err(|e| {
+            PyRuntimeError::new_err(format!("Failed to create tokio runtime: {}", e))
+        })?;
+
+        // Get the terminal Arc from PyPtyTerminal
+        let terminal_arc = pty_terminal.get_terminal_arc();
+
+        // Get the PTY writer for input handling
+        let pty_writer = pty_terminal.get_pty_writer();
+
+        let server = if let Some(cfg) = config {
+            StreamingServer::with_config(terminal_arc, addr.clone(), cfg.inner)
+        } else {
+            StreamingServer::new(terminal_arc, addr.clone())
+        };
+
+        // Set the PTY writer if available
+        if let Some(writer) = pty_writer {
+            server.set_pty_writer(writer);
+        }
+
+        // Get channels before wrapping server in Arc
+        let output_sender = server.get_output_sender();
+        let resize_rx = server.get_resize_receiver();
+
+        let server = Arc::new(server);
+
+        // Create UTF-8 decoder state for handling partial sequences
+        // Multi-byte UTF-8 characters may be split across PTY reads
+        let utf8_buffer = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+
+        // Create a callback that forwards PTY output to the streaming server
+        let callback = {
+            let utf8_buffer = Arc::clone(&utf8_buffer);
+            Arc::new(move |data: &[u8]| {
+                // Append new data to buffer
+                let mut buffer = utf8_buffer.lock();
+                buffer.extend_from_slice(data);
+
+                // Try to convert as much as possible to valid UTF-8
+                match std::str::from_utf8(&buffer) {
+                    Ok(valid_str) => {
+                        // All bytes are valid UTF-8
+                        let output = valid_str.to_string();
+                        buffer.clear();
+                        if output_sender.try_send(OutputChunk::plain(output)).is_err() {
+                            crate::debug_info!("STREAMING", "Output channel full, message dropped");
+                        }
+                    }
+                    Err(error) => {
+                        // Find how much is valid
+                        let valid_up_to = error.valid_up_to();
+
+                        if valid_up_to > 0 {
+                            // Send the valid portion
+                            let valid_str = std::str::from_utf8(&buffer[..valid_up_to])
+                                .expect("valid_up_to guarantees valid UTF-8");
+                            let output = valid_str.to_string();
+                            if output_sender.try_send(OutputChunk::plain(output)).is_err() {
+                                crate::debug_info!(
+                                    "STREAMING",
+                                    "Output channel full, message dropped"
+                                );
+                            }
+
+                            // Keep only the incomplete sequence for next time
+                            buffer.drain(..valid_up_to);
+                        }
+
+                        // If buffer gets too large (>100 bytes of invalid data),
+                        // it's probably not a partial sequence, flush it
+                        if buffer.len() > 100 {
+                            let output = String::from_utf8_lossy(&buffer).to_string();
+                            buffer.clear();
+                            if output_sender.try_send(OutputChunk::plain(output)).is_err() {
+                                crate::debug_info!(
+                                    "STREAMING",
+                                    "Output channel full, message dropped"
+                                );
+                            }
+                        }
+                    }
+                }
+            })
+        };
+
+        // Set the callback on the PTY terminal
+        pty_terminal.set_output_callback(callback);
+
+        Ok(Self {
+            server: Some(server),
+            runtime: Arc::new(runtime),
+            addr,
+            resize_rx: Some(resize_rx),
+        })
+    }
+
+    /// Start the streaming server (non-blocking)
+    ///
+    /// This spawns the server in a background thread
+    ///
+    /// Returns:
+    ///     None on success
+    /// Raises:
+    ///     RuntimeError: If the server has been stopped
+    fn start(&mut self) -> PyResult<()> {
+        if let Some(server) = &self.server {
+            let server = server.clone();
+            let runtime = self.runtime.clone();
+
+            // Spawn server in background thread
+            std::thread::spawn(move || {
+                runtime.block_on(async {
+                    if let Err(e) = server.start().await {
+                        crate::debug_error!("STREAMING", "Streaming server error: {}", e);
+                    }
+                });
+            });
+
+            Ok(())
+        } else {
+            Err(PyRuntimeError::new_err("Server has been stopped"))
+        }
+    }
+
+    /// Get the number of connected clients
+    ///
+    /// Returns:
+    ///     int: Number of currently connected clients (0 when stopped)
+    ///
+    /// Example:
+    ///     ```python
+    ///     server = StreamingServer(PtyTerminal(80, 24), "127.0.0.1:0")
+    ///     assert server.client_count() == 0
+    ///     ```
+    fn client_count(&self) -> PyResult<usize> {
+        if let Some(server) = &self.server {
+            Ok(server.client_count())
+        } else {
+            Ok(0)
+        }
+    }
+
+    /// Get the maximum number of clients allowed
+    ///
+    /// Returns:
+    ///     int: Configured client limit (0 when stopped)
+    ///
+    /// Example:
+    ///     ```python
+    ///     server = StreamingServer(PtyTerminal(80, 24), "127.0.0.1:0")
+    ///     assert server.max_clients() == 1000
+    ///     server.shutdown("done")
+    ///     assert server.max_clients() == 0
+    ///     ```
+    fn max_clients(&self) -> PyResult<usize> {
+        if let Some(server) = &self.server {
+            Ok(server.max_clients())
+        } else {
+            Ok(0)
+        }
+    }
+
+    /// Set the theme to be sent to clients on connection
+    ///
+    /// Note: This method is not available after the server is wrapped in Arc.
+    /// Set the theme before starting the server by creating a new server instance
+    /// or use the CLI --theme flag instead.
+    ///
+    /// Args:
+    ///     name: Theme name (e.g., "iterm2-dark")
+    ///     background: RGB tuple for background color (r, g, b)
+    ///     foreground: RGB tuple for foreground color (r, g, b)
+    ///     normal: List of 8 RGB tuples for normal ANSI colors 0-7
+    ///     bright: List of 8 RGB tuples for bright ANSI colors 8-15
+    ///
+    /// Returns:
+    ///     dict: Theme info dict accepted by set_theme()
+    ///
+    /// Raises:
+    ///     RuntimeError: If normal or bright does not contain exactly 8 tuples
+    ///
+    /// Example:
+    ///     ```python
+    ///     theme = StreamingServer.create_theme_info(
+    ///         "mono", (0, 0, 0), (255, 255, 255), [(0, 0, 0)] * 8, [(128, 128, 128)] * 8
+    ///     )
+    ///     assert theme["name"] == "mono"
+    ///     ```
+    #[staticmethod]
+    fn create_theme_info(
+        name: String,
+        background: (u8, u8, u8),
+        foreground: (u8, u8, u8),
+        normal: Vec<(u8, u8, u8)>,
+        bright: Vec<(u8, u8, u8)>,
+    ) -> PyResult<pyo3::Py<pyo3::types::PyDict>> {
+        use pyo3::types::PyDict;
+
+        if normal.len() != 8 {
+            return Err(PyRuntimeError::new_err(
+                "normal must contain exactly 8 RGB tuples",
+            ));
+        }
+        if bright.len() != 8 {
+            return Err(PyRuntimeError::new_err(
+                "bright must contain exactly 8 RGB tuples",
+            ));
+        }
+
+        Python::attach(|py| {
+            let dict = PyDict::new(py);
+            dict.set_item("name", name)?;
+            dict.set_item("background", background)?;
+            dict.set_item("foreground", foreground)?;
+            dict.set_item("normal", normal)?;
+            dict.set_item("bright", bright)?;
+            Ok(dict.into())
+        })
+    }
+
+    /// Send output data to all connected clients
+    ///
+    /// Args:
+    ///     data: The output data to send (ANSI escape sequences)
+    ///
+    ///
+    /// Returns:
+    ///     None on success
+    ///
+    /// Raises:
+    ///     RuntimeError: If the server has been stopped or the send fails
+    /// Example:
+    ///     ```python
+    ///     server = StreamingServer(PtyTerminal(80, 24), "127.0.0.1:0")
+    ///     server.send_output("\x1b[1mhello\x1b[0m\r\n")
+    ///     ```
+    fn send_output(&self, data: String) -> PyResult<()> {
+        if let Some(server) = &self.server {
+            server
+                .send_output(data)
+                .map_err(|e| PyRuntimeError::new_err(format!("Failed to send output: {}", e)))
+        } else {
+            Err(PyRuntimeError::new_err("Server has been stopped"))
+        }
+    }
+
+    /// Queue bytes for the PTY on the same input path client input takes
+    ///
+    /// The bytes join the session's serialized input queue, so they reach
+    /// the PTY in order with keystrokes from connected clients and under
+    /// the same queue bounds (input past them is dropped and counted). The
+    /// call never blocks on the PTY. `PtyTerminal.write()` bypasses this
+    /// queue: mixing it with client input has no cross-producer ordering.
+    ///
+    /// Args:
+    ///     data: Raw bytes to send to the PTY
+    ///
+    /// Returns:
+    ///     None on success
+    ///
+    /// Raises:
+    ///     RuntimeError: If the server has been stopped
+    ///
+    /// Example:
+    ///     ```python
+    ///     server = StreamingServer(PtyTerminal(80, 24), "127.0.0.1:0")
+    ///     server.send_input(b"ls -la\n")
+    ///     ```
+    fn send_input(&self, data: &[u8]) -> PyResult<()> {
+        let Some(server) = &self.server else {
+            return Err(PyRuntimeError::new_err("Server has been stopped"));
+        };
+        match server.get_session("default") {
+            Some(session) => {
+                session.send_input(data.to_vec());
+                Ok(())
+            }
+            None => Err(PyRuntimeError::new_err("No default session")),
+        }
+    }
+
+    /// Send a resize event to all clients
+    ///
+    /// Args:
+    ///     cols: Number of columns
+    ///     rows: Number of rows
+    ///
+    ///
+    /// Returns:
+    ///     None on success
+    ///
+    /// Raises:
+    ///     RuntimeError: If the server has been stopped
+    /// Example:
+    ///     ```python
+    ///     server = StreamingServer(PtyTerminal(80, 24), "127.0.0.1:0")
+    ///     server.send_resize(120, 40)
+    ///     ```
+    fn send_resize(&self, cols: u16, rows: u16) -> PyResult<()> {
+        if let Some(server) = &self.server {
+            server.send_resize(cols, rows);
+            Ok(())
+        } else {
+            Err(PyRuntimeError::new_err("Server has been stopped"))
+        }
+    }
+
+    /// Poll for resize requests from clients (non-blocking)
+    ///
+    /// Returns:
+    ///     Optional tuple of (cols, rows) if a resize request is pending, None otherwise
+    ///
+    /// This should be called periodically from the main event loop.
+    /// When a resize is received, call pty_terminal.resize(cols, rows) to apply it.
+    ///
+    /// Example:
+    ///     ```python
+    ///     server = StreamingServer(PtyTerminal(80, 24), "127.0.0.1:0")
+    ///     assert server.poll_resize() is None  # no client asked to resize
+    ///     ```
+    fn poll_resize(&self) -> PyResult<Option<(u16, u16)>> {
+        if let Some(ref resize_rx) = self.resize_rx {
+            let resize_rx = resize_rx.clone();
+            let runtime = self.runtime.clone();
+
+            Ok(runtime.block_on(async {
+                // Try to receive without blocking
+                resize_rx.lock().await.try_recv().ok()
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Send a title change event to all clients
+    ///
+    /// Args:
+    ///     title: The new terminal title
+    ///
+    ///
+    /// Returns:
+    ///     None on success
+    ///
+    /// Raises:
+    ///     RuntimeError: If the server has been stopped
+    /// Example:
+    ///     ```python
+    ///     server = StreamingServer(PtyTerminal(80, 24), "127.0.0.1:0")
+    ///     server.send_title("build: running")
+    ///     ```
+    fn send_title(&self, title: String) -> PyResult<()> {
+        if let Some(server) = &self.server {
+            server.send_title(title);
+            Ok(())
+        } else {
+            Err(PyRuntimeError::new_err("Server has been stopped"))
+        }
+    }
+
+    /// Send a bell event to all clients
+    ///
+    ///
+    /// Returns:
+    ///     None on success
+    ///
+    /// Raises:
+    ///     RuntimeError: If the server has been stopped
+    /// Example:
+    ///     ```python
+    ///     server = StreamingServer(PtyTerminal(80, 24), "127.0.0.1:0")
+    ///     server.send_bell()
+    ///     ```
+    fn send_bell(&self) -> PyResult<()> {
+        if let Some(server) = &self.server {
+            server.send_bell();
+            Ok(())
+        } else {
+            Err(PyRuntimeError::new_err("Server has been stopped"))
+        }
+    }
+
+    /// Send a mode changed event to all clients
+    ///
+    /// Args:
+    ///     mode: Mode name (e.g. "alt_screen", "cursor_visible")
+    ///     enabled: Whether the mode is now enabled
+    ///
+    ///
+    /// Returns:
+    ///     None on success
+    ///
+    /// Raises:
+    ///     RuntimeError: If the server has been stopped
+    /// Example:
+    ///     ```python
+    ///     server = StreamingServer(PtyTerminal(80, 24), "127.0.0.1:0")
+    ///     server.send_mode_changed("alt_screen", True)
+    ///     ```
+    fn send_mode_changed(&self, mode: String, enabled: bool) -> PyResult<()> {
+        if let Some(server) = &self.server {
+            server.send_mode_changed(mode, enabled);
+            Ok(())
+        } else {
+            Err(PyRuntimeError::new_err("Server has been stopped"))
+        }
+    }
+
+    /// Send a graphics added event to all clients
+    ///
+    /// Args:
+    ///     row: Grid row the new graphic was placed on
+    ///
+    ///
+    /// Returns:
+    ///     None on success
+    ///
+    /// Raises:
+    ///     RuntimeError: If the server has been stopped
+    /// Example:
+    ///     ```python
+    ///     server = StreamingServer(PtyTerminal(80, 24), "127.0.0.1:0")
+    ///     server.send_graphics_added(0)
+    ///     ```
+    fn send_graphics_added(&self, row: u16) -> PyResult<()> {
+        if let Some(server) = &self.server {
+            server.send_graphics_added(row);
+            Ok(())
+        } else {
+            Err(PyRuntimeError::new_err("Server has been stopped"))
+        }
+    }
+
+    /// Send a hyperlink added event to all clients
+    ///
+    /// Args:
+    ///     url: Hyperlink target URL
+    ///     row: Grid row the link starts on (0-indexed)
+    ///     col: Grid column the link starts at (0-indexed)
+    ///     id: Optional link id for grouping multi-cell links
+    ///
+    ///
+    /// Returns:
+    ///     None on success
+    ///
+    /// Raises:
+    ///     RuntimeError: If the server has been stopped
+    /// Example:
+    ///     ```python
+    ///     server = StreamingServer(PtyTerminal(80, 24), "127.0.0.1:0")
+    ///     server.send_hyperlink_added("https://example.com", 0, 0)
+    ///     ```
+    #[pyo3(signature = (url, row, col, id=None))]
+    fn send_hyperlink_added(
+        &self,
+        url: String,
+        row: u16,
+        col: u16,
+        id: Option<String>,
+    ) -> PyResult<()> {
+        if let Some(server) = &self.server {
+            server.send_hyperlink_added(url, row, col, id);
+            Ok(())
+        } else {
+            Err(PyRuntimeError::new_err("Server has been stopped"))
+        }
+    }
+
+    /// Send a user variable changed event to all clients
+    ///
+    /// Args:
+    ///     name: Variable name
+    ///     value: New variable value
+    ///     old_value: Previous value, if known
+    ///
+    ///
+    /// Returns:
+    ///     None on success
+    ///
+    /// Raises:
+    ///     RuntimeError: If the server has been stopped
+    /// Example:
+    ///     ```python
+    ///     server = StreamingServer(PtyTerminal(80, 24), "127.0.0.1:0")
+    ///     server.send_user_var_changed("host", "dev", old_value="prod")
+    ///     ```
+    #[pyo3(signature = (name, value, old_value=None))]
+    fn send_user_var_changed(
+        &self,
+        name: String,
+        value: String,
+        old_value: Option<String>,
+    ) -> PyResult<()> {
+        if let Some(server) = &self.server {
+            server.send_user_var_changed(name, value, old_value);
+            Ok(())
+        } else {
+            Err(PyRuntimeError::new_err("Server has been stopped"))
+        }
+    }
+
+    /// Send a cursor position event to all clients
+    ///
+    /// Args:
+    ///     col: Cursor column (0-indexed)
+    ///     row: Cursor row (0-indexed)
+    ///     visible: Whether the cursor is visible
+    ///
+    ///
+    /// Returns:
+    ///     None on success
+    ///
+    /// Raises:
+    ///     RuntimeError: If the server has been stopped
+    /// Example:
+    ///     ```python
+    ///     server = StreamingServer(PtyTerminal(80, 24), "127.0.0.1:0")
+    ///     server.send_cursor_position(0, 0, True)
+    ///     ```
+    fn send_cursor_position(&self, col: u16, row: u16, visible: bool) -> PyResult<()> {
+        if let Some(server) = &self.server {
+            server.send_cursor_position(col, row, visible);
+            Ok(())
+        } else {
+            Err(PyRuntimeError::new_err("Server has been stopped"))
+        }
+    }
+
+    /// Send a badge changed event to all clients
+    ///
+    /// Args:
+    ///     badge: New badge text, or None to clear the badge
+    ///
+    ///
+    /// Returns:
+    ///     None on success
+    ///
+    /// Raises:
+    ///     RuntimeError: If the server has been stopped
+    /// Example:
+    ///     ```python
+    ///     server = StreamingServer(PtyTerminal(80, 24), "127.0.0.1:0")
+    ///     server.send_badge_changed("build")
+    ///     server.send_badge_changed(None)  # clear
+    ///     ```
+    #[pyo3(signature = (badge=None))]
+    fn send_badge_changed(&self, badge: Option<String>) -> PyResult<()> {
+        if let Some(server) = &self.server {
+            server.send_badge_changed(badge);
+            Ok(())
+        } else {
+            Err(PyRuntimeError::new_err("Server has been stopped"))
+        }
+    }
+
+    /// Send a pointer shape changed event to all clients
+    ///
+    /// Args:
+    ///     shape: OSC 22 shape name (``ew-resize``, ``text``, ...), or None to
+    ///         restore the client's own pointer
+    ///
+    ///
+    /// Returns:
+    ///     None on success
+    ///
+    /// Raises:
+    ///     RuntimeError: If the server has been stopped
+    /// Example:
+    ///     ```python
+    ///     server = StreamingServer(PtyTerminal(80, 24), "127.0.0.1:0")
+    ///     server.send_pointer_shape_changed("ew-resize")
+    ///     server.send_pointer_shape_changed(None)  # restore default
+    ///     ```
+    #[pyo3(signature = (shape=None))]
+    fn send_pointer_shape_changed(&self, shape: Option<String>) -> PyResult<()> {
+        if let Some(server) = &self.server {
+            server.send_pointer_shape_changed(shape);
+            Ok(())
+        } else {
+            Err(PyRuntimeError::new_err("Server has been stopped"))
+        }
+    }
+
+    /// Send a trigger action notify event to all clients
+    ///
+    /// Args:
+    ///     trigger_id: ID of the trigger that produced this action
+    ///     title: Notification title
+    ///     message: Notification message
+    ///
+    ///
+    /// Returns:
+    ///     None on success
+    ///
+    /// Raises:
+    ///     RuntimeError: If the server has been stopped
+    /// Example:
+    ///     ```python
+    ///     server = StreamingServer(PtyTerminal(80, 24), "127.0.0.1:0")
+    ///     server.send_action_notify(1, "Build", "finished")
+    ///     ```
+    fn send_action_notify(&self, trigger_id: u64, title: String, message: String) -> PyResult<()> {
+        if let Some(server) = &self.server {
+            server.send_action_notify(trigger_id, title, message);
+            Ok(())
+        } else {
+            Err(PyRuntimeError::new_err("Server has been stopped"))
+        }
+    }
+
+    /// Send a trigger action mark line event to all clients
+    ///
+    /// Args:
+    ///     trigger_id: ID of the trigger that produced this action
+    ///     row: Row to mark
+    ///     label: Optional label for the mark
+    ///     color: Optional RGB color tuple (r, g, b)
+    ///
+    ///
+    /// Returns:
+    ///     None on success
+    ///
+    /// Raises:
+    ///     RuntimeError: If the server has been stopped
+    /// Example:
+    ///     ```python
+    ///     server = StreamingServer(PtyTerminal(80, 24), "127.0.0.1:0")
+    ///     server.send_action_mark_line(1, 3, label="error", color=(255, 0, 0))
+    ///     ```
+    #[pyo3(signature = (trigger_id, row, label=None, color=None))]
+    fn send_action_mark_line(
+        &self,
+        trigger_id: u64,
+        row: u16,
+        label: Option<String>,
+        color: Option<(u8, u8, u8)>,
+    ) -> PyResult<()> {
+        if let Some(server) = &self.server {
+            server.send_action_mark_line(trigger_id, row, label, color);
+            Ok(())
+        } else {
+            Err(PyRuntimeError::new_err("Server has been stopped"))
+        }
+    }
+
+    /// Send a CWD changed event to all clients
+    ///
+    /// Args:
+    ///     new_cwd: The new working directory path
+    ///     old_cwd: The previous working directory path (optional)
+    ///     hostname: Hostname associated with the CWD (optional)
+    ///     username: Username associated with the CWD (optional)
+    ///     timestamp: Unix timestamp of the change
+    ///
+    ///
+    /// Returns:
+    ///     None on success
+    ///
+    /// Raises:
+    ///     RuntimeError: If the server has been stopped
+    /// Example:
+    ///     ```python
+    ///     server = StreamingServer(PtyTerminal(80, 24), "127.0.0.1:0")
+    ///     server.send_cwd_changed("/tmp", old_cwd="/")
+    ///     ```
+    #[pyo3(signature = (new_cwd, old_cwd=None, hostname=None, username=None, timestamp=0))]
+    fn send_cwd_changed(
+        &self,
+        new_cwd: String,
+        old_cwd: Option<String>,
+        hostname: Option<String>,
+        username: Option<String>,
+        timestamp: u64,
+    ) -> PyResult<()> {
+        if let Some(server) = &self.server {
+            server.send_cwd_changed(old_cwd, new_cwd, hostname, username, timestamp);
+            Ok(())
+        } else {
+            Err(PyRuntimeError::new_err("Server has been stopped"))
+        }
+    }
+
+    /// Send a trigger matched event to all clients
+    ///
+    /// Args:
+    ///     trigger_id: ID of the trigger that matched
+    ///     row: Row where the match occurred
+    ///     col: Starting column of the match
+    ///     end_col: Ending column of the match
+    ///     text: The matched text
+    ///     captures: List of capture group strings
+    ///     timestamp: Unix timestamp of the match
+    ///
+    /// Returns:
+    ///     None on success
+    ///
+    /// Raises:
+    ///     RuntimeError: If the server has been stopped
+    ///
+    /// Example:
+    ///     ```python
+    ///     server = StreamingServer(PtyTerminal(80, 24), "127.0.0.1:0")
+    ///     server.send_trigger_matched(1, 0, 0, 5, "ERROR", captures=["ERROR"])
+    ///     ```
+    #[pyo3(signature = (trigger_id, row, col, end_col, text, captures=vec![], timestamp=0))]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Python keyword arguments, one per TriggerMatched message field; a struct would change the Python API"
+    )]
+    fn send_trigger_matched(
+        &self,
+        trigger_id: u64,
+        row: u16,
+        col: u16,
+        end_col: u16,
+        text: String,
+        captures: Vec<String>,
+        timestamp: u64,
+    ) -> PyResult<()> {
+        if let Some(server) = &self.server {
+            server.send_trigger_matched(trigger_id, row, col, end_col, text, captures, timestamp);
+            Ok(())
+        } else {
+            Err(PyRuntimeError::new_err("Server has been stopped"))
+        }
+    }
+
+    /// Send a progress bar changed event to all clients
+    ///
+    /// Args:
+    ///     action: Action string ("set", "remove", or "remove_all")
+    ///     id: Progress bar identifier
+    ///     state: Optional ProgressState enum value
+    ///     percent: Optional progress percentage (0-100)
+    ///     label: Optional label text
+    ///
+    ///
+    /// Returns:
+    ///     None on success
+    ///
+    /// Raises:
+    ///     RuntimeError: If the server has been stopped
+    /// Example:
+    ///     ```python
+    ///     server = StreamingServer(PtyTerminal(80, 24), "127.0.0.1:0")
+    ///     server.send_progress_bar_changed(
+    ///         "set", "build", state=ProgressState.Normal, percent=50, label="compile"
+    ///     )
+    ///     server.send_progress_bar_changed("remove", "build")
+    ///     ```
+    #[pyo3(signature = (action, id, state=None, percent=None, label=None))]
+    fn send_progress_bar_changed(
+        &self,
+        action: String,
+        id: String,
+        state: Option<super::enums::PyProgressState>,
+        percent: Option<u8>,
+        label: Option<String>,
+    ) -> PyResult<()> {
+        if let Some(server) = &self.server {
+            let action = match action.as_str() {
+                "set" => crate::terminal::ProgressBarAction::Set,
+                "remove" => crate::terminal::ProgressBarAction::Remove,
+                "remove_all" => crate::terminal::ProgressBarAction::RemoveAll,
+                _ => {
+                    return Err(PyRuntimeError::new_err(format!(
+                        "Invalid action '{}': must be 'set', 'remove', or 'remove_all'",
+                        action
+                    )));
+                }
+            };
+            let state = state.map(|s| s.into());
+            server.send_progress_bar_changed(action, id, state, percent, label);
+            Ok(())
+        } else {
+            Err(PyRuntimeError::new_err("Server has been stopped"))
+        }
+    }
+
+    /// Shutdown the server and disconnect all clients
+    ///
+    /// Args:
+    ///     reason: Reason for shutdown
+    ///
+    /// Example:
+    ///     ```python
+    ///     server = StreamingServer(PtyTerminal(80, 24), "127.0.0.1:0")
+    ///     server.shutdown("maintenance")
+    ///     assert server.client_count() == 0
+    ///     ```
+    fn shutdown(&mut self, reason: String) -> PyResult<()> {
+        if let Some(server) = self.server.take() {
+            server.shutdown(reason);
+            Ok(())
+        } else {
+            Ok(()) // Already stopped
+        }
+    }
+
+    /// Get the server address
+    ///
+    /// Returns:
+    ///     str: The address the server is bound to
+    ///
+    /// Example:
+    ///     ```python
+    ///     server = StreamingServer(PtyTerminal(80, 24), "127.0.0.1:0")
+    ///     assert server.addr == "127.0.0.1:0"
+    ///     ```
+    #[getter]
+    fn addr(&self) -> String {
+        self.addr.clone()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "StreamingServer(addr='{}', clients={})",
+            self.addr,
+            if self.server.is_some() {
+                "active"
+            } else {
+                "stopped"
+            }
+        )
+    }
+}
+
+// For non-streaming builds, provide stub classes
+/// Placeholder `StreamingServer` for builds without the `streaming` feature;
+/// its constructor always raises `RuntimeError`.
+#[cfg(not(feature = "streaming"))]
+#[pyclass(name = "StreamingServer")]
+pub struct PyStreamingServer;
+
+#[cfg(not(feature = "streaming"))]
+#[pymethods]
+impl PyStreamingServer {
+    #[new]
+    fn new(
+        _pty_terminal: &mut crate::python_bindings::pty::PyPtyTerminal,
+        _addr: String,
+    ) -> PyResult<Self> {
+        Err(PyRuntimeError::new_err(
+            "Streaming feature not enabled. Rebuild with --features streaming",
+        ))
+    }
+}
+
+/// Placeholder `StreamingConfig` for builds without the `streaming` feature;
+/// its constructor always raises `RuntimeError`.
+#[cfg(not(feature = "streaming"))]
+#[pyclass(name = "StreamingConfig")]
+pub struct PyStreamingConfig;
+
+#[cfg(not(feature = "streaming"))]
+#[pymethods]
+impl PyStreamingConfig {
+    #[new]
+    fn new() -> PyResult<Self> {
+        Err(PyRuntimeError::new_err(
+            "Streaming feature not enabled. Rebuild with --features streaming",
+        ))
+    }
+}
+
+// =============================================================================
+// Binary Protocol Functions
+// =============================================================================
+
+/// Encode a server message to binary protobuf format
+///
+/// Args:
+///     message_type: Type of message (the `type` tag of the decoded dict,
+///         e.g. "output", "connected", "cursor")
+///     **kwargs: Message-specific fields (one per decoded dict key; missing
+///         or wrong-typed values fall back to per-field defaults)
+///
+/// Returns:
+///     bytes: Binary protobuf encoded message
+///
+/// Raises:
+///     RuntimeError: If the type is unknown, encoding fails, or the
+///         streaming feature is not enabled
+///
+/// Example:
+///     ```python
+///     data = encode_server_message("output", data="hello", row=0, col=0)
+///     ```
+#[cfg(feature = "streaming")]
+#[pyfunction]
+#[pyo3(signature = (message_type, **kwargs))]
+pub fn encode_server_message<'py>(
+    py: Python<'py>,
+    message_type: &str,
+    kwargs: Option<&Bound<'py, pyo3::types::PyDict>>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    encode_message::<crate::streaming::protocol::ServerMessage>(py, message_type, kwargs)
+}
+
+/// One message direction's Python-dict and protobuf codec: the seam that lets
+/// `encode_message`/`decode_message` serve both `ServerMessage` and
+/// `ClientMessage` (ARC-006).
+#[cfg(feature = "streaming")]
+trait MessageCodec: Sized {
+    fn from_py_kwargs(
+        tag: &str,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<Option<Self>>;
+    fn py_type_tags() -> &'static [&'static str];
+    fn to_py_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyDict>>;
+    fn encode(&self) -> crate::streaming::Result<Vec<u8>>;
+    fn decode(data: &[u8]) -> crate::streaming::Result<Self>;
+}
+
+#[cfg(feature = "streaming")]
+macro_rules! impl_message_codec {
+    ($msg:ty, $encode:path, $decode:path) => {
+        impl MessageCodec for $msg {
+            fn from_py_kwargs(
+                tag: &str,
+                kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+            ) -> PyResult<Option<Self>> {
+                <$msg>::from_py_kwargs(tag, kwargs)
+            }
+            fn py_type_tags() -> &'static [&'static str] {
+                <$msg>::py_type_tags()
+            }
+            fn to_py_dict<'py>(
+                &self,
+                py: Python<'py>,
+            ) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+                <$msg>::to_py_dict(self, py)
+            }
+            fn encode(&self) -> crate::streaming::Result<Vec<u8>> {
+                $encode(self)
+            }
+            fn decode(data: &[u8]) -> crate::streaming::Result<Self> {
+                $decode(data)
+            }
+        }
+    };
+}
+
+#[cfg(feature = "streaming")]
+impl_message_codec!(
+    crate::streaming::protocol::ServerMessage,
+    crate::streaming::encode_server_message,
+    crate::streaming::decode_server_message
+);
+#[cfg(feature = "streaming")]
+impl_message_codec!(
+    crate::streaming::protocol::ClientMessage,
+    crate::streaming::encode_client_message,
+    crate::streaming::decode_client_message
+);
+
+/// Shared body of `encode_server_message`/`encode_client_message`: build the
+/// message from its `"type"` tag and kwargs, reject an unknown tag (listing
+/// every valid one), then protobuf-encode it.
+#[cfg(feature = "streaming")]
+fn encode_message<'py, M: MessageCodec>(
+    py: Python<'py>,
+    message_type: &str,
+    kwargs: Option<&Bound<'py, pyo3::types::PyDict>>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let msg = M::from_py_kwargs(message_type, kwargs)?.ok_or_else(|| {
+        PyRuntimeError::new_err(format!(
+            "Unknown message type: {}. Valid types: {}",
+            message_type,
+            M::py_type_tags().join(", ")
+        ))
+    })?;
+
+    let encoded = msg
+        .encode()
+        .map_err(|e| PyRuntimeError::new_err(format!("Encoding error: {}", e)))?;
+
+    Ok(PyBytes::new(py, &encoded))
+}
+
+/// Shared body of `decode_server_message`/`decode_client_message`.
+#[cfg(feature = "streaming")]
+fn decode_message<'py, M: MessageCodec>(
+    py: Python<'py>,
+    data: &[u8],
+) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+    let msg =
+        M::decode(data).map_err(|e| PyRuntimeError::new_err(format!("Decoding error: {}", e)))?;
+
+    msg.to_py_dict(py)
+}
+
+/// Decode a binary protobuf server message
+///
+/// Args:
+///     data: Binary protobuf encoded message
+///
+/// Returns:
+///     dict: Decoded message with 'type' key and message-specific fields
+///
+/// Raises:
+///     RuntimeError: If decoding fails or streaming feature not enabled
+///
+/// Example:
+///     ```python
+///     msg = decode_server_message(encode_server_message("output", data="hi"))
+///     assert msg["type"] == "output" and msg["data"] == "hi"
+///     ```
+#[cfg(feature = "streaming")]
+#[pyfunction]
+pub fn decode_server_message<'py>(
+    py: Python<'py>,
+    data: &[u8],
+) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+    decode_message::<crate::streaming::protocol::ServerMessage>(py, data)
+}
+
+/// Encode a client message to binary protobuf format
+///
+/// Args:
+///     message_type: Type of message (the `type` tag of the decoded dict,
+///         e.g. "input", "resize", "subscribe")
+///     **kwargs: Message-specific fields (one per decoded dict key; missing
+///         or wrong-typed values fall back to per-field defaults)
+///
+/// Returns:
+///     bytes: Binary protobuf encoded message
+///
+/// Raises:
+///     RuntimeError: If the type is unknown, encoding fails, or the
+///         streaming feature is not enabled
+///
+/// Example:
+///     ```python
+///     data = encode_client_message("input", data="ls\r")
+///     assert isinstance(data, bytes)  # send it over the WebSocket
+///     ```
+#[cfg(feature = "streaming")]
+#[pyfunction]
+#[pyo3(signature = (message_type, **kwargs))]
+pub fn encode_client_message<'py>(
+    py: Python<'py>,
+    message_type: &str,
+    kwargs: Option<&Bound<'py, pyo3::types::PyDict>>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    encode_message::<crate::streaming::protocol::ClientMessage>(py, message_type, kwargs)
+}
+
+/// Decode a binary protobuf client message
+///
+/// Args:
+///     data: Binary protobuf encoded message
+///
+/// Returns:
+///     dict: Decoded message with 'type' key and message-specific fields
+///
+/// Raises:
+///     RuntimeError: If decoding fails or streaming feature not enabled
+///
+/// Example:
+///     ```python
+///     msg = decode_client_message(encode_client_message("input", data="ls\r"))
+///     assert msg == {"type": "input", "data": "ls\r"}
+///     ```
+#[cfg(feature = "streaming")]
+#[pyfunction]
+pub fn decode_client_message<'py>(
+    py: Python<'py>,
+    data: &[u8],
+) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+    decode_message::<crate::streaming::protocol::ClientMessage>(py, data)
+}
+
+// Stub functions for non-streaming builds
+/// The error every non-streaming codec stub raises.
+#[cfg(not(feature = "streaming"))]
+fn streaming_disabled() -> PyErr {
+    PyRuntimeError::new_err("Streaming feature not enabled. Rebuild with --features streaming")
+}
+
+#[cfg(not(feature = "streaming"))]
+/// Stub for non-streaming builds; always raises `RuntimeError`.
+#[pyfunction]
+#[pyo3(signature = (_message_type, **_kwargs))]
+pub fn encode_server_message<'py>(
+    _py: Python<'py>,
+    _message_type: &str,
+    _kwargs: Option<&Bound<'py, pyo3::types::PyDict>>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    Err(streaming_disabled())
+}
+
+#[cfg(not(feature = "streaming"))]
+/// Stub for non-streaming builds; always raises `RuntimeError`.
+#[pyfunction]
+pub fn decode_server_message<'py>(
+    _py: Python<'py>,
+    _data: &[u8],
+) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+    Err(streaming_disabled())
+}
+
+#[cfg(not(feature = "streaming"))]
+/// Stub for non-streaming builds; always raises `RuntimeError`.
+#[pyfunction]
+#[pyo3(signature = (_message_type, **_kwargs))]
+pub fn encode_client_message<'py>(
+    _py: Python<'py>,
+    _message_type: &str,
+    _kwargs: Option<&Bound<'py, pyo3::types::PyDict>>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    Err(streaming_disabled())
+}
+
+#[cfg(not(feature = "streaming"))]
+/// Stub for non-streaming builds; always raises `RuntimeError`.
+#[pyfunction]
+pub fn decode_client_message<'py>(
+    _py: Python<'py>,
+    _data: &[u8],
+) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+    Err(streaming_disabled())
+}
+
+/// Registers this module's pyclasses on the `_native` module (ENH-054).
+pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyStreamingServer>()?;
+    m.add_class::<PyStreamingConfig>()?;
+    Ok(())
+}

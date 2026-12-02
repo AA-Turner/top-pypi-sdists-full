@@ -13,7 +13,7 @@ use crate::{
     interned_string::InternedString,
     interned_values::mmap_data_v2::{
         ArchivedMmapDynamicString, ArchivedMmapEvaluatorValue, ArchivedMmapEvaluatorValueType,
-        ArchivedMmapReturnable, ArchivedMmapRule, ArchivedMmapSpec,
+        ArchivedMmapReturnable, ArchivedMmapRule, MmapSpecHandle,
     },
     specs_response::{
         explicit_params::ExplicitParameters,
@@ -21,7 +21,7 @@ use crate::{
     },
 };
 
-use super::{MMAP_DATA, get_returnable, get_string};
+use super::{ArchivedMmapDataV2, MMAP_DATA, MappedData, SpecLayout, get_returnable, get_string};
 use crate::interned_values::interned_store::InternedStore;
 
 lazy_static! {
@@ -78,8 +78,8 @@ impl InternedStore {
             .clone()
     }
 
-    pub(crate) fn materialize_mmap_spec(spec: &ArchivedMmapSpec) -> &'static Spec {
-        let key = spec as *const _ as usize;
+    pub(crate) fn materialize_mmap_spec(spec: MmapSpecHandle<'_>) -> &'static Spec {
+        let key = spec.address();
         let mut cached = MMAP_SPEC_MATERIALIZATIONS.lock();
         if let Some(spec) = cached.get(&key) {
             return spec;
@@ -90,8 +90,8 @@ impl InternedStore {
         spec
     }
 
-    pub(crate) fn materialize_mmap_live_spec(spec: &ArchivedMmapSpec) -> &'static Spec {
-        let key = spec as *const _ as usize;
+    pub(crate) fn materialize_mmap_live_spec(spec: MmapSpecHandle<'_>) -> &'static Spec {
+        let key = spec.address();
         let mut cached = MMAP_LIVE_SPEC_MATERIALIZATIONS.lock();
         if let Some(spec) = cached.get(&key) {
             return spec;
@@ -123,29 +123,38 @@ fn mmap_explicit_parameters() -> &'static AHashMap<usize, ExplicitParameters> {
     registry.explicit_parameters.get_or_init(|| {
         let mut parameters = AHashMap::new();
         for project in registry.projects.iter() {
-            let archive = project.archive.borrow_archived();
-            for specs in [
-                &archive.feature_gates,
-                &archive.dynamic_configs,
-                &archive.layer_configs,
-            ] {
-                for (_, spec) in specs.iter() {
-                    let Some(values) = spec.explicit_parameters.as_ref() else {
-                        continue;
-                    };
-                    let key = values as *const _ as usize;
-                    let value = ExplicitParameters::from_interned(
-                        values
-                            .iter()
-                            .map(|hash| mmap_interned_string(hash.to_native()))
-                            .collect(),
-                    );
-                    parameters.insert(key, value);
-                }
+            match project.archive.borrow_archived() {
+                MappedData::Previous(data) => collect_explicit_parameters(data, &mut parameters),
+                MappedData::Current(data) => collect_explicit_parameters(data, &mut parameters),
             }
         }
         parameters
     })
+}
+
+fn collect_explicit_parameters<V: SpecLayout>(
+    archive: &ArchivedMmapDataV2<V>,
+    parameters: &mut AHashMap<usize, ExplicitParameters>,
+) {
+    for specs in [
+        &archive.feature_gates,
+        &archive.dynamic_configs,
+        &archive.layer_configs,
+    ] {
+        for (_, spec) in specs.iter() {
+            let Some(values) = spec.explicit_parameters.as_ref() else {
+                continue;
+            };
+            let key = values as *const _ as usize;
+            let value = ExplicitParameters::from_interned(
+                values
+                    .iter()
+                    .map(|hash| mmap_interned_string(hash.to_native()))
+                    .collect(),
+            );
+            parameters.insert(key, value);
+        }
+    }
 }
 
 fn materialize_evaluator_value(
@@ -257,41 +266,41 @@ fn materialize_rule(rule: &ArchivedMmapRule) -> Rule {
     }
 }
 
-fn materialize_spec(spec: &ArchivedMmapSpec, session_update_mode: Option<InternedString>) -> Spec {
+fn materialize_spec(spec: MmapSpecHandle<'_>, session_update_mode: Option<InternedString>) -> Spec {
     Spec {
         checksum: spec
-            .checksum
+            .checksum()
             .as_ref()
             .map(|value| mmap_interned_string(value.to_native())),
-        _type: mmap_interned_string(spec.spec_type.to_native()),
-        salt: mmap_interned_string(spec.salt.to_native()),
-        default_value: InternedStore::get_mmap_returnable(&spec.default_value),
-        enabled: spec.enabled,
-        rules: spec.rules.iter().map(materialize_rule).collect(),
-        id_type: mmap_interned_string(spec.id_type.to_native()),
+        _type: mmap_interned_string(spec.spec_type().to_native()),
+        salt: mmap_interned_string(spec.salt().to_native()),
+        default_value: InternedStore::get_mmap_returnable(spec.default_value()),
+        enabled: *spec.enabled(),
+        rules: spec.rules().iter().map(materialize_rule).collect(),
+        id_type: mmap_interned_string(spec.id_type().to_native()),
         explicit_parameters: spec
-            .explicit_parameters
+            .explicit_parameters()
             .as_ref()
             .map(InternedStore::get_mmap_explicit_parameters),
-        entity: mmap_interned_string(spec.entity.to_native()),
-        has_shared_params: spec.has_shared_params.as_ref().copied(),
-        is_active: spec.is_active.as_ref().copied(),
-        version: spec.version.as_ref().map(|value| value.to_native()),
-        served_version: spec.served_version.as_ref().map(|value| value.to_native()),
-        target_app_ids: spec.target_app_ids.as_ref().map(|values| {
+        entity: mmap_interned_string(spec.entity().to_native()),
+        has_shared_params: spec.has_shared_params().as_ref().copied(),
+        is_active: spec.is_active().as_ref().copied(),
+        version: spec.version().as_ref().map(|value| value.to_native()),
+        served_version: spec.served_version(),
+        target_app_ids: spec.target_app_ids().as_ref().map(|values| {
             values
                 .iter()
                 .map(|value| mmap_interned_string(value.to_native()))
                 .collect()
         }),
-        forward_all_exposures: spec.forward_all_exposures.as_ref().copied(),
-        fields_used: spec.fields_used.as_ref().map(|values| {
+        forward_all_exposures: spec.forward_all_exposures().as_ref().copied(),
+        fields_used: spec.fields_used().as_ref().map(|values| {
             values
                 .iter()
                 .map(|value| mmap_interned_string(value.to_native()))
                 .collect()
         }),
-        use_new_layer_eval: spec.use_new_layer_eval.as_ref().copied(),
+        use_new_layer_eval: spec.use_new_layer_eval().as_ref().copied(),
         session_update_mode,
     }
 }

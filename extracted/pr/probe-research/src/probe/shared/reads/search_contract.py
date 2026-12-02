@@ -163,11 +163,6 @@ class EntityType(StrEnum):
     # (#143 folded assets into artifacts keeping their id).
     ARTIFACT = "artifact"
     RUN = "run"
-    # One rollout as an entity (research-os 0135), as `trial:<rollout span id>`, the id the dashboard's
-    # `/runs/{id}/trials/{rolloutSpanId}` URL carries. NOT a `rollout` SPAN: the span is what the producer
-    # emitted, the Trial the authored sidecar holding the title, description and note; reading spans
-    # never finds it.
-    TRIAL = "trial"
     GROUP = "group"  # a sweep/ensemble: an experiment-shaped noun, reached by ref
     FILE = "file"
     DOCUMENT = "document"  # a semantic hit whose ref is null
@@ -333,10 +328,11 @@ LEGACY_VALUES: dict[type, dict] = {
 # The browse ones type browse's arguments, so a typo is refused before a request is built.
 # DOCSTRINGS ONE LINE: an enum on a tool signature ships its `__doc__` into every session's schema.
 class ProvenanceDirection(StrEnum):
-    """Up to the sources, or down to what used it."""
+    """Up to the sources, down to what used it, or both around it."""
 
     UPSTREAM = "upstream"
     DOWNSTREAM = "downstream"
+    BOTH = "both"
 
 
 class DatasetRegistered(StrEnum):
@@ -361,6 +357,7 @@ class SourceKind(StrEnum):
     MODEL = "model"
     OTHER = "other"
     ENVIRONMENT = "environment"
+    EVAL = "eval"
 
 
 class SourceProvider(StrEnum):
@@ -586,26 +583,15 @@ class MissingMarker(StrEnum):
     # signal the agent has not seen everything. Every _bounded consumer must emit its marker.
     SPANS_BEYOND_BACKEND_LIMIT = "spans_beyond_backend_limit"
     METRIC_POINTS_BEYOND_BACKEND_LIMIT = "metric_points_beyond_backend_limit"
-    # A trial's trajectory is the ROLLOUT'S SUBTREE, and the spans route filters by direct
-    # `parent_span_id` only, so the subtree is walked locally over a bounded slice of the run's spans. If
-    # that slice hit its ceiling a descendant past it is missing and the subtree is short without looking
-    # short. Distinct from SPANS_BEYOND_BACKEND_LIMIT: the window to narrow belongs to the CONTAINING RUN.
-    TRIAL_SPANS_BEYOND_RUN_SLICE = "trial_spans_beyond_run_slice"
-    # The trial exists (its sidecar row answered) but its rollout SPAN was not in the readable slice.
-    # Emitted INSTEAD of an empty span list, as with STRUCTURED_BROWSE: "recorded no spans" and "could not
-    # reach them" are opposite claims. 0135 made the sidecar outlive the bounded span slice on purpose.
-    TRIAL_ROLLOUT_SPAN_UNREAD = "trial_rollout_span_unread"
-    # The run has more trials than this server walks in one view: its OWN bound, not the backend's
-    # (`GET /v1/runs/{id}/trials` pages with a real keyset cursor). Distinct from ROWS_BEYOND_PAGE_BOUND,
-    # whose contract says the rest is reachable via `next_cursor` as `step_from`/`after_id`, metric
-    # arguments this view does not take. Narrow the question instead: ask a thousands-of-rollouts run by step.
-    TRIALS_BEYOND_WALK_BOUND = "trials_beyond_walk_bound"
     # entity(run, view="commands"): the run had more commands than the view walks (`_COMMAND_BACKEND_MAX`); the
     # rest are `probe run commands RUN --after <seq>`.
     COMMANDS_BEYOND_WALK_BOUND = "commands_beyond_walk_bound"
     # GET /v1/runs/{ref}/bundle caps its artifact list at 200 server-side (`artifact_total` is the true
     # count; no offset), so handoff cannot show the rest: view="artifacts" (uncapped route) has the full list.
     ARTIFACTS_BEYOND_BUNDLE_LIMIT = "artifacts_beyond_bundle_limit"
+    # entity(run, view="metrics" or "handoff"): the run has more series than one catalog page (10,000, the
+    # bundle's bound); `all_keys` is not every key. `view_options.search` finds the rest by key.
+    SERIES_BEYOND_CATALOG_PAGE = "series_beyond_catalog_page"
     # A `sessions` view (run or artifact) capped server-side at 50 (`session_total` counts them all), on routes
     # with no offset: the rest is unreachable here and the exact total rides the payload.
     SESSIONS_BEYOND_SERVER_LIMIT = "sessions_beyond_server_limit"

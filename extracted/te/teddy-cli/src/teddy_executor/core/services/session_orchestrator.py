@@ -18,7 +18,10 @@ from teddy_executor.core.domain.models.plan import Plan
 from teddy_executor.core.ports.inbound.run_plan_use_case import IRunPlanUseCase
 from teddy_executor.core.ports.outbound.file_system_manager import IFileSystemManager
 from teddy_executor.core.services.session_replanner import SessionReplanner
+from teddy_executor.core.utils.context_paths import encode_pruned_context
 from teddy_executor.core.utils.io import Tee as _Tee
+from teddy_executor.core.utils.money import resolve_session_cost
+from teddy_executor.core.utils.paths import session_root_from_plan_path
 from teddy_executor.core.utils.session_notices import format_termination_notice
 from teddy_executor.core.utils.terminal import emit_user_message
 from teddy_executor.core.utils.message_renderer import (
@@ -113,8 +116,8 @@ def _print_message_from_teddy(content: str, console: Optional[Console] = None) -
     """Print the agent's MESSAGE under the shared TeDDy framing.
 
     Renders a blank separator, the CYAN `--- MESSAGE from TeDDy ---`
-    framing, then the message body. This is the single source of truth
-    shared by the pipeline-start MESSAGE print
+    framing, a blank line, then the message body. This is the single source
+    of truth shared by the pipeline-start MESSAGE print
     (`SessionOrchestrator.execute`) and the `resume -p` stop-again
     re-print (`SessionLifecycleManager._consume_awaiting_reply`), so the
     two presentations stay byte-identical (Bug 54 / defect 4a).
@@ -127,6 +130,7 @@ def _print_message_from_teddy(content: str, console: Optional[Console] = None) -
     """
     typer.secho("")
     typer.secho("--- MESSAGE from TeDDy ---", fg=typer.colors.CYAN)
+    typer.secho("")
     active = console if console is not None else Console(theme=inline_code_theme())
     if active.is_terminal:
         render_message_body(content, active)
@@ -204,6 +208,7 @@ class SessionOrchestrator(IRunPlanUseCase):
         llm_client,
         prompt_manager,
         pruning_service=None,
+        system_environment=None,
     ):
         self._execution_orchestrator = execution_orchestrator
         self._session_service = session_service
@@ -218,6 +223,7 @@ class SessionOrchestrator(IRunPlanUseCase):
         self._llm_client = llm_client
         self._prompt_manager = prompt_manager
         self._pruning_service = pruning_service
+        self._system_environment = system_environment
 
     def resume(
         self,
@@ -287,7 +293,7 @@ class SessionOrchestrator(IRunPlanUseCase):
             # 2. Context Preparation (Gather, Prune, Harvest)
             # We must harvest context BEFORE validation so that pruned paths persist across replans
             if is_session and plan_path and project_context is None:
-                project_context = self._gather_fallback_context(plan, plan_path)
+                project_context = self._gather_fallback_context(plan_path)
 
             # Prune WHICHEVER context is present (primary or fallback) BEFORE
             # harvesting. prune() previously lived only in the fallback-only
@@ -347,8 +353,8 @@ class SessionOrchestrator(IRunPlanUseCase):
                     )
                     return None  # type: ignore
 
-            # 4. Turn Transition — handle abort FIRST, then print user message
-            # (Bug 40: _handle_aborted_session captures the abort message from user;
+            # 4. Turn Transition — handle the interrupt FIRST, then print user message
+            # (Bug 40: _handle_interrupted_session captures the interrupt message from user;
             #  _print_user_message must run after to print it to terminal.)
             if (
                 is_session
@@ -365,8 +371,24 @@ class SessionOrchestrator(IRunPlanUseCase):
                 turn_meta["awaiting_reply"] = True
                 self._session_service.save_turn_meta(turn_dir, turn_meta)
             elif is_session and plan_path:
-                report = self._handle_aborted_session(report, plan)
+                # Keep the report reachable: the handler returns None to signal
+                # termination, and a session that ends here still has to record
+                # what ran, or a later resume would replay the whole plan.
+                interrupted_report = report
+                report = self._handle_interrupted_session(report, pipeline=pipeline)
                 if report is None:
+                    # A turn that ran nothing is not consumed: the reviewed plan
+                    # is the whole record of the attempt, so resume re-presents
+                    # it. The marker is still cleared, because a survivor
+                    # outranks the pending plan and would finalize the turn.
+                    # Never `finalize_turn` on either arm: transitioning would
+                    # fabricate a next turn for a session that is ending.
+                    if interrupted_report.has_executed_action:
+                        self._lifecycle_manager.persist_report(
+                            plan_path, interrupted_report
+                        )
+                    else:
+                        self._lifecycle_manager.clear_execution_marker(plan_path)
                     typer.secho(
                         format_termination_notice("Session terminated."),
                         fg=typer.colors.YELLOW,
@@ -382,7 +404,7 @@ class SessionOrchestrator(IRunPlanUseCase):
             # Also extracts MESSAGE action replies from action_logs as a fallback
             # (see Bug 17: Bug 16's guard prevents MESSAGE replies from being stored
             # in plan.metadata["user_request"]).
-            # Note: runs after _handle_aborted_session so abort-captured messages are printed.
+            # Note: runs after _handle_interrupted_session so interrupt-captured messages are printed.
             if is_session:
                 if pipeline and report:
                     # Pipeline mode: print agent's MESSAGE under correct header
@@ -438,7 +460,7 @@ class SessionOrchestrator(IRunPlanUseCase):
         )
         return user_reply is not None and bool(user_reply.strip())
 
-    def _gather_fallback_context(self, plan: Plan, plan_path: str) -> Any:
+    def _gather_fallback_context(self, plan_path: str) -> Any:
         """Gathers context for a session turn that arrived without one.
 
         Fallback-only path: NEVER hit when `project_context` is provided
@@ -448,20 +470,17 @@ class SessionOrchestrator(IRunPlanUseCase):
         path).
         """
         context_files = self._session_service.resolve_context_paths(plan_path)
-        agent_name = (
-            plan.metadata.get("Agent")
-            or plan.metadata.get("agent")
-            or (
-                self._lifecycle_manager.get_agent_name(plan_path)
-                if hasattr(self._lifecycle_manager, "get_agent_name")
-                else "Unknown"
-            )
-        )
+        turn_dir = str(Path(plan_path).parent)
+        turn_meta = self._session_service.load_turn_meta(turn_dir)
+        # Identity is the turn's canonical ``meta.yaml`` record, the same source
+        # the planner reads, never the plan's model-authored ``- **Agent:**``
+        # header: a persona prompt may name itself twice (``assistant.md`` states
+        # both ``Agent Name: Assistant`` and ``Role: General Assistant.``), so a
+        # header-derived identity misses both the prompt and the persona overlay.
+        agent_name = str(turn_meta.get("agent_name") or "Unknown")
         # Resolve the effective model exactly as the planner does: the turn's
         # explicit ``model_override``, then the persona entry, then ``llm.model``.
         # The carried ``model`` key is display data and never a resolution input.
-        turn_dir = str(Path(plan_path).parent)
-        turn_meta = self._session_service.load_turn_meta(turn_dir)
         llm_overrides = resolve_agent_llm_overrides(
             self._config_service.get_setting("agents", {}), agent_name
         )
@@ -473,7 +492,7 @@ class SessionOrchestrator(IRunPlanUseCase):
 
         total_window = self._llm_client.get_context_window(model=model)
 
-        cache_dir = str(Path(plan_path).parent.parent)
+        session_root = session_root_from_plan_path(plan_path)
         # Compute system prompt token count BEFORE context construction so the
         # ProjectContext DTO is born with correct data (no post-hoc patching needed).
         system_prompt = self._prompt_manager.fetch_system_prompt(
@@ -490,10 +509,12 @@ class SessionOrchestrator(IRunPlanUseCase):
             context_files=context_files,
             agent_name=agent_name,
             total_window=total_window,
-            cache_dir=cache_dir,
             system_prompt_tokens=system_token_count,
-            session_root=cache_dir,
+            session_root=session_root,
             model=model,
+            session_cost=resolve_session_cost(
+                turn_meta, self._llm_client.supports_pricing(model=model)
+            ),
         )
 
         if is_dataclass(project_context) and agent_name != getattr(
@@ -518,41 +539,67 @@ class SessionOrchestrator(IRunPlanUseCase):
                     item.path for item in project_context.items if not item.selected
                 ]
                 if pruned_paths:
-                    plan.metadata["pruned_context"] = ",".join(pruned_paths)
+                    plan.metadata["pruned_context"] = encode_pruned_context(
+                        pruned_paths
+                    )
                 else:
                     plan.metadata.pop("pruned_context", None)
 
-    def _handle_aborted_session(
-        self, report: ExecutionReport, plan: Optional[Plan]
-    ) -> ExecutionReport:
-        """Handles user interaction and metadata updates when a session is aborted."""
-        from teddy_executor.core.domain.models import RunStatus
+    def _has_user_presence(self) -> bool:
+        """Reports whether a human can answer a prompt right now.
 
-        if report.run_summary.status != RunStatus.ABORTED:
+        An absent environment port means presence is unknown rather than
+        fabricated, so the interactive path is kept: production always wires
+        one, and a hand-built orchestrator in a test decides for itself.
+        """
+        if self._system_environment is None:
+            return True
+        return bool(self._system_environment.isatty())
+
+    def _handle_interrupted_session(
+        self,
+        report: ExecutionReport,
+        pipeline: bool = False,
+    ) -> Optional[ExecutionReport]:
+        """Handles user interaction and metadata updates when a session is interrupted.
+
+        The single prompt gates on User Presence, never on Plan Approval: a
+        pipeline run or a run with no terminal attached has nobody to answer,
+        so it declines silently and the caller records the turn as a declined
+        quit. A reply is recorded once, in the report's metadata, which the
+        assembler binds to the plan's own dict.
+        """
+        from teddy_executor.core.domain.models import ActionStatus, RunStatus
+        from teddy_executor.core.utils.session_notices import format_interrupt_prompt
+
+        if report.run_summary.status != RunStatus.INTERRUPTED:
             return report
 
-        typer.secho("Plan aborted by user.", fg=typer.colors.YELLOW, err=True)
+        if any(log.status == ActionStatus.INTERRUPTED for log in report.action_logs):
+            # A killed command leaves the session loop holding the guard, so the
+            # loop owns the question; asking again here would prompt twice for a
+            # single press.
+            return report
 
-        # We always prompt for a NEW message when a plan is aborted,
-        # unless one was explicitly captured during the abort process itself
-        # (e.g. via the 'm' key in TUI). Pre-existing turn messages are ignored.
+        if pipeline or not self._has_user_presence():
+            return None
+
+        # A reviewer quit asked nothing of the operator yet, so the operator is
+        # asked here, once, with the key they actually pressed.
         new_message = self._user_interactor.ask_question(
-            "Plan aborted. How do you want to proceed?"
+            format_interrupt_prompt(report.metadata.get("interrupt_source"))
         )
 
         # If still empty after potential prompt, return None to signal session termination.
         if not new_message:
-            return None  # type: ignore
+            return None
 
-        # Update metadata (dict is mutable even in frozen dataclass)
+        # The mapping is mutable even in a frozen dataclass, and the assembler
+        # binds it to the plan's own dict, so this one write also feeds the
+        # console echo that reads the plan's annotation.
         report.metadata["user_request"] = new_message
-        # Replace report to include user_request so it shows in report.md header
-        updated_report = replace(report, user_request=new_message)
-        # Update plan metadata as well
-        if plan:
-            plan.metadata["user_request"] = new_message
-
-        return updated_report
+        # Rebuild the field so the reply shows in the report.md header.
+        return replace(report, user_request=new_message)
 
     def _prepare_plan_parsing(
         self,

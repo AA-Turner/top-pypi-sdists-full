@@ -1,0 +1,213 @@
+/// Keys every table setting may use, at source level or per table.
+pub const TABLE_SETTING_KEYS: &[&str] = &[
+    "write_strategy",
+    "unique_key",
+    "cursor_column",
+    "cursor_start",
+    "lookback",
+    "lookahead",
+    "lookback_from",
+    "append_cursor_inclusive",
+    "cursor_bounds",
+    "null_cursor",
+    "on_cursor_out_of_range",
+    "contract",
+    "on_schema_change",
+    "auto_widen",
+    "infer_types",
+    "on_nonfinite",
+    "type_change_rebuild",
+    "batch_size",
+    "batch_concurrency",
+    "checks",
+    "engine",
+    "order_by",
+    "partition_by",
+    "cluster_by",
+    "primary_key",
+    "table_settings",
+    "header",
+    "header_row",
+    "column_names",
+    "constant_columns",
+    "on_duplicate_keys",
+    "null_keys",
+    "replace_key",
+    "on_overlapping_files",
+    "newest_by",
+    "naming",
+    "compat",
+    "send",
+    "rename",
+    "on_duplicate_names",
+    "timezone",
+    "where",
+    "row_id",
+    "transform",
+    "deletes",
+    #[cfg(feature = "container-tests")]
+    "test_loader_route",
+];
+
+/// The source key `destination_schema` replaced; `plan` refuses it, naming the new key.
+pub const RENAMED_SCHEMA_KEY: &str = "schema";
+
+/// Keys only a source may use.
+pub const SOURCE_ONLY_KEYS: &[&str] = &[
+    "kind",
+    "connection",
+    "description",
+    "destination",
+    "destination_schema",
+    "include",
+    "exclude",
+    "new_tables",
+    "table_name",
+    "path",
+    "format",
+    "compression",
+    "csv",
+    "xlsx",
+    "xml",
+    "members",
+    "pattern",
+    "after_load",
+    "order",
+    "on_empty",
+    "shape",
+    "record_column",
+    "destination_path",
+    "partition_columns",
+    "path_columns",
+    "unmatched_paths",
+    "copy_to_internal_stage",
+    "exclude_columns",
+    "skip_tables_with_columns",
+    "allow_columns",
+    "mask_key",
+    "tables",
+    "publication",
+    "slot",
+    "cdc_mode",
+    "batch_interval",
+    "warehouse",
+    "stage",
+    "max_text_size",
+    "max_binary_size",
+    "long_column_threshold",
+    "max_batch_memory",
+    "project",
+    "spreadsheet_id",
+    "ranges",
+];
+
+/// Keys a Python source may set (`kind` is added by discovery), besides the table settings.
+pub const PYTHON_SOURCE_KEYS: &[&str] = &[
+    "kind",
+    "connection",
+    "description",
+    "destination",
+    "destination_schema",
+    "table_name",
+    "destination_path",
+    "exclude_columns",
+    "allow_columns",
+    "mask_key",
+    "shared_client",
+    "parallel_tables",
+    "tables",
+];
+
+/// Table settings only Python sources and tables take.
+pub const PYTHON_SETTING_KEYS: &[&str] = &["allow_empty", "state"];
+
+/// Keys only a table may use.
+pub const TABLE_ONLY_KEYS: &[&str] = &[
+    "description",
+    "name",
+    "destination_path",
+    "sql",
+    "columns",
+    "mask",
+    "exclude_columns",
+    "allow_columns",
+    "flatten",
+    "unnest",
+    "max_depth",
+    "parse",
+    "deletes_from",
+];
+
+/// Top-level keys that mark a file as a loader project rather than an exporter configuration.
+pub const PROJECT_MARKER_KEYS: &[&str] = &["connections", "targets", "sources"];
+
+/// The placeholder every destination table name template must contain.
+pub const TABLE_PLACEHOLDER: &str = "{table}";
+
+/// The warehouse connection kinds a target may load into.
+pub const WAREHOUSE_CONNECTION_KINDS: &[&str] = &[
+    "snowflake",
+    "databricks",
+    "bigquery",
+    "clickhouse",
+    "duckdb",
+    "motherduck",
+    "postgres",
+];
+
+/// The connection kind of a ClickHouse server, whose targets name no database above their loader schema.
+pub const CLICKHOUSE_CONNECTION_KIND: &str = "clickhouse";
+
+/// The connection kinds a target writes files into.
+pub const FILES_CONNECTION_KINDS: &[&str] = &["s3", "gcs", "filesystem"];
+
+/// The files connection kinds a Python source may share with a files target, as they hold no credentials (a gcs connection holds the bucket's keys).
+pub const SHAREABLE_CONNECTION_KINDS: &[&str] = &["s3", "filesystem"];
+
+/// The table folder template of a files target that sets no `path`.
+pub const DEFAULT_DESTINATION_PATH: &str = "{source}/{table}/";
+
+/// The most Parquet footers `plan` reads for one files table unless the target sets `max_footer_reads`.
+pub const DEFAULT_MAX_FOOTER_READS: usize = 100;
+
+/// The Postgres port used when a connection sets none.
+pub const DEFAULT_POSTGRES_PORT: u16 = 5432;
+
+/// The ClickHouse user a connection that sets none signs in as.
+pub const DEFAULT_CLICKHOUSE_USER: &str = "default";
+
+/// The destination table name template used when a source sets none.
+pub const DEFAULT_TABLE_NAME: &str = "{source}__{table}";
+
+/// The destination table name template for a files source, which has one table.
+pub const DEFAULT_FILES_TABLE_NAME: &str = "{source}";
+
+/// The `batch_size` value that opts a table out of windows and ordered reads.
+pub const WHOLE_BATCH: &str = "none";
+
+/// The parts of an existing stage's name in a Snowflake connection's `load_method`: `DATABASE.SCHEMA.STAGE`.
+pub const STAGE_NAME_PARTS: usize = 3;
+
+/// The longest Postgres identifier, in bytes: a `postgres_cdc` slot or publication name.
+pub const MAX_POSTGRES_NAME_BYTES: usize = 63;
+
+/// The shortest `batch_interval` a `postgres_cdc` source takes.
+pub const MIN_BATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The largest percentage a setting such as `max_row_drop` takes.
+pub const MAX_PERCENT: u8 = 100;
+
+/// The start of a MotherDuck database's path.
+pub const MOTHERDUCK_PREFIX: &str = "md:";
+
+/// The starts of a DuckDB path that opens MotherDuck: `md:` and its alias, matched in any case as DuckDB does.
+pub const MOTHERDUCK_PREFIXES: &[&str] = &["md:", "motherduck:"];
+
+/// The `flatten` word that flattens every object.
+pub const FLATTEN_ALL: &str = "all";
+
+/// How many levels down `unnest` makes child tables and `flatten` flattens objects when `max_depth` is not set: dlt's own default nesting limit (1.32.0).
+pub const DEFAULT_MAX_DEPTH: u32 = 1000;
+
+/// The most `batch_size` windows a table may read at once (`batch_concurrency`), each over its own source connection.
+pub const MAX_BATCH_CONCURRENCY: usize = 16;

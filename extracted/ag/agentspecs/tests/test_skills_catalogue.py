@@ -5,9 +5,7 @@
 """Skills: what a spec names is in the catalogue, with what a page shows of it.
 
 A page that lists an agent's skills draws each one's icon, its name and its description
-from the catalogue. A skill named by an agent with no spec of its own was drawn as its
-bare id (``datalayer-memory-add``, 25 November 2026): no spec may name one the
-catalogue does not have.
+from the catalogue, so no spec may name a skill the catalogue does not have.
 """
 
 from __future__ import annotations
@@ -20,7 +18,7 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parent.parent / "agentspecs"
 
 #: The kinds whose specs name skills, in a top-level ``skills`` list.
-NAMING_KINDS = ("agents", "cogs", "frames", "fragments", "teams", "apps")
+NAMING_KINDS = ("agents", "frames", "fragments", "teams")
 
 
 def _catalogue() -> dict[str, dict]:

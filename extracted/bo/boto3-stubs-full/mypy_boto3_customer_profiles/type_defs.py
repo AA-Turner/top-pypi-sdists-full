@@ -46,6 +46,9 @@ from .literals import (
     IdentityResolutionJobStatusType,
     IncludeOptionsType,
     IncludeType,
+    IntentErrorCodeType,
+    IntentFilterComparisonOperatorType,
+    IntentTypeType,
     JobScheduleDayOfTheWeekType,
     LogicalOperatorType,
     MarketoConnectorOperatorType,
@@ -126,6 +129,8 @@ __all__ = (
     "BatchGetCalculatedAttributeForProfileErrorTypeDef",
     "BatchGetCalculatedAttributeForProfileRequestTypeDef",
     "BatchGetCalculatedAttributeForProfileResponseTypeDef",
+    "BatchGetIntentForProfileRequestTypeDef",
+    "BatchGetIntentForProfileResponseTypeDef",
     "BatchGetProfileErrorTypeDef",
     "BatchGetProfileRequestTypeDef",
     "BatchGetProfileResponseTypeDef",
@@ -192,6 +197,7 @@ __all__ = (
     "DeleteEventTriggerResponseTypeDef",
     "DeleteIntegrationRequestTypeDef",
     "DeleteIntegrationResponseTypeDef",
+    "DeleteIntentDefinitionRequestTypeDef",
     "DeleteProfileKeyRequestTypeDef",
     "DeleteProfileKeyResponseTypeDef",
     "DeleteProfileObjectRequestTypeDef",
@@ -279,6 +285,8 @@ __all__ = (
     "GetIdentityResolutionJobResponseTypeDef",
     "GetIntegrationRequestTypeDef",
     "GetIntegrationResponseTypeDef",
+    "GetIntentDefinitionRequestTypeDef",
+    "GetIntentDefinitionResponseTypeDef",
     "GetMatchesRequestTypeDef",
     "GetMatchesResponseTypeDef",
     "GetObjectTypeAttributeStatisticsPercentilesTypeDef",
@@ -329,8 +337,22 @@ __all__ = (
     "IncrementalPullConfigTypeDef",
     "InferenceConfigTypeDef",
     "IntegrationConfigTypeDef",
+    "IntentConfigTypeDef",
+    "IntentErrorTypeDef",
+    "IntentFilterConditionOutputTypeDef",
+    "IntentFilterConditionTypeDef",
+    "IntentFilterDefinitionOutputTypeDef",
+    "IntentFilterDefinitionTypeDef",
+    "IntentFilterDefinitionUnionTypeDef",
+    "IntentFilterGroupOutputTypeDef",
+    "IntentFilterGroupTypeDef",
+    "IntentResultTypeDef",
+    "IntentTypeDef",
+    "IntentTypeGroupTypeDef",
+    "IntentTypeInfoTypeDef",
     "JobScheduleTypeDef",
     "JobStatsTypeDef",
+    "LastSearchIntentConfigTypeDef",
     "LayoutItemTypeDef",
     "ListAccountIntegrationsRequestTypeDef",
     "ListAccountIntegrationsResponseTypeDef",
@@ -360,6 +382,9 @@ __all__ = (
     "ListIntegrationItemTypeDef",
     "ListIntegrationsRequestTypeDef",
     "ListIntegrationsResponseTypeDef",
+    "ListIntentTypesRequestPaginateTypeDef",
+    "ListIntentTypesRequestTypeDef",
+    "ListIntentTypesResponseTypeDef",
     "ListObjectTypeAttributeItemTypeDef",
     "ListObjectTypeAttributeValuesItemTypeDef",
     "ListObjectTypeAttributeValuesRequestTypeDef",
@@ -427,6 +452,7 @@ __all__ = (
     "ObjectTypeKeyUnionTypeDef",
     "PaginatorConfigTypeDef",
     "PeriodTypeDef",
+    "PriceSensitivityConfigTypeDef",
     "ProfileAttributeValuesRequestTypeDef",
     "ProfileAttributeValuesResponseTypeDef",
     "ProfileAttributesOutputTypeDef",
@@ -446,6 +472,8 @@ __all__ = (
     "PutDomainObjectTypeResponseTypeDef",
     "PutIntegrationRequestTypeDef",
     "PutIntegrationResponseTypeDef",
+    "PutIntentDefinitionRequestTypeDef",
+    "PutIntentDefinitionResponseTypeDef",
     "PutProfileObjectRequestTypeDef",
     "PutProfileObjectResponseTypeDef",
     "PutProfileObjectTypeRequestTypeDef",
@@ -524,8 +552,10 @@ __all__ = (
     "UpdateProfileResponseTypeDef",
     "UpdateRecommenderRequestTypeDef",
     "UpdateRecommenderResponseTypeDef",
+    "UpgradeUpsellPropensityConfigTypeDef",
     "UploadJobItemTypeDef",
     "ValueRangeTypeDef",
+    "WebSessionSummaryConfigTypeDef",
     "WorkflowAttributesTypeDef",
     "WorkflowMetricsTypeDef",
     "WorkflowStepItemTypeDef",
@@ -660,6 +690,26 @@ class CalculatedAttributeValueTypeDef(TypedDict):
     ProfileId: NotRequired[str]
     Value: NotRequired[str]
     LastObjectTimestamp: NotRequired[datetime]
+
+
+class BatchGetIntentForProfileRequestTypeDef(TypedDict):
+    DomainName: str
+    IntentDomain: Literal["DEFAULT"]
+    Intents: Sequence[IntentTypeType]
+    KeyName: str
+    KeyValues: Sequence[str]
+
+
+class IntentErrorTypeDef(TypedDict):
+    IntentType: IntentTypeType
+    Code: IntentErrorCodeType
+    Message: NotRequired[str]
+
+
+class IntentResultTypeDef(TypedDict):
+    IntentType: IntentTypeType
+    Summary: NotRequired[str]
+    Value: NotRequired[str]
 
 
 class BatchGetProfileErrorTypeDef(TypedDict):
@@ -839,6 +889,11 @@ class DeleteEventTriggerRequestTypeDef(TypedDict):
 class DeleteIntegrationRequestTypeDef(TypedDict):
     DomainName: str
     Uri: str
+
+
+class DeleteIntentDefinitionRequestTypeDef(TypedDict):
+    DomainName: str
+    IntentDomain: Literal["DEFAULT"]
 
 
 class DeleteProfileKeyRequestTypeDef(TypedDict):
@@ -1091,6 +1146,11 @@ class GetIntegrationRequestTypeDef(TypedDict):
     Uri: str
 
 
+class GetIntentDefinitionRequestTypeDef(TypedDict):
+    DomainName: str
+    IntentDomain: Literal["DEFAULT"]
+
+
 class GetMatchesRequestTypeDef(TypedDict):
     DomainName: str
     NextToken: NotRequired[str]
@@ -1277,6 +1337,36 @@ class InferenceConfigTypeDef(TypedDict):
     MinProvisionedTPS: NotRequired[int]
 
 
+class LastSearchIntentConfigTypeDef(TypedDict):
+    Enabled: bool
+
+
+class PriceSensitivityConfigTypeDef(TypedDict):
+    Enabled: bool
+
+
+class UpgradeUpsellPropensityConfigTypeDef(TypedDict):
+    Enabled: bool
+
+
+class WebSessionSummaryConfigTypeDef(TypedDict):
+    Enabled: bool
+
+
+IntentTypeDef = TypedDict(
+    "IntentTypeDef",
+    {
+        "IntentDomain": Literal["DEFAULT"],
+        "Type": IntentTypeType,
+    },
+)
+
+
+class IntentTypeInfoTypeDef(TypedDict):
+    IntentType: IntentTypeType
+    Description: str
+
+
 class JobScheduleTypeDef(TypedDict):
     DayOfTheWeek: JobScheduleDayOfTheWeekType
     Time: str
@@ -1394,6 +1484,12 @@ class ListIntegrationsRequestTypeDef(TypedDict):
     NextToken: NotRequired[str]
     MaxResults: NotRequired[int]
     IncludeHidden: NotRequired[bool]
+
+
+class ListIntentTypesRequestTypeDef(TypedDict):
+    IntentDomain: NotRequired[Literal["DEFAULT"]]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
 
 
 class ListObjectTypeAttributeItemTypeDef(TypedDict):
@@ -2106,6 +2202,12 @@ class AutoMergingOutputTypeDef(TypedDict):
     MinAllowedConfidenceScoreForMerging: NotRequired[float]
 
 
+class BatchGetIntentForProfileResponseTypeDef(TypedDict):
+    Intents: list[IntentResultTypeDef]
+    Errors: list[IntentErrorTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class BatchPutProfileObjectRequestTypeDef(TypedDict):
     DomainName: str
     ObjectTypeName: str
@@ -2487,6 +2589,11 @@ class ListEventTriggersRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
+class ListIntentTypesRequestPaginateTypeDef(TypedDict):
+    IntentDomain: NotRequired[Literal["DEFAULT"]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
 class ListObjectTypeAttributesRequestPaginateTypeDef(TypedDict):
     DomainName: str
     ObjectTypeName: str
@@ -2545,6 +2652,30 @@ class GetUploadJobResponseTypeDef(TypedDict):
     ResultsSummary: ResultsSummaryTypeDef
     DataExpiry: int
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class IntentConfigTypeDef(TypedDict):
+    PriceSensitivityConfig: NotRequired[PriceSensitivityConfigTypeDef]
+    WebSessionSummaryConfig: NotRequired[WebSessionSummaryConfigTypeDef]
+    UpgradeUpsellPropensityConfig: NotRequired[UpgradeUpsellPropensityConfigTypeDef]
+    LastSearchIntentConfig: NotRequired[LastSearchIntentConfigTypeDef]
+
+
+class IntentFilterConditionOutputTypeDef(TypedDict):
+    Intent: IntentTypeDef
+    ComparisonOperator: IntentFilterComparisonOperatorType
+    Values: list[str]
+
+
+class IntentFilterConditionTypeDef(TypedDict):
+    Intent: IntentTypeDef
+    ComparisonOperator: IntentFilterComparisonOperatorType
+    Values: Sequence[str]
+
+
+class IntentTypeGroupTypeDef(TypedDict):
+    IntentDomain: Literal["DEFAULT"]
+    Types: list[IntentTypeInfoTypeDef]
 
 
 class ListDomainLayoutsResponseTypeDef(TypedDict):
@@ -2956,6 +3087,49 @@ class SearchRecommendationsRequestTypeDef(TypedDict):
     MaxRecommendations: NotRequired[int]
 
 
+class GetIntentDefinitionResponseTypeDef(TypedDict):
+    DomainName: str
+    IntentDomain: Literal["DEFAULT"]
+    Intents: list[IntentConfigTypeDef]
+    CreatedAt: datetime
+    LastUpdatedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class PutIntentDefinitionRequestTypeDef(TypedDict):
+    DomainName: str
+    IntentDomain: Literal["DEFAULT"]
+    Intents: Sequence[IntentConfigTypeDef]
+    Tags: NotRequired[Mapping[str, str]]
+
+
+class PutIntentDefinitionResponseTypeDef(TypedDict):
+    DomainName: str
+    IntentDomain: Literal["DEFAULT"]
+    IntentDefinitionArn: str
+    Intents: list[IntentConfigTypeDef]
+    CreatedAt: datetime
+    LastUpdatedAt: datetime
+    Tags: dict[str, str]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class IntentFilterGroupOutputTypeDef(TypedDict):
+    Conditions: list[IntentFilterConditionOutputTypeDef]
+    LogicalOperator: EventTriggerLogicalOperatorType
+
+
+class IntentFilterGroupTypeDef(TypedDict):
+    Conditions: Sequence[IntentFilterConditionTypeDef]
+    LogicalOperator: EventTriggerLogicalOperatorType
+
+
+class ListIntentTypesResponseTypeDef(TypedDict):
+    Items: list[IntentTypeGroupTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
 class RuleBasedMatchingRequestTypeDef(TypedDict):
     Enabled: bool
     MatchingRules: NotRequired[Sequence[MatchingRuleUnionTypeDef]]
@@ -3116,45 +3290,6 @@ class RecommenderUpdateTypeDef(TypedDict):
 RecommenderConfigUnionTypeDef = Union[RecommenderConfigTypeDef, RecommenderConfigOutputTypeDef]
 
 
-class CreateEventTriggerResponseTypeDef(TypedDict):
-    EventTriggerName: str
-    ObjectTypeName: str
-    Description: str
-    EventTriggerConditions: list[EventTriggerConditionOutputTypeDef]
-    SegmentFilter: str
-    EventTriggerLimits: EventTriggerLimitsOutputTypeDef
-    CreatedAt: datetime
-    LastUpdatedAt: datetime
-    Tags: dict[str, str]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class GetEventTriggerResponseTypeDef(TypedDict):
-    EventTriggerName: str
-    ObjectTypeName: str
-    Description: str
-    EventTriggerConditions: list[EventTriggerConditionOutputTypeDef]
-    SegmentFilter: str
-    EventTriggerLimits: EventTriggerLimitsOutputTypeDef
-    CreatedAt: datetime
-    LastUpdatedAt: datetime
-    Tags: dict[str, str]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class UpdateEventTriggerResponseTypeDef(TypedDict):
-    EventTriggerName: str
-    ObjectTypeName: str
-    Description: str
-    EventTriggerConditions: list[EventTriggerConditionOutputTypeDef]
-    SegmentFilter: str
-    EventTriggerLimits: EventTriggerLimitsOutputTypeDef
-    CreatedAt: datetime
-    LastUpdatedAt: datetime
-    Tags: dict[str, str]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
 class CreateDomainResponseTypeDef(TypedDict):
     DomainName: str
     DefaultExpirationDays: int
@@ -3212,6 +3347,16 @@ class FilterOutputTypeDef(TypedDict):
 class FilterTypeDef(TypedDict):
     Include: IncludeType
     Groups: Sequence[FilterGroupTypeDef]
+
+
+class IntentFilterDefinitionOutputTypeDef(TypedDict):
+    Groups: list[IntentFilterGroupOutputTypeDef]
+    LogicalOperator: EventTriggerLogicalOperatorType
+
+
+class IntentFilterDefinitionTypeDef(TypedDict):
+    Groups: Sequence[IntentFilterGroupTypeDef]
+    LogicalOperator: EventTriggerLogicalOperatorType
 
 
 EventTriggerDimensionUnionTypeDef = Union[
@@ -3365,6 +3510,53 @@ class GetCalculatedAttributeDefinitionResponseTypeDef(TypedDict):
 FilterUnionTypeDef = Union[FilterTypeDef, FilterOutputTypeDef]
 
 
+class CreateEventTriggerResponseTypeDef(TypedDict):
+    EventTriggerName: str
+    ObjectTypeName: str
+    Description: str
+    EventTriggerConditions: list[EventTriggerConditionOutputTypeDef]
+    SegmentFilter: str
+    IntentFilterDefinition: IntentFilterDefinitionOutputTypeDef
+    EventTriggerLimits: EventTriggerLimitsOutputTypeDef
+    CreatedAt: datetime
+    LastUpdatedAt: datetime
+    Tags: dict[str, str]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetEventTriggerResponseTypeDef(TypedDict):
+    EventTriggerName: str
+    ObjectTypeName: str
+    Description: str
+    EventTriggerConditions: list[EventTriggerConditionOutputTypeDef]
+    SegmentFilter: str
+    IntentFilterDefinition: IntentFilterDefinitionOutputTypeDef
+    EventTriggerLimits: EventTriggerLimitsOutputTypeDef
+    CreatedAt: datetime
+    LastUpdatedAt: datetime
+    Tags: dict[str, str]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class UpdateEventTriggerResponseTypeDef(TypedDict):
+    EventTriggerName: str
+    ObjectTypeName: str
+    Description: str
+    EventTriggerConditions: list[EventTriggerConditionOutputTypeDef]
+    SegmentFilter: str
+    IntentFilterDefinition: IntentFilterDefinitionOutputTypeDef
+    EventTriggerLimits: EventTriggerLimitsOutputTypeDef
+    CreatedAt: datetime
+    LastUpdatedAt: datetime
+    Tags: dict[str, str]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+IntentFilterDefinitionUnionTypeDef = Union[
+    IntentFilterDefinitionTypeDef, IntentFilterDefinitionOutputTypeDef
+]
+
+
 class EventTriggerConditionTypeDef(TypedDict):
     EventTriggerDimensions: Sequence[EventTriggerDimensionUnionTypeDef]
     LogicalOperator: EventTriggerLogicalOperatorType
@@ -3489,6 +3681,7 @@ class CreateEventTriggerRequestTypeDef(TypedDict):
     EventTriggerConditions: Sequence[EventTriggerConditionUnionTypeDef]
     Description: NotRequired[str]
     SegmentFilter: NotRequired[str]
+    IntentFilterDefinition: NotRequired[IntentFilterDefinitionUnionTypeDef]
     EventTriggerLimits: NotRequired[EventTriggerLimitsUnionTypeDef]
     Tags: NotRequired[Mapping[str, str]]
 
@@ -3500,6 +3693,7 @@ class UpdateEventTriggerRequestTypeDef(TypedDict):
     Description: NotRequired[str]
     EventTriggerConditions: NotRequired[Sequence[EventTriggerConditionUnionTypeDef]]
     SegmentFilter: NotRequired[str]
+    IntentFilterDefinition: NotRequired[IntentFilterDefinitionUnionTypeDef]
     EventTriggerLimits: NotRequired[EventTriggerLimitsUnionTypeDef]
 
 

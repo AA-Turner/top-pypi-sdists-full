@@ -1,0 +1,2544 @@
+//! Session state and registry for the streaming server (ARC-004).
+//!
+//! Split out of `server.rs`: per-session state (terminal handle, broadcast
+//! channels, metrics), the session snapshot type behind `/sessions`, and the
+//! thread-safe session registry. `SessionState` is renamed to
+//! `StreamSessionState` (ARC-010) to stop colliding with the terminal
+//! multiplexing `SessionState` in the Python bindings and `par-term`.
+
+use crate::cell_borders::CellBorderFeatures;
+use crate::mouse::{MouseEncoding, MouseMode};
+use crate::streaming::cell_borders::{holds_borders, snapshot, BorderStream};
+use crate::streaming::error::{Result, StreamingError};
+use crate::streaming::inline_image_frame_struct;
+use crate::streaming::protocol::{
+    CellBorderUpdate, DamageRange, InlineImageFrame, ServerMessage, ThemeInfo,
+};
+use crate::terminal::Terminal;
+use parking_lot::{Mutex, RwLock};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::{broadcast, mpsc};
+
+/// Longest feature list a `cell_border_support` declaration may carry (the
+/// protocol's own payload cap): a longer list is dropped whole, so a client
+/// cannot make the server split an unbounded string.
+///
+/// cap: Bytes of a cell_border_support feature list the server parses.
+const MAX_CELL_BORDER_FEATURES_BYTES: usize = crate::cell_borders::MAX_CELL_BORDER_PAYLOAD_BYTES;
+
+/// Shared handle to the PTY's write half, set once a PTY is attached to a
+/// streaming session (QA-114: named alias in place of the inline nested
+/// type, replacing its `#[allow(clippy::type_complexity)]`).
+type PtyWriterHandle = Arc<Mutex<Box<dyn std::io::Write + Send>>>;
+
+/// Graphics-id -> pane attribution a mux mirror factory shares with the
+/// session so `build_connect_message` can stamp `Connected.graphics`.
+type GraphicsPaneMap = Arc<Mutex<HashMap<u64, String>>>;
+
+/// Message capacity of the per-session PTY input queue (QA-131).
+/// cap: Client input chunks queued per session pending write to the PTY.
+const INPUT_QUEUE_MESSAGES: usize = 256;
+/// Byte budget for the per-session PTY input queue (QA-131): the total
+/// size of chunks waiting to be written to the PTY. A child that never
+/// reads stdin makes the drain task stall, and past this budget further
+/// client input is dropped, counted in
+/// [`SessionMetrics::dropped_messages`], and logged once per second —
+/// keystrokes are lossy under this pressure by design; memory is not
+/// unbounded.
+/// cap: Client input bytes queued per session pending write to the PTY.
+const MAX_QUEUED_INPUT_BYTES: usize = 4 * 1024 * 1024;
+
+/// Graphics frames the connect handshake's `Connected.graphics` replay may
+/// seed, NEWEST first (the ones likeliest still on screen).
+/// cap: Graphics frames replayed to one client in the connect handshake.
+const MAX_CONNECT_REPLAY_FRAMES: usize = 24;
+/// Aggregate frame payload the connect handshake's `Connected.graphics`
+/// replay may carry; never exceeds the 8 MiB single-frame
+/// ([`MAX_INLINE_IMAGE_BYTES`]) wire cap. A frame that would push the
+/// aggregate past this stops the replay.
+/// cap: Aggregate replay payload bytes carried in one connect handshake.
+const MAX_CONNECT_REPLAY_BYTES: usize = 8 * 1024 * 1024;
+
+/// How often an idle input drain thread wakes to notice a dropped session.
+const DRAIN_IDLE_WAKE: Duration = Duration::from_millis(250);
+/// How long the input drain waits for the PTY writer mutex before logging
+/// that input is waiting; it keeps waiting after the log.
+const WRITER_LOCK_WAIT: Duration = Duration::from_secs(1);
+
+/// Get current time as epoch milliseconds
+pub(crate) fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+// =============================================================================
+// Session Metrics
+// =============================================================================
+
+/// Per-session metrics for observability
+pub struct SessionMetrics {
+    /// Total messages sent to clients
+    pub messages_sent: AtomicUsize,
+    /// Total output bytes sent to clients
+    pub bytes_sent: AtomicUsize,
+    /// Total input bytes received from clients
+    pub input_bytes: AtomicUsize,
+    /// Total errors encountered
+    pub errors: AtomicUsize,
+    /// Total messages dropped (e.g., no receivers)
+    pub dropped_messages: AtomicUsize,
+    /// Last broadcast time (epoch millis)
+    pub last_broadcast_time: AtomicU64,
+    /// Last client-disconnect time (epoch millis); 0 = no disconnect yet.
+    /// Drives the reconnect heuristic for `ptec.streamer.client_reconnects`.
+    pub last_disconnect_time: AtomicU64,
+}
+
+impl SessionMetrics {
+    /// Create new zeroed metrics
+    fn new() -> Self {
+        Self {
+            messages_sent: AtomicUsize::new(0),
+            bytes_sent: AtomicUsize::new(0),
+            input_bytes: AtomicUsize::new(0),
+            errors: AtomicUsize::new(0),
+            dropped_messages: AtomicUsize::new(0),
+            last_broadcast_time: AtomicU64::new(0),
+            last_disconnect_time: AtomicU64::new(0),
+        }
+    }
+}
+
+// =============================================================================
+// Session State
+// =============================================================================
+
+/// One chunk of pane output queued into a session's output broadcaster
+/// (card 01a19ca4): the decoded text plus, when the producer had it, the
+/// chunk's damage. A producer without damage information sends
+/// [`OutputChunk::plain`]; its chunks carry no damage fields on the wire
+/// and a client full-scans — the conservative default.
+#[derive(Debug, Clone, Default)]
+pub struct OutputChunk {
+    /// Decoded text of the output chunk (lossy UTF-8 of the raw bytes).
+    pub data: String,
+    /// Inclusive viewport row ranges the chunk changed, ascending.
+    pub damage: Vec<DamageRange>,
+    /// The pane's damage generation after this chunk applied. `Some` marks
+    /// the damage authoritative (empty `damage` = no viewport row
+    /// changed); `None` = no damage information.
+    pub damage_generation: Option<u64>,
+}
+
+impl OutputChunk {
+    /// A chunk without damage information.
+    pub fn plain(data: String) -> Self {
+        Self {
+            data,
+            damage: Vec::new(),
+            damage_generation: None,
+        }
+    }
+
+    /// A chunk with authoritative damage: generation present even when
+    /// `ranges` is empty (which then means "no viewport row changed").
+    pub fn with_damage(data: String, generation: u64, ranges: Vec<(u32, u32)>) -> Self {
+        Self {
+            data,
+            damage: ranges
+                .into_iter()
+                .map(|(start_row, end_row)| DamageRange { start_row, end_row })
+                .collect(),
+            damage_generation: Some(generation),
+        }
+    }
+
+    /// Coalesce `ranges` into the accumulator, keeping it sorted and
+    /// non-overlapping. Adjacent-or-overlapping runs merge; a gap stays a
+    /// gap (a gap between ranges is information: rows the client need not
+    /// redraw).
+    fn accumulate(ranges: &mut Vec<(u32, u32)>, incoming: &[(u32, u32)]) {
+        ranges.extend_from_slice(incoming);
+        ranges.sort_unstable();
+        let mut write = 0;
+        for read in 1..ranges.len() {
+            // Merge when the next range touches or overlaps the current
+            // run (`read.start <= write.end + 1`).
+            if ranges[read].0 <= ranges[write].1.saturating_add(1) {
+                ranges[write].1 = ranges[write].1.max(ranges[read].1);
+            } else {
+                write += 1;
+                ranges[write] = ranges[read];
+            }
+        }
+        ranges.truncate(write + 1);
+    }
+
+    /// Merge this chunk's damage into `batch` (see
+    /// [`StreamSessionState::output_broadcaster_loop`]): a chunk without
+    /// damage information poisons the batch (absent fields on the wire —
+    /// the client full-scans), while damaged chunks union their ranges
+    /// under the maximum generation.
+    fn merge_into(&self, batch: &mut DamageBatch) {
+        match (&mut *batch, self.damage_generation) {
+            (Some(Some((gen, ranges))), Some(chunk_gen)) => {
+                *gen = (*gen).max(chunk_gen);
+                Self::accumulate(ranges, &self.damage_pairs());
+            }
+            (None, Some(chunk_gen)) => {
+                *batch = Some(Some((chunk_gen, self.damage_pairs().into_iter().collect())))
+            }
+            _ => *batch = Some(None),
+        }
+    }
+
+    fn damage_pairs(&self) -> Vec<(u32, u32)> {
+        self.damage
+            .iter()
+            .map(|r| (r.start_row, r.end_row))
+            .collect()
+    }
+}
+
+/// One batch's damage accumulator in [`StreamSessionState::output_broadcaster_loop`]:
+/// `None` = nothing accumulated yet; `Some(None)` = poisoned by a chunk
+/// without damage information; `Some(Some((generation, ranges)))` = every
+/// chunk carried damage.
+type DamageBatch = Option<Option<(u64, Vec<(u32, u32)>)>>;
+
+/// Per-session state extracted from StreamingServer for multi-session support
+pub struct StreamSessionState {
+    /// Unique session identifier
+    pub id: String,
+    /// Terminal instance for this session
+    pub terminal: Arc<RwLock<Terminal>>,
+    /// Broadcast channel for sending output to all clients in this session
+    pub(crate) broadcast_tx: broadcast::Sender<ServerMessage>,
+    /// Channel for sending output data into the broadcaster loop (bounded for backpressure)
+    pub(crate) output_tx: mpsc::Sender<OutputChunk>,
+    /// Receiver end of the output channel (consumed by broadcaster loop)
+    pub(crate) output_rx: Arc<tokio::sync::Mutex<mpsc::Receiver<OutputChunk>>>,
+    /// PTY writer for sending client input (optional, only set if PTY is available)
+    pub(crate) pty_writer: RwLock<Option<PtyWriterHandle>>,
+    /// Serialized PTY input path (QA-110): every input-bearing client
+    /// message enqueues bytes here; one blocking drain task (spawned on
+    /// first use) owns all PTY writes, so channel order is byte order on
+    /// the PTY. `None` until the first input after PTY attach.
+    ///
+    /// Bounded (QA-131): the channel caps queued messages and
+    /// [`Self::queued_input_bytes`] caps their total size, so a client
+    /// feeding a child that never reads stdin drops input instead of
+    /// growing session memory without limit.
+    pub(crate) pty_input_tx: RwLock<Option<std::sync::mpsc::SyncSender<Vec<u8>>>>,
+    /// Bytes currently sitting in the PTY input queue (QA-131). Counted up
+    /// by [`Self::enqueue_pty_input`], down by the drain task as it takes
+    /// each chunk; approximate under concurrent producers.
+    queued_input_bytes: AtomicUsize,
+    /// Last `debug_error!` about a dropped PTY input chunk, epoch millis —
+    /// drops are logged at most once per second so a sustained overflow
+    /// cannot flood the log.
+    last_input_drop_log_ms: AtomicU64,
+    /// Channel for sending resize requests
+    pub(crate) resize_tx: mpsc::UnboundedSender<(u16, u16)>,
+    /// Receiver for resize requests
+    pub(crate) resize_rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<(u16, u16)>>>,
+    /// Number of clients connected to this session
+    pub(crate) client_count: AtomicUsize,
+    /// Presence is session-scoped and excludes mirror control connections.
+    viewers: parking_lot::Mutex<std::collections::BTreeMap<uuid::Uuid, String>>,
+    mux_viewers: parking_lot::Mutex<Vec<String>>,
+    /// The cell-border features each present viewer declared it can draw
+    /// (`cell_border_support`). The session advertises the protocol while
+    /// this holds any entry (plan D13).
+    cell_border_viewers: parking_lot::Mutex<BTreeMap<uuid::Uuid, CellBorderFeatures>>,
+    /// What the session's border update stream has told its viewers.
+    border_stream: parking_lot::Mutex<BorderStream>,
+    pane_size_status: parking_lot::RwLock<Option<ServerMessage>>,
+    /// The mirrored pane's process lifecycle (`pane_process_state`), kept
+    /// current by the mux mirror so a connecting viewer reads the state
+    /// without waiting for the next transition. `None` for direct-PTY
+    /// sessions and pre-transition mirrors.
+    pane_process_status: parking_lot::RwLock<Option<ServerMessage>>,
+    /// When the last client disconnected (for idle timeout)
+    pub(crate) last_client_disconnect: parking_lot::RwLock<Option<tokio::time::Instant>>,
+    /// When this session was created (Unix epoch seconds)
+    created_at: u64,
+    /// Shutdown signal for this session's broadcaster loop
+    pub(crate) shutdown: Arc<tokio::sync::Notify>,
+    /// Optional theme for this session
+    pub(crate) theme: Option<ThemeInfo>,
+    /// Whether to send initial screen content on connect
+    pub(crate) send_initial_screen: bool,
+    /// Graphics-id -> pane attribution shared with a mux mirror factory:
+    /// `build_connect_message` stamps each replayed `Connected.graphics`
+    /// frame with its pane. `None` for direct-PTY sessions.
+    pub(crate) graphics_panes: RwLock<Option<GraphicsPaneMap>>,
+    /// Current pane of a workspace-active mirror, shared by its factory
+    /// (`follows_active` links only) so `build_connect_message` reports the
+    /// resolved `pane-N` as `Connected.session_id` — a client dialing
+    /// `?session=workspace-active` learns which pane landed without a
+    /// control round-trip. Retargets write this mutex (`set_target`), so a
+    /// later handshake names the pane being mirrored right now. `None` for
+    /// every other session: the requested id echoes verbatim.
+    pub(crate) connected_pane: RwLock<Option<Arc<Mutex<u32>>>>,
+    /// The pane's cwd and OSC 7 hostname as a mux mirror factory pushed
+    /// them (attach pane-info row, kept current by the drain loop — card
+    /// 01a1ce6a). `Connected.cwd` falls back to it when the session's
+    /// terminal has no OSC 7 cwd of its own. `None` for direct-PTY
+    /// sessions and mux sessions whose daemon predates the pane-info cwd
+    /// tokens.
+    pub(crate) mux_cwd: Mutex<Option<(String, Option<String>)>>,
+    /// Per-session metrics
+    pub metrics: SessionMetrics,
+}
+
+impl StreamSessionState {
+    /// Create a new session state
+    pub fn new(
+        id: String,
+        terminal: Arc<RwLock<Terminal>>,
+        theme: Option<ThemeInfo>,
+        send_initial_screen: bool,
+    ) -> Self {
+        let (output_tx, output_rx) = mpsc::channel(1000);
+        let (broadcast_tx, _) = broadcast::channel(100);
+        let (resize_tx, resize_rx) = mpsc::unbounded_channel();
+
+        let created_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+
+        Self {
+            id,
+            terminal,
+            broadcast_tx,
+            output_tx,
+            output_rx: Arc::new(tokio::sync::Mutex::new(output_rx)),
+            pty_writer: RwLock::new(None),
+            pty_input_tx: RwLock::new(None),
+            queued_input_bytes: AtomicUsize::new(0),
+            last_input_drop_log_ms: AtomicU64::new(0),
+            resize_tx,
+            resize_rx: Arc::new(tokio::sync::Mutex::new(resize_rx)),
+            client_count: AtomicUsize::new(0),
+            viewers: parking_lot::Mutex::new(std::collections::BTreeMap::new()),
+            mux_viewers: parking_lot::Mutex::new(Vec::new()),
+            cell_border_viewers: parking_lot::Mutex::new(BTreeMap::new()),
+            border_stream: parking_lot::Mutex::new(BorderStream::default()),
+            pane_size_status: parking_lot::RwLock::new(None),
+            pane_process_status: parking_lot::RwLock::new(None),
+            last_client_disconnect: parking_lot::RwLock::new(None),
+            created_at,
+            shutdown: Arc::new(tokio::sync::Notify::new()),
+            theme,
+            send_initial_screen,
+            graphics_panes: RwLock::new(None),
+            connected_pane: RwLock::new(None),
+            mux_cwd: Mutex::new(None),
+            metrics: SessionMetrics::new(),
+        }
+    }
+
+    /// Register a connected client in the viewer set and broadcast the new
+    /// presence to the session. Called from the WS handshake on connect.
+    pub(crate) fn viewer_join(&self, id: uuid::Uuid, kind: &str) {
+        self.viewers.lock().insert(id, kind.to_string());
+        let _ = self.broadcast_tx.send(self.viewer_presence());
+    }
+
+    /// Drop a disconnected client from the viewer set and broadcast the new
+    /// presence. Called by `ViewerGuard` on session teardown.
+    pub(crate) fn viewer_leave(&self, id: uuid::Uuid) {
+        self.viewers.lock().remove(&id);
+        if self.cell_border_viewers.lock().remove(&id).is_some() {
+            self.apply_cell_border_gate();
+        }
+        let _ = self.broadcast_tx.send(self.viewer_presence());
+    }
+
+    /// Re-identify an already-present viewer as `kind`. Only `web` and
+    /// `mobile` are accepted — an absent id or an `attach` kind is ignored,
+    /// since attach identity is authoritative from the mux mirror, not
+    /// from client self-reporting.
+    pub(crate) fn viewer_identity(&self, id: uuid::Uuid, kind: &str) {
+        let present = self.viewers.lock().contains_key(&id);
+        if matches!(kind, "web" | "mobile") && present {
+            self.viewer_join(id, kind);
+        }
+    }
+
+    /// Record which cell-border features a present viewer can draw
+    /// (`cell_border_support`), then re-evaluate the session's advertisement.
+    /// An absent viewer is ignored, like `viewer_identity`; an empty or
+    /// unknown-only feature list withdraws the viewer's declaration.
+    /// Returns whether this call is a fresh declaration — the viewer was
+    /// undeclared and now declares — so the server can answer it with the
+    /// session's border snapshot.
+    pub(crate) fn viewer_cell_border_support(&self, id: uuid::Uuid, features: &str) -> bool {
+        if features.len() > MAX_CELL_BORDER_FEATURES_BYTES {
+            crate::debug_error!(
+                "STREAMING",
+                "Dropping {}-byte cell_border_support declaration on session {}",
+                features.len(),
+                self.id
+            );
+            return false;
+        }
+        let present = self.viewers.lock().contains_key(&id);
+        if !present {
+            return false;
+        }
+        let features: CellBorderFeatures = features.parse().unwrap_or_default();
+        let mut declared = self.cell_border_viewers.lock();
+        let newly = match features.is_empty() {
+            true => {
+                declared.remove(&id);
+                false
+            }
+            false => declared.insert(id, features).is_none(),
+        };
+        drop(declared);
+        self.apply_cell_border_gate();
+        newly
+    }
+
+    /// Whether the present viewer `id` declared cell-border support.
+    pub(crate) fn viewer_declares_cell_borders(&self, id: uuid::Uuid) -> bool {
+        self.viewers.lock().contains_key(&id) && self.cell_border_viewers.lock().contains_key(&id)
+    }
+
+    /// The border snapshot for a viewer: `None` when the session holds no
+    /// borders.
+    pub(crate) fn border_snapshot_message(&self) -> Option<ServerMessage> {
+        Self::border_snapshot_message_locked(&self.terminal.read())
+    }
+
+    /// The border snapshot of a locked terminal as a frame: `None` when it
+    /// holds no borders.
+    pub(crate) fn border_snapshot_message_locked(terminal: &Terminal) -> Option<ServerMessage> {
+        Self::border_snapshot_locked(terminal)
+            .map(|CellBorderUpdate { sets, rows }| ServerMessage::cell_borders(sets, rows))
+    }
+
+    /// The border snapshot of a locked terminal: `None` when it holds no
+    /// borders.
+    pub(crate) fn border_snapshot_locked(terminal: &Terminal) -> Option<CellBorderUpdate> {
+        holds_borders(terminal).then(|| snapshot(terminal))
+    }
+
+    /// Apply the one gating rule (plan D13): the terminal advertises the
+    /// protocol while any present viewer can draw borders, with the features
+    /// every declaring viewer can draw, and withdraws the advertisement when
+    /// none does. Storing, once enabled, stays enabled: the state stays
+    /// faithful to an application that detected support earlier, so a viewer
+    /// joining later sees the application's borders rather than a stub of
+    /// them.
+    fn apply_cell_border_gate(&self) {
+        // A mirror only stores borders. Its drain reports the live viewer
+        // intersection to the daemon, which owns the application-facing PTY.
+        if self.graphics_panes.read().is_some() {
+            return;
+        }
+        let common = self.viewer_cell_border_features();
+        let mut terminal = self.terminal.write();
+        terminal.set_cell_border_features(common);
+    }
+
+    pub(super) fn viewer_cell_border_features(&self) -> Option<CellBorderFeatures> {
+        let present = self.viewers.lock();
+        let declared = self.cell_border_viewers.lock();
+        let mut common: Option<CellBorderFeatures> = None;
+        for (id, features) in declared.iter() {
+            if !present.contains_key(id) {
+                continue;
+            }
+            common = Some(match common {
+                None => *features,
+                Some(so_far) => so_far & *features,
+            });
+        }
+        common
+    }
+
+    /// Build the `ViewerPresence` message: this session's own viewers merged
+    /// with the mirror's viewer list, sorted, formatted `kind:id`.
+    pub(crate) fn viewer_presence(&self) -> ServerMessage {
+        let mut viewers = self.mux_viewers.lock().clone();
+        viewers.extend(
+            self.viewers
+                .lock()
+                .iter()
+                .map(|(id, kind)| format!("{kind}:{id}")),
+        );
+        viewers.sort();
+        ServerMessage::ViewerPresence {
+            count: viewers.len() as u32,
+            viewers,
+        }
+    }
+
+    /// Fold the mirror's reconciled pane size and viewer list into the
+    /// session, broadcasting each only when it changed.
+    // Only the mux-gated mirror reconciler calls this; the streaming-only
+    // build otherwise lints the method as dead (same shape as parse_titles_output).
+    #[cfg_attr(not(feature = "mux"), allow(dead_code))]
+    pub(crate) fn update_mux_status(&self, size: ServerMessage, viewers: Vec<String>) {
+        let mut status = self.pane_size_status.write();
+        let unchanged = matches!((status.as_ref(), &size),
+            (Some(ServerMessage::PaneSizeStatus { cols: a, rows: b, column_viewer: c, row_viewer: d }),
+             ServerMessage::PaneSizeStatus { cols, rows, column_viewer, row_viewer })
+             if a == cols && b == rows && c == column_viewer && d == row_viewer);
+        if !unchanged {
+            *status = Some(size.clone());
+            let _ = self.broadcast_tx.send(size);
+        }
+        drop(status);
+        let mut previous = self.mux_viewers.lock();
+        if *previous != viewers {
+            *previous = viewers;
+            drop(previous);
+            let _ = self.broadcast_tx.send(self.viewer_presence());
+        }
+    }
+
+    /// The last pane-size status folded in by `update_mux_status`, if any;
+    /// `None` until the mirror reports one.
+    pub(crate) fn pane_size_status(&self) -> Option<ServerMessage> {
+        self.pane_size_status.read().clone()
+    }
+
+    /// Record the pane's cwd and its OSC 7 hostname (card 01a1ce6a).
+    /// `Connected.cwd` falls back to this when the session's terminal has
+    /// no OSC 7 cwd of its own; a later `record_cwd` keeps it current so
+    /// even the first client connecting after a `cd` sees the pane's new
+    /// directory in the handshake.
+    #[cfg_attr(not(feature = "mux"), allow(dead_code))]
+    pub(crate) fn update_mux_cwd(&self, cwd: String, host: Option<String>) {
+        *self.mux_cwd.lock() = Some((cwd, host));
+    }
+
+    /// Record the pane's process lifecycle and broadcast it to the
+    /// session's viewers when it changed. A `pane_id` change alone (a
+    /// workspace-active retarget landing on a same-state pane) counts as
+    /// a change, so a retargeted viewer's stored state names the pane
+    /// being mirrored now.
+    #[cfg_attr(not(feature = "mux"), allow(dead_code))]
+    pub(crate) fn update_pane_process(&self, msg: ServerMessage) {
+        let mut status = self.pane_process_status.write();
+        let unchanged = matches!(
+            (status.as_ref(), &msg),
+            (
+                Some(ServerMessage::PaneProcessState {
+                    pane_id: a,
+                    state: b,
+                    exit_code: c,
+                }),
+                ServerMessage::PaneProcessState {
+                    pane_id,
+                    state,
+                    exit_code,
+                }
+            ) if a == pane_id && b == state && c == exit_code
+        );
+        if !unchanged {
+            *status = Some(msg.clone());
+            let _ = self.broadcast_tx.send(msg);
+        }
+    }
+
+    /// The current pane process lifecycle for the connect handshake's
+    /// initial burst.
+    #[cfg_attr(not(feature = "mux"), allow(dead_code))]
+    pub(crate) fn pane_process_status(&self) -> Option<ServerMessage> {
+        self.pane_process_status.read().clone()
+    }
+
+    /// Try to add a client to this session. Returns true if successful.
+    /// When `max_per_session > 0`, uses CAS loop to enforce the limit atomically.
+    pub fn try_add_client(&self, max_per_session: usize) -> bool {
+        if max_per_session == 0 {
+            self.client_count.fetch_add(1, Ordering::SeqCst);
+            return true;
+        }
+        loop {
+            let current = self.client_count.load(Ordering::Relaxed);
+            if current >= max_per_session {
+                return false;
+            }
+            if self
+                .client_count
+                .compare_exchange(current, current + 1, Ordering::SeqCst, Ordering::Relaxed)
+                .is_ok()
+            {
+                return true;
+            }
+        }
+    }
+
+    /// Remove a client from this session.
+    pub fn remove_client(&self) {
+        let prev = self.client_count.fetch_sub(1, Ordering::SeqCst);
+        if prev == 1 {
+            // Was the last client - record disconnect time
+            *self.last_client_disconnect.write() = Some(tokio::time::Instant::now());
+        }
+    }
+
+    /// Build a Connected message from current terminal state.
+    ///
+    /// The `initial_screen` payload (when `send_initial_screen` is set) is
+    /// the screen-restore encoding — main-screen scrollback first, then the
+    /// styled visible screen with cursor and modes — so a late joiner
+    /// replays history above the live screen (card 01a0efb2). The mux-backed
+    /// factory seeds its mirrors from `refresh-client`, which carries the
+    /// same shape, so a mux-pane session hands over its whole history too.
+    ///
+    /// Graphics already on screen replay through `Connected.graphics`: every
+    /// store graphic becomes a cap-checked frame (oversize logged and
+    /// skipped) carrying its cell position, so a late joiner renders the
+    /// images it missed. Mux-backed sessions stamp each frame with its
+    /// pane (the mirror factory's side map, keyed by graphics id; a
+    /// `workspace-active` re-seed retags the entries it replaces);
+    /// direct-PTY sessions replay untagged. A workspace-active dial's
+    /// `session_id` is the resolved `pane-N` of the pane being mirrored at
+    /// handshake time, not the sentinel; every other id echoes verbatim.
+    /// The replay itself is bounded
+    /// twice over (SECURITY.md's caps table): NEWEST graphics seed first —
+    /// the ones likeliest still on screen — and the walk stops at the
+    /// first frame that would bust the frame count or the aggregate byte
+    /// budget; the skipped tail is logged, never truncated.
+    ///
+    /// `allow_pane_create` is the server's `allow_pane_create` config flag
+    /// (streamer CLI `--allow-pane-create`). `Connected.pane_create_allowed`
+    /// is set to `Some(allow_pane_create && !readonly)` — mirroring the
+    /// `handle_pane_create` refusal ladder — so a client knows before its
+    /// first request whether `PaneCreateRequest` can succeed. A plain
+    /// builder-built `Connected` leaves the field `None` (absent on the
+    /// wire): how old servers degrade.
+    pub fn build_connect_message(
+        &self,
+        client_id: &str,
+        readonly: bool,
+        allow_pane_create: bool,
+    ) -> ServerMessage {
+        let terminal = self.terminal.write();
+        let (cols, rows) = terminal.size();
+
+        let initial_screen = if self.send_initial_screen {
+            Some(terminal.export_screen_restore_sequence())
+        } else {
+            None
+        };
+
+        let badge = terminal.evaluate_badge();
+        let faint_alpha = Some(terminal.faint_text_alpha());
+        // The cwd in the handshake: the session terminal's own OSC 7 state
+        // first, else the mux factory's daemon-known pane path (card
+        // 01a1ce6a criterion 1 — a mirror's screen replay rarely carries an
+        // OSC 7, so the fallback is the usual mux answer). Locality rides
+        // the OSC 7 hostname under the SEC-128 rule; a cwd with no host is
+        // local by construction.
+        let (cwd, cwd_hostname, cwd_is_local) = match terminal.current_directory() {
+            Some(cwd) => {
+                let host = terminal.shell_integration().hostname().map(str::to_string);
+                let local =
+                    par_term_emu_core::shell_integration::osc7_host_is_local(host.as_deref());
+                (Some(cwd.to_string()), host, Some(local))
+            }
+            None => match &*self.mux_cwd.lock() {
+                Some((cwd, host)) => {
+                    let local =
+                        par_term_emu_core::shell_integration::osc7_host_is_local(host.as_deref());
+                    (Some(cwd.clone()), host.clone(), Some(local))
+                }
+                None => (None, None, None),
+            },
+        };
+        let mok_mode = Some(terminal.modify_other_keys_mode() as u32);
+
+        let store = terminal.all_graphics();
+        let graphics_panes = self.graphics_panes.read().clone();
+        let mut graphics: Vec<InlineImageFrame> = Vec::new();
+        let mut replay_bytes = 0usize;
+        for graphic in store.iter().rev() {
+            if graphics.len() >= MAX_CONNECT_REPLAY_FRAMES {
+                break;
+            }
+            let Some(mut frame) = inline_image_frame_struct(&terminal, graphic.id, None) else {
+                continue;
+            };
+            if let Some(panes) = &graphics_panes {
+                frame.pane = panes.lock().get(&graphic.id).cloned();
+            }
+            if replay_bytes + frame.data.len() > MAX_CONNECT_REPLAY_BYTES {
+                break;
+            }
+            replay_bytes += frame.data.len();
+            graphics.push(frame);
+        }
+        let skipped = store.len() - graphics.len();
+        if skipped > 0 {
+            crate::debug_error!(
+                "STREAMING",
+                "connect replay capped: {skipped} of {} graphic(s) skipped (frames <= {MAX_CONNECT_REPLAY_FRAMES}, bytes <= {MAX_CONNECT_REPLAY_BYTES})",
+                store.len()
+            );
+        }
+
+        let handshake_id = match &*self.connected_pane.read() {
+            Some(pane) => format!("pane-{}", *pane.lock()),
+            None => self.id.clone(),
+        };
+
+        ServerMessage::connected_builder(cols as u16, rows as u16, handshake_id)
+            .initial_screen(initial_screen)
+            .theme(self.theme.clone())
+            .badge(badge)
+            .faint_text_alpha(faint_alpha)
+            .cwd(cwd)
+            .cwd_hostname(cwd_hostname)
+            .cwd_is_local(cwd_is_local)
+            .modify_other_keys(mok_mode)
+            .client_id(Some(client_id.to_string()))
+            .readonly(Some(readonly))
+            .pointer_shape(terminal.pointer_shape().map(str::to_string))
+            .graphics(graphics)
+            .pane_create_allowed(Some(allow_pane_create && !readonly))
+            // ENH-045: the session terminal's own resize mode — a
+            // mirroring client gates its reflow on this to stay in
+            // lockstep (mux panes under [daemon] xterm-resize-reflow).
+            .pane_resize_reflow(Some(terminal.xterm_resize()))
+            // The borders of `initial_screen`, read under the same lock
+            // as the screen; absent when the session holds none.
+            .cell_borders(Self::border_snapshot_locked(&terminal))
+            .build()
+    }
+
+    /// The full-screen resync frame a client that lost broadcast frames
+    /// (`RecvError::Lagged`) applies to converge with the terminal again.
+    ///
+    /// The dropped frames may include pane output, and a lost frame is the
+    /// bare-ESC corruption: an escape byte that arrived inside the dropped
+    /// chunk never reaches the client's parser, and the next sequence's
+    /// tail (`22Gth`) paints as literal text. The screen-restore sequence
+    /// is the same in-band resync vehicle a workspace retarget pushes
+    /// (mux_factory mirror.rs); carried as an `Output` frame with no
+    /// damage generation, so the client full-scans instead of trusting a
+    /// stale row map.
+    pub fn screen_resync_frame(&self) -> ServerMessage {
+        ServerMessage::output_with_damage(
+            self.terminal.read().export_screen_restore_sequence(),
+            None,
+            Vec::new(),
+        )
+    }
+
+    /// The whole-replacement frames a client that lagged the broadcast
+    /// receives before the queued replay resumes (card 01a1ce56): the
+    /// screen, its borders, the mux pane-size status, the pane's process
+    /// lifecycle, and viewer presence. Every frame is a whole replacement or
+    /// a stored snapshot, so send-then-overwrite converges — dropped
+    /// roster/tree deltas are resynced separately by the ws loop's server
+    /// snapshots.
+    #[cfg_attr(not(feature = "mux"), allow(dead_code))]
+    pub fn lag_resync_frames(&self) -> Vec<ServerMessage> {
+        let mut frames = Vec::with_capacity(5);
+        frames.push(self.screen_resync_frame());
+        if let Some(borders) = self.border_snapshot_message() {
+            frames.push(borders);
+        }
+        if let Some(status) = self.pane_size_status() {
+            frames.push(status);
+        }
+        if let Some(process) = self.pane_process_status() {
+            frames.push(process);
+        }
+        frames.push(self.viewer_presence());
+        frames
+    }
+
+    /// Build ModeChanged messages for all active (non-default) terminal modes.
+    ///
+    /// Used to sync terminal mode state to clients connecting to existing sessions.
+    /// Returns a list of `ServerMessage::ModeChanged` for each mode that differs
+    /// from its default value.
+    pub fn build_mode_sync_messages(&self) -> Vec<ServerMessage> {
+        let terminal = self.terminal.write();
+        let mut messages = Vec::new();
+
+        // Mouse tracking mode
+        let mouse_mode = terminal.mouse_mode();
+        if mouse_mode != MouseMode::Off {
+            match mouse_mode {
+                MouseMode::X10 => Some("mouse_x10"),
+                MouseMode::Normal => Some("mouse_normal"),
+                MouseMode::ButtonEvent => Some("mouse_button_event"),
+                MouseMode::AnyEvent => Some("mouse_any_event"),
+                MouseMode::Off => {
+                    crate::debug_error!("STREAMING", "mouse mode changed to Off during mode sync");
+                    None
+                }
+            }
+            .into_iter()
+            .for_each(|name| messages.push(ServerMessage::mode_changed(name.to_string(), true)));
+        }
+
+        // Mouse encoding (if not default)
+        let mouse_encoding = terminal.mouse_encoding();
+        if mouse_encoding != MouseEncoding::Default {
+            match mouse_encoding {
+                MouseEncoding::Utf8 => Some("mouse_utf8"),
+                MouseEncoding::Sgr => Some("mouse_sgr"),
+                MouseEncoding::Urxvt => Some("mouse_urxvt"),
+                MouseEncoding::Default => {
+                    crate::debug_error!(
+                        "STREAMING",
+                        "mouse encoding changed to Default during mode sync"
+                    );
+                    None
+                }
+            }
+            .into_iter()
+            .for_each(|name| messages.push(ServerMessage::mode_changed(name.to_string(), true)));
+        }
+
+        // Bracketed paste mode (DECSET 2004)
+        if terminal.bracketed_paste() {
+            messages.push(ServerMessage::mode_changed(
+                "bracketed_paste".to_string(),
+                true,
+            ));
+        }
+
+        // Application cursor keys (DECCKM)
+        if terminal.application_cursor() {
+            messages.push(ServerMessage::mode_changed(
+                "application_cursor".to_string(),
+                true,
+            ));
+        }
+
+        // Application keypad mode (DECPAM, ESC =)
+        if terminal.application_keypad() {
+            messages.push(ServerMessage::mode_changed(
+                "application_keypad".to_string(),
+                true,
+            ));
+        }
+
+        // Focus tracking (DECSET 1004)
+        if terminal.focus_tracking() {
+            messages.push(ServerMessage::mode_changed(
+                "focus_tracking".to_string(),
+                true,
+            ));
+        }
+
+        // Cursor visibility (DECTCEM) - default is visible, so send if hidden
+        if !terminal.cursor().visible {
+            messages.push(ServerMessage::mode_changed(
+                "cursor_visible".to_string(),
+                false,
+            ));
+        }
+
+        // Alternate screen buffer
+        if terminal.is_alt_screen_active() {
+            messages.push(ServerMessage::mode_changed(
+                "alternate_screen".to_string(),
+                true,
+            ));
+        }
+
+        // Origin mode (DECOM)
+        if terminal.origin_mode() {
+            messages.push(ServerMessage::mode_changed("origin_mode".to_string(), true));
+        }
+
+        // Insert mode (IRM)
+        if terminal.insert_mode() {
+            messages.push(ServerMessage::mode_changed("insert_mode".to_string(), true));
+        }
+
+        // Auto-wrap mode (DECAWM) - default is true, so send if disabled
+        if !terminal.auto_wrap_mode() {
+            messages.push(ServerMessage::mode_changed("auto_wrap".to_string(), false));
+        }
+
+        messages
+    }
+
+    /// Set the PTY writer for handling client input
+    pub fn set_pty_writer(&self, writer: PtyWriterHandle) {
+        *self.pty_writer.write() = Some(writer);
+    }
+
+    /// Enqueue client input bytes for the session's PTY (QA-110).
+    ///
+    /// Every input-bearing client message (Input, Paste, Mouse,
+    /// FocusChange) routes through this one channel; a single blocking
+    /// drain task owns the PTY writes, so bytes reach the PTY in the order
+    /// the session loop accepted them. The previous shape — one
+    /// `spawn_blocking` writer per Input/Paste plus direct writes from the
+    /// async task for Mouse/FocusChange — raced for the PTY mutex with no
+    /// arrival-order guarantee (back-to-back keystrokes could arrive
+    /// "ba"), and let a blocked write freeze a tokio worker (the SEC-005
+    /// worker-freeze).
+    ///
+    /// The drain task holds only a [`Weak`](std::sync::Weak) reference to
+    /// this state: when the session is dropped its sender drops too, the
+    /// channel closes, and the task exits instead of leaking a blocking
+    /// thread per session.
+    ///
+    /// Bounded (QA-131): the channel holds at most
+    /// [`INPUT_QUEUE_MESSAGES`] chunks totaling at most
+    /// [`MAX_QUEUED_INPUT_BYTES`] bytes. A child that never reads stdin
+    /// stalls the drain task inside `write_all`; past the bounds the input
+    /// is dropped here — counted in
+    /// [`SessionMetrics::dropped_messages`] and logged at most once per
+    /// second — instead of growing session memory without limit. Ordering
+    /// of what survives is preserved either way.
+    pub(crate) fn enqueue_pty_input(self: &Arc<Self>, bytes: Vec<u8>) {
+        // Fast path: the drain task is up, hand it the bytes.
+        if let Some(tx) = self.pty_input_tx.read().as_ref().cloned() {
+            self.try_enqueue_pty_input(&tx, bytes);
+            return;
+        }
+
+        // First input after attach: create the channel and start the drain
+        // thread. The write lock makes create-once race-safe; the send runs
+        // under it so no input is lost between the empty check and the
+        // store.
+        //
+        // std channel, not tokio: a parked tokio `blocking_recv` can miss a
+        // `try_send` wakeup for as long as nothing else stirs the runtime;
+        // std's condvar wakeup has no runtime context to lose.
+        let mut guard = self.pty_input_tx.write();
+        if guard.is_none() {
+            let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(INPUT_QUEUE_MESSAGES);
+            let weak = Arc::downgrade(self);
+            // A detached std thread: it owns one blocking job for the
+            // session's lifetime and exits when the channel closes (the
+            // sender dies with the session) or the session is dropped.
+            let spawned = std::thread::Builder::new()
+                .name("pty-input-drain".to_string())
+                .spawn(move || Self::drain_pty_input(&weak, &rx));
+            match spawned {
+                Ok(_joined) => *guard = Some(tx),
+                Err(spawn_err) => {
+                    // The channel dies with the failed thread; leave the
+                    // sender unset so a later enqueue retries the slow
+                    // path instead of queuing into a drain that will never
+                    // run.
+                    crate::debug_error!(
+                        "STREAMING",
+                        "PTY input drain thread failed to spawn for session {}: {}",
+                        self.id,
+                        spawn_err
+                    );
+                }
+            }
+        }
+        if let Some(tx) = guard.as_ref() {
+            self.try_enqueue_pty_input(tx, bytes);
+        }
+    }
+
+    /// Body of the per-session drain thread: write each queued chunk to the
+    /// session's PTY writer, in queue order, until the channel closes or the
+    /// session is dropped.
+    fn drain_pty_input(weak: &std::sync::Weak<Self>, rx: &std::sync::mpsc::Receiver<Vec<u8>>) {
+        use std::io::Write;
+        use std::sync::mpsc::RecvTimeoutError;
+        loop {
+            let bytes = match rx.recv_timeout(DRAIN_IDLE_WAKE) {
+                Ok(bytes) => bytes,
+                // An idle wake only checks for a dropped session; the
+                // strong count avoids keeping the session alive to check.
+                Err(RecvTimeoutError::Timeout) => {
+                    if weak.strong_count() == 0 {
+                        break;
+                    }
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
+            };
+            let Some(session) = weak.upgrade() else {
+                break;
+            };
+            // Off the queue: release the budget whether this chunk is
+            // written or not.
+            session
+                .queued_input_bytes
+                .fetch_sub(bytes.len(), Ordering::Relaxed);
+            let writer = session.pty_writer.read().as_ref().cloned();
+            let Some(writer) = writer else {
+                session
+                    .metrics
+                    .dropped_messages
+                    .fetch_add(1, Ordering::Relaxed);
+                crate::debug_error!(
+                    "STREAMING",
+                    "PTY input dropped (no PTY writer) for session {}: {} bytes",
+                    session.id,
+                    bytes.len()
+                );
+                continue;
+            };
+            // Bounded lock wait: a writer held elsewhere must not strand
+            // later chunks silently. The chunk is never dropped on a
+            // timeout, which would lose or reorder keystrokes.
+            let mut logged_wait = false;
+            let mut w = loop {
+                if let Some(guard) = writer.try_lock_for(WRITER_LOCK_WAIT) {
+                    break guard;
+                }
+                if !logged_wait {
+                    logged_wait = true;
+                    crate::debug_error!(
+                        "STREAMING",
+                        "PTY writer for session {} held > {:?}; input waiting",
+                        session.id,
+                        WRITER_LOCK_WAIT
+                    );
+                }
+            };
+            if let Err(e) = w.write_all(&bytes).and_then(|_| w.flush()) {
+                crate::debug_error!(
+                    "STREAMING",
+                    "PTY input write error for session {}: {}",
+                    session.id,
+                    e
+                );
+                session.metrics.errors.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// Queue `bytes` for the PTY through the session's serialized input
+    /// path, the same path client `Input` messages take: they reach the PTY
+    /// in order with client input, under the same queue bounds, and the
+    /// call never blocks on the PTY writer.
+    pub fn send_input(self: &Arc<Self>, bytes: Vec<u8>) {
+        self.enqueue_pty_input(bytes);
+    }
+
+    /// Enqueue one chunk under the QA-131 bounds, dropping and counting on
+    /// overflow instead of blocking or growing.
+    fn try_enqueue_pty_input(&self, tx: &std::sync::mpsc::SyncSender<Vec<u8>>, bytes: Vec<u8>) {
+        let len = bytes.len();
+        if self.queued_input_bytes.load(Ordering::Relaxed) + len > MAX_QUEUED_INPUT_BYTES {
+            self.note_dropped_input(len, "over the byte budget");
+            return;
+        }
+        self.queued_input_bytes.fetch_add(len, Ordering::Relaxed);
+        match tx.try_send(bytes) {
+            Ok(()) => {}
+            Err(std::sync::mpsc::TrySendError::Full(_)) => {
+                self.queued_input_bytes.fetch_sub(len, Ordering::Relaxed);
+                self.note_dropped_input(len, "queue full");
+            }
+            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
+                self.queued_input_bytes.fetch_sub(len, Ordering::Relaxed);
+                // The drain task is gone (session dropped): the write side
+                // closing is an error condition, not backpressure.
+                self.metrics.errors.fetch_add(1, Ordering::Relaxed);
+                crate::debug_error!(
+                    "STREAMING",
+                    "PTY input queue closed for session {}; dropping {} bytes",
+                    self.id,
+                    len
+                );
+            }
+        }
+    }
+
+    /// Count a dropped input chunk in metrics and log it, at most once per
+    /// second so sustained overflow cannot flood the log.
+    fn note_dropped_input(&self, len: usize, why: &str) {
+        self.metrics
+            .dropped_messages
+            .fetch_add(1, Ordering::Relaxed);
+        let now = now_millis();
+        let last = self.last_input_drop_log_ms.load(Ordering::Relaxed);
+        if now.saturating_sub(last) >= 1000
+            && self
+                .last_input_drop_log_ms
+                .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+        {
+            crate::debug_error!(
+                "STREAMING",
+                "PTY input for session {} dropped ({}): {} bytes; total dropped messages now {}",
+                self.id,
+                why,
+                len,
+                self.metrics.dropped_messages.load(Ordering::Relaxed)
+            );
+        }
+    }
+
+    /// Get a clone of the output sender channel. Chunks may carry damage
+    /// ([`OutputChunk::with_damage`]); damage-less chunks are the
+    /// conservative default (no damage fields on the wire).
+    pub fn get_output_sender(&self) -> mpsc::Sender<OutputChunk> {
+        self.output_tx.clone()
+    }
+
+    /// Get a clone of the resize receiver
+    pub fn get_resize_receiver(
+        &self,
+    ) -> Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<(u16, u16)>>> {
+        Arc::clone(&self.resize_rx)
+    }
+
+    /// Broadcast a message to all clients in this session
+    pub fn broadcast(&self, msg: ServerMessage) {
+        match self.broadcast_tx.send(msg) {
+            Ok(_) => {
+                self.metrics.messages_sent.fetch_add(1, Ordering::Relaxed);
+            }
+            Err(_) => {
+                self.metrics
+                    .dropped_messages
+                    .fetch_add(1, Ordering::Relaxed);
+                // No receivers — normal when 0 clients connected
+            }
+        }
+    }
+
+    /// Run the output broadcaster loop for this session
+    ///
+    /// Batches queued [`OutputChunk`]s on the 16 ms window (and the 8 KiB
+    /// size cap), merging their damage as it goes (card 01a19ca4): chunks
+    /// without damage information poison the batch (the flush emits no
+    /// damage fields and a client full-scans); chunks that all carry
+    /// damage flush with the maximum generation and the coalesced union
+    /// of their ranges — every row any chunk changed is redrawn, and no
+    /// row that stayed clean is claimed.
+    ///
+    /// A batch never mixes kinds: a plain chunk arriving into a batch that
+    /// already holds damage-bearing chunks — or a damage-bearing chunk
+    /// arriving into a plain-poisoned batch — flushes first. Under load the
+    /// daemon's mark chunks (OSC 7/133 fragments that change no rows, so the
+    /// mux gate sends no damage line) arrive as plain chunks between
+    /// damage-bearing ones; letting them merge would erase the pending
+    /// frames' damage and force a client full-scan.
+    pub async fn output_broadcaster_loop(&self) {
+        let mut rx = self.output_rx.lock().await;
+        let mut buffer = String::new();
+        let mut batch: DamageBatch = None;
+        let mut last_flush = tokio::time::Instant::now();
+
+        const BATCH_WINDOW: Duration = Duration::from_millis(16);
+        const MAX_BATCH_SIZE: usize = 8192;
+
+        loop {
+            tokio::select! {
+                _ = self.shutdown.notified() => {
+                    crate::debug_info!("STREAMING", "Session {} broadcaster received shutdown signal", self.id);
+                    if !buffer.is_empty() {
+                        self.flush_output_batch(&mut buffer, &mut batch);
+                    }
+                    break;
+                }
+                msg = rx.recv() => {
+                    match msg {
+                        Some(chunk) => {
+                            if !chunk.data.is_empty() {
+                                #[cfg(feature = "mux")]
+                                if chunk.data.starts_with("\x1bc") && self.graphics_panes.read().is_some() {
+                                    if !buffer.is_empty() {
+                                        self.flush_output_batch(&mut buffer, &mut batch);
+                                    }
+                                    self.broadcast(ServerMessage::output_with_damage(chunk.data, None, Vec::new()));
+                                    // RIS invalidates the old border table and rows even when
+                                    // the replacement screen has no borders.
+                                    let CellBorderUpdate { sets, rows } = self
+                                        .border_stream
+                                        .lock()
+                                        .replace(&self.terminal.read());
+                                    self.broadcast(ServerMessage::cell_borders(sets, rows));
+                                    last_flush = tokio::time::Instant::now();
+                                    continue;
+                                }
+                                // A batch never mixes kinds (see the method
+                                // doc): the batch's kind follows its damage
+                                // state — `Some(Some(_))` holds only
+                                // damage-bearing chunks, `Some(None)` was
+                                // poisoned by a plain chunk. On a mismatch
+                                // with data pending, flush first so the
+                                // pending frames keep their damage; the
+                                // incoming chunk then starts a fresh
+                                // same-kind batch.
+                                let chunk_damaged = chunk.damage_generation.is_some();
+                                let batch_damaged = matches!(batch, Some(Some(_)));
+                                if batch.is_some() && chunk_damaged != batch_damaged {
+                                    self.flush_output_batch(&mut buffer, &mut batch);
+                                    self.metrics
+                                        .last_broadcast_time
+                                        .store(now_millis(), Ordering::Relaxed);
+                                    last_flush = tokio::time::Instant::now();
+                                }
+                                chunk.merge_into(&mut batch);
+                                buffer.push_str(&chunk.data);
+                                if buffer.len() > MAX_BATCH_SIZE {
+                                    self.flush_output_batch(&mut buffer, &mut batch);
+                                    self.metrics.last_broadcast_time.store(now_millis(), Ordering::Relaxed);
+                                    last_flush = tokio::time::Instant::now();
+                                }
+                            }
+                        }
+                        None => {
+                            if !buffer.is_empty() {
+                                self.flush_output_batch(&mut buffer, &mut batch);
+                            }
+                            break;
+                        }
+                    }
+                }
+                _ = tokio::time::sleep_until(last_flush + BATCH_WINDOW), if !buffer.is_empty() => {
+                    self.flush_output_batch(&mut buffer, &mut batch);
+                    self.metrics.last_broadcast_time.store(now_millis(), Ordering::Relaxed);
+                    last_flush = tokio::time::Instant::now();
+                }
+            }
+        }
+    }
+
+    /// Emit `buffer` as one `output` frame with the batch's merged damage,
+    /// then the border row update for the rows the batch changed (a session
+    /// that holds borders only), then clear both accumulators. Metrics match
+    /// the pre-damage loop: `bytes_sent` counts the text length only.
+    fn flush_output_batch(&self, buffer: &mut String, batch: &mut DamageBatch) {
+        let data_len = buffer.len();
+        let (generation, ranges) = match batch.take() {
+            // Already sorted and coalesced: `merge_into` accumulates on
+            // every damaged chunk.
+            Some(Some((gen, ranges))) => (
+                Some(gen),
+                ranges
+                    .into_iter()
+                    .map(|(start_row, end_row)| DamageRange { start_row, end_row })
+                    .collect::<Vec<DamageRange>>(),
+            ),
+            _ => (None, Vec::new()),
+        };
+        let msg = ServerMessage::output_with_damage(std::mem::take(buffer), generation, ranges);
+        self.broadcast(msg);
+        if let Some(msg) = self.border_update_message() {
+            self.broadcast(msg);
+        }
+        self.metrics
+            .bytes_sent
+            .fetch_add(data_len, Ordering::Relaxed);
+    }
+
+    /// The border row update following the output just broadcast: the
+    /// rows damaged in the terminal since the previous flush. `None` for a
+    /// session without borders or when nothing changed.
+    fn border_update_message(&self) -> Option<ServerMessage> {
+        let mut stream = self.border_stream.lock();
+        stream
+            .update(&self.terminal.read())
+            .map(|CellBorderUpdate { sets, rows }| ServerMessage::cell_border_rows(sets, rows))
+    }
+
+    /// Signal this session to shut down
+    pub fn shutdown(&self, reason: String) {
+        crate::debug_info!("STREAMING", "Shutting down session {}: {}", self.id, reason);
+        let msg = ServerMessage::shutdown(reason);
+        self.broadcast(msg);
+        // Detach the PTY writer so input arriving after shutdown hits the
+        // server's writer-detached guard (dropped, logged, counted) instead
+        // of queueing bytes for a process that is gone.
+        self.pty_writer.write().take();
+        self.shutdown.notify_waiters();
+    }
+
+    /// Get the number of clients connected to this session
+    pub fn client_count(&self) -> usize {
+        self.client_count.load(Ordering::Relaxed)
+    }
+
+    /// Check if this session is idle (no clients and past timeout)
+    pub fn is_idle(&self, timeout: Duration) -> bool {
+        if self.client_count() > 0 {
+            return false;
+        }
+        if let Some(last_disconnect) = *self.last_client_disconnect.read() {
+            last_disconnect.elapsed() >= timeout
+        } else {
+            false
+        }
+    }
+
+    /// Get session info for the /sessions endpoint
+    pub fn session_info(&self) -> SessionInfo {
+        let terminal = self.terminal.write();
+        let (cols, rows) = terminal.size();
+        let cwd = terminal.current_directory().map(|s| s.to_string());
+
+        let idle_seconds = if self.client_count() == 0 {
+            self.last_client_disconnect
+                .read()
+                .map(|t| t.elapsed().as_secs())
+                .unwrap_or(0)
+        } else {
+            0
+        };
+
+        SessionInfo {
+            id: self.id.clone(),
+            created: self.created_at,
+            clients: self.client_count(),
+            idle_seconds,
+            cols: cols as u16,
+            rows: rows as u16,
+            cwd,
+            messages_sent: self.metrics.messages_sent.load(Ordering::Relaxed),
+            bytes_sent: self.metrics.bytes_sent.load(Ordering::Relaxed),
+            input_bytes: self.metrics.input_bytes.load(Ordering::Relaxed),
+            errors: self.metrics.errors.load(Ordering::Relaxed),
+            dropped_messages: self.metrics.dropped_messages.load(Ordering::Relaxed),
+        }
+    }
+}
+
+impl std::fmt::Debug for StreamSessionState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StreamSessionState")
+            .field("id", &self.id)
+            .field("client_count", &self.client_count())
+            .field("created_at", &self.created_at)
+            .field("send_initial_screen", &self.send_initial_screen)
+            .finish()
+    }
+}
+
+/// Session information returned by the /sessions endpoint
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SessionInfo {
+    /// Session identifier
+    pub id: String,
+    /// Creation timestamp (Unix epoch seconds)
+    pub created: u64,
+    /// Number of connected clients
+    pub clients: usize,
+    /// Seconds since last client disconnected (0 if clients are connected)
+    pub idle_seconds: u64,
+    /// Terminal columns
+    pub cols: u16,
+    /// Terminal rows
+    pub rows: u16,
+    /// Current working directory
+    pub cwd: Option<String>,
+    /// Total messages sent to clients
+    pub messages_sent: usize,
+    /// Total output bytes sent
+    pub bytes_sent: usize,
+    /// Total input bytes received
+    pub input_bytes: usize,
+    /// Total errors encountered
+    pub errors: usize,
+    /// Total messages dropped
+    pub dropped_messages: usize,
+}
+
+// =============================================================================
+// Session Registry
+// =============================================================================
+
+/// Thread-safe registry of active sessions
+pub struct SessionRegistry {
+    sessions: parking_lot::RwLock<HashMap<String, Arc<StreamSessionState>>>,
+    max_sessions: usize,
+}
+
+impl SessionRegistry {
+    /// The reserved id of the metadata query session (`ws_session.rs`). It is
+    /// infrastructure, not a viewer seat: `/sessions` reporting already
+    /// excludes it (http.rs), so the max_sessions cap must not count it
+    /// either, or a connected metadata listener displaces a real session.
+    pub const METADATA_SESSION_ID: &'static str = "metadata";
+
+    /// Create a new session registry
+    pub fn new(max_sessions: usize) -> Self {
+        Self {
+            sessions: parking_lot::RwLock::new(HashMap::new()),
+            max_sessions,
+        }
+    }
+
+    /// Get a session by ID
+    pub fn get(&self, id: &str) -> Option<Arc<StreamSessionState>> {
+        self.sessions.read().get(id).cloned()
+    }
+
+    /// Insert a session. Returns error if max_sessions would be exceeded.
+    /// The reserved metadata query session is cap-exempt AND its presence
+    /// does not consume a viewer seat — real sessions always get the full
+    /// `max_sessions` seats.
+    pub fn insert(&self, id: String, session: Arc<StreamSessionState>) -> Result<()> {
+        let mut sessions = self.sessions.write();
+        let cap_exempt = id == Self::METADATA_SESSION_ID;
+        let real_count = sessions
+            .keys()
+            .filter(|existing| existing.as_str() != Self::METADATA_SESSION_ID)
+            .count();
+        if !cap_exempt && real_count >= self.max_sessions && !sessions.contains_key(&id) {
+            return Err(StreamingError::MaxSessionsReached);
+        }
+        sessions.insert(id, session);
+        Ok(())
+    }
+
+    /// Remove a session by ID
+    pub fn remove(&self, id: &str) -> Option<Arc<StreamSessionState>> {
+        self.sessions.write().remove(id)
+    }
+
+    /// Snapshot of every registered session
+    pub fn all(&self) -> Vec<Arc<StreamSessionState>> {
+        self.sessions.read().values().cloned().collect()
+    }
+
+    /// Get the number of active sessions
+    pub fn session_count(&self) -> usize {
+        self.sessions.read().len()
+    }
+
+    /// Get IDs of sessions that are idle past the given timeout
+    pub fn idle_sessions(&self, timeout: Duration) -> Vec<String> {
+        self.sessions
+            .read()
+            .iter()
+            .filter(|(_, s)| s.is_idle(timeout))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// List all sessions for the /sessions endpoint
+    pub fn list_sessions(&self) -> Vec<SessionInfo> {
+        self.sessions
+            .read()
+            .values()
+            .map(|s| s.session_info())
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Card 01a1ce56 criterion 2: the lag-resync recovery frames carry the
+    /// pane's CURRENT process lifecycle, so a viewer that lagged across an
+    /// exit transition converges on `exited` — this is the exact frame set
+    /// the ws loop sends after a broadcast `Lagged`.
+    #[test]
+    fn lag_resync_frames_carry_the_current_process_state() {
+        let session = StreamSessionState::new(
+            "lag-resync".into(),
+            Arc::new(RwLock::new(Terminal::new(80, 24))),
+            None,
+            true,
+        );
+        // No mux state yet: screen + presence only.
+        assert_eq!(session.lag_resync_frames().len(), 2);
+
+        // The exit transition the viewer lagged across.
+        session.update_pane_process(ServerMessage::PaneProcessState {
+            pane_id: "%3".into(),
+            state: "exited".into(),
+            exit_code: Some(5),
+        });
+        assert!(session.lag_resync_frames().iter().any(|f| matches!(
+            f,
+            ServerMessage::PaneProcessState { state, exit_code: Some(5), .. }
+                if state == "exited"
+        )));
+
+        // A respawn transition replaces the stored state.
+        session.update_pane_process(ServerMessage::PaneProcessState {
+            pane_id: "%3".into(),
+            state: "running".into(),
+            exit_code: None,
+        });
+        assert!(session.lag_resync_frames().iter().any(|f| matches!(
+            f,
+            ServerMessage::PaneProcessState { state, .. } if state == "running"
+        )));
+    }
+
+    #[test]
+    fn viewer_presence_composes_attach_web_mobile_and_pushes_leave() {
+        let session = StreamSessionState::new(
+            "presence".into(),
+            Arc::new(RwLock::new(Terminal::new(80, 24))),
+            None,
+            true,
+        );
+        let mut rx = session.broadcast_tx.subscribe();
+        let id = uuid::Uuid::new_v4();
+        session.viewer_join(id, "web");
+        assert!(
+            matches!(rx.try_recv().unwrap(), ServerMessage::ViewerPresence { count: 1, viewers, .. } if viewers == vec![format!("web:{id}")])
+        );
+        session.viewer_identity(id, "mobile");
+        assert!(
+            matches!(rx.try_recv().unwrap(), ServerMessage::ViewerPresence { count: 1, viewers, .. } if viewers == vec![format!("mobile:{id}")])
+        );
+        session.viewer_identity(id, "attach");
+        assert!(
+            rx.try_recv().is_err(),
+            "cannot impersonate an attach viewer"
+        );
+        session.update_mux_status(
+            ServerMessage::PaneSizeStatus {
+                cols: 80,
+                rows: 24,
+                column_viewer: Some("attach:7".into()),
+                row_viewer: Some("attach:7".into()),
+            },
+            vec!["attach:7".into()],
+        );
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            ServerMessage::PaneSizeStatus { .. }
+        ));
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            ServerMessage::ViewerPresence { count: 2, .. }
+        ));
+        session.viewer_leave(id);
+        assert!(
+            matches!(rx.try_recv().unwrap(), ServerMessage::ViewerPresence { count: 1, viewers, .. } if viewers == vec!["attach:7"])
+        );
+    }
+
+    #[tokio::test]
+    async fn test_session_state_creation() {
+        let terminal = Arc::new(RwLock::new(Terminal::new(80, 24)));
+        let session = StreamSessionState::new("test-session".to_string(), terminal, None, true);
+        assert_eq!(session.id, "test-session");
+        assert_eq!(session.client_count(), 0);
+        assert!(session.created_at > 0);
+    }
+
+    /// Card 01a16c40: the documented `Output.timestamp` contract. The field
+    /// is reserved but never populated, so every `output` frame the live
+    /// broadcaster emits carries no timestamp — standalone PTY sessions and
+    /// mux-backed pane mirrors both feed this loop, and JSON consumers see
+    /// the key omitted outright. Pinning the loop means wiring a clock into
+    /// the broadcast path cannot drift in silently.
+    #[tokio::test]
+    async fn output_broadcaster_frames_carry_no_timestamp() {
+        let terminal = Arc::new(RwLock::new(Terminal::new(80, 24)));
+        let session = Arc::new(StreamSessionState::new(
+            "ts".to_string(),
+            terminal,
+            None,
+            true,
+        ));
+        let mut rx = session.broadcast_tx.subscribe();
+        let tx = session.get_output_sender();
+        let broadcaster_session = Arc::clone(&session);
+        let broadcaster =
+            tokio::spawn(async move { broadcaster_session.output_broadcaster_loop().await });
+
+        tx.send(OutputChunk::plain("hello ".to_string()))
+            .await
+            .expect("queued");
+        tx.send(OutputChunk::plain("world".to_string()))
+            .await
+            .expect("queued");
+        // The 16 ms batch window flushes both chunks as one frame.
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        let mut saw_output = false;
+        while let Ok(msg) = rx.try_recv() {
+            if let ServerMessage::Output {
+                ref data,
+                timestamp,
+                ..
+            } = msg
+            {
+                saw_output = true;
+                assert_eq!(data.as_str(), "hello world");
+                assert!(
+                    timestamp.is_none(),
+                    "live output frames never carry a timestamp"
+                );
+                assert!(
+                    !serde_json::to_string(&msg)
+                        .expect("serializable")
+                        .contains("timestamp"),
+                    "JSON omits the absent field"
+                );
+            }
+        }
+        assert!(
+            saw_output,
+            "the batch-window flush produced an output frame"
+        );
+
+        session.shutdown("done".to_string());
+        broadcaster.await.expect("broadcaster task");
+    }
+
+    /// One drained broadcaster `Output` frame as a test tuple: (data,
+    /// damage generation, (start_row, end_row) ranges).
+    type Frame = (String, Option<u64>, Vec<(u32, u32)>);
+
+    /// A batch never mixes kinds: a plain chunk queued between two
+    /// damage-bearing chunks must not erase their damage. The three chunks
+    /// below land inside one 16 ms window, so the pre-boundary code merged
+    /// them into one frame and flushed it damageless — under load the
+    /// daemon's mark chunks (OSC 7/133, no rows changed, no damage line
+    /// from the mux gate) arrive exactly like this and every frame a client
+    /// drained carried `damage_generation: None`. The damage-bearing chunks
+    /// must flush with their own generation and ranges; the plain chunk
+    /// flushes as its own damageless frame.
+    #[tokio::test]
+    async fn output_broadcaster_plain_chunk_does_not_poison_pending_damage() {
+        let terminal = Arc::new(RwLock::new(Terminal::new(80, 24)));
+        let session = Arc::new(StreamSessionState::new(
+            "poison".to_string(),
+            terminal,
+            None,
+            true,
+        ));
+        let mut rx = session.broadcast_tx.subscribe();
+        let tx = session.get_output_sender();
+        let broadcaster_session = Arc::clone(&session);
+        let broadcaster =
+            tokio::spawn(async move { broadcaster_session.output_broadcaster_loop().await });
+
+        tx.send(OutputChunk::with_damage("A".into(), 5, vec![(0, 2)]))
+            .await
+            .expect("queued");
+        tx.send(OutputChunk::plain("\x1b]7;file:///tmp cwd\x07".into()))
+            .await
+            .expect("queued");
+        tx.send(OutputChunk::with_damage("B".into(), 6, vec![(4, 6)]))
+            .await
+            .expect("queued");
+        // The batch window flushes the final segment; the boundary flushes
+        // happen as each kind change arrives.
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        let mut frames: Vec<Frame> = Vec::new();
+        while let Ok(msg) = rx.try_recv() {
+            if let ServerMessage::Output {
+                data,
+                damage,
+                damage_generation,
+                ..
+            } = msg
+            {
+                frames.push((
+                    data,
+                    damage_generation,
+                    damage
+                        .iter()
+                        .map(|r| (r.start_row, r.end_row))
+                        .collect::<Vec<_>>(),
+                ));
+            }
+        }
+        assert_eq!(
+            frames,
+            vec![
+                ("A".to_string(), Some(5), vec![(0, 2)]),
+                ("\x1b]7;file:///tmp cwd\x07".to_string(), None, Vec::new()),
+                ("B".to_string(), Some(6), vec![(4, 6)]),
+            ],
+            "a plain chunk splits the batch instead of erasing the pending damage"
+        );
+
+        session.shutdown("done".to_string());
+        broadcaster.await.expect("broadcaster task");
+    }
+
+    /// The boundary also protects the reverse order: damage arriving into a
+    /// plain-poisoned batch flushes the plain frame first instead of staying
+    /// poisoned, so the damage chunk keeps its generation and ranges. A
+    /// plain-only stream still coalesces into one damageless frame (the
+    /// conservative default is unchanged).
+    #[tokio::test]
+    async fn output_broadcaster_damage_chunk_flushes_pending_plain_batch() {
+        let terminal = Arc::new(RwLock::new(Terminal::new(80, 24)));
+        let session = Arc::new(StreamSessionState::new(
+            "split-plain".to_string(),
+            terminal,
+            None,
+            true,
+        ));
+        let mut rx = session.broadcast_tx.subscribe();
+        let tx = session.get_output_sender();
+        let broadcaster_session = Arc::clone(&session);
+        let broadcaster =
+            tokio::spawn(async move { broadcaster_session.output_broadcaster_loop().await });
+
+        tx.send(OutputChunk::plain("\x1b]133;D\x07".into()))
+            .await
+            .expect("queued");
+        tx.send(OutputChunk::with_damage("C".into(), 7, vec![(1, 3)]))
+            .await
+            .expect("queued");
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        let mut frames: Vec<Frame> = Vec::new();
+        while let Ok(msg) = rx.try_recv() {
+            if let ServerMessage::Output {
+                data,
+                damage,
+                damage_generation,
+                ..
+            } = msg
+            {
+                frames.push((
+                    data,
+                    damage_generation,
+                    damage
+                        .iter()
+                        .map(|r| (r.start_row, r.end_row))
+                        .collect::<Vec<_>>(),
+                ));
+            }
+        }
+        assert_eq!(
+            frames,
+            vec![
+                ("\x1b]133;D\x07".to_string(), None, Vec::new()),
+                ("C".to_string(), Some(7), vec![(1, 3)]),
+            ],
+            "damage after a plain chunk flushes the plain frame instead of inheriting its poison"
+        );
+
+        session.shutdown("done".to_string());
+        broadcaster.await.expect("broadcaster task");
+    }
+
+    /// The Lagged recovery a ws client gets after losing broadcast frames:
+    /// an `Output` frame carrying the current screen-restore sequence, with
+    /// no damage generation so the client full-scans. A lost output frame
+    /// is the bare-ESC corruption, so the resync must carry the full
+    /// screen, not a delta.
+    #[test]
+    fn screen_resync_frame_carries_the_current_screen_without_damage() {
+        let mut terminal = Terminal::new(80, 24);
+        terminal.process(b"before resync\r\nresync marker");
+        let terminal = Arc::new(RwLock::new(terminal));
+        let session = StreamSessionState::new("resync".to_string(), terminal, None, true);
+
+        match session.screen_resync_frame() {
+            ServerMessage::Output {
+                data,
+                damage_generation,
+                ..
+            } => {
+                assert!(
+                    data.contains("resync marker"),
+                    "the resync replays the current screen, got {data:?}"
+                );
+                assert!(
+                    damage_generation.is_none(),
+                    "no damage generation: the client must full-scan"
+                );
+            }
+            other => panic!("expected an Output frame, got {other:?}"),
+        }
+    }
+
+    const BORDER_QUERY: &[u8] = b"\x1bP1+bcell-border;q\x1b\\";
+    const FULL_BORDER_REPLY: &str =
+        "\x1bP1+bcell-border;ok;1;pen,rect,half,center,palette,priority,style,round,outside,radius\x1b\\";
+    const RECT_CENTER_REPLY: &str = "\x1bP1+bcell-border;ok;1;rect,center\x1b\\";
+
+    /// The application's capability query, answered by the session terminal
+    /// as the PTY would see it.
+    fn border_query_reply(session: &StreamSessionState) -> String {
+        let mut terminal = session.terminal.write();
+        terminal.process(BORDER_QUERY);
+        String::from_utf8_lossy(&terminal.drain_responses()).into_owned()
+    }
+
+    /// A session advertises the cell-border protocol while any present
+    /// viewer declares support — so the application's capability query is
+    /// answered — with the features every declaring viewer can draw, and
+    /// withdraws the answer when the last declaring viewer leaves. An absent
+    /// viewer's declaration changes nothing.
+    #[test]
+    fn cell_border_gate_follows_the_declaring_viewers() {
+        let terminal = Arc::new(RwLock::new(Terminal::new(80, 24)));
+        let session = StreamSessionState::new("borders".to_string(), terminal, None, true);
+        let a = uuid::Uuid::new_v4();
+        let b = uuid::Uuid::new_v4();
+        let all = "pen,rect,half,center,palette,priority,style,round,outside,radius";
+        assert_eq!(
+            border_query_reply(&session),
+            "",
+            "no viewer: never answered"
+        );
+
+        session.viewer_cell_border_support(a, all);
+        assert_eq!(
+            border_query_reply(&session),
+            "",
+            "an absent viewer cannot declare"
+        );
+
+        session.viewer_join(a, "web");
+        session.viewer_cell_border_support(a, all);
+        assert!(
+            session.terminal.read().cell_borders_enabled(),
+            "the protocol is enabled for the stream"
+        );
+        assert_eq!(border_query_reply(&session), FULL_BORDER_REPLY);
+
+        session.viewer_join(b, "web");
+        session.viewer_cell_border_support(b, "rect,center");
+        assert_eq!(border_query_reply(&session), RECT_CENTER_REPLY);
+        assert!(session.viewer_declares_cell_borders(b));
+
+        // An empty list withdraws b's declaration: a alone draws everything.
+        session.viewer_cell_border_support(b, "");
+        assert!(!session.viewer_declares_cell_borders(b));
+        assert_eq!(border_query_reply(&session), FULL_BORDER_REPLY);
+
+        // A list of unknown names only is empty too.
+        session.viewer_cell_border_support(b, "teleport");
+        assert!(!session.viewer_declares_cell_borders(b));
+
+        session.viewer_leave(a);
+        assert_eq!(
+            border_query_reply(&session),
+            "",
+            "no declaring viewer: withdrawn"
+        );
+        assert!(
+            session.terminal.read().cell_borders_enabled(),
+            "storing stays on once enabled: the state stays faithful"
+        );
+        session.viewer_leave(b);
+    }
+
+    /// `cell_border_support` is capped at the protocol's payload length: a
+    /// longer declaration is dropped whole and leaves the gate as it was.
+    #[test]
+    fn an_oversized_cell_border_declaration_is_dropped() {
+        let terminal = Arc::new(RwLock::new(Terminal::new(80, 24)));
+        let session = StreamSessionState::new("cap".to_string(), terminal, None, true);
+        let a = uuid::Uuid::new_v4();
+        session.viewer_join(a, "web");
+        let long = "pen,".repeat(100);
+        session.viewer_cell_border_support(a, &long);
+        assert!(!session.viewer_declares_cell_borders(a));
+        assert_eq!(border_query_reply(&session), "");
+        session.viewer_leave(a);
+    }
+
+    /// A bordered session's `Connected` carries the snapshot taken with the
+    /// screen; a session without borders carries none.
+    #[test]
+    fn connect_message_carries_the_border_snapshot() {
+        let mut terminal = Terminal::new(80, 24);
+        terminal.set_cell_borders(true);
+        terminal.process(b"\x1b[2;3H\x1bP1+bcell-border;set;3;16;fg;0;0;1;4\x1b\\");
+        let terminal = Arc::new(RwLock::new(terminal));
+        let session = StreamSessionState::new("snap".to_string(), terminal, None, true);
+        match session.build_connect_message("client-1", false, false) {
+            ServerMessage::Connected {
+                cell_borders,
+                initial_screen,
+                ..
+            } => {
+                let borders = cell_borders.expect("a bordered session carries its snapshot");
+                assert_eq!(borders.sets.len(), 1);
+                assert_eq!(borders.sets[0].id, 1);
+                assert_eq!(borders.sets[0].set.strokes[0].width, 16);
+                assert_eq!(
+                    borders
+                        .rows
+                        .iter()
+                        .map(|r| (r.row, r.runs[0].col, r.runs[0].len))
+                        .collect::<Vec<_>>(),
+                    vec![(1, 2, 4)]
+                );
+                assert!(initial_screen.is_some());
+            }
+            other => panic!("expected Connected, got {other:?}"),
+        }
+        let plain = StreamSessionState::new(
+            "plain".to_string(),
+            Arc::new(RwLock::new(Terminal::new(80, 24))),
+            None,
+            true,
+        );
+        match plain.build_connect_message("client-2", false, false) {
+            ServerMessage::Connected { cell_borders, .. } => assert!(cell_borders.is_none()),
+            other => panic!("expected Connected, got {other:?}"),
+        }
+    }
+
+    /// The output broadcaster follows each Output frame of a bordered
+    /// session with the border row update for the rows it changed, and
+    /// sends nothing border-related for a session without borders.
+    #[tokio::test]
+    async fn output_broadcaster_follows_output_with_border_rows() {
+        let mut terminal = Terminal::new(80, 24);
+        terminal.set_cell_borders(true);
+        let terminal = Arc::new(RwLock::new(terminal));
+        let session = Arc::new(StreamSessionState::new(
+            "rows".to_string(),
+            Arc::clone(&terminal),
+            None,
+            true,
+        ));
+        let tx = session.get_output_sender();
+        let mut rx = session.broadcast_tx.subscribe();
+        let broadcaster = tokio::spawn({
+            let session = Arc::clone(&session);
+            async move { session.output_broadcaster_loop().await }
+        });
+
+        // Text alone on a session without borders: one frame, no borders.
+        tx.send(OutputChunk::plain("hello".to_string()))
+            .await
+            .unwrap();
+        let first = rx.recv().await.unwrap();
+        assert!(matches!(first, ServerMessage::Output { .. }));
+        assert!(
+            rx.try_recv().is_err(),
+            "no border frame for a borderless session"
+        );
+
+        // A border command reaching the terminal between two chunks.
+        terminal
+            .write()
+            .process(b"\x1b[2;3H\x1bP1+bcell-border;set;3;16;fg;0;0;1;4\x1b\\");
+        tx.send(OutputChunk::plain(String::new())).await.unwrap();
+        tx.send(OutputChunk::plain("!".to_string())).await.unwrap();
+        let mut frames = Vec::new();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while frames.len() < 2 {
+            let Ok(frame) = tokio::time::timeout_at(deadline, rx.recv()).await else {
+                break;
+            };
+            match frame {
+                Ok(ServerMessage::ViewerPresence { .. }) => continue,
+                Ok(frame) => frames.push(frame),
+                Err(_) => break,
+            }
+        }
+        assert!(
+            matches!(frames[0], ServerMessage::Output { .. }),
+            "the output frame first"
+        );
+        match &frames[1] {
+            ServerMessage::CellBorderRows { sets, rows } => {
+                assert_eq!(
+                    sets.len(),
+                    1,
+                    "the set is defined with the first row that uses it"
+                );
+                assert_eq!(
+                    rows.iter()
+                        .map(|r| (r.row, r.runs.len()))
+                        .collect::<Vec<_>>(),
+                    vec![(1, 1)]
+                );
+            }
+            other => panic!("expected border rows after the output, got {other:?}"),
+        }
+        session.shutdown("done".to_string());
+        let _ = broadcaster.await;
+    }
+
+    /// Card 01a0efb2: `initial_screen` carries the terminal's scrollback,
+    /// not just the live screen, so a late joiner sees history. The payload
+    /// must replay into a fresh same-size terminal with the history in its
+    /// scrollback and the live screen intact.
+    #[tokio::test]
+    async fn connect_message_initial_screen_carries_scrollback_history() {
+        let mut terminal = Terminal::new(80, 24);
+        for line in 0..30 {
+            terminal.process(format!("HISTORY-{line:02}\r\n").as_bytes());
+        }
+        terminal.process(b"LIVE-PROMPT> ");
+        let terminal = Arc::new(RwLock::new(terminal));
+        let session = StreamSessionState::new("hist".to_string(), terminal, None, true);
+
+        let screen = match session.build_connect_message("client-1", false, false) {
+            ServerMessage::Connected { initial_screen, .. } => {
+                initial_screen.expect("send_initial_screen=true produces a payload")
+            }
+            other => panic!("expected Connected, got {other:?}"),
+        };
+        assert!(
+            screen.contains("HISTORY-05"),
+            "scrolled-off history rides initial_screen"
+        );
+
+        let mut fresh = Terminal::new(80, 24);
+        fresh.process(screen.as_bytes());
+        assert!(
+            fresh
+                .export_scrollback(crate::terminal::ExportFormat::Plain, None)
+                .contains("HISTORY-05"),
+            "the replayed history sits in the fresh terminal's scrollback"
+        );
+        let visible = fresh.export_visible_screen_styled();
+        assert!(visible.contains("LIVE-PROMPT"), "the live screen is intact");
+        assert!(
+            !visible.contains("HISTORY-05"),
+            "history is not on the visible screen"
+        );
+    }
+    #[tokio::test]
+    async fn test_session_state_client_count() {
+        let terminal = Arc::new(RwLock::new(Terminal::new(80, 24)));
+        let session = StreamSessionState::new("sess".to_string(), terminal, None, true);
+
+        assert_eq!(session.client_count(), 0);
+        assert!(session.try_add_client(0)); // 0 = unlimited
+        assert_eq!(session.client_count(), 1);
+        assert!(session.try_add_client(0));
+        assert_eq!(session.client_count(), 2);
+        session.remove_client();
+        assert_eq!(session.client_count(), 1);
+        session.remove_client();
+        assert_eq!(session.client_count(), 0);
+    }
+    #[tokio::test]
+    async fn test_session_state_idle_detection() {
+        let terminal = Arc::new(RwLock::new(Terminal::new(80, 24)));
+        let session = StreamSessionState::new("sess".to_string(), terminal, None, true);
+
+        // No clients, no disconnect time yet → not idle
+        assert!(!session.is_idle(Duration::from_secs(1)));
+
+        // Add and remove a client to set disconnect time
+        session.try_add_client(0);
+        session.remove_client();
+
+        // Just disconnected, should not be idle with long timeout
+        assert!(!session.is_idle(Duration::from_secs(3600)));
+
+        // Should be idle with zero timeout
+        assert!(session.is_idle(Duration::from_secs(0)));
+    }
+
+    /// Kanban 01a1c25c: the pane-create capability rides `Connected`.
+    /// Three wire shapes: (a) a builder-built `Connected` without the
+    /// capability leaves the field `None` — absent on the wire, the same
+    /// degradation a pre-feature server produces; (b) allow + writable
+    /// stamps `Some(true)` and survives the pb round trip as present-true;
+    /// (c) a read-only connection forces `Some(false)` even when the
+    /// config flag is on.
+    #[test]
+    fn connect_message_pane_create_allowed_wire_shapes() {
+        use crate::streaming::proto::pb;
+        use prost::Message as _;
+
+        // (a) unset: absent on the wire
+        let unset = ServerMessage::connected_builder(80, 24, "s".to_string()).build();
+        let ServerMessage::Connected {
+            pane_create_allowed,
+            ..
+        } = &unset
+        else {
+            panic!("expected Connected");
+        };
+        assert_eq!(pane_create_allowed, &None, "unset stays absent");
+        let wire: pb::ServerMessage = (&unset).into();
+        let bytes = wire.encode_to_vec();
+        let back = ServerMessage::try_from(pb::ServerMessage::decode(&*bytes).unwrap()).unwrap();
+        let ServerMessage::Connected {
+            pane_create_allowed,
+            ..
+        } = back
+        else {
+            panic!("expected Connected");
+        };
+        assert_eq!(pane_create_allowed, None);
+
+        // (b) allow + writable: present and true
+        let session = StreamSessionState::new(
+            "pca".to_string(),
+            Arc::new(RwLock::new(Terminal::new(80, 24))),
+            None,
+            true,
+        );
+        let allowed = session.build_connect_message("client-1", false, true);
+        let ServerMessage::Connected {
+            pane_create_allowed,
+            ..
+        } = allowed
+        else {
+            panic!("expected Connected");
+        };
+        assert_eq!(pane_create_allowed, Some(true));
+
+        // (c) read-only forces false even with the allow flag on
+        let readonly = session.build_connect_message("client-1", true, true);
+        let ServerMessage::Connected {
+            pane_create_allowed,
+            ..
+        } = readonly
+        else {
+            panic!("expected Connected");
+        };
+        assert_eq!(pane_create_allowed, Some(false));
+    }
+
+    #[tokio::test]
+    async fn pty_input_queue_is_bounded_against_a_stalled_writer() {
+        /// A writer that blocks mid-write until the gate receiver is
+        /// dropped: the bounded `sync_channel` fills on the first byte and
+        /// every later `send` parks. That is the "child never reads stdin"
+        /// stall the byte budget exists for.
+        struct StalledWriter(std::sync::mpsc::SyncSender<u8>);
+        impl std::io::Write for StalledWriter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                for byte in buf {
+                    self.0.send(*byte).map_err(std::io::Error::other)?;
+                }
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let terminal = Arc::new(RwLock::new(Terminal::new(80, 24)));
+        let session = Arc::new(StreamSessionState::new(
+            "stall".to_string(),
+            terminal,
+            None,
+            true,
+        ));
+        let (gate_tx, gate_rx) = std::sync::mpsc::sync_channel::<u8>(1);
+        session.set_pty_writer(Arc::new(Mutex::new(Box::new(StalledWriter(gate_tx)))));
+
+        // 10 MiB of input in 64 KiB chunks against a drain task that
+        // stalls inside the first write: the queue must stay inside its
+        // byte budget and the overflow must be counted, not absorbed.
+        let chunk = vec![b'x'; 64 * 1024];
+        for _ in 0..160 {
+            session.enqueue_pty_input(chunk.clone());
+        }
+        assert!(
+            session.queued_input_bytes.load(Ordering::Relaxed) <= MAX_QUEUED_INPUT_BYTES,
+            "queued bytes {} must stay under the {} byte budget",
+            session.queued_input_bytes.load(Ordering::Relaxed),
+            MAX_QUEUED_INPUT_BYTES
+        );
+        assert!(
+            session.metrics.dropped_messages.load(Ordering::Relaxed) > 0,
+            "input past the budget must be dropped and counted"
+        );
+
+        // Release the stalled writer so the drain task can drain what
+        // remains and exit with the session instead of parking a blocking
+        // thread past the end of the test.
+        drop(gate_rx);
+        session.enqueue_pty_input(b"tail".to_vec());
+    }
+    /// A `Write` whose bytes the test can read back through a shared handle.
+    #[derive(Clone, Default)]
+    struct SharedSink(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for SharedSink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Block until the sink holds exactly `want`, or panic after 5 s.
+    fn wait_for_bytes(sink: &SharedSink, want: &[u8]) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while sink.0.lock().as_slice() != want {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "writer holds {:?}, want {:?}",
+                String::from_utf8_lossy(&sink.0.lock()),
+                String::from_utf8_lossy(want)
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn send_input_is_written_through_the_drain() {
+        let terminal = Arc::new(RwLock::new(Terminal::new(80, 24)));
+        let session = Arc::new(StreamSessionState::new(
+            "send-input".to_string(),
+            terminal,
+            None,
+            true,
+        ));
+        let sink = SharedSink::default();
+        session.set_pty_writer(Arc::new(Mutex::new(Box::new(sink.clone()))));
+
+        session.send_input(b"echo hi\n".to_vec());
+        wait_for_bytes(&sink, b"echo hi\n");
+        assert_eq!(session.metrics.dropped_messages.load(Ordering::Relaxed), 0);
+    }
+
+    /// An idle drain parks on its channel across several idle wakes, then
+    /// still writes the next chunk promptly: the timeout path loops back to
+    /// the channel instead of exiting or erroring.
+    #[test]
+    fn drain_idles_without_polling() {
+        let terminal = Arc::new(RwLock::new(Terminal::new(80, 24)));
+        let session = Arc::new(StreamSessionState::new(
+            "idle".to_string(),
+            terminal,
+            None,
+            true,
+        ));
+        let sink = SharedSink::default();
+        session.set_pty_writer(Arc::new(Mutex::new(Box::new(sink.clone()))));
+
+        // Start the drain, then leave it idle past two DRAIN_IDLE_WAKEs.
+        session.send_input(b"a".to_vec());
+        wait_for_bytes(&sink, b"a");
+        std::thread::sleep(DRAIN_IDLE_WAKE * 2 + Duration::from_millis(100));
+        assert_eq!(session.metrics.errors.load(Ordering::Relaxed), 0);
+
+        let sent = std::time::Instant::now();
+        session.send_input(b"b".to_vec());
+        wait_for_bytes(&sink, b"ab");
+        assert!(
+            sent.elapsed() < Duration::from_secs(1),
+            "an idle drain took {:?} to write",
+            sent.elapsed()
+        );
+    }
+
+    /// A writer held elsewhere delays input but never drops or reorders it:
+    /// the drain keeps waiting past its lock timeout and writes every chunk
+    /// in order once the holder releases.
+    #[test]
+    fn a_held_writer_delays_input_without_dropping_it() {
+        let terminal = Arc::new(RwLock::new(Terminal::new(80, 24)));
+        let session = Arc::new(StreamSessionState::new(
+            "held".to_string(),
+            terminal,
+            None,
+            true,
+        ));
+        let sink = SharedSink::default();
+        let writer: PtyWriterHandle = Arc::new(Mutex::new(Box::new(sink.clone())));
+        session.set_pty_writer(Arc::clone(&writer));
+
+        let held = writer.lock();
+        session.send_input(b"1".to_vec());
+        session.send_input(b"2".to_vec());
+        std::thread::sleep(WRITER_LOCK_WAIT + Duration::from_millis(200));
+        assert!(sink.0.lock().is_empty(), "nothing is written while held");
+        drop(held);
+
+        wait_for_bytes(&sink, b"12");
+        assert_eq!(session.metrics.dropped_messages.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn test_session_registry_basic() {
+        let registry = SessionRegistry::new(10);
+        assert_eq!(registry.session_count(), 0);
+
+        let terminal = Arc::new(RwLock::new(Terminal::new(80, 24)));
+        let session = Arc::new(StreamSessionState::new(
+            "s1".to_string(),
+            terminal,
+            None,
+            true,
+        ));
+
+        registry
+            .insert("s1".to_string(), Arc::clone(&session))
+            .unwrap();
+        assert_eq!(registry.session_count(), 1);
+
+        let retrieved = registry.get("s1");
+        assert!(retrieved.is_some());
+        assert_eq!(retrieved.unwrap().id, "s1");
+
+        assert!(registry.get("s2").is_none());
+
+        let removed = registry.remove("s1");
+        assert!(removed.is_some());
+        assert_eq!(registry.session_count(), 0);
+    }
+    #[tokio::test]
+    async fn test_session_registry_max_sessions() {
+        let registry = SessionRegistry::new(2);
+
+        for i in 0..2 {
+            let terminal = Arc::new(RwLock::new(Terminal::new(80, 24)));
+            let session = Arc::new(StreamSessionState::new(
+                format!("s{}", i),
+                terminal,
+                None,
+                true,
+            ));
+            registry.insert(format!("s{}", i), session).unwrap();
+        }
+
+        // Third insert should fail
+        let terminal = Arc::new(RwLock::new(Terminal::new(80, 24)));
+        let session = Arc::new(StreamSessionState::new(
+            "s2".to_string(),
+            terminal,
+            None,
+            true,
+        ));
+        let result = registry.insert("s2".to_string(), session);
+        assert!(result.is_err());
+        assert!(matches!(
+            result.unwrap_err(),
+            StreamingError::MaxSessionsReached
+        ));
+    }
+
+    /// The reserved metadata query session is infrastructure, not a viewer
+    /// seat (card 01a1eba6): it must insert even when the registry is full,
+    /// and its presence must not shrink the seat count for real sessions.
+    #[tokio::test]
+    async fn test_session_registry_metadata_session_is_cap_exempt() {
+        let registry = SessionRegistry::new(2);
+        let mk = |id: &str| {
+            Arc::new(StreamSessionState::new(
+                id.to_string(),
+                Arc::new(RwLock::new(Terminal::new(80, 24))),
+                None,
+                true,
+            ))
+        };
+        registry
+            .insert(
+                SessionRegistry::METADATA_SESSION_ID.to_string(),
+                mk("metadata"),
+            )
+            .expect("metadata inserts into an empty registry");
+        registry.insert("a".to_string(), mk("a")).expect("a");
+        registry.insert("b".to_string(), mk("b")).expect("b");
+        assert!(registry.session_count() == 3);
+        // The registry is full of real sessions; the metadata id still
+        // re-inserts (it is a lookup shell, re-created per listener).
+        registry
+            .insert(
+                SessionRegistry::METADATA_SESSION_ID.to_string(),
+                mk("metadata"),
+            )
+            .expect("metadata re-inserts at full cap");
+        // Real sessions remain capped at max_sessions.
+        assert!(matches!(
+            registry.insert("c".to_string(), mk("c")),
+            Err(StreamingError::MaxSessionsReached)
+        ));
+        // Registry holds: metadata + the two real sessions ("c" was refused).
+        assert!(registry.session_count() == 3);
+    }
+    #[tokio::test]
+    async fn test_session_registry_list_sessions() {
+        let registry = SessionRegistry::new(10);
+
+        let terminal = Arc::new(RwLock::new(Terminal::new(80, 24)));
+        let session = Arc::new(StreamSessionState::new(
+            "s1".to_string(),
+            terminal,
+            None,
+            true,
+        ));
+        registry.insert("s1".to_string(), session).unwrap();
+
+        let sessions = registry.list_sessions();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].id, "s1");
+        assert_eq!(sessions[0].cols, 80);
+        assert_eq!(sessions[0].rows, 24);
+    }
+    #[tokio::test]
+    async fn test_session_info_serialization() {
+        let info = SessionInfo {
+            id: "test".to_string(),
+            created: 1234567890,
+            clients: 2,
+            idle_seconds: 0,
+            cols: 80,
+            rows: 24,
+            cwd: Some("/home/user".to_string()),
+            messages_sent: 0,
+            bytes_sent: 0,
+            input_bytes: 0,
+            errors: 0,
+            dropped_messages: 0,
+        };
+
+        let json = serde_json::to_string(&info).unwrap();
+        assert!(json.contains("\"id\":\"test\""));
+        assert!(json.contains("\"clients\":2"));
+        assert!(json.contains("\"cols\":80"));
+    }
+    #[tokio::test]
+    async fn test_session_registry_get_nonexistent() {
+        let registry = SessionRegistry::new(10);
+        assert!(registry.get("nonexistent").is_none());
+    }
+    #[tokio::test]
+    async fn test_session_registry_remove_existing() {
+        let registry = SessionRegistry::new(10);
+        let terminal = Arc::new(RwLock::new(Terminal::new(80, 24)));
+        let session = Arc::new(StreamSessionState::new(
+            "test".to_string(),
+            terminal,
+            None,
+            true,
+        ));
+
+        registry
+            .insert("test".to_string(), Arc::clone(&session))
+            .unwrap();
+        assert_eq!(registry.session_count(), 1);
+
+        let removed = registry.remove("test");
+        assert!(removed.is_some());
+        assert_eq!(removed.unwrap().id, "test");
+        assert_eq!(registry.session_count(), 0);
+    }
+    #[tokio::test]
+    async fn test_session_registry_remove_nonexistent() {
+        let registry = SessionRegistry::new(10);
+        assert!(registry.remove("nonexistent").is_none());
+    }
+    #[tokio::test]
+    async fn test_session_registry_replace_existing() {
+        let registry = SessionRegistry::new(2);
+        let terminal1 = Arc::new(RwLock::new(Terminal::new(80, 24)));
+        let session1 = Arc::new(StreamSessionState::new(
+            "test".to_string(),
+            terminal1,
+            None,
+            true,
+        ));
+
+        registry
+            .insert("test".to_string(), Arc::clone(&session1))
+            .unwrap();
+        assert_eq!(registry.session_count(), 1);
+
+        // Replace with new session (same ID, should not count toward limit)
+        let terminal2 = Arc::new(RwLock::new(Terminal::new(100, 30)));
+        let session2 = Arc::new(StreamSessionState::new(
+            "test".to_string(),
+            terminal2,
+            None,
+            true,
+        ));
+        let result = registry.insert("test".to_string(), session2);
+        assert!(result.is_ok());
+        assert_eq!(registry.session_count(), 1);
+
+        let retrieved = registry.get("test").unwrap();
+        assert_eq!(retrieved.terminal.write().grid().cols(), 100);
+    }
+    #[tokio::test]
+    async fn test_session_registry_multiple_sessions() {
+        let registry = SessionRegistry::new(10);
+
+        for i in 0..5 {
+            let terminal = Arc::new(RwLock::new(Terminal::new(80, 24)));
+            let session = Arc::new(StreamSessionState::new(
+                format!("s{}", i),
+                terminal,
+                None,
+                true,
+            ));
+            registry.insert(format!("s{}", i), session).unwrap();
+        }
+        assert_eq!(registry.session_count(), 5);
+
+        // Verify all sessions can be retrieved
+        for i in 0..5 {
+            assert!(registry.get(&format!("s{}", i)).is_some());
+        }
+
+        // Remove some sessions
+        registry.remove("s1");
+        registry.remove("s3");
+        assert_eq!(registry.session_count(), 3);
+
+        assert!(registry.get("s0").is_some());
+        assert!(registry.get("s1").is_none());
+        assert!(registry.get("s2").is_some());
+        assert!(registry.get("s3").is_none());
+        assert!(registry.get("s4").is_some());
+    }
+    #[tokio::test]
+    async fn test_session_registry_zero_capacity() {
+        let registry = SessionRegistry::new(0);
+        let terminal = Arc::new(RwLock::new(Terminal::new(80, 24)));
+        let session = Arc::new(StreamSessionState::new(
+            "test".to_string(),
+            terminal,
+            None,
+            true,
+        ));
+
+        let result = registry.insert("test".to_string(), session);
+        assert!(result.is_err());
+        assert!(matches!(
+            result.unwrap_err(),
+            StreamingError::MaxSessionsReached
+        ));
+    }
+
+    #[tokio::test]
+    async fn shutdown_detaches_the_pty_writer() {
+        let terminal = Arc::new(RwLock::new(Terminal::new(80, 24)));
+        let session = StreamSessionState::new("writer-detach".to_string(), terminal, None, true);
+        session.set_pty_writer(Arc::new(Mutex::new(Box::new(Vec::<u8>::new()))));
+        assert!(session.pty_writer.read().is_some());
+
+        session.shutdown("pane closed".to_string());
+
+        // Input arriving after shutdown must hit the server's
+        // writer-detached guard (dropped, logged, counted), not queue
+        // bytes for a process that is gone.
+        assert!(session.pty_writer.read().is_none());
+    }
+}
+
+#[test]
+fn output_batch_damage_merges_union_max_generation_and_a_plain_chunk_poisons() {
+    // Two damaged chunks: the union coalesces (touching ranges merge),
+    // the generation takes the max.
+    let mut batch: DamageBatch = None;
+    OutputChunk::with_damage("a".into(), 5, vec![(0, 2)]).merge_into(&mut batch);
+    OutputChunk::with_damage("b".into(), 9, vec![(10, 11), (2, 5)]).merge_into(&mut batch);
+    assert_eq!(batch, Some(Some((9, vec![(0, 5), (10, 11)]))));
+
+    // One chunk without damage information poisons the batch: absent
+    // fields on the flush, the conservative direction.
+    OutputChunk::plain("c".into()).merge_into(&mut batch);
+    assert_eq!(batch, Some(None));
+
+    // A fresh batch poisoned from the first chunk stays poisoned.
+    let mut fresh: DamageBatch = None;
+    OutputChunk::plain("x".into()).merge_into(&mut fresh);
+    assert_eq!(fresh, Some(None));
+}

@@ -4,7 +4,7 @@
 """`agent sessions`, with nothing else: the sessions to pick one from.
 
 Two groups, **On this machine** and **On Datalayer**; each row a session
-with its uid, its state, its kind, its agent or application, its title or
+with its uid, its state, its kind, its agent or agent, its title or
 first words, its turns and when it started. Arrow keys or a row's number
 choose (Page Up and Page Down move by a page, Home and End go to the first
 and the last row), typing filters, Enter resumes the session where it lives, and one
@@ -42,6 +42,7 @@ from agent_runtimes.agent.paused import (
     grouped,
 )
 from agent_runtimes.agent.session_table import cells_of_row, table_lines
+from agent_runtimes.agents.record import session_kind_label
 
 
 @dataclass(frozen=True)
@@ -68,7 +69,7 @@ ACTIONS: Tuple[Action, ...] = (
         "start_over",
         "c-n",
         "Ctrl-N",
-        "start over (a new session of the same agent or application, with nothing "
+        "start over (a new session of the same agent or agent, with nothing "
         "of this conversation; this one is left as it is)",
     ),
 )
@@ -109,7 +110,7 @@ def why_not(action: str, row: Paused, *, signed_in: bool = True) -> str:
         if row.state == "ended":
             what = (
                 "was a seat of a team run that ended; an ended run is not resumed"
-                if row.team_run or row.app_uid.startswith("team:")
+                if row.team_run or row.agentspec_uid.startswith("team:")
                 else "ended; an ended session is not resumed"
             )
             return (
@@ -138,7 +139,7 @@ def why_not(action: str, row: Paused, *, signed_in: bool = True) -> str:
         if row.state == "open":
             return f"Session {row.uid} is open: pause it first, then end it."
         if row.deployment_uid or row.team_run:
-            return f"Session {row.uid} is ended where it runs: at its application's address, or with its team run."
+            return f"Session {row.uid} is ended where it runs: at its agent's address, or with its team run."
         return ""
     if action == "transfer":
         if not signed_in:
@@ -172,7 +173,7 @@ def why_not(action: str, row: Paused, *, signed_in: bool = True) -> str:
             return f"A new session of a deployment is opened at its address{': ' + row.address.split('?')[0] if row.address else ''}."
         if row.team_run:
             return "A team run is started over with `agent-teams start`."
-        if not (row.agent if row.kind == "agent" else row.app_uid):
+        if not (row.agent if row.kind == "runtime-agent" else row.agentspec_uid):
             return f"Session {row.uid} names no agent to start again."
         return ""
     return ""
@@ -187,8 +188,10 @@ def row_line(row: Paused, now: Optional[datetime] = None) -> str:
         for part in (
             row.uid,
             f"{row.state:<6}",
-            f"{'agent' if row.kind == 'agent' else 'app':<5}",
-            row.agent if row.kind == "agent" else (row.app_name or row.app_uid),
+            f"{session_kind_label(row.kind):<7}",
+            row.agent
+            if row.kind == "runtime-agent"
+            else (row.agentspec_name or row.agentspec_uid),
             f"{row.turns} turn{'s' if row.turns != 1 else ''}",
             when,
             f"— {title}",
@@ -493,8 +496,10 @@ def listing_json(rows: List[Paused], *, signed_in: bool) -> Dict[str, Any]:
             "state": row.state,
             "kind": row.kind,
             "agent": row.agent,
-            "application": row.app_uid if row.kind == "application" else "",
-            "name": row.agent if row.kind == "agent" else (row.app_name or row.app_uid),
+            "agentspec_uid": row.agentspec_uid if row.kind == "agent" else "",
+            "name": row.agent
+            if row.kind == "runtime-agent"
+            else (row.agentspec_name or row.agentspec_uid),
             "title": row.title,
             "turns": row.turns,
             "started_at": row.started_at,

@@ -1,0 +1,72 @@
+id: evaluate-indexing
+language: python
+severity: error
+message: An ElementwiseProblem gets one solution, an array with one value per variable, so $X has one dimension and this subscript raises IndexError, "too many indices for array". Write $X[0] for the first variable, or inherit from Problem to get the whole population.
+rule:
+  kind: subscript
+  pattern: $SUB
+  regex: '^\w+\[\s*:\s*,'
+  all:
+    - has: { field: value, kind: identifier, pattern: $X }
+    - inside:
+        stopBy: { kind: function_definition }
+        kind: function_definition
+        all:
+          - has: { field: name, regex: '^_evaluate$' }
+          - has: { field: parameters, has: { nthChild: { position: 2, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, kind: identifier, pattern: $X } }
+          - inside:
+              stopBy: end
+              kind: class_definition
+              all:
+                - has: { field: superclasses, has: { kind: identifier, regex: '^ElementwiseProblem$' } }
+                - not: { has: { stopBy: end, kind: keyword_argument, regex: '^elementwise\s*=', not: { regex: '=\s*True$' } } }
+                - inside:
+                    kind: module
+                    stopBy: end
+                    has: { stopBy: end, kind: import_from_statement, regex: '^from\s+pymoo\.core\.problem\s+import\b[^#]*\bElementwiseProblem\b' }
+transform:
+  FIXED:
+    replace:
+      source: $SUB
+      replace: '\[\s*:\s*,\s*'
+      by: '['
+fix: $FIXED
+metadata: { fix: unsafe }
+---
+id: evaluate-indexing
+language: python
+severity: error
+message: A Problem gets the whole population, one row per solution, so $X[$I] is one solution and not one variable. With 100 solutions of 2 variables this raised Exception, "Problem Error, F can not be set, expected shape (100, 1) but provided (2,)". Write $X[:, $I] for the variable, or inherit from ElementwiseProblem to get one solution.
+rule:
+  kind: subscript
+  all:
+    - has: { field: subscript, kind: integer, pattern: $I }
+    - has: { field: value, kind: identifier, pattern: $X }
+    - not: { inside: { kind: subscript } }
+    - inside:
+        stopBy: { kind: function_definition }
+        kind: function_definition
+        all:
+          - has: { field: name, regex: '^_evaluate$' }
+          - has: { field: parameters, has: { nthChild: { position: 2, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, kind: identifier, pattern: $X } }
+          - not: { has: { field: body, has: { stopBy: end, any: [{ kind: for_statement }, { kind: while_statement }, { kind: for_in_clause }, { kind: lambda }] } } }
+          - not:
+              has:
+                field: body
+                has:
+                  stopBy: end
+                  kind: identifier
+                  pattern: $X
+                  not: { inside: { kind: subscript, field: value, has: { field: subscript, kind: integer } } }
+          - inside:
+              stopBy: end
+              kind: class_definition
+              all:
+                - has: { field: superclasses, has: { kind: identifier, regex: '^Problem$' } }
+                - not: { has: { stopBy: end, any: [{ kind: keyword_argument, regex: '^elementwise(_evaluation)?\s*=', not: { regex: '=\s*False$' } }, { kind: dictionary_splat, inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '\.__init__$' } } } }] } }
+                - inside:
+                    kind: module
+                    stopBy: end
+                    has: { stopBy: end, kind: import_from_statement, regex: '^from\s+pymoo\.core\.problem\s+import\b[^#]*\bProblem\b' }
+fix: '$X[:, $I]'
+metadata: { since: "0.6", fix: unsafe }

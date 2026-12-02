@@ -1,0 +1,320 @@
+"""The Python CBOR surface (TODO.cbor: the py face of RFC 8949)."""
+
+import yeptris.cbor as cbor
+
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    not cbor.available(), reason="the vendored libyeptris predates the CBOR codec"
+)
+
+VALUES = [
+    None,
+    True,
+    False,
+    0,
+    -1,
+    2**31,
+    -2**31,
+    2.5,
+    "",
+    "text",
+    [],
+    {},
+    {"a": [1, 2.5, None, True, "x"], "b": {"nested": -3}},
+    [[[[ "deep" ]]]],
+    {"users": [{"id": i, "p": {"q": {"r": "s"}}} for i in range(1, 16)]},
+    {"users": [{"id": i, "profile": {"age": i, "preferences": {"theme": "dark"}}} for i in range(1000)]},
+]
+
+
+@pytest.mark.parametrize("value", VALUES, ids=range(len(VALUES)))
+def test_round_trip(value):
+    assert cbor.load(cbor.dump(value)) == value
+
+
+def test_canonical_bytes_match_the_reference_vector():
+    # {"b": {"nested": -3}, "a": [1, 2.5, null, true, "x"]} — keys sort
+    # bytewise (a < b); identical to the Ruby surface's lock
+    assert cbor.dump({"b": {"nested": -3}, "a": [1, 2.5, None, True, "x"]}).hex() == (
+        "a261618501f94100f6f561786162a1666e657374656422"
+    )
+
+
+def test_insertion_order_without_canonical():
+    assert cbor.dump({"b": 1, "a": 2}, canonical=False).hex() == "a2616201616102"
+
+
+def test_sequence_round_trip():
+    items = [1, {"k": "v"}, [True], None, "tail"]
+    assert cbor.load_all(cbor.dump_all(items)) == items
+
+
+def test_empty_sequence_is_valid():
+    assert cbor.load_all(b"") == []
+
+
+def test_truncated_item_raises():
+    with pytest.raises(F_parse_error()):
+        cbor.load(b"\x1a\x00")
+
+
+def F_parse_error():
+    from yeptris._ffi import ParseError
+
+    return ParseError
+
+
+def test_dump_rejects_unsafe_types():
+    with pytest.raises(Exception):
+        cbor.dump(object())
+
+
+class TestHostStringTyping:
+    """#293: a host str shaped like an exponent stays a CBOR text
+    string (compat-11 typing: the float law requires the dot and a
+    signed exponent)."""
+
+    @pytest.mark.parametrize("s", ["1e0", "10e9", "1.5e2", "2E5"])
+    def test_exponent_strings_round_trip(self, s):
+        enc = cbor.dump(s)
+        assert s.encode() in enc
+        assert cbor.load(enc) == s
+
+    def test_issue_repro(self):
+        assert cbor.load(cbor.dump("1e0")) == "1e0"
+        assert cbor.load(cbor.dump("1.5")) == "1.5"
+        assert cbor.load(cbor.dump("hello 1e0 world")) == "hello 1e0 world"
+
+    def test_host_numbers_stay_numeric(self):
+        assert cbor.load(cbor.dump(1)) == 1
+        assert cbor.load(cbor.dump(1.5)) == 1.5
+
+
+# --- the wire routes (yeptris#1770): the FFI walk priced the face
+# 13.5x behind cbor2 on parse / 7.8x on write; both directions now
+# carry a wire route (decode+JSON render+stdlib C scan / plain-tree
+# gate+stdlib C dumps+reparse+C encode) that falls back to the
+# document walk on anything it cannot represent exactly.
+
+
+def _walk_bytes(value, canonical=True):
+    """The document walk's encoding, bypassing the wire route — the
+    byte-parity oracle for every input the route claims."""
+    import ctypes
+
+    from yeptris import _dumper, _ffi as F
+
+    doc = _dumper.build_document(value, sort_keys=canonical, schema=F.SCHEMA_11_COMPAT)
+    try:
+        length = F._sz(0)
+        buf = F._lib.yeptris_cbor_encode(doc, 2 if canonical else 0, ctypes.byref(length))
+        assert buf
+        return F.read_owned(buf, length.value)
+    finally:
+        F._lib.yeptris_document_free(doc)
+
+
+WIRE_TREES = [
+    None,
+    True,
+    42,
+    -1,
+    2**31,
+    2.5,
+    "",
+    "text",
+    [],
+    {},
+    {"a": [1, 2.5, None, True, "x"], "b": {"nested": -3}},
+    [[[[ "deep" ]]]],
+    {"users": [{"id": i, "profile": {"age": i, "preferences": {"theme": "dark"}}}
+               for i in range(50)]},
+    {"floats": [0.0, -0.0, 1.5, -1.5, 2.0]},
+    {"words": ["yes", "no", "true", "false", "~", "null", "123", "1.5", "1e0",
+               "2023-01-02T10:00:00Z", "\n\t", "h'x'", " }]"]},
+    {"unicode": ["é", "\U0001F600", " ", ""]},
+]
+
+
+@pytest.mark.parametrize("value", WIRE_TREES, ids=range(len(WIRE_TREES)))
+def test_wire_route_matches_the_walk_bytes(value):
+    """The route is performance-only for the trees it claims: same
+    bytes as the document walk, both profiles."""
+    assert cbor.dump(value, canonical=True) == _walk_bytes(value, True)
+    assert cbor.dump(value, canonical=False) == _walk_bytes(value, False)
+    assert cbor.load(cbor.dump(value)) == value
+
+
+def test_typed_map_keys_keep_the_document_walk():
+    """The gate: json.dumps would coerce int/float/bool/None keys to
+    text — those trees must keep the walk's typed encodings."""
+    for k, v in [(5, "x"), (1.5, "v"), (True, "z"), (2**31, [1])]:
+        tree = {k: v}
+        assert cbor.dump(tree) == _walk_bytes(tree)
+        assert cbor.load(cbor.dump(tree)) == tree
+    # route-independent verdicts (these trees ride the walk on every
+    # engine): the null KEY loads since the pending-key sentinel fix
+    # (#220 — the walk used to drop the pair); the negative int key
+    # the engine decodes the nint key exactly (fixed upstream in v0.6.99)
+    # (a1 26...) — the nint key decodes exactly (fixed upstream in v0.6.99)
+    tree = {None: "w"}
+    assert cbor.dump(tree) == _walk_bytes(tree)
+    assert cbor.load(cbor.dump(tree)) == tree
+    tree = {-7: [1]}
+    assert cbor.dump(tree) == _walk_bytes(tree)
+    assert cbor.load(cbor.dump(tree)) == {-7: [1]}
+
+
+def test_bool_and_null_keys_never_take_the_wire_route():
+    """STRICT rejects non-text map keys per the header contract (the
+    engine fixed it in v0.6.99 — yeptris#1773); the walk keeps typed
+    keys on the lenient route, null included (the #220 sentinel fix)."""
+    import ctypes
+
+    import pytest
+
+    from yeptris import _ffi as F
+    from yeptris._errors import ParseError
+
+    for key_bytes, key in [(b"\xf5", True), (b"\xf4", False), (b"\xf6", None)]:
+        data = b"\xa1" + key_bytes + b"\x02"
+        st = ctypes.c_int(0)
+        doc = F._lib.yeptris_cbor_decode(data, len(data), 1, ctypes.byref(st))
+        assert not doc  # strict rejects the item — the header contract
+        if doc:
+            F._lib.yeptris_document_free(doc)
+        # strict raises through the binding; lenient keeps typed keys —
+        # every key form materializes, null included (the #220
+        # pending-key sentinel fix; the walk used to drop it)
+        with pytest.raises(ParseError):
+            cbor.load(data, strict=True)
+        assert cbor.load(data) == {key: 2}
+    # a text key with the same NAME is legitimate CBOR and still loads
+    assert cbor.load(b'\xa1\x64true\x01') == {"true": 1}
+
+
+def test_exotic_values_keep_the_document_walk():
+    """bytes/set/nan-inf/objects never enter the wire route — the
+    walk's verdict stands (the CBOR encoder rejects the walk's binary
+    tag and non-finite floats with UNSUPPORTED, and the walk has no
+    safe form for sets or unknown types)."""
+    import datetime
+
+    with pytest.raises(Exception):
+        cbor.dump(b"\x01\x02")
+    with pytest.raises(Exception):
+        cbor.dump({1, 2})
+    with pytest.raises(Exception):
+        cbor.dump(float("nan"))
+    with pytest.raises(Exception):
+        cbor.dump(float("inf"))
+    with pytest.raises(Exception):
+        cbor.dump(object())
+    dt = datetime.datetime(2023, 1, 2, 10, 0, 0)
+    assert cbor.dump(dt) == _walk_bytes(dt)
+    assert cbor.load(cbor.dump(dt)) == "2023-01-02 10:00:00"
+
+
+def test_walk_key_resolutions_fixed_on_the_wire_route():
+    """Two walk fidelity quirks the json wire cannot express — a float
+    whose repr carries no dot encoded as a TEXT string (the compat-11
+    dot law), and a str shaped like a single-letter psych bool word
+    encoded as the CBOR bool (the walk's plain pass on "y"/"n" — as a
+    key or a value). The wire route encodes both faithfully; the route
+    IS the dump face, so these round-trip now (the walk's own outputs
+    would not re-load as themselves)."""
+    for v in [1e300, 5e-324, 1e-5]:
+        enc = cbor.dump(v)
+        assert cbor.load(enc) == v
+    tree = {"n": 1, "y": 2, "no": 3}
+    assert cbor.load(cbor.dump(tree)) == tree
+    assert cbor.load(cbor.dump({"k": "y"})) == {"k": "y"}
+
+
+def test_non_finite_float_wire_stays_text_like_the_walk():
+    """The decode renders bare inf/nan as the walk's diagnostic text —
+    the wire route declines at loads and the walk's verdict stands."""
+    assert cbor.load(b"\xf9\x7c\x00") == "Infinity"
+    assert cbor.load(b"\xf9\x7e\x00") == "NaN"
+
+
+def test_byte_strings_load_as_the_walk_rendered_them():
+    assert cbor.load(b"\x43\x01\x02\x03") == "\x01\x02\x03"
+    assert cbor.load(b"\x5f\x44\x01\x02\x03\x04\x43\x05\x06\x07\xff") == \
+        "\x01\x02\x03\x04\x05\x06\x07"
+
+
+def test_wire_route_declines_non_minimal_lengths():
+    """STRICT doubles as the route's gate; a non-minimal encoding is
+    legal CBOR the walk accepts, so it must keep loading."""
+    assert cbor.load(b"\x18\x05") == 5
+    with pytest.raises(Exception):
+        cbor.load(b"\x18\x05", strict=True)
+
+
+def test_sequence_faces_keep_parity():
+    items = [1, {"k": "v", "n": [True, None]}, [2.5, "x"], None, "tail"]
+    enc = cbor.dump_all(items)
+    # the sequence is the concatenation of its items (the engine's law)
+    assert enc == b"".join(cbor.dump(v) for v in items)
+    assert cbor.load_all(enc) == items
+    assert cbor.load_all(b"") == []
+
+
+def test_deep_nesting_walks():
+    value = current = {}
+    for _ in range(400):
+        current["c"] = {}
+        current = current["c"]
+    current["leaf"] = 1
+    assert cbor.load(cbor.dump(value)) == value
+
+
+def test_cyclic_trees_keep_the_walks_verdict():
+    """The gate's pop bound hands a self-referencing tree to the walk
+    instead of hanging — the walk's depth cap raises EmitterError, the
+    pre-#1770 verdict."""
+    from yeptris import _ffi as F
+
+    cyc = [1]
+    cyc.append(cyc)
+    with pytest.raises(F.EmitterError):
+        cbor.dump(cyc)
+    cmap = {}
+    cmap["self"] = cmap
+    with pytest.raises(F.EmitterError):
+        cbor.dump(cmap)
+
+
+class TestNullKeySentinel:
+    """#220: the loader's pending-key slot used `is None` as its
+    "no key pending" sentinel, so a map pair whose KEY is null
+    collided with it — the pair dropped and the map closed empty
+    (`load(bytes.fromhex("a1f601"))` answered `{}`)."""
+
+    def test_issue_repro_null_key_pair(self):
+        # a1 f6 01 — map(1){ null: 1 }
+        assert cbor.load(bytes.fromhex("a1f601")) == {None: 1}
+
+    def test_dump_load_round_trip(self):
+        assert cbor.load(cbor.dump({None: 1})) == {None: 1}
+
+    def test_null_key_alongside_string_and_int_keys(self):
+        value = {None: 1, "s": "x", 3: 3}
+        assert cbor.load(cbor.dump(value)) == value
+
+    def test_null_key_and_null_value(self):
+        # a1 f6 f6 — map(1){ null: null }
+        assert cbor.load(bytes.fromhex("a1f6f6")) == {None: None}
+
+    def test_null_key_in_a_sequence_round_trip(self):
+        items = [{None: 1}, {"a": None}]
+        assert cbor.load_all(cbor.dump_all(items)) == items
+
+    def test_typed_keys_in_a_sequence_keep_the_walk(self):
+        """The sequence wire route carries the single face's gate: a
+        bool/null key rides the render as text ('null') — those items
+        must keep the walk's typed keys, not coerce."""
+        items = [{None: 1}, {True: 2}, {False: 3}, {"s": "x"}]
+        assert cbor.load_all(cbor.dump_all(items)) == items

@@ -1,6 +1,6 @@
 [project]
 name = "pygls"
-version = "2.1.1"
+version = "3.0.0"
 description = "A pythonic generic language server (pronounced like 'pie glass')"
 license = "Apache-2.0"
 repository = "https://github.com/openlawlibrary/pygls"
@@ -12,7 +12,17 @@ maintainers = [
   { name = "Alex Carney", email = "alcarneyme@gmail.com"}
 ]
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.11"
+classifiers = [
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+]
 dependencies = [
     "attrs>=24.3.0",
     "cattrs>=23.1.2",
@@ -28,7 +38,7 @@ dev = [
     "poethepoet>=0.37.0",
     "ruff>=0.15.6",
     "mypy>=1.16.1",
-    "black~=25.11.0",
+    "black>=25.11,<26.11",
     "requests>=2.32.5",
 ]
 test = [
@@ -87,13 +97,33 @@ ignore_fail = "return_non_zero"
 [tool.pyright]
 strict = ["pygls"]
 
-pythonVersion = "3.9"
+pythonVersion = "3.11"
 pythonPlatform = "All"
 
 [tool.ruff]
-# Sometimes Black can't reduce line length without breaking more imortant rules.
+# Sometimes Black can't reduce line length without breaking more important rules.
 # So allow Ruff to be more lenient.
 line-length = 120
+
+[tool.ruff.lint]
+ignore = [
+  "BLE001",  # catching blind Exceptions
+  "UP007",   # use X | Y for type annotations
+]
+
+[tool.ruff.lint.per-file-ignores]
+"**/{examples,tests,docs,scripts}/*" = [
+  "B023",    # function does not bind loop variable
+  "C408",    # rewrite as a literal
+  "FLY002",  # prefer f-string over str.join
+  "LOG015",  # using the root logger
+  "RUF012",  # mutable default class attribute
+  "RUF015",  # prefer next(iter) over list(iter)[0]
+  "RUF028",  # invalid suppression comment
+  "RUF059",  # unused variables
+  "SIM102",  # use if x and y over nested ifs
+  "TRY002",  # create your own exception
+]
 
 [tool.black]
 line-length = 88

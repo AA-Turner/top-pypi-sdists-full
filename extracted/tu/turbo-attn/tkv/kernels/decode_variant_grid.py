@@ -1,0 +1,234 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Arbi City (Dmitri Evseev <dmitri.evseev@arbi.city>)
+"Enumerates launchable single-token decode kernel variants."
+
+from __future__ import annotations
+
+from typing import Any
+
+#: Batches the untuned fallback is resolved at: the context-free ``None``
+#: and one each side of the D>=256 batch floor, which is the only batch
+#: dependence :func:`default_decode_min_blocks_per_sm` has.
+_FALLBACK_BATCHES: tuple[int | None, ...] = (None, 1, 1 << 16)
+
+
+def ring_builds(ring: bool) -> tuple[int, ...]:
+    "Return ring build values a layer can launch."
+    return (0, 1) if ring else (0,)
+
+
+def decode_pick_axes(
+    vec_size: int,
+    sliding_window: int = 0,
+    *,
+    gqa_ratio: int | None = None,
+    emit_aging_scores: bool = False,
+    fuse_q_rot: bool = False,
+) -> tuple[tuple[int, int, int], ...]:
+    "Return the decode pick axes the dispatch can launch."
+    from tkv.kernels.decode_cells import (
+        decode_compile_axes,
+        swa_compile_axes,
+        untuned_ladder_cells,
+    )
+    from tkv.kernels.turbo_attn_decode import (
+        DEFAULT_TILE_TOKENS,
+        LEGACY_MIN_BLOCKS_PER_SM,
+        accept_invariant_decode_hpw,
+        accept_invariant_pins,
+    )
+
+    if int(sliding_window) > 0:
+        axes = (
+            swa_compile_axes()
+            if gqa_ratio is None
+            else swa_compile_axes(int(gqa_ratio), int(vec_size))
+        )
+        picks = {(int(tt), int(mb), int(h)) for tt, mb, h in axes}
+        picks.add((int(DEFAULT_TILE_TOKENS), LEGACY_MIN_BLOCKS_PER_SM, 1))
+        pins = accept_invariant_pins()
+        if pins is not None:
+            # The SWA launcher applies the pin as the full-attention one does:
+            # its tile and the verify's body override the table's, the hint
+            # stays the table's.
+            picks |= {
+                (int(pins.tile_tokens), mb, accept_invariant_decode_hpw())
+                for _tt, mb, _h in list(picks)
+            }
+        return tuple(sorted(picks))
+    if gqa_ratio is None:
+        picks = {(int(tt), int(mb), int(h)) for tt, mb, h in untuned_ladder_cells()}
+    else:
+        picks = {
+            (int(tt), int(mb), int(h))
+            for tt, mb, h in decode_compile_axes(
+                int(gqa_ratio),
+                int(vec_size),
+                emit_aging_scores=bool(emit_aging_scores),
+                fuse_q_rot=bool(fuse_q_rot),
+            )
+        }
+    picks |= _untuned_fallback_cells(vec_size)
+    pins = accept_invariant_pins()
+    if pins is not None:
+        # The pin overrides the table's tile and keeps its hint and heads per
+        # warp.
+        picks |= {(int(pins.tile_tokens), mb, h) for _tt, mb, h in list(picks)}
+    return tuple(sorted(picks))
+
+
+def _untuned_fallback_cells(vec_size: int) -> set[tuple[int, int, int]]:
+    "Return decode picks that the static fallback can select."
+    from tkv.config import tkv_flags
+    from tkv.kernels.decode_cells import STATIC_MMA_TILE_TOKENS
+    from tkv.kernels.turbo_attn_decode import (
+        DECODE_HPW_MMA,
+        DECODE_MMA_MIN_BLOCKS_PER_SM,
+        DEFAULT_TILE_TOKENS,
+        decode_hpw_override,
+        decode_mma_allowed,
+        default_decode_min_blocks_per_sm,
+    )
+
+    f = tkv_flags()
+    if (
+        decode_mma_allowed()
+        and decode_hpw_override() in (0, DECODE_HPW_MMA)
+        and not (f.accept_invariant or f.tile_width_invariant)
+    ):
+        return {(int(STATIC_MMA_TILE_TOKENS), int(DECODE_MMA_MIN_BLOCKS_PER_SM), DECODE_HPW_MMA)}
+    mbs = {default_decode_min_blocks_per_sm(vec_size, batch=b) for b in _FALLBACK_BATCHES}
+    return {(int(DEFAULT_TILE_TOKENS), int(mb), 1) for mb in mbs}
+
+
+def single_token_decode_variants(
+    gqa_ratio: int,
+    vec_size: int,
+    k_bw: int,
+    v_bw: int,
+    *,
+    fuse_q_rot: bool,
+    fuse_oscar_q: bool = False,
+    fuse_oscar_out: bool = False,
+    vq_mode_k: bool = False,
+    vq_mode_v: bool = False,
+    include_swa: bool = False,
+    lse_variants: tuple[bool, ...] = (False,),
+    aging_variants: tuple[bool, ...] = (False,),
+    ring: bool = False,
+    softcap: float = 0.0,
+    alibi: bool = False,
+    relbias: bool = False,
+) -> list[dict[str, Any]]:
+    "Return module keyword arguments for one served decode configuration."
+    from tkv.kernels.turbo_attn_decode import (
+        _RANGE_FULL,
+        _RANGE_SWA,
+        resolve_decode_variant_flags,
+        swa_decode_variant_flags,
+    )
+
+    common = {
+        "fuse_q_rot": bool(fuse_q_rot),
+        "fuse_oscar_q": bool(fuse_oscar_q),
+        "fuse_oscar_out": bool(fuse_oscar_out),
+        "vq_mode_k": bool(vq_mode_k),
+        "vq_mode_v": bool(vq_mode_v),
+        **({"softcap": float(softcap)} if softcap else {}),
+        **({"alibi": True} if alibi else {}),
+        **({"relbias": 1} if relbias else {}),
+    }
+    sh, rc, pf = resolve_decode_variant_flags(vec_size)
+    out: list[dict[str, Any]] = []
+    for rg in ring_builds(ring):
+        for lse in lse_variants:
+            for ag in aging_variants:
+                for tt, mb, hpw in decode_pick_axes(
+                    vec_size,
+                    gqa_ratio=gqa_ratio,
+                    emit_aging_scores=bool(ag),
+                    fuse_q_rot=bool(fuse_q_rot),
+                ):
+                    out.append(
+                        {
+                            **common,
+                            "range_policy": _RANGE_FULL,
+                            "emit_aging_scores": bool(ag),
+                            "emit_lse": bool(lse),
+                            "tile_tokens": int(tt),
+                            "min_blocks_per_sm": int(mb),
+                            "hpw": int(hpw),
+                            "smem_half": int(sh),
+                            "reduce_nchunk": int(rc),
+                            "prefetch": int(pf),
+                            "ring": int(rg),
+                        }
+                    )
+            if not include_swa:
+                continue
+            swa_sh, swa_rc, swa_pf = swa_decode_variant_flags()
+            for tt, mb, hpw in decode_pick_axes(vec_size, sliding_window=1, gqa_ratio=gqa_ratio):
+                out.append(
+                    {
+                        **common,
+                        "range_policy": _RANGE_SWA,
+                        "emit_aging_scores": False,
+                        "emit_lse": bool(lse),
+                        "tile_tokens": int(tt),
+                        "min_blocks_per_sm": int(mb),
+                        "hpw": int(hpw),
+                        "smem_half": int(swa_sh),
+                        "reduce_nchunk": int(swa_rc),
+                        "prefetch": int(swa_pf),
+                        "ring": int(rg),
+                    }
+                )
+    if relbias:
+        # The per-distance form is a build of its own (relbias=2): a deployment warms both forms.
+        out += [{**v, "relbias": 2} for v in out]
+    return out
+
+
+def single_token_decode_names(
+    gqa_ratio: int, vec_size: int, k_bw: int, v_bw: int, **kw: Any
+) -> list[str]:
+    """On-disk module names of :func:`single_token_decode_variants`."""
+    from tkv.kernels.turbo_attn_decode import unified_splitk_cache_name
+
+    names = []
+    for v in single_token_decode_variants(gqa_ratio, vec_size, k_bw, v_bw, **kw):
+        names.append(
+            unified_splitk_cache_name(
+                gqa_ratio,
+                vec_size,
+                k_bw,
+                v_bw,
+                range_policy=v["range_policy"],
+                emit_aging_scores=v["emit_aging_scores"],
+                emit_lse=v["emit_lse"],
+                fuse_q_rot=v["fuse_q_rot"],
+                fuse_oscar_q=v["fuse_oscar_q"],
+                fuse_oscar_out=v["fuse_oscar_out"],
+                tile_tokens=v["tile_tokens"],
+                decode_min_blocks_per_sm=v["min_blocks_per_sm"],
+                smem_half=v["smem_half"],
+                reduce_nchunk=v["reduce_nchunk"],
+                prefetch=v["prefetch"],
+                vq_mode_k=v["vq_mode_k"],
+                vq_mode_v=v["vq_mode_v"],
+                ring=v["ring"],
+                hpw=v.get("hpw"),
+                softcap=v.get("softcap", 0.0),
+                alibi=v.get("alibi", False),
+                relbias=v.get("relbias", 0),
+            )
+        )
+    return names
+
+
+__all__ = [
+    "decode_pick_axes",
+    "ring_builds",
+    "single_token_decode_names",
+    "single_token_decode_variants",
+]

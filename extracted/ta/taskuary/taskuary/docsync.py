@@ -1,0 +1,422 @@
+"""Operator-doc automation: the docs are the agents' constitution, so connector changes
+write themselves in. Two mechanisms, both non-destructive to hand-written prose:
+- a marker-fenced 'Connected systems' block in SOUL.md, rebuilt on every connector/source
+  change (only the fenced block is touched);
+- the GitHub repository map: discovery only ADDS lines for
+  repos missing from the doc, so per-repo notes the owner wrote are preserved.
+"""
+import json, re
+
+CONN_START, CONN_END = '<!-- connections:start -->', '<!-- connections:end -->'
+PROJECT_START, PROJECT_END = '<!-- projects:start -->', '<!-- projects:end -->'
+REPO_MAP_HEADER = '## Repository map'
+BLURB_CHARS = 600       # one routing-table entry, whole (triage.REPO_ABOUT is the same size).
+                        # Models overrun the two-sentence brief by half and the coverage list is the
+                        # half they overrun INTO, so the budget fits the answer rather than docking it.
+# The poller's own map, not a second copy of it. This used to be a hand-kept duplicate that
+# stopped at monday, so every connector added after it (gitlab, azdo, linear, trello, notion,
+# sentry, pagerduty, aws, azure, and now clickup/todoist) was invisible to the agents: their
+# sources never made it into the SOUL.md 'Connected systems' block.
+from .channels import CH2SRC
+from . import aiusage
+
+
+# The tool blurb used to say "create/update things in it as the work needs" - and an agent
+# handed that read it as licence to open a GitHub issue for every task it worked, duplicating
+# a tracker that already exists. The licence now follows the agent_issues_enabled setting.
+ROLE_TEXT = {'trigger': 'inbound trigger — new items land on the timeline and go through triage',
+             'report': 'scheduled report source'}
+TOOL_TEXT = {'0': 'yours to read, and to create/update things in ONLY when the task explicitly '
+                  'asks for it — never issues or tracker items for your own work: the task is the record',
+             '1': 'yours to use — read from it and create/update things in it as the work needs'}
+
+def role_text(store, role):
+    if role == 'tool': return TOOL_TEXT['1' if store.github_permissions()[0] else '0']
+    return ROLE_TEXT.get(role)
+
+
+def sync_connections(store, actor='system'):
+    from .store import roles_of
+    from . import reports
+    doc = store.get_doc('soul') or ''
+    if CONN_START not in doc or CONN_END not in doc: return
+    srcs = store.list_sources()
+    lines = []
+    connectors = store.list_connectors()
+    type_counts = {c['Type']: sum(x['Type'] == c['Type'] for x in connectors) for c in connectors}
+    for c in connectors:
+        if not c['Active']: continue
+        mine = [s['Address'] for s in srcs
+                if s['Channel'] == CH2SRC.get(c['Type']) and s['Active']
+                and (s.get('ConnectorId') in (None, c['ConnectorId']))]
+        # what each connection IS to the agents, not just that it exists
+        what = '; '.join(role_text(store, r) for r in ('trigger', 'tool', 'report') if r in roles_of(c))
+        name = c['Name'] + (f" [connector id {c['ConnectorId']}]" if type_counts[c['Type']] > 1 else '')
+        if mine: lines.append(f"- {name}: {', '.join(sorted(mine)[:12])}" + (f" — {what}" if what else ''))
+        elif what: lines.append(f"- {name} — {what}")
+    for s in srcs:
+        if s['Channel'] != 'report' or not s['Active']: continue
+        cfg = json.loads(s.get('ConfigJson') or '{}')
+        sched = reports.schedule_words(cfg)
+        lines.append(f"- Report \"{cfg.get('title') or s['Address']}\" ({cfg.get('type', 'rest')}, {sched})")
+    # the tool role is only real if the agents know how to reach it - spell out the call, with the types THIS install's cards run.
+    # It listed the whole registry - some 200 types (QuickBooks, Epic, Stripe...) to an owner who had connected WhatsApp - and
+    # `.replace('{auth}', ...)` bound to the last literal only, so the agents read a literal {auth} in the URL (the 2026-11-08 audit, F8)
+    if (have := tool_cards(store)):
+        from . import config
+        srv = config.load().get('server') or {}
+        auth = ' (header X-Taskuary-Token)' if srv.get('token') else ''
+        kinds = '|'.join(sorted({k for _, ks in have for k in ks}))
+        lines.append(f"- To USE one of the systems above, POST http://{srv.get('host', '127.0.0.1')}:{srv.get('port', 7787)}/api/tools/run{auth} "
+                     f'with {{"type": "{kinds}", ...}} - saved credentials are filled in for you; if several cards have that type, pass '
+                     f'"connector_id": <the id named above>; a read\'s raw output comes back, and a write waits on the task for his press.')
+    block = '\n'.join(lines) or '_(no connections yet — add them in the Connections tab)_'
+    head, rest = doc.split(CONN_START, 1)
+    _, tail = rest.split(CONN_END, 1)
+    new = f'{head}{CONN_START}\n{block}\n{CONN_END}{tail}'
+    if new != doc: store.save_doc('soul', new, actor)
+
+
+def _kinds(c):
+    "The TOOL types a card runs, by name - never the card's own type when its tools are named apart from it (agent_systems)."
+    from .reports import REGISTRY, card_of
+    return sorted(t for t in REGISTRY if card_of(t) == c['Type'] and not t.startswith('_'))
+
+def tool_cards(store, tid=None) -> list:
+    """[(card, its tool types)] for every card that is on, an agent tool, and runs at least one tool. `tid`: only those the agent on that
+    task may use - its profile's and the untagged ones (workstreams.may_use)."""
+    from .store import roles_of
+    from .workstreams import may_use
+    return [(c, k) for c in store.list_connectors() if c['Active'] and 'tool' in roles_of(c) and (k := _kinds(c)) and may_use(store, tid, c['ConnectorId'])]
+
+def data_cards(store) -> list:
+    "The tool cards that hold the owner's own data - every one but the Hub's, which is notes, not figures (general.NUMBER_LINE)."
+    return [c for c, _ in tool_cards(store) if c['Type'] != 'handbook']
+
+
+def agent_systems(store, tooled: bool = True, tid=None) -> str:
+    """The owner's systems a WORKING agent may use, each with its Authority, and the call that reaches them. SOUL.md's
+    list is triage's; a general agent never read it, so it was told to use /api/tools/run and shown nothing to use it on
+    (2026-10-05). '' when no connection is an agent tool. `tid`: the task it works - what it is told it has is what the wall lets it use
+    (workstreams.may_use; walk 25: Harbor's agent was listed Northwind's mailbox, Outlook and QuickBooks as its own)."""
+    from .store import roles_of
+    from . import scopes
+    from .reports import REGISTRY, card_of
+    from .outbound import mailboxes
+    # the TOOL types each card runs, by name: a card's own type is not one when its tools are named apart from it - the Hub card
+    # is `handbook` and its tools handbook_search/..., so "type handbook" came back "unknown tool type" (2026-10-05). A card with
+    # no tool at all is not listed as one: the Gmail card read "tools: gmail" and the agent sending from it got "unknown tool type:
+    # gmail" (TQ-1354) - a mailbox is sent FROM with propose (kind email), named below
+    tools = tool_cards(store, tid)
+    boxes = mailboxes(store, tid)
+    # ...said by the one road the session has (the agent walk, 2026-11-10): the tool and the command stood side by side
+    how = 'propose (kind email) with `from` set to one' if tooled else '`taskuary --draft "<text>" --to <address> --subject "<subject>" --from <one of them>`'
+    mail = ('MAILBOXES you can send FROM (an email waits for the owner\'s Send): ' + ', '.join(f"{m['address']} ({m['kind']})" for m in boxes)
+            + f' - {how}; they are not run_system tools.') if boxes else ''
+    # ...AND THE ACCOUNTS ITS BROWSER CAN SIGN IN TO (ledger.accounts): one task's sign-up is the next task's inbox
+    from . import ledger
+    try: kept = ledger.accounts(store)
+    except Exception: kept = ''
+    from .workstreams import elsewhere
+    mail = '\n'.join(x for x in (mail, kept, act_cards(store, tid), elsewhere(store, tid)) if x)
+    if not tools: return mail
+    lines = [f"- {c['Name'] or c['Type']} (connector_id {c['ConnectorId']}, authority {scopes.scope_of(c)}) - tools: {', '.join(k)}"
+             for c, k in tools]
+    # ...BY THE ONE ROAD THE SESSION HAS (the recorded walk, 2026-11-12: a session with Taskuary's tools read "Call one: curl ..." too, ran the
+    # curl, and the shell gate held it as data sent to a web address - an Approve card for a read of the owner's own database)
+    call = ('Call one with run_system {"type": "<one of its tools>", "connector_id": <id>, ...its fields}' if tooled else
+            'Call one: curl -s -X POST "$TASKUARY_URL/api/tools/run" -H "X-Taskuary-Token: $TASKUARY_TOKEN" '
+            '-H "X-Taskuary-Task-Token: $TASKUARY_TASK_TOKEN" -H "Content-Type: application/json" '
+            '-d \'{"type": "<one of its tools>", "connector_id": <id>, "task_id": \'"$TASKUARY_TASK"\', ...}\'')
+    return ('YOUR SYSTEMS (the owner\'s connections you may use)\n' + '\n'.join(lines) + '\n' + (mail + '\n' if mail else '') +
+            call + ' - saved credentials are filled in for you.\n'
+            # the owner, 2026-10-25: never sent without their press - so the agent is told the call waits, not that it failed
+            # ...and a change above a card's Authority is the same wait (server.tool_run): one road, so the agent is never told to
+            # write a TASKUARY-PROPOSE line for what its own call already files
+            "A call that changes anything on a system - a write, a send, a post, a payment, an MCP tool not marked read-only - waits on "
+            "the task as his card; a read runs at once.")
+
+
+# A CONNECTOR'S OWN MANUAL, BY ITS NAME (his live log, 2026-11-30: asked to run SQL on his company database, his Codex agent called find_tools
+# "mssql", "SQL Server" and "Microsoft SQL Server mssql tool description fields" and each time read run_system's generic manual - `type` and
+# `connector_id`, nothing of what the SQL Server tool takes - then went to its shell). Every tool type's executor says what it takes in its own
+# docstring, `{"query": "SELECT ...", "max_rows": 200} - what it does` (232 of 269; a keyed API's is written by apireads.runner); the rest
+# take what their card's act declares (connectorcatalog `actions`). One builder reads them for every card; what a call may not say - where
+# the credentials go (reports.CONNECTION_KEYS) - is left out, as tool_run strips it.
+_KINDS = {int: 'number', float: 'number', bool: 'yes/no', list: 'list', dict: 'object', str: 'text'}
+def _split(s: str) -> list:
+    "`s` cut at its top-level commas: one part a field, its brackets, braces, parentheses and quotes kept whole."
+    out, cur, depth, q = [], '', 0, False
+    for ch in s:
+        if ch == '"': q = not q
+        elif not q and ch in '[{(': depth += 1
+        elif not q and ch in ']})': depth -= 1
+        if ch == ',' and not q and depth == 0: out.append(cur); cur = ''
+        else: cur += ch
+    return [x for x in [*out, cur] if x.strip()]
+def _block(d: str) -> tuple:
+    "(the first {...} of `d`, `d` without it) - ('', d) where it has none."
+    if (i := d.find('{')) < 0: return '', d
+    depth = 0
+    for j, ch in enumerate(d[i:], i):
+        depth += {'{': 1, '}': -1}.get(ch, 0)
+        if not depth: return d[i:j + 1], (d[:i] + d[j + 1:])
+    return '', d
+def tool_fields(t: str) -> tuple:
+    """(what tool type `t` does, [(field, its kind, a sample)]) - read off its executor's own docstring, else its card's declared act; a field
+    a call may not give (the card's connection: reports.CONNECTION_KEYS) left out."""
+    from .reports import REGISTRY, CONNECTION_KEYS, ASKED, PLACED
+    from .connectorcatalog import action_for, given
+    doc = ' '.join(str(getattr(REGISTRY.get(t), '__doc__', '') or '').split())
+    blk, rest = _block(doc)
+    rows = []
+    for part in _split(blk[1:-1]) if blk else ():
+        if not (m := re.match(r'\s*"?([A-Za-z_]\w*)"?\s*(?::\s*(.+))?', part, re.S)): continue
+        v = (m[2] or '').strip() or ((d := re.search(r'\(default ([^,)]+)', part)) and d[1].strip()) or ''   # ...or its default: limit (default 100)
+        try: sample = json.loads(v) if v else None
+        except ValueError: sample = v.split(' (')[0].strip() or None          # ...an unquoted value, as written: {repo: owner/name}
+        rows.append((m[1], sample))
+    if not rows: rows = [(given(f), None) for f in (action_for(t) or {}).get('fields') or [] if f.get('agent')]
+    hidden = (CONNECTION_KEYS - ASKED.get(t, set())) | PLACED.get(t, set()) | {'type'}
+    kind = lambda k, s: _KINDS.get(type(s), 'text') if s is not None else 'number' if k in _COUNTS else 'text'
+    fields = [(k, kind(k, s), s) for k, s in dict(rows).items() if k not in hidden and not k.startswith('_')]
+    does = re.sub(r'^[\s:;,.-]+', '', rest).strip() or (action_for(t) or {}).get('road') or ''
+    return does, fields
+_COUNTS = frozenset({'num', 'limit', 'top', 'days', 'max_rows', 'count', 'id', 'number', 'hours', 'lines', 'tail'})     # ...a count named, given no sample
+def system_manual(c: dict, kinds) -> str:
+    "One connected card whole: its connector_id, what it is, and each of its tool types - what it does, its fields, and a call run_system takes."
+    from . import scopes
+    from .connectorcatalog import by_type
+    cat = by_type(c['Type']) or {}
+    lines = [f"{c.get('Name') or cat.get('title') or c['Type']} (connector_id {c['ConnectorId']}, authority {scopes.scope_of(c)})"
+             + (f" - {cat['desc'].rstrip('.')}" if cat.get('desc') else '') + '. Its tools, each called with run_system:']
+    for k in kinds:
+        does, fields = tool_fields(k)
+        # ...a call with what the docstring shows a value for, else its first field - never a placeholder where a number goes
+        shown = [(f, s) for f, _, s in fields if s is not None] or [(f, 12 if kind == 'number' else f'<{f}>') for f, kind, _ in fields[:1]]
+        ex = {'type': k, 'connector_id': c['ConnectorId'], **dict(shown)}
+        took = '; '.join(f'{f}: {kind}' for f, kind, _ in fields) or 'none beyond type and connector_id'
+        lines.append(f"- {k}: {does + ' ' if does else ''}Its fields: {took}. Example: run_system {json.dumps(ex, ensure_ascii=False)}")
+    return '\n'.join(lines)
+def _words(c: dict, kinds) -> set:
+    from .connectorcatalog import by_type
+    cat = by_type(c['Type']) or {}
+    said = ' '.join(str(x) for x in (c['Type'], c.get('Name'), cat.get('title'), cat.get('group'), *(cat.get('match') or ()), *kinds) if x)
+    return set(re.findall(r'\w+', said.lower()))
+def systems_named(store, q: str, tid=None) -> list:
+    """[(card, its tool types)] of his connected systems that `q` names: by its type, its name, its catalog title or words, or one of its tool
+    types - the best match, when it carries at least half the words (a word may begin a longer one: "database" is the Databases group's).
+    [] for none, and for a name of Taskuary's own tools (`calendar` is its tool, beside the Outlook card's type)."""
+    from .agenttools import TOOLS
+    from .connectorcatalog import by_type
+    q = str(q or '').strip().lower()
+    if not q or q in TOOLS: return []
+    tools = tool_cards(store, tid)
+    named = lambda c, k: {str(x).lower() for x in (c['Type'], c.get('Name'), (by_type(c['Type']) or {}).get('title'), *k) if x}
+    if (whole := [(c, k) for c, k in tools if q in named(c, k)]): return whole
+    ws = [w for w in re.findall(r'\w+', q) if len(w) > 2]
+    score = lambda c, k: sum(any(t == w or t.startswith(w) for t in _words(c, k)) for w in ws)
+    got = [(score(c, k), c, k) for c, k in tools]
+    best = max((s for s, _, _ in got), default=0)
+    return [(c, k) for s, c, k in got if best and s == best and 2 * best >= len(ws)][:6]
+
+
+# WHAT GOES OUT ON HIS CONNECTED CARDS, AS FACTS (the prompt rebuild, 2026-11-23, took the list of them out with the rules round it, and an
+# agent asked for a post had no card's type or connector_id to set it up with). Each signed-in card (connectorcatalog.connected - the page's own
+# answer; one failing right now named with its state) that posts, sends or orders (scopes.REACHES), with what the agent fills on it and what
+# the owner's defaults on the card fill (connectorcatalog `actions`). The generic ones (an MCP tool, a GraphQL call) are no act of their own.
+def act_cards(store, tid=None) -> str:
+    from . import scopes
+    from .connectorcatalog import action_for, as_now, connected, given
+    from .proposals import MEDIA, VIDEO
+    from .reports import REGISTRY, card_of
+    from .workstreams import may_use
+    try: cards = [c for c in connected(store, failing=True) if may_use(store, tid, c['ConnectorId'])]
+    except Exception: return ''
+    def takes(t):
+        act = action_for(t) or {'fields': []}
+        mine = [f"`{given(f)}`" for f in act['fields'] if f.get('agent')]
+        theirs = [f"`{f['key']}` ({' or '.join(str(c['value']) for c in f['choices'])})" for f in act['fields'] if f.get('setting')]
+        return (f"; it takes {', '.join(mine)}" if mine else '') + (f"; {' and '.join(theirs)} come from the owner's defaults on the card" if theirs else '')
+    rows = [f"- {c.get('Name') or c['Type']} (connector_id {c['ConnectorId']}): {t} - {scopes.REACHES[t]}" + (', with a picture or a video' if t in VIDEO else ', with a picture' if t in MEDIA else '')
+            + takes(t) + as_now(c) for c in cards for t in sorted(REGISTRY) if t in scopes.REACHES and t not in ('mcp', 'graphql') and card_of(t) == c['Type']]
+    return ('WHAT GOES OUT ON HIS CONNECTED CARDS - each a run_tool proposal by its type and connector_id, waiting for his press:\n' + '\n'.join(rows)) if rows else ''
+
+
+def not_a_tool(store, t, tid=None) -> str:
+    """WHAT A CALL TO A NAME THAT IS NO TOOL IS TOLD (TQ-1354, 2026-11-08: an agent sending from a Gmail mailbox called run_system with
+    "gmail" and read only "unknown tool type: gmail", a dead end it could not reason past). Every connection the agent can see is one of a
+    few kinds, and each has its own way in - the answer names that way, so the next call is the right one, whatever the card."""
+    import difflib
+    from .agenttools import echo
+    from .reports import REGISTRY, card_of
+    from .outbound import MAILBOXES, mailboxes
+    from . import connectorcatalog
+    t = str(t or '').strip()
+    real = sorted(k for k in REGISTRY if not k.startswith('_'))
+    own = [k for k in real if card_of(k) == t]
+    cat = next((c for c in connectorcatalog.cards() if c['type'] == t), None)
+    # ...what the name is, then the way in on the agent's own next-step line (agenttools.refusal): the tool names are the agent's to read
+    if own: what, step = f'"{t}" is a connection, not a tool', f'call one of its tools: {", ".join(own)}.'
+    elif t in MAILBOXES:
+        boxes = ', '.join(m['address'] for m in mailboxes(store) if m['kind'] == t)
+        what, step = (f'"{t}" is a mailbox, not a tool', f'an email from it is propose (kind email) with `from` set to its address'
+                      f'{" (" + boxes + ")" if boxes else ""}; it waits for the owner\'s Send.')
+    elif cat and cat.get('mcp'): what, step = f'"{t}" is {cat["title"]}\'s own MCP server in your CLI', 'call its MCP tools directly.'
+    elif cat and cat.get('planned'): what, step = f'"{t}" ({cat["title"]}) is not built yet', 'say so to the owner instead of working round it.'
+    elif cat: what, step = (f'"{t}" ({cat["title"]}) brings work in or sends replies, it is no tool',
+                            'an answer on it is a draft the owner sends (propose, kind reply or email).')
+    elif not t: what, step = 'no `type` was given', 'call run_system again with the name of one tool on one of the systems.'
+    else:
+        near = difflib.get_close_matches(t, real, 3, 0.6)
+        what, step = f'unknown tool type: {echo(t)}', (f'did you mean {", ".join(near)}?' if near else '')
+    # ...AND THE SYSTEMS THEMSELVES, disclosed by the wrong call (the owner, 2026-11-29: "Even connectors should be progressive disclosure"):
+    # no brief lists them up front any more - what list_systems answers rides on the refusal, in the road the call came by
+    from .agenttools import DOOR, _said, connected_now
+    systems = agent_systems(store, DOOR.get() == 'tool', tid) or connected_now(store, tid)
+    return _said(f'{what}. {systems}' if systems else what, step or 'call it again with one of the tools of one of the systems')
+
+
+def sync_projects(store, actor='system'):
+    """Render structured project links into one replaceable, human-readable SOUL.md block.
+
+    Raw addresses and provider ids stay in SQLite. The document names the people and channels,
+    which is enough for an owner to understand it and avoids spraying contact identifiers into
+    every agent prompt that receives part of SOUL.md.
+    """
+    from .projects import soul_rows
+    doc = store.get_doc('soul') or ''
+    rows = soul_rows(store)
+    body = '\n'.join(rows) or '_(relationships appear after you route work to repositories)_'
+    section = ('## Project relationships\n'
+               f'{PROJECT_START}\n{body}\n{PROJECT_END}')
+    if PROJECT_START in doc and PROJECT_END in doc:
+        head, rest = doc.split(PROJECT_START, 1)
+        _, tail = rest.split(PROJECT_END, 1)
+        new = f'{head}{PROJECT_START}\n{body}\n{PROJECT_END}{tail}'
+    elif REPO_MAP_HEADER in doc:
+        head, tail = doc.split(REPO_MAP_HEADER, 1)
+        new = f'{head.rstrip()}\n\n{section}\n\n{REPO_MAP_HEADER}{tail}'
+    else:
+        new = f'{doc.rstrip()}\n\n{section}\n'
+    if new != doc: store.save_doc('soul', new, actor)
+
+
+# Generated files, vendored trees and binaries say nothing about what a codebase COVERS, and they
+# are most of what is in one. Dropping them is what leaves room for the paths that do say something.
+_TREE_SKIP = re.compile(r'(^|/)(node_modules|\.git|venv|\.venv|env|dist|build|out|target|vendor|'
+                        r'__pycache__|site-packages|coverage|\.next|\.nuxt|bin|obj)(/|$)|'
+                        r'\.(png|jpe?g|gif|svg|ico|webp|woff2?|ttf|eot|pdf|zip|map|lock|csv|min\.js|min\.css)$', re.I)
+
+
+def _tree_digest(paths: list, cap: int = 2000) -> str:
+    """The file tree as evidence of coverage, small enough to put in a prompt: the top-level folders
+    with their weights, then an equal SHARE of the sample per folder - strided within each.
+
+    "What does this system cover" is a question about breadth, so every folder gets the same voice
+    however big it is. A stride across the whole sorted tree does not: ledger's 518-file website/ is
+    contiguous once sorted and swallowed 99% of the sample, burying the fifty sql/ scripts and
+    twenty-seven reports/ that are the actual answer."""
+    keep = sorted(p for p in paths if not _TREE_SKIP.search(p))
+    if not keep: return ''
+    groups = {}
+    for p in keep: groups.setdefault(p.split('/')[0] if '/' in p else '(root)', []).append(p)
+    head = 'Top-level folders: ' + ', '.join(
+        f'{d} ({len(v)})' for d, v in sorted(groups.items(), key=lambda kv: -len(kv[1]))[:20])
+    room = max(0, cap - len(head) - 8)
+    share = max(1, room // max(1, len(groups)) // 28)
+    out = []
+    for xs in groups.values(): out += xs[::max(1, len(xs) // share)][:share]
+    return head + '\nFiles: ' + ', '.join(sorted(out))[:room]
+
+
+def _fit(text: str, cap: int) -> str:
+    """Cut to the last COMPLETE sentence that fits. A routing-table entry that stops mid-word
+    ("...Azure SQL and Blob Storage data handling, facility and employee ID audits, Payworth payroll s")
+    reads as broken data rather than as a description of anything."""
+    t = ' '.join((text or '').split())
+    if len(t) <= cap: return t
+    cut = t[:cap]
+    stop = max(cut.rfind('. '), cut.rfind('! '), cut.rfind('? '))
+    # any sentence end that leaves a real description beats a word cut: at > cap//2 a summary whose
+    # only full stop sat early fell through to the word branch and ended "...approval reminders, and"
+    return (cut[:stop + 1] if stop > cap // 4 else cut.rsplit(' ', 1)[0]).rstrip(' ,;:-')
+
+
+BLURB_SYSTEM = (
+    'You describe a codebase for a ROUTING TABLE - the one entry a triage model reads to decide '
+    'whether an incoming request belongs to this repository. Two plain sentences, under 45 words, no '
+    'markdown, no bullet points. Say what the system IS, then what it COVERS: the business areas, '
+    'integrations, data sources and kinds of work its code actually handles, in the words a colleague '
+    'would use for them. The file and folder names are your evidence of coverage - a README says what '
+    'somebody meant to build, the tree shows what is there. Name concrete domains, never generic '
+    'praise, and never a list of programming languages or frameworks.')
+
+
+def _readme_blurb(tok, repo, llm) -> str:
+    """No GitHub description? Read the repository itself - its README for what it is, its file tree
+    for what it covers - and summarize. Falls back to the README's first prose line with no AI.
+
+    It read the README alone, which for a big internal system is a paragraph written years ago:
+    ledger came back "an enterprise integration platform connecting Northwind systems with HR, finance,
+    identity, training, email, database and third-party APIs", which is true of half the estate and
+    never mentions the bank feeds. The tree names them (TQ-0443)."""
+    from .github import readme_text, repo_tree
+    try: txt = readme_text(tok, repo)
+    except Exception: txt = ''
+    tree = _tree_digest(repo_tree(tok, repo))
+    if not (txt.strip() or tree): return ''
+    if llm:
+        try:
+            said = (llm(BLURB_SYSTEM, f'Repository {repo}\n\nREADME:\n{txt[:4000]}\n\nFILE TREE:\n{tree}') or '').strip()
+            return _fit(' '.join(said.splitlines()), BLURB_CHARS)
+        except Exception:
+            pass
+    lines = [l.strip() for l in txt.splitlines()
+             if l.strip() and not l.startswith(('#', '!', '[', '<', '|', '-', '='))]
+    return lines[0][:160] if lines else ''
+
+
+@aiusage.named('triage.repomap')     # the triage brain writing a repository's one line from its README
+def update_repo_map(store, repos: list, actor='github', tok=None, llm=None):
+    """repos: [{full_name, description, archived}] - append unknown repos under the map
+    header in SOUL.md so EVERY agent knows which repo owns what. Repos without a GitHub
+    description get summarized from their README (AI one-liner when available)."""
+    from .projects import ensure_repositories
+    ensure_repositories(store, repos, actor)
+    doc = store.get_doc('soul') or ''
+    # Only the MAP's own lines count as already-listed. This read the whole document, so a repo
+    # merely NAMED anywhere in SOUL.md - the operator's own prose, or the project block that
+    # sync_projects writes as this function's last statement - was skipped forever and never got
+    # the one line saying what it is. The map stayed empty, triage was handed bare owner/name
+    # strings with no purpose attached, and could not place a word of the work against them.
+    from .terminal import _REPO_LINE
+    listed = {mt.group(1).strip().lower() for mt in _REPO_LINE.finditer(doc)}
+    PLACEHOLDER = 'no description on GitHub - fill me in'
+    def _desc(r):
+        return ((r.get('description') or '').strip()
+                or (tok and _readme_blurb(tok, r['full_name'], llm))
+                or PLACEHOLDER)
+    # re-discovery heals earlier placeholder lines once a README summary is available
+    healed = False
+    for r in repos:
+        old = f"- **{r['full_name']}**: {PLACEHOLDER}"
+        if old in doc:
+            d = _desc(r)
+            if d != PLACEHOLDER: doc, healed = doc.replace(old, f"- **{r['full_name']}**: {d}"), True
+    adds = [f"- **{r['full_name']}**: {_desc(r)}"
+            + (' (archived - do not touch)' if r.get('archived') else '')
+            for r in repos if r['full_name'].lower() not in listed]
+    if not adds:
+        if healed: store.save_doc('soul', doc, actor)
+        sync_projects(store, actor)
+        return
+    if REPO_MAP_HEADER in doc:
+        head, rest = doc.split(REPO_MAP_HEADER, 1)
+        doc = head + REPO_MAP_HEADER + rest.rstrip() + '\n' + '\n'.join(adds) + '\n'
+    else:
+        doc = (doc.rstrip() + f'\n\n{REPO_MAP_HEADER}\n'
+               'Route each coding task to the repo whose purpose matches; when unsure, escalate.\n'
+               + '\n'.join(adds) + '\n')
+    store.save_doc('soul', doc, actor)
+    sync_projects(store, actor)

@@ -22,7 +22,6 @@ import json
 import logging
 import sys
 import typing
-from functools import lru_cache
 from itertools import zip_longest
 
 from lsprotocol import types
@@ -35,8 +34,8 @@ from pygls.uris import from_fs_path
 from pygls.workspace import Workspace
 
 if typing.TYPE_CHECKING:
-    from collections.abc import Generator
-    from typing import Any, Callable, Optional, Type, TypeVar
+    from collections.abc import Callable, Generator
+    from typing import Any, TypeVar
 
     from cattrs import Converter
 
@@ -69,7 +68,7 @@ class LanguageServerProtocol(JsonRPCProtocol):
     def __init__(self, server: LanguageServer, converter: Converter):
         super().__init__(server, converter)
 
-        self._workspace: Optional[Workspace] = None
+        self._workspace: Workspace | None = None
         self.trace = types.TraceValue.Off
 
         from pygls.progress import Progress
@@ -102,13 +101,11 @@ class LanguageServerProtocol(JsonRPCProtocol):
 
         return self._workspace
 
-    @lru_cache()
-    def get_message_type(self, method: str) -> Type[Any] | None:
+    def get_message_type(self, method: str) -> type[Any] | None:
         """Return LSP type definitions, as provided by `lsprotocol`"""
         return types.METHOD_TO_TYPES.get(method, (None,))[0]
 
-    @lru_cache()
-    def get_result_type(self, method: str) -> Type[Any] | None:
+    def get_result_type(self, method: str) -> type[Any] | None:
         return types.METHOD_TO_TYPES.get(method, (None, None))[1]
 
     @lsp_method(types.EXIT)
@@ -206,7 +203,7 @@ class LanguageServerProtocol(JsonRPCProtocol):
         # Don't cancel the future for this request!
         current_id = self.msg_id
 
-        for msg_id, future in self._request_futures.items():
+        for msg_id, future in self._request_futures.copy().items():
             if msg_id != current_id and not future.done():
                 future.cancel()
 
@@ -358,7 +355,7 @@ def _prepare_command_arguments(
     """Prepare the arguments to pass to the command handler."""
 
     if params.arguments is None:
-        return tuple(), {}
+        return (), {}
 
     # Import this here to not introduce an import cycle at the module level
     from pygls.lsp.server import LanguageServer

@@ -1,0 +1,314 @@
+buildvariants:
+  - display_name: Ubuntu 20.04
+    name: ubuntu2004
+    run_on:
+      - ubuntu2004-small
+    tasks:
+      - name: unit_tests
+      - name: deploy
+      - name: create_pyinstaller_binary
+      - name: add_release_asset
+
+  - display_name: Ubuntu 22.04 arm64
+    name: ubuntu2204-arm64
+    run_on:
+      - ubuntu2204-arm64-small
+    tasks:
+      - name: unit_tests
+      - name: create_pyinstaller_binary
+      - name: add_release_asset
+
+  - display_name: Windows
+    name: windows
+    run_on:
+      - windows-2022-small
+    expansions:
+      PYTHON_VERSION: "3.9"
+    tasks:
+      - name: unit_tests
+      - name: create_pyinstaller_binary
+      - name: add_release_asset
+
+  - display_name: macOS 14
+    name: macos-14
+    run_on:
+      - macos-14
+    expansions:
+      PYTHON_VERSION: "3.9"
+    tasks:
+      - name: unit_tests
+      - name: create_pyinstaller_binary
+      - name: add_release_asset
+
+  - display_name: macOS 14 arm64
+    name: macos-14-arm64
+    run_on:
+      - macos-14-arm64
+    expansions:
+      PYTHON_VERSION: "3.9"
+    tasks:
+      - name: unit_tests
+      - name: create_pyinstaller_binary
+      - name: add_release_asset
+
+  - display_name: RHEL 8.3 s390x
+    name: rhel-83-s390x
+    run_on:
+      - rhel83-zseries-small
+    tasks:
+      - name: unit_tests
+      - name: create_pyinstaller_binary
+      - name: add_release_asset
+
+  - display_name: RHEL 8.1 PPC64LE
+    name: rhel-81-ppc64le
+    run_on:
+      - rhel81-power8-small
+    tasks:
+      - name: unit_tests
+      - name: create_pyinstaller_binary
+      - name: add_release_asset
+
+  - display_name: RHEL 9 PPC64LE
+    name: rhel-9-ppc64le
+    run_on:
+      - rhel9-power-small
+    tasks:
+      - name: unit_tests
+      - name: create_pyinstaller_binary
+      - name: add_release_asset
+
+functions:
+  install_uv:
+    command: subprocess.exec
+    params:
+      binary: bash
+      args:
+        - "./src/scripts/install_uv.sh"
+      env:
+        PYTHON_VERSION: ${PYTHON_VERSION|3.13}
+
+  run_tests:
+    - command: shell.exec
+      params:
+        working_dir: src
+        add_expansions_to_env: true
+        script: |
+          set -o errexit
+          set -o verbose
+
+          export LC_ALL=C.UTF-8
+          export LANG=C.UTF-8
+
+          # install_uv.sh puts uv here when the host does not have it.
+          export PATH="$PWD/uv-bin:$PATH"
+
+          uv sync --locked
+          uv run --no-sync pytest --cov=src --junitxml=junit-test-output.xml
+
+  publish_to_pypi:
+    - command: shell.exec
+      params:
+        working_dir: src
+        script: |
+          set -o errexit
+
+          if [ "${is_patch}" = "true" ]; then
+            # Do not deploy on patches.
+            exit 0
+          fi
+
+          # install_uv.sh puts uv here when the host does not have it.
+          export PATH="$PWD/uv-bin:$PATH"
+
+          uv sync --locked
+          set +o errexit
+          uv run --no-sync python scripts/check_version_already_published.py
+          # 0 if version not published, 1 if published, 2 if internal error
+          ret=$?
+          set -o errexit
+
+          if [ $ret -eq 1 ]; then
+            echo "Current version is already published in pypi, exiting early"
+            exit 0
+          fi
+          if [ $ret -eq 2 ]; then
+            echo "Internal error while checking for pypi package version"
+            exit 1
+          fi
+
+          export UV_PUBLISH_USERNAME=${pypi_user}
+          export UV_PUBLISH_PASSWORD=${pypi_password}
+
+          uv build
+          uv publish
+
+  build_pyinstaller_binary:
+    - command: shell.exec
+      params:
+        working_dir: src
+        script: |
+          set -o errexit
+
+          # install_uv.sh puts uv here when the host does not have it.
+          export PATH="$PWD/uv-bin:$PATH"
+
+          uv sync --locked
+
+          # opentelemetry, when packaged by PyInstaller, crashes when run on
+          # some linux distributions different than the one it was created on.
+          # (Amazon 2023 arm64, for example)
+          uv pip freeze | \
+          grep opentelemetry | \
+          cut -d= -f1 | \
+          xargs -r uv pip uninstall
+
+          # --no-sync so uv does not reinstall the opentelemetry packages removed above.
+          uv run --no-sync python scripts/create_pyinstaller_binary.py
+
+  run_python_script:
+    - command: shell.exec
+      params:
+        working_dir: src
+        script: |
+          set -o errexit
+
+          # install_uv.sh puts uv here when the host does not have it.
+          export PATH="$PWD/uv-bin:$PATH"
+
+          uv sync --locked
+          uv run --no-sync python ${python_script}
+
+  get_github_token:
+    - command: github.generate_token
+      params:
+        owner: 10gen
+        repo: db-contrib-tool
+        expansion_name: github_token_temp
+    - command: subprocess.exec
+      params:
+        binary: "bash"
+        args:
+          - "-c"
+          - |
+            echo "github_token: ${github_token_temp}" >> github_expansions.yml
+    - command: expansions.update
+      params:
+        file: github_expansions.yml
+    - command: expansions.write
+      params:
+        file: expansions.yml
+        redacted: true
+
+  setup_evergreen_creds:
+    - command: subprocess.exec
+      params:
+        binary: "bash"
+        args:
+          - "-c"
+          - |
+            cd src
+
+            # Create the Evergreen API credentials
+            cat > .evergreen.yml << END_OF_CREDS
+            api_server_host: https://evergreen.mongodb.com/api
+            api_key: "${evergreen_api_key}"
+            user: "${evergreen_api_user}"
+            END_OF_CREDS
+
+
+pre:
+  - command: git.get_project
+    params:
+      directory: src
+
+post:
+  - command: attach.xunit_results
+    params:
+      file: src/junit-*.xml
+
+tasks:
+  - name: unit_tests
+    commands:
+      - func: install_uv
+      - func: run_tests
+
+  - name: create_pyinstaller_binary
+    commands:
+      - func: install_uv
+      - func: get_github_token
+      - func: setup_evergreen_creds
+      - func: build_pyinstaller_binary
+      - func: run_python_script
+        vars:
+          python_script: scripts/archive_pyinstaller_binary.py
+      - func: run_python_script
+        vars:
+          python_script: scripts/create_release_expansions.py
+      - command: expansions.update
+        params:
+          file: src/release_expansions.yml
+      - command: s3.put
+        params:
+          aws_key: ${aws_access_key}
+          aws_secret: ${aws_secret}
+          local_file: src/${binary_name}
+          remote_file: db-contrib-tool-binaries/${version_id}/${binary_name}
+          bucket: mdb-build-public
+          region: us-east-1
+          permissions: public-read
+          content_type: application/gzip
+          display_name: ${binary_name}
+
+  - name: add_release_asset
+    patchable: false
+    depends_on:
+      - name: deploy
+        variant: ubuntu2004
+      - name: create_pyinstaller_binary
+    commands:
+      - func: install_uv
+      - func: get_github_token
+      - func: setup_evergreen_creds
+      - func: run_python_script
+        vars:
+          python_script: scripts/create_release_expansions.py
+      - command: expansions.update
+        params:
+          file: src/release_expansions.yml
+      - command: s3.get
+        params:
+          aws_key: ${aws_access_key}
+          aws_secret: ${aws_secret}
+          remote_file: db-contrib-tool-binaries/${version_id}/${binary_name}
+          bucket: mdb-build-public
+          region: us-east-1
+          local_file: src/${binary_name}
+      - func: run_python_script
+        vars:
+          python_script: scripts/create_github_release_asset.py
+      - command: s3.put
+        params:
+          aws_key: ${aws_access_key}
+          aws_secret: ${aws_secret}
+          local_file: src/${binary_name}
+          remote_file: db-contrib-tool-binaries/${binary_version}/${binary_name}
+          bucket: mdb-build-public
+          region: us-east-1
+          permissions: public-read
+          content_type: application/gzip
+          display_name: ${binary_name}
+          skip_existing: true
+
+  - name: deploy
+    patchable: false
+    depends_on:
+      - name: unit_tests
+        variant: "*"
+    commands:
+      - func: install_uv
+      - func: publish_to_pypi
+      - func: get_github_token
+      - func: run_python_script
+        vars:
+          python_script: scripts/create_github_release.py

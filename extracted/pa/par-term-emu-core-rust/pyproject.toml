@@ -1,0 +1,142 @@
+[build-system]
+requires = [
+    "maturin>=1.16.0,<2.0",
+]
+build-backend = "maturin"
+
+[project]
+name = "par-term-emu-core-rust"
+version = "0.95.0"
+description = "A comprehensive terminal emulator library in Rust with Python bindings - supports true color, alt screen, mouse reporting, bracketed paste, and full Unicode"
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [
+    { name = "Paul Robello", email = "probello@gmail.com" },
+]
+maintainers = [
+    { name = "Paul Robello", email = "probello@gmail.com" },
+]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Environment :: Console",
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Rust",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows :: Windows 10",
+    "Operating System :: Microsoft :: Windows :: Windows 11",
+    "Topic :: Terminals",
+    "Topic :: Terminals :: Terminal Emulators/X Terminals",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+keywords = [
+    "terminal",
+    "emulator",
+    "vt100",
+    "vt220",
+    "vt320",
+    "vt420",
+    "ansi",
+    "sixel",
+    "pty",
+    "rust",
+    "pyo3",
+    "terminal-emulator",
+    "unicode",
+    "true-color",
+]
+# ARC-004: no hard runtime dependencies. The shipped Python layer imports
+# nothing; screenshot rendering lives entirely in Rust (embedded fonts via
+# swash). Pillow is optional — the `image` extra below installs it for the
+# screenshot tests (tests/test_screenshot.py) and sixel examples that load
+# PNGs; `make setup-venv` uses `uv sync --all-extras` so dev environments
+# keep it.
+[project.license]
+file = "LICENSE"
+
+[project.urls]
+Homepage = "https://github.com/paulrobello/par-term-emu-core-rust"
+Documentation = "https://github.com/paulrobello/par-term-emu-core-rust/blob/main/README.md"
+Repository = "https://github.com/paulrobello/par-term-emu-core-rust"
+Issues = "https://github.com/paulrobello/par-term-emu-core-rust/issues"
+Discussions = "https://github.com/paulrobello/par-term-emu-core-rust/discussions"
+
+[project.optional-dependencies]
+# Image processing for sixel examples and screenshot features
+image = [
+    "pillow>=13.0.0",
+]
+
+[tool.maturin]
+# Single source of truth for what a wheel contains (ARC-105): every maturin
+# build/develop call (make dev, CI, TestPyPI, PyPI) reads these, so no command
+# passes its own --features.
+features = [
+    "pyo3/extension-module",
+    # ARC-003: `streaming` links the streamer's dependency tree (tokio, axum,
+    # rustls, bcrypt, digest-auth hashes) into every wheel. Accepted posture:
+    # one wheel set for all consumers; a split `auth` feature would multiply
+    # the release wheel matrix. Dependency CVEs are tracked by deps-audit.yml
+    # and `make audit-deps`. Full rationale: docs/SECURITY.md
+    # "Python Wheel Dependency Surface (ARC-003)".
+    "streaming",
+]
+python-source = "python"
+module-name = "par_term_emu_core_rust._native"
+
+[tool.pytest.ini_options]
+timeout = 5
+timeout_method = "thread"
+filterwarnings = [
+    "ignore:.*PyPtyTerminal is unsendable.*:pytest.PytestUnraisableExceptionWarning",
+]
+markers = [
+    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+]
+
+[tool.ruff]
+target-version = "py312"
+extend-exclude = [
+    "examples",
+]
+
+[tool.pyright]
+# Align with requires-python >= 3.12 (the lowest supported version) so
+# pyright flags any use of 3.13/3.14-only syntax. See ARC-023.
+pythonVersion = "3.12"
+typeCheckingMode = "basic"
+
+[dependency-groups]
+dev = [
+    "maturin>=1.16.0",
+    "pillow>=12.1.0",
+    "pre-commit>=4.7.0",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
+    "pytest-timeout>=2.4.0",
+    "rich>=15.0.0",
+    "ruff>=0.17.6",
+    "websockets>=17.4",
+]
+
+[tool.coverage.run]
+# Measure coverage of the Python wrapper layer (logic lives in the Rust
+# `_native` module, which pytest-cov cannot instrument).
+source = ["par_term_emu_core_rust"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
+exclude_also = [
+    "if __name__ == .__main__.:",
+    "raise NotImplementedError",
+]

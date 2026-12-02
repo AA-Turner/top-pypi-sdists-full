@@ -17,6 +17,9 @@ def _get_kwargs(
     search_col: Union[Unset, None, str] = UNSET,
     search_term: Union[Unset, None, str] = UNSET,
     storage: Union[Unset, None, str] = UNSET,
+    csv_separator: Union[Unset, None, str] = UNSET,
+    csv_has_header: Union[Unset, None, bool] = UNSET,
+    filters: Union[Unset, None, str] = UNSET,
     sig: Union[Unset, None, str] = UNSET,
     exp: Union[Unset, None, str] = UNSET,
 ) -> Dict[str, Any]:
@@ -30,6 +33,12 @@ def _get_kwargs(
     params["search_term"] = search_term
 
     params["storage"] = storage
+
+    params["csv_separator"] = csv_separator
+
+    params["csv_has_header"] = csv_has_header
+
+    params["filters"] = filters
 
     params["sig"] = sig
 
@@ -80,6 +89,9 @@ def sync_detailed(
     search_col: Union[Unset, None, str] = UNSET,
     search_term: Union[Unset, None, str] = UNSET,
     storage: Union[Unset, None, str] = UNSET,
+    csv_separator: Union[Unset, None, str] = UNSET,
+    csv_has_header: Union[Unset, None, bool] = UNSET,
+    filters: Union[Unset, None, str] = UNSET,
     sig: Union[Unset, None, str] = UNSET,
     exp: Union[Unset, None, str] = UNSET,
 ) -> Response[AppLoadTableCountResponse200]:
@@ -92,6 +104,9 @@ def sync_detailed(
         search_col (Union[Unset, None, str]):
         search_term (Union[Unset, None, str]):
         storage (Union[Unset, None, str]):
+        csv_separator (Union[Unset, None, str]):
+        csv_has_header (Union[Unset, None, bool]):
+        filters (Union[Unset, None, str]):
         sig (Union[Unset, None, str]):
         exp (Union[Unset, None, str]):
 
@@ -110,6 +125,9 @@ def sync_detailed(
         search_col=search_col,
         search_term=search_term,
         storage=storage,
+        csv_separator=csv_separator,
+        csv_has_header=csv_has_header,
+        filters=filters,
         sig=sig,
         exp=exp,
     )
@@ -130,6 +148,9 @@ def sync(
     search_col: Union[Unset, None, str] = UNSET,
     search_term: Union[Unset, None, str] = UNSET,
     storage: Union[Unset, None, str] = UNSET,
+    csv_separator: Union[Unset, None, str] = UNSET,
+    csv_has_header: Union[Unset, None, bool] = UNSET,
+    filters: Union[Unset, None, str] = UNSET,
     sig: Union[Unset, None, str] = UNSET,
     exp: Union[Unset, None, str] = UNSET,
 ) -> Optional[AppLoadTableCountResponse200]:
@@ -142,6 +163,9 @@ def sync(
         search_col (Union[Unset, None, str]):
         search_term (Union[Unset, None, str]):
         storage (Union[Unset, None, str]):
+        csv_separator (Union[Unset, None, str]):
+        csv_has_header (Union[Unset, None, bool]):
+        filters (Union[Unset, None, str]):
         sig (Union[Unset, None, str]):
         exp (Union[Unset, None, str]):
 
@@ -161,6 +185,9 @@ def sync(
         search_col=search_col,
         search_term=search_term,
         storage=storage,
+        csv_separator=csv_separator,
+        csv_has_header=csv_has_header,
+        filters=filters,
         sig=sig,
         exp=exp,
     ).parsed
@@ -175,6 +202,9 @@ async def asyncio_detailed(
     search_col: Union[Unset, None, str] = UNSET,
     search_term: Union[Unset, None, str] = UNSET,
     storage: Union[Unset, None, str] = UNSET,
+    csv_separator: Union[Unset, None, str] = UNSET,
+    csv_has_header: Union[Unset, None, bool] = UNSET,
+    filters: Union[Unset, None, str] = UNSET,
     sig: Union[Unset, None, str] = UNSET,
     exp: Union[Unset, None, str] = UNSET,
 ) -> Response[AppLoadTableCountResponse200]:
@@ -187,6 +217,9 @@ async def asyncio_detailed(
         search_col (Union[Unset, None, str]):
         search_term (Union[Unset, None, str]):
         storage (Union[Unset, None, str]):
+        csv_separator (Union[Unset, None, str]):
+        csv_has_header (Union[Unset, None, bool]):
+        filters (Union[Unset, None, str]):
         sig (Union[Unset, None, str]):
         exp (Union[Unset, None, str]):
 
@@ -205,6 +238,9 @@ async def asyncio_detailed(
         search_col=search_col,
         search_term=search_term,
         storage=storage,
+        csv_separator=csv_separator,
+        csv_has_header=csv_has_header,
+        filters=filters,
         sig=sig,
         exp=exp,
     )
@@ -223,6 +259,9 @@ async def asyncio(
     search_col: Union[Unset, None, str] = UNSET,
     search_term: Union[Unset, None, str] = UNSET,
     storage: Union[Unset, None, str] = UNSET,
+    csv_separator: Union[Unset, None, str] = UNSET,
+    csv_has_header: Union[Unset, None, bool] = UNSET,
+    filters: Union[Unset, None, str] = UNSET,
     sig: Union[Unset, None, str] = UNSET,
     exp: Union[Unset, None, str] = UNSET,
 ) -> Optional[AppLoadTableCountResponse200]:
@@ -235,6 +274,9 @@ async def asyncio(
         search_col (Union[Unset, None, str]):
         search_term (Union[Unset, None, str]):
         storage (Union[Unset, None, str]):
+        csv_separator (Union[Unset, None, str]):
+        csv_has_header (Union[Unset, None, bool]):
+        filters (Union[Unset, None, str]):
         sig (Union[Unset, None, str]):
         exp (Union[Unset, None, str]):
 
@@ -255,6 +297,9 @@ async def asyncio(
             search_col=search_col,
             search_term=search_term,
             storage=storage,
+            csv_separator=csv_separator,
+            csv_has_header=csv_has_header,
+            filters=filters,
             sig=sig,
             exp=exp,
         )

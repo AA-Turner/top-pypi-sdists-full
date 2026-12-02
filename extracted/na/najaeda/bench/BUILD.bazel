@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2025 The Naja authors <https://github.com/najaeda/naja/blob/main/AUTHORS>
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Mirrors this directory's own CMakeLists.txt (task #28): builds
+# `snl_bench`, gated there behind -DBUILD_BENCHMARKS=ON. No equivalent
+# optional-target mechanism in Bazel -- this target is just always
+# buildable, matching how google_benchmark is registered in MODULE.bazel
+# as an ordinary bazel_dep rather than behind any flag.
+
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+
+cc_binary(
+    name = "snl_bench",
+    srcs = ["SNLNetlistBench.cpp"],
+    defines = [
+        'SNL_VRL_BENCHMARKS_PATH=\\"test/nl/formats/verilog/benchmarks\\"',
+    ],
+    deps = [
+        "//src/dnl:naja_dnl",
+        "//src/nl/formats/verilog:naja_snl_verilog",
+        "//src/nl/netlist:naja_nl",
+        "//src/nl/netlist/serialization/capnp:naja_nl_dump",
+        "//src/optimization:naja_opt",
+        "//test/nl/netlists:snl_netlists",
+        "@google_benchmark//:benchmark",
+        "@onetbb//:tbb",
+    ],
+)
+
+cc_binary(
+    name = "snl_format_bench",
+    srcs = ["SNLFormatBench.cpp"],
+    deps = [
+        "//src/nl/formats/liberty:naja_snl_liberty",
+        "//src/nl/formats/systemverilog:naja_snl_systemverilog",
+        "//src/nl/formats/verilog:naja_snl_verilog",
+        "//src/nl/formats/vhdl:naja_snl_vhdl",
+        "//src/nl/netlist:naja_nl",
+        "//src/nl/netlist/serialization/capnp:naja_nl_dump",
+        "@google_benchmark//:benchmark",
+    ],
+)

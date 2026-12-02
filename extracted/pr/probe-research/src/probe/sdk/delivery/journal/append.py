@@ -27,6 +27,7 @@ from probe.foundation.durable import removal
 from probe.foundation.safe_warn import safe_warn as _diagnostics
 from probe.sdk import errors
 from probe.sdk.agent_session import queued_event_at, queued_session, run_write_origin
+from probe.sdk.artifact.anchors import Anchor
 # At module load, not in the drain: a module first imported while a script exits clears its
 # pending KeyboardInterrupt (tests/test_ctrlc_exit_code.py).
 from probe.sdk.values import unstorable
@@ -59,6 +60,11 @@ def append_lock_timeout() -> float | None:
     if not math.isfinite(value):
         return APPEND_LOCK_TIMEOUT_SECONDS
     return value if value > 0 else None
+
+
+def get_anchor_run(upload: dict) -> str | None:
+    """The run an upload hangs off (`Anchor.RUN`), else None: its target when it names no run_ref."""
+    return upload.get("anchor_id") if upload.get("anchor") == Anchor.RUN.value else None
 
 
 def _refuse_after_removal() -> None:
@@ -179,7 +185,15 @@ class AppendMixin:
         except Exception:  # noqa: BLE001 -- best effort: the caller's error is what matters
             pass
 
-    def _base_op(self, kind: str, run_ref: str | None) -> dict:
+    def _base_op(
+        self, kind: str, run_ref: str | None, *, anchor_run: str | None = None, path: str | None = None
+    ) -> dict:
+        """Every queued op starts here. ``anchor_run``: an upload's run anchor; ``path``: an http
+        op's path. Raises `errors.ForeignRunWrite` for a write a per-run token may not make (A2):
+        nothing is queued, so nothing dead-letters later. Each run the op names is checked on its
+        own, so one key naming this run cannot hide another naming a different one."""
+        path_run = routes.classify("POST", path).run if path is not None else None
+        self._refuse_foreign_run(run_ref, anchor_run, path_run)
         session = queued_session()
         op = {
             "schema": SCHEMA,
@@ -202,6 +216,26 @@ class AppendMixin:
         if origin:
             op["write_origin"] = origin
         return op
+
+    def _is_another_runs_path(self, path: str) -> bool:
+        """Whether `append_http` would refuse a write to ``path`` as another run's (`_base_op`)."""
+        try:
+            self._refuse_foreign_run(routes.run_ref_of(path), routes.classify("POST", path).run)
+        except errors.ForeignRunWrite:
+            return True
+        return False
+
+    def _refuse_foreign_run(self, *targets: str | None) -> None:
+        """A write naming a run other than the one this journal's per-run token names (its stamp's
+        `run_id`; a login or API key names none and is never checked)."""
+        context = self.context if isinstance(self.context, dict) else {}
+        stamp = context.get("principal")
+        own_run = stamp.get("run_id") if isinstance(stamp, dict) else None
+        if not own_run:
+            return
+        for target in targets:
+            if routes.is_foreign_run(own_run, target):
+                raise errors.ForeignRunWrite(str(own_run), str(target))
 
     def _append(
         self,
@@ -442,7 +476,7 @@ class AppendMixin:
                 prior = self._replay_correlation(correlation, request)
                 if prior is not None:
                     return prior["op_id"]
-                op = self._base_op("http", run_ref or routes.run_ref_of(path))
+                op = self._base_op("http", run_ref or routes.run_ref_of(path), path=path)
                 op.update({"method": method, "path": path, "body": body})
                 return self._publish_receipt_op(correlation, request, op)["op_id"]
         if self.receipt_enabled:
@@ -450,7 +484,7 @@ class AppendMixin:
         # An unknown kind makes older drainers refuse this too; a new field on kind=http would be
         # ignored and could upload a scrubbed identity alias.
         kind = "rejected_http" if validation_error is not None else "http"
-        op = self._base_op(kind, run_ref or routes.run_ref_of(path))
+        op = self._base_op(kind, run_ref or routes.run_ref_of(path), path=path)
         op.update({"method": method, "path": path, "body": body})
         if validation_error is not None:
             op["validation_error"] = validation_error
@@ -534,6 +568,15 @@ class AppendMixin:
             records = spool._read_records(spool.inflight_file) + spool._read_records(
                 spool.file
             )
+            if any(self._is_another_runs_path(record.path) for record in records):
+                # The spool is the machine's, maybe written under a login: a process whose run
+                # token may write only its own run leaves all of it for one that may write them
+                # all. Importing the rest and deleting the files lost the other runs' writes.
+                _diagnostics.warn(
+                    "probe: left the old spool for a later process: it holds writes for another "
+                    "run than this process's run token may write"
+                )
+                return 0
             for record in records:
                 # Admitted: a give-up part-way would leave the imported records in the spool, and
                 # the next process would replay them over newer writes (review of #6098).

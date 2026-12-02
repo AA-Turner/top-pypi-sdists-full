@@ -1,0 +1,182 @@
+Metadata-Version: 2.4
+Name: mars-agents
+Version: 0.44.0
+Classifier: Development Status :: 3 - Alpha
+Classifier: License :: OSI Approved :: MIT License
+Classifier: Programming Language :: Rust
+Classifier: Topic :: Software Development :: Build Tools
+License-File: LICENSE
+Summary: Agent package manager for .agents/ directories
+Keywords: agents,package-manager,ai,cli
+Home-Page: https://github.com/haowjy/mars-agents
+License: MIT
+Requires-Python: >=3.10
+Description-Content-Type: text/markdown; charset=UTF-8; variant=GFM
+Project-URL: Repository, https://github.com/haowjy/mars-agents
+
+# mars
+
+A package manager for AI agent profiles and skills. Install agents and skills from git sources into Claude Code, Codex, OpenCode, and other agent harness config directories.
+
+## Target Status
+
+Mars materializes harness-native artifacts for multiple targets:
+
+| Target | Status | Notes |
+|---|---|---|
+| `.claude` | First-class | Claude Code agents, skills, MCP, hooks, and settings surfaces. |
+| `.codex` | First-class | Codex project instruction and agent-facing surfaces, MCP servers, and hooks. |
+| `.opencode` | First-class | OpenCode agent and permission surfaces, MCP servers, and hooks. |
+| `.agy` | New | Antigravity (`agy`): written as an `agy` plugin (skills, agents, hooks, MCP servers) that the project's `.agents/plugins.json` points at. Portable `[hooks]` are not translated yet; a native `agy.json` hook is. |
+| `.pi` | Future first-class | Receives MCP servers and hooks today. The Meridian-owned Pi flavor and extension surface is under active design/development. |
+
+Mars no longer supports Cursor. A project that still links `.cursor` keeps syncing its other targets, and `mars unlink .cursor` removes what earlier syncs installed there; see [Retired keys](docs/config/retired-keys.md#cursor).
+
+## Plugin Distribution
+
+Packages can commit installable plugin artifacts for Claude, Codex, Grok, and
+OpenCode. See [Writing and publishing a package](docs/publishing.md#build-plugins-for-harness-marketplaces) for configuration,
+build, verification, and release guidance.
+
+**supported** means the component ships and loads. **impossible** means the harness's
+plugin system has no slot for it. Verification is evidence from real binaries except
+where a cell explicitly says docs-only.
+
+<!-- BEGIN GENERATED PLUGIN SUPPORT -->
+### Component support
+
+| | Claude | Codex | Grok | OpenCode |
+|---|---|---|---|---|
+| Tree | claude | claude | claude | opencode |
+| Skills | supported | supported | supported | supported (registered by `index.mjs`) |
+| Agents | supported; `hooks`, `mcpServers`, `permissionMode`, `initialPrompt` dropped with warning | **impossible**: Codex plugins don't load agents | supported; `hooks`, `mcpServers`, `permissionMode`, `initialPrompt` dropped with warning (same file as Claude) | supported (registered by `index.mjs` as `<plugin>:<agent>` subagents; preloaded skills become body guidance; `harness-overrides.opencode` keys other than `permission` are dropped with warning) |
+| Hooks | supported for `[hooks]` (rendered to what Codex also parses) and hooks with the `claude` native hook; other targets' native hooks dropped with warning | supported for `[hooks]` (rendered to what Codex also parses) and hooks with the `claude` native hook; other targets' native hooks dropped with warning (reads the Claude tree's `hooks/hooks.json`) | supported for `[hooks]` (rendered to what Codex also parses) and hooks with the `claude` native hook; other targets' native hooks dropped with warning | supported for `[hooks]` (generated adapter) and hooks with the `opencode` native hook; other targets' native hooks dropped with warning (each native hook needs a default `{id, setup}` export) |
+| MCP | supported | supported (same file as Claude) | supported (same file as Claude) | supported (registered by `index.mjs`) |
+| Bootstrap docs | impossible | impossible | impossible | impossible |
+
+### Verification level
+
+| | Claude | Codex | Grok | OpenCode |
+|---|---|---|---|---|
+| Install from catalog | live (local marketplace) | live (local marketplace) | live (local marketplace) | live (`git+file://`) |
+| Skills | live (own and dependency skills) | live (own and dependency skills) | live, with `resources/` | live, with `resources/` |
+| Agents | live (subagent preload) | n/a (impossible) | live (subagent with native skill preload) | live (`<plugin>:<agent>` spawned as a subagent; `task: deny` resolved as `subagent` deny) |
+| Hooks | live (`${CLAUDE_PLUGIN_ROOT}`, CommonJS script) | live (built tree, CommonJS script) | live (`CLAUDE_PLUGIN_ROOT`) | live (git install, CommonJS script) |
+| MCP | live (`env_vars` pass-through) | live (`env_vars` pass-through) | live (`env_vars` pass-through) | live (`<plugin>:<server>`) |
+<!-- END GENERATED PLUGIN SUPPORT -->
+
+### Install commands
+
+`<owner>/<repo>` is the package repository; `<name>` and `<marketplace>` come from
+`[plugin]`.
+
+| Harness | Command | Source forms verified |
+|---|---|---|
+| Claude | `claude plugin marketplace add <owner>/<repo>` then `claude plugin install <name>@<marketplace>` | Local directory and local Git checkout. GitHub shorthand is documented, not run pending a pushed plugin release. |
+| Codex | `codex plugin marketplace add <owner>/<repo>` then `codex plugin add <name>@<marketplace>` | Local directory; Codex selects the Claude catalog. GitHub shorthand is documented, not run pending a pushed plugin release. |
+| Grok | `grok plugin marketplace add <repo-url>` then `grok plugin install <name> --trust` | Local directory and `file://` Git. |
+| OpenCode | `opencode plugin add git+https://github.com/<owner>/<repo>.git` | `git+file://` verified. `git+https` is documented, not run pending a pushed plugin release. |
+
+## Install
+
+| Method | Command |
+|---|---|
+| Cargo | `cargo install mars-agents` |
+| pip / uv | `uv tool install mars-agents` or `pip install mars-agents` |
+| npm | `npm install -g @meridian-flow/mars-agents` |
+| Prebuilt binaries | [GitHub Releases](https://github.com/haowjy/mars-agents/releases) |
+
+## Quick Start
+
+```bash
+mars init
+mars add meridian-flow/meridian-dev-workflow
+mars link .claude
+mars link .codex
+```
+
+Your agents and skills are now installed and available in both Claude Code and Codex. Update them with `mars upgrade`, check for drift with `mars doctor`.
+
+## Adding Sources
+
+```bash
+# From GitHub
+mars add meridian-flow/meridian-base
+mars add acme/security-agents --only-agents
+
+# From a local directory
+mars add ../my-team-agents
+
+# Pin a version
+mars add meridian-flow/meridian-base@^1.0
+```
+
+## Model Aliases
+
+Packages can distribute model routing — short names that resolve to concrete models across harnesses:
+
+```bash
+mars models list
+mars models resolve opus
+```
+
+```toml
+# In mars.toml — override any alias
+[models.opus]
+harness = "claude"
+provider = "Anthropic"
+match = ["*opus*"]
+```
+
+## How It Works
+
+```mermaid
+flowchart TD
+    sources["mars.toml + mars.lock<br/><i>committed</i>"]
+    local[".mars-src/<br/><i>your own agents, skills, MCP, hooks</i>"]
+    git["git sources<br/><i>resolved from mars.toml</i>"]
+
+    canonical[".mars/<br/><i>canonical store, gitignored</i>"]
+    agents["agents/ + skills/"]
+    mcp["mcp servers"]
+    hooks["lifecycle hooks"]
+
+    claude[".claude/"]
+    codex[".codex/"]
+    opencode[".opencode/"]
+    pi[".pi/"]
+
+    sources --> |mars sync| canonical
+    local --> canonical
+    git --> canonical
+
+    canonical --- agents
+    canonical --- mcp
+    canonical --- hooks
+
+    canonical --> |mars link| claude
+    canonical --> |mars link| codex
+    canonical --> |mars link| opencode
+    canonical --> |mars link| pi
+```
+
+Mars resolves the full dependency graph before touching any files. Writes are atomic. The lock file tracks what mars manages so it never touches your files. Each linked target gets harness-native artifacts — agents, skills, MCP servers, and hooks compiled to match what that tool expects. A package declares a hook once, in Claude's shape, and Mars renders it for Claude, Codex, OpenCode, and Pi; see [Declaring Hooks in a Package](docs/config/mcp-and-hooks.md#declaring-hooks-in-a-package).
+
+Published packages can declare `requires-mars` and `requires-meridian` under
+`[package]`. Mars automatically falls back to the newest compatible package
+release; see the [`mars.toml` reference](docs/config/mars-toml.md#package-optional).
+
+Use `mars adopt` to bring an existing unmanaged file into `.mars-src/` in one step.
+
+## Docs
+
+- [Getting started](docs/README.md) — install, init, add, link, what to commit; it links every task page
+- [Installing and updating packages](docs/packages.md), [your own agents and skills](docs/project-items.md), [choosing models](docs/config/choosing-models.md), [changing an agent](docs/agent-settings.md)
+- [Hooks and MCP servers](docs/config/mcp-and-hooks.md), [using Mars with Meridian](docs/with-meridian.md), [fixing problems](docs/troubleshooting.md), [writing and publishing a package](docs/publishing.md)
+- Reference: [CLI](docs/cli/commands.md), [`mars.toml`](docs/config/mars-toml.md), [schema v1](docs/config/schema-v1.md), [retired keys](docs/config/retired-keys.md)
+- [Internals](docs/internals/) and [dev](docs/dev/) — for contributors
+
+## License
+
+MIT
+

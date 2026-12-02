@@ -1,29 +1,86 @@
-Metadata-Version: 1.2
+Metadata-Version: 2.5
 Name: hl7
-Version: 0.4.5
+Version: 0.5.0
 Summary: Python library parsing HL7 v2.x messages
-Home-page: http://python-hl7.readthedocs.org
-Author: John Paulett
-Author-email: john@paulett.org
-License: BSD
 Project-URL: Source, https://github.com/johnpaulett/python-hl7
-Description: 
-            python-hl7 is a simple library for parsing messages of Health Level 7
-            (HL7) version 2.x into Python objects.
+Author-email: John Paulett <john@paulett.org>
+License: Copyright (C) 2009-2020 John Paulett (john -at- paulett.org)
+        All rights reserved.
         
-            * Documentation: http://python-hl7.readthedocs.org
-            * Source Code: http://github.com/johnpaulett/python-hl7
-            
-Keywords: HL7,Health Level 7,healthcare,health care,medical record,mllp
-Platform: POSIX
-Platform: Windows
+        Redistribution and use in source and binary forms, with or without
+        modification, are permitted provided that the following conditions
+        are met:
+        
+         1. Redistributions of source code must retain the above copyright
+            notice, this list of conditions and the following disclaimer.
+         2. Redistributions in binary form must reproduce the above copyright
+            notice, this list of conditions and the following disclaimer in
+            the documentation and/or other materials provided with the
+            distribution.
+         3. The name of the author may not be used to endorse or promote
+            products derived from this software without specific prior
+            written permission.
+        
+        THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS
+        OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+        WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+        ARE DISCLAIMED. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+        DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+        DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE
+        GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+        INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER
+        IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
+        OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN
+        IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+License-File: AUTHORS
+License-File: LICENSE
+Keywords: HL7,Health Level 7,health care,healthcare,medical record,mllp
+Classifier: Development Status :: 3 - Alpha
+Classifier: Intended Audience :: Developers
+Classifier: Intended Audience :: Healthcare Industry
 Classifier: License :: OSI Approved :: BSD License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Classifier: Development Status :: 3 - Alpha
-Classifier: Intended Audience :: Developers
-Classifier: Intended Audience :: Healthcare Industry
+Classifier: Programming Language :: Python :: 3 :: Only
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Communications
 Classifier: Topic :: Scientific/Engineering :: Medical Science Apps.
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
+Requires-Python: >=3.11
+Provides-Extra: dev
+Requires-Dist: commitizen==4.20.1; extra == 'dev'
+Requires-Dist: coverage==7.18.0; extra == 'dev'
+Requires-Dist: hatchling==1.33.0; extra == 'dev'
+Requires-Dist: ruff==0.17.6; extra == 'dev'
+Requires-Dist: setuptools==84.2.1; extra == 'dev'
+Requires-Dist: sphinx==9.0.4; extra == 'dev'
+Requires-Dist: tox==4.67.17; extra == 'dev'
+Requires-Dist: wheel==0.48.0; extra == 'dev'
+Description-Content-Type: text/x-rst
+
+python-hl7 - HL7 2.x Parsing
+============================
+
+python-hl7 is a simple library for parsing messages of Health Level 7 
+(HL7) version 2.x into Python objects.
+
+* Source Code: http://github.com/johnpaulett/python-hl7
+* Documentation: http://python-hl7.readthedocs.org
+* PyPi: http://pypi.python.org/pypi/hl7
+
+python-hl7 supports Python 3.11 through 3.15.
+
+.. image::
+   https://github.com/johnpaulett/python-hl7/actions/workflows/test.yaml/badge.svg
+   :target: https://github.com/johnpaulett/python-hl7/actions/workflows/test.yaml
+
+
+.. warning::
+
+   python-hl7 v0.3.0 breaks `backwards compatibility
+   <http://python-hl7.readthedocs.org/en/latest/changelog.html#changelog-0-3-0>`_.

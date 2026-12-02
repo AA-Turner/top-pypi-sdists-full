@@ -1,0 +1,239 @@
+name: Verifier verdict eval
+
+# Behavioural eval for the completion verifier's verdict quality (ENG-1211):
+# real verdict calls over committed transcript fixtures, asserting the
+# returned status. Runs only on PRs that touch the verifier's home file (or
+# the eval itself) — a rubric edit that regresses a case should be caught by
+# the PR, not by a customer.
+#
+# Requires the MINDSHUB_API_KEY repo secret.
+#
+# That used to mean "no key -> every case skips -> job green", which made the
+# check worthless: measured 2026-08-10, eight consecutive green runs at 13-24s
+# each, all of them the skip path, against a real run of ~4 minutes. Eight PRs
+# merged past a gate that asserted nothing (ENG-1334).
+#
+# Now the job distinguishes the two reasons a key can be missing:
+#
+#   First-party PR, no key  -> HARD FAIL. Somebody has to add the secret; until
+#                              then this gate is not guarding the rubric and
+#                              should not claim to be.
+#   Fork PR                 -> skip, and say so in the summary. `pull_request`
+#                              deliberately withholds secrets from forks, so a
+#                              contributor cannot fix this and must not be
+#                              failed for it.
+#
+# The distinction is made here, not in pytest, because only the workflow knows
+# whether the run is from a fork.
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      # The rubric, status definitions, budgets, and prompt construction.
+      - "anton/core/session.py"
+      # The verdict call path: forced-tool-call plumbing and truncation
+      # classification. A looks_truncated regression re-creates ENG-1081
+      # without ever touching session.py.
+      - "anton/core/llm/structured.py"
+      - "anton/core/llm/client.py"
+      - "tests/test_verifier_verdict_live.py"
+      # The scope decision itself: a change here must prove the eval still runs.
+      - ".github/scripts/verifier_eval_scope.py"
+
+# One live run per PR at a time — a force-push cancels the superseded run
+# instead of stacking ~100 prod gateway calls per push.
+concurrency:
+  group: verifier-eval-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verdict-eval:
+    runs-on: ubuntu-latest
+    # A real run is ~90s. The retry budget bounds throttle sleeping to ~5min,
+    # so anything past this is hung rather than slow — and the GitHub default
+    # of 360 would hold a runner for six hours to find that out.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The scope step below diffs the PR against its base; a shallow
+          # clone has no base to diff against.
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      # A fork PR structurally cannot receive the secret, so it is the one case
+      # where skipping is correct rather than a failure to guard anything.
+      - name: Decide whether live mode is required
+        id: mode
+        env:
+          # Fail CLOSED. `IS_FORK` is derived from a pull_request payload, so on
+          # any other event it compares an empty string and comes out "true" —
+          # which would set require_live=0 and silently restore the exact
+          # green-while-skipping bug this workflow exists to prevent. Only a
+          # positively-identified fork PR is allowed to skip; anything else
+          # (a workflow_dispatch added later, a schedule, an unknown event)
+          # requires live mode and fails loudly if it cannot run.
+          IS_PR: ${{ github.event_name == 'pull_request' }}
+          IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          set -euo pipefail
+          if [ "$IS_PR" = "true" ] && [ "$IS_FORK" = "true" ]; then
+            echo "require_live=0" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Verifier eval skipped — fork PR"
+              echo ""
+              echo "\`pull_request\` withholds repository secrets from forks, so this"
+              echo "eval cannot run here. **The verifier rubric is unguarded on this PR.**"
+              echo "A maintainer should confirm the eval passes on a first-party branch"
+              echo "before merging changes to the verifier."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "require_live=1" >> "$GITHUB_OUTPUT"
+          fi
+
+
+      # Two tiers, decided per PR (ENG-2863). The trigger paths above fire on
+      # ~200 PRs a month, but only a small fraction touch anything the
+      # verifier's judgment depends on; the rest paid the full ~100-call live
+      # matrix to guard code that did not change. `.github/scripts/verifier_eval_scope.py`
+      # intersects the PR's hunks with the line spans of the verifier's
+      # criteria, request builder, transcript renderer and schema plumbing
+      # (parsed with `ast` on both sides of the diff), so a body-only edit
+      # inside the renderer counts and an edit elsewhere in the 6k-line
+      # session.py does not. Any change to the eval module or the structured-
+      # output builder is always full. Otherwise only the one-call truncation
+      # guard runs, which is why the two plumbing files are trigger paths at
+      # all (ENG-1081).
+      #
+      # A job-level decision, deliberately not a pytest.skip: the out-of-money
+      # branch below requires every junit skip to be a gateway denial.
+      # The marker names are pinned against the code by
+      # tests/test_verifier_eval_gate.py, so a rename cannot silently turn the
+      # matrix off.
+      - name: Decide eval scope
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BASE_SHA" ] || [ -z "$HEAD_SHA" ]; then
+            # Not a pull_request payload: fail closed to the full matrix.
+            echo "scope=full" >> "$GITHUB_OUTPUT"; echo "pytest_args=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --quiet origin "$BASE_SHA" "$HEAD_SHA" || true
+          python3 .github/scripts/verifier_eval_scope.py --base "$BASE_SHA" --head "$HEAD_SHA" --github-output "$GITHUB_OUTPUT"
+
+      # Its own step, gated on the step output, rather than reading
+      # $GITHUB_OUTPUT back with grep — that file is for handing values to
+      # later steps, not a scratchpad (review of #486).
+      - name: Explain a guard-only run
+        if: steps.scope.outputs.scope == 'guard'
+        run: |
+          {
+            echo "### Verifier eval — guard only"
+            echo ""
+            echo "This PR touches a trigger path but none of the verifier's criteria,"
+            echo "request builder, transcript renderer, schema plumbing, or the eval module,"
+            echo "so only the truncation guard ran (one call per matrix alias). The verdict"
+            echo "matrix was not needed and did not run (ENG-2863)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run verdict-quality eval
+        env:
+          MINDSHUB_API_KEY: ${{ secrets.MINDSHUB_API_KEY }}
+          # 1 on first-party PRs: a missing key becomes a collection error
+          # instead of a silent all-skip. See tests/test_verifier_verdict_live.py.
+          VERIFIER_EVAL_REQUIRE_LIVE: ${{ steps.mode.outputs.require_live }}
+          # Through env, not `${{ }}` in the run line: an expression
+          # interpolated into shell is an injection point if what the script
+          # writes here is ever widened. As an env var it is data. Expanded
+          # UNQUOTED below on purpose, so "-k <expr>" word-splits into two
+          # arguments and "" contributes nothing (review of #486).
+          PYTEST_ARGS: ${{ steps.scope.outputs.pytest_args }}
+        run: >-
+          uv run --group dev pytest tests/test_verifier_verdict_live.py -v
+          --junitxml=eval-junit.xml $PYTEST_ARGS
+
+      # Belt and braces. The guard in the test module catches an absent key, but
+      # not every other way a run can execute zero cases — a stray `-k`, a
+      # fixture that skips at setup, some future condition nobody predicted. The
+      # invariant this gate needs is "cases actually ran", so assert it against
+      # the report rather than inferring it from an exit code. Runs only on
+      # success: a red pytest is already honest.
+      - name: Assert the eval actually executed
+        if: steps.mode.outputs.require_live == '1'
+        run: |
+          python3 - <<'PY'
+          import os, sys, xml.etree.ElementTree as ET
+
+          # Three outcomes, not two. The point of this gate is that its result
+          # carries information, so "could not run" must not look like "passed"
+          # and must not look like "the rubric regressed" either.
+          #
+          #   executed > 0                  -> green. It ran.
+          #   0 executed, all out-of-money  -> green + loud warning. The CI key
+          #                                    hit 402/429. Nobody's PR caused
+          #                                    it and nobody can fix it from a
+          #                                    PR, so it must not block — but it
+          #                                    must not read as a pass either.
+          #   0 executed, any other reason  -> red. Misconfiguration.
+          MARKER = "GATEWAY_UNAVAILABLE"  # set in tests/test_verifier_verdict_live.py
+
+          root = ET.parse("eval-junit.xml").getroot()
+          total = executed = 0
+          skips: list[str] = []
+          for case in root.iter("testcase"):
+              total += 1
+              skip = case.find("skipped")
+              if skip is None:
+                  executed += 1
+              else:
+                  skips.append(skip.get("message") or "")
+
+          starved = [m for m in skips if MARKER in m]
+          print(f"collected={total} executed={executed} skipped={len(skips)} out_of_money={len(starved)}")
+
+          if executed:
+              sys.exit(0)
+
+          if starved and len(starved) == len(skips):
+              detail = starved[0][:300]
+              print(f"::warning::Verifier eval could NOT run — the CI key hit 402/429. {detail}")
+              # .get, not [], so a missing GITHUB_STEP_SUMMARY cannot KeyError
+              # inside the branch that handles "we could not run" — that would
+              # turn an honest warning into a red for a third unrelated reason.
+              summary = os.environ.get("GITHUB_STEP_SUMMARY")
+              with open(summary or os.devnull, "a") as fh:
+                  fh.write(
+                      "### ⚠️ Verifier eval did not run — the CI key hit 402/429\n\n"
+                      "Every case skipped on a gateway denial, so **the verifier "
+                      "rubric is unguarded on this PR.** This is not a failure of "
+                      "your change and not a rubric regression.\n\n"
+                      f"First reason reported:\n\n```\n{detail}\n```\n\n"
+                      "Two different causes land here, so read the reason above "
+                      "before acting: an empty wallet or spent allowance "
+                      "(`wallet_empty` / `included_allowance_exhausted`) needs "
+                      "credit, while a velocity throttle (`rate_limited`) that "
+                      "outlived the retry budget needs a higher rate limit or a "
+                      "quieter moment — not money. Then re-run this job. "
+                      "Tracking: ENG-1334.\n"
+                  )
+              sys.exit(0)
+
+          print(
+              "::error::verdict-eval passed without executing a single case, and not "
+              "because of a gateway denial. A green gate that ran nothing is worse "
+              "than no gate. See ENG-1334."
+          )
+          sys.exit(1)
+          PY

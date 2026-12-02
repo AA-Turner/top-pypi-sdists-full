@@ -240,6 +240,7 @@ class RequestProcessingPreference:
         cancel_token: Optional CancellationToken for cancelling operations.
         extra_headers: Optional dictionary of custom headers to include with all requests.
         send_batch_key: If True, send the call's request ID as x-baseten-batch-key on every request (default: False).
+        compression: Optional request-body compression; None, "zstd", or "br"/"brotli" (default: None).
 
     Example:
         >>> # Use all defaults
@@ -291,6 +292,7 @@ class RequestProcessingPreference:
         non_retryable_status_codes: typing.Optional[typing.Set[builtins.int]] = None,
         trace_context: TraceContext | None = None,
         send_batch_key: typing.Optional[bool] = None,
+        compression: typing.Optional[builtins.str] = None,
     ) -> None:
         """
         Initialize a RequestProcessingPreference with optional parameters.
@@ -314,6 +316,8 @@ class RequestProcessingPreference:
             send_batch_key: If True, send the call's request ID as x-baseten-batch-key on every request,
                 so a deployment running active-active across clusters serves the whole call from one
                 cluster (default: False). Cannot be combined with x-baseten-batch-key in extra_headers.
+            compression: Optional request-body compression. Supported: None, "zstd"
+                (Content-Encoding: zstd), or "br"/"brotli" (Content-Encoding: br). Default: None.
         """
 
     # Property definitions with type hints
@@ -334,6 +338,7 @@ class RequestProcessingPreference:
     non_retryable_status_codes: typing.Set[builtins.int]
     trace_context: TraceContext | None
     send_batch_key: builtins.bool
+    compression: typing.Optional[builtins.str]
 
     @classmethod
     def default(cls) -> "RequestProcessingPreference":
@@ -387,6 +392,19 @@ class CancellationToken:
             True if the token has been cancelled, False otherwise.
         """
         ...
+
+class BatchPostItem:
+    """One completed request. Duration is measured in seconds."""
+
+    index: builtins.int
+    data: typing.Any
+    response_headers: builtins.dict[builtins.str, builtins.str]
+    duration: builtins.float
+
+class AsyncBatchPostIterator:
+    def __aiter__(self) -> AsyncBatchPostIterator: ...
+    async def __anext__(self) -> BatchPostItem: ...
+    async def aclose(self) -> None: ...
 
 class BatchPostResponse:
     """
@@ -535,6 +553,7 @@ class PerformanceClient:
         client_wrapper: typing.Optional[HttpClientWrapper] = None,
         proxy: typing.Optional[builtins.str] = None,
         endpoint_pool: typing.Optional[EndpointPool] = None,
+        credentials: typing.Optional[typing.Any] = None,
     ) -> None:
         """
         Initialize the sync client with the API base URL and optional API key.
@@ -548,6 +567,12 @@ class PerformanceClient:
                 across multiple PerformanceClient instances.
             proxy: Optional proxy URL to route all HTTP requests through (e.g., "http://proxy:8080").
             endpoint_pool: Optional EndpointPool for weighted endpoint routing and background health checks.
+            credentials: Optional object shaped like `baseten.client.Credentials`, such as
+                `baseten.client.WorkloadIdentityCredentials`, for short-lived tokens. Its
+                `access_token(options)` is called from a worker thread before every HTTP attempt
+                and must be synchronous; the SDK's credentials cache the token and refresh it
+                before it expires. Cannot be combined with `api_key`, and environment variables
+                are not read.
 
         Example:
             >>> client = PerformanceClient(base_url="https://example.api.baseten.co/sync", api_key="your_key", http_version=1)
@@ -577,7 +602,7 @@ class PerformanceClient:
     @property
     def api_key(self) -> builtins.str:
         """
-        Returns the configured API key.
+        Returns the configured API key. Raises ValueError for a client created with `credentials`.
 
         Example:
             >>> print(client.api_key)
@@ -893,6 +918,20 @@ class PerformanceClient:
         requests: builtins.list[builtins.dict[builtins.str, typing.Any]],
         preference: RequestProcessingPreference | None = None,
     ) -> BatchPostResponse: ...
+    def async_batch_post_as_completed(
+        self,
+        url_path: builtins.str,
+        payloads: builtins.list[typing.Any],
+        preference: typing.Optional[RequestProcessingPreference] = None,
+        method: typing.Optional[builtins.str] = None,
+        raw_bytes: builtins.bool = False,
+    ) -> AsyncBatchPostIterator:
+        """Yield one response per request in completion order.
+
+        Each result carries the input index. Await aclose() to stop outstanding
+        requests when leaving the iteration early.
+        """
+
     async def async_batch_post(
         self,
         url_path: builtins.str,

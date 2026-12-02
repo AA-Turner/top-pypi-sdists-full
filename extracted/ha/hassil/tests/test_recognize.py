@@ -8,6 +8,7 @@ from hassil.expression import TextChunk
 from hassil.intents import SlotList, TextSlotList
 from hassil.models import MatchEntity, UnmatchedRangeEntity, UnmatchedTextEntity
 from hassil.recognize import MISSING_ENTITY
+from hassil.string_matcher import _RANGE_TRIE_CACHE
 from hassil.util import normalize_for_matching
 
 TEST_YAML = """
@@ -442,6 +443,42 @@ def test_list_text_normalized() -> None:
     result = recognize("run test 1", intents)
     assert result is not None
     assert result.entities["test_name"].value == "tEsT    1"
+
+
+def test_list_value_internal_abbreviation_period() -> None:
+    """A list value with an abbreviation period matches with or without the dot.
+
+    Incoming text is punctuation-stripped before matching, so a value like
+    "Sgt. Pepper" must be stripped the same way or the "." only ever sits on the
+    stored side and the value never matches. Initialisms ("A.C.") are preserved
+    on both sides and keep matching.
+    """
+    yaml_text = """
+    language: "en"
+    intents:
+      Play:
+        data:
+          - sentences:
+              - "play {track}"
+    lists:
+      track:
+        values:
+          - "Sgt. Pepper"
+          - "A.C. Milan"
+    """
+
+    with io.StringIO(yaml_text) as test_file:
+        intents = Intents.from_yaml(test_file)
+
+    for text in ("play Sgt. Pepper", "play Sgt Pepper"):
+        result = recognize(text, intents)
+        assert result is not None, text
+        assert result.entities["track"].value == "Sgt. Pepper"
+
+    # Initialisms are unaffected: the period is kept on both sides.
+    result = recognize("play A.C. Milan", intents)
+    assert result is not None
+    assert result.entities["track"].value == "A.C. Milan"
 
 
 def test_sentence_text_normalized() -> None:
@@ -1340,6 +1377,39 @@ def test_wildcard() -> None:
     assert result.entities["artist"].is_wildcard
 
 
+def test_wildcard_next_word_not_inside_word() -> None:
+    """Test that later matches of the word after a wildcard keep the word boundary."""
+    yaml_text = """
+    language: "en"
+    intents:
+      Test:
+        data:
+          - sentences:
+              - "{name} on"
+    lists:
+      name:
+        wildcard: true
+    """
+
+    with io.StringIO(yaml_text) as test_file:
+        intents = Intents.from_yaml(test_file)
+
+    # The first "on" is a word but leaves text over; "on" inside "moon" must not be tried
+    sentence = "who was the first person on the moon"
+    assert recognize(sentence, intents) is None, f"{sentence} should not match"
+
+    sentence = "the porch light on"
+    result = recognize(sentence, intents)
+    assert result is not None, f"{sentence} should match"
+    assert result.entities["name"].value == "the porch light"
+
+    # A later "on" that is a whole word is still found
+    sentence = "carry on and on"
+    result = recognize(sentence, intents)
+    assert result is not None, f"{sentence} should match"
+    assert result.entities["name"].value == "carry on and"
+
+
 def test_wildcard_degenerate() -> None:
     """Test degenerate case for wildcards."""
     yaml_text = """
@@ -1472,6 +1542,67 @@ def test_wildcard_ordering() -> None:
     assert set(result.entities.keys()) == {"album", "artist"}
     assert result.entities["album"].value == "the white album"
     assert result.entities["artist"].value == "the beatles"
+
+
+def test_wildcard_ordering_local_lists() -> None:
+    """Test wildcard ordering when the wildcard lists are local to the intent data."""
+    yaml_text = """
+    language: "en"
+    intents:
+      Test:
+        data:
+          - sentences:
+              - "play {album} by {artist}"
+              - "play {album} by {artist} in {room}"
+            lists:
+              album:
+                wildcard: true
+              artist:
+                wildcard: true
+              room:
+                wildcard: true
+    """
+
+    with io.StringIO(yaml_text) as test_file:
+        intents = Intents.from_yaml(test_file)
+
+    assert intents.intents["Test"].data[0].wildcard_list_names == {
+        "album",
+        "artist",
+        "room",
+    }
+
+    sentence = "play the white album by the beatles in the living room"
+    result = recognize(sentence, intents)
+    assert result is not None, f"{sentence} should match"
+    assert set(result.entities.keys()) == {"album", "artist", "room"}
+    assert result.entities["album"].value == "the white album"
+    assert result.entities["artist"].value == "the beatles"
+    assert result.entities["room"].value == "the living room"
+
+
+def test_local_list_replaces_wildcard_list() -> None:
+    """Test that a local text list is not treated as the wildcard list it replaces."""
+    yaml_text = """
+    language: "en"
+    intents:
+      Test:
+        data:
+          - sentences:
+              - "play {album}"
+            lists:
+              album:
+                values:
+                  - "abbey road"
+    lists:
+      album:
+        wildcard: true
+    """
+
+    with io.StringIO(yaml_text) as test_file:
+        intents = Intents.from_yaml(test_file)
+
+    assert not intents.intents["Test"].data[0].wildcard_list_names
 
 
 def test_ordering_only_wildcards() -> None:
@@ -1889,6 +2020,43 @@ def test_range_multiplier(intents, slot_lists):
     assert result.entities.keys() == {"volume_level"}
     assert result.entities["volume_level"].value == 0.5
     assert result.entities["volume_level"].text == "50"
+
+
+@pytest.mark.parametrize("number", ["thirty", "30"])
+@pytest.mark.parametrize("down_first", [False, True], ids=["set-first", "down-first"])
+def test_ranges_with_different_multipliers(
+    number: str, down_first: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each command must use its own multiplier regardless of recognition order."""
+    # Start each order with a cold cache, then share it across the two commands.
+    monkeypatch.setitem(_RANGE_TRIE_CACHE, "en", {})
+    yaml_text = """
+    language: en
+    intents:
+      SetVolume:
+        data:
+          - sentences: ["set volume to {volume}"]
+      StepVolume:
+        data:
+          - sentences: ["turn it down by {volume_step_down}"]
+    lists:
+      volume:
+        range: {from: 0, to: 100}
+      volume_step_down:
+        range: {from: 0, to: 100, multiplier: -1}
+    """
+    intents = Intents.from_yaml(io.StringIO(yaml_text))
+    commands = [
+        (f"set volume to {number}", "volume", 30),
+        (f"turn it down by {number}", "volume_step_down", -30),
+    ]
+    if down_first:
+        commands.reverse()
+
+    for sentence, slot, expected in commands:
+        result = recognize(sentence, intents)
+        assert result is not None
+        assert result.entities[slot].value == expected
 
 
 def test_recognize_best():

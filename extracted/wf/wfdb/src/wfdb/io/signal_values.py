@@ -82,7 +82,7 @@ class SignalRead:
     flattened multi-segment read, ``source_segments`` identifies the source
     segments. Conversions return another ``SignalRead`` and leave this one
     unchanged. Use ``to_legacy_record`` to write with the existing WFDB writer.
-    Construct results through ``read_signal_values``; ``dataclasses.replace``
+    Construct results through ``read_signals``; ``dataclasses.replace``
     cannot construct one because it lacks the record needed for conversions.
     """
 
@@ -90,9 +90,24 @@ class SignalRead:
     metadata: RecordMetadata
     source_segments: tuple
 
+    @property
+    def source_header(self):
+        """Return the immutable source header retained by the signal read."""
+        return self._record.source_header
+
+    @property
+    def source_signal_header(self):
+        """Return the source header defining selected channel indices."""
+        return self._record.source_signal_header
+
+    @property
+    def source_selection(self):
+        """Return the selection in source frame and channel coordinates."""
+        return self._record.source_selection
+
     def __init__(self, *args, **kwargs) -> None:
         """Reserve construction for the reader, which supplies calibration."""
-        raise TypeError("SignalRead objects are returned by read_signal_values")
+        raise TypeError("SignalRead objects are returned by read_signals")
 
     @classmethod
     def _create(cls, signals, metadata, source_segments, record):

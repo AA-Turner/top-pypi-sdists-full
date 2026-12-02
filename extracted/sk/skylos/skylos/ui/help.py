@@ -71,13 +71,14 @@ COMMANDS = [
         "group": "Core Analysis",
     },
     {
-        "name": "skylos lint [RUFF_ARGS ...]",
-        "desc": "Run Ruff Python linting through Skylos",
+        "name": "skylos lint [PATH]",
+        "desc": "Check import cycles and configured architecture layers locally",
         "details": [
-            "Arguments are forwarded to `ruff check`; the default path is `.`",
-            'Install support with: pip install "skylos[lint]"',
-            "Ruff configuration is read from pyproject.toml, ruff.toml, or .ruff.toml",
-            "Exit codes are preserved: 0 clean, 1 findings, 2 error",
+            "PATH defaults to the current directory",
+            "Local static analysis needs no model",
+            "Python and JS/TS module cycles, Python package cycles, and configured layers",
+            "Use --diff REF, --baseline, or --format json in CI",
+            "Exit codes are 0 clean, 1 findings, 2 error or incomplete scan",
         ],
         "group": "Core Analysis",
     },
@@ -104,7 +105,7 @@ COMMANDS = [
     },
     {
         "name": "skylos verify [path]",
-        "desc": "Check source code and Python working changes for AI-code mistakes",
+        "desc": "Check source code and Python working changes for AI-code mistakes, without an LLM",
         "details": [
             "PATH defaults to the current directory",
             "Scans PATH as a source target; separately compares affected Python functions with Git HEAD",
@@ -211,6 +212,7 @@ COMMANDS = [
             "Settings come from [tool.skylos.done] at the base, never the change",
             "--type-check: run the installed checker, block new errors and compiler escapes, and retain confirmed old errors",
             "Writes .skylos/receipts/latest.json; receipt [path]: print it again",
+            "replay: run one committed pytest case against a fix and selected source variants",
             "Exit 0 pass, 1 fail or unfinished, 2 could not run",
         ],
         "group": "Coding agents",
@@ -257,18 +259,13 @@ COMMANDS = [
         "group": "AI review",
     },
     {
-        "name": "skylos agent security-quick [path]",
-        "desc": "Run a one-shot LLM security audit",
-        "group": "AI review",
-    },
-    {
         "name": "skylos agent security-deep [path]",
         "desc": "Start the staged Deep Mode security workflow",
         "group": "AI review",
     },
     {
         "name": "skylos agent verify <path>",
-        "desc": "Review unused-code findings with an LLM, Jev, or both",
+        "desc": "LLM review of unused-code findings",
         "group": "AI review",
     },
     {
@@ -377,29 +374,9 @@ COMMANDS = [
         "group": "AI app safety",
     },
     {
-        "name": "skylos agent watch [path]",
-        "desc": "Continuous repo monitoring",
-        "group": "Automation",
-    },
-    {
         "name": "skylos agent pre-commit [path]",
         "desc": "Staged local hook for security, secrets, and quality",
         "group": "Coding agents",
-    },
-    {
-        "name": "skylos agent triage <command>",
-        "desc": "Suggest, dismiss, snooze, or restore ranked actions",
-        "group": "Automation",
-    },
-    {
-        "name": "skylos agent status [path]",
-        "desc": "Show the latest active-agent summary",
-        "group": "Automation",
-    },
-    {
-        "name": "skylos agent serve [path]",
-        "desc": "Serve the active-agent state through a local HTTP API",
-        "group": "Automation",
     },
     {
         "name": "skylos cicd init",
@@ -409,6 +386,15 @@ COMMANDS = [
     {
         "name": "skylos cicd gate [path]",
         "desc": "Quality gate (CI exit code)",
+        "group": "CI/CD",
+    },
+    {
+        "name": "skylos cicd postgres-check --base SHA --head SHA",
+        "desc": "Check changed PostgreSQL migrations against the policy in the base commit",
+        "details": [
+            "Use full commit IDs for --base and --head. Add --format json for machine-readable results.",
+            "Fails if a protected migration cannot be checked or introduces a PUBLIC write grant forbidden by the policy.",
+        ],
         "group": "CI/CD",
     },
     {
@@ -543,13 +529,14 @@ COMMANDS = [
         "group": "Utility",
     },
     {
-        "name": "skylos feedback [--github] [--print] [--type bug|wrong-finding|idea|question]",
+        "name": "skylos feedback [--github] [--print] [--type bug|wrong-finding|idea|question] [--rule RULE_ID]",
         "desc": "Open a prefilled form to report a problem or send feedback (you review it before sending)",
         "details": [
             "Attaches the Skylos version, OS, Python version and the last failed command, with paths and secrets masked",
             "Never attaches code, file paths, repository names or environment variables; the CLI makes no network request",
             "--github  Open the public GitHub issue form instead of the private form",
             "--print   Print the URL without opening a browser",
+            "--rule    Report a wrong result from one rule, for example SKY-D210",
             "Set SKYLOS_FEEDBACK_CONTEXT=0 to stop recording failed commands in ~/.skylos/last_error.json",
         ],
         "group": "Utility",
@@ -591,6 +578,17 @@ COMMANDS = [
             "Use --write-config to write the exclusions to a new skylos.toml (existing settings are never changed)",
         ],
         "group": "Utility",
+    },
+    {
+        "name": "skylos secrets-history [PATH]",
+        "desc": "Scan local Git commits for current and previously removed credentials",
+        "details": [
+            "--ref HEAD: select a local starting revision",
+            "--max-commits N: set the traversal limit",
+            "--format json: print findings with commit and coverage evidence",
+            "--strict: fail a complete scan when credentials are found",
+        ],
+        "group": "Core Analysis",
     },
     {
         "name": "skylos image scan IMAGE@sha256:<digest> --platform os/arch",
@@ -708,7 +706,7 @@ MORE_COMMANDS = (
     ),
     (
         "skylos verify [PATH]",
-        "Scan for AI-code mistakes and model Python working changes.",
+        "Find AI-code mistakes in source and Python working changes; no LLM.",
     ),
     (
         "skylos suite [DIRECTORY]",
@@ -725,6 +723,10 @@ MORE_COMMANDS = (
     (
         "skylos preflight [ARTIFACT]",
         "Check a local built GPU artifact against the declared fleet; OCI is UNKNOWN.",
+    ),
+    (
+        "skylos secrets-history [PATH]",
+        "Scan local Git commit history for stored credentials.",
     ),
     (
         "skylos image scan IMAGE…",
@@ -793,7 +795,6 @@ def print_flat_commands(console):
         "AI review",
         "Coding agents",
         "AI app safety",
-        "Automation",
         "Release",
         "Account",
     )

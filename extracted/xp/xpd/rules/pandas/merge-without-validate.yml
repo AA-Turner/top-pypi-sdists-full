@@ -1,0 +1,18 @@
+id: merge-without-validate
+language: python
+severity: warning
+message: merge without validate= can silently duplicate rows.
+rule:
+  any:
+    - pattern: $A.merge($$$ARGS)
+    - pattern: pd.merge($$$ARGS)
+  not:
+    has:
+      field: arguments
+      has:
+        kind: keyword_argument
+        any:
+          - has: { field: name, regex: ^validate$ }
+          - all:
+              - has: { field: name, regex: ^how$ }
+              - has: { field: value, regex: '^["''](cross|left_anti|right_anti)["'']$' }

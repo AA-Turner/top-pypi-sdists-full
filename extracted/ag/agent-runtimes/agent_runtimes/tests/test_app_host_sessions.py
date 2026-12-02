@@ -10,7 +10,7 @@ principal, and is recorded as opened by the person. A host delivers what its
 users say at least once: the same external event, or the same
 `Idempotency-Key`, answers the original session and turn and runs nothing;
 the same key with another request is refused. Verified by asking ai-agents
-(`/apps/hosts/whoami`), remembered a minute at most.
+(`/agents/hosts/whoami`), remembered a minute at most.
 """
 
 import asyncio
@@ -22,9 +22,9 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from agent_runtimes.apps import callers, external_turns, opening, principal
-from agent_runtimes.apps.callers import Caller, CallerRefused, CallerVerifier
-from agent_runtimes.routes import apps as routes
+from agent_runtimes.agents import callers, external_turns, opening, principal
+from agent_runtimes.agents.callers import Caller, CallerRefused, CallerVerifier
+from agent_runtimes.routes import agentspecs as routes
 from agent_runtimes.tests import test_app_sessions as base
 from agent_runtimes.tests.test_app_sessions import ASSISTANT, Runtime, as_, events_of
 from agent_runtimes.utils.ulid import is_ulid
@@ -32,20 +32,20 @@ from agent_runtimes.utils.ulid import is_ulid
 runtime = base.runtime
 remote = base.remote
 
-DEPLOYED = {"app_uid": "app-1", "deployment_uid": "dep-1", "version": 2}
+DEPLOYED = {"agentspec_uid": "app-1", "deployment_uid": "dep-1", "version": 2}
 
 
 class HostVerifier:
     """`host:<person>:<deployment>` is a host token of installation inst-1; the rest, people."""
 
-    async def verify(self, token: str, app_uid: str = "") -> Caller:
+    async def verify(self, token: str, agentspec_uid: str = "") -> Caller:
         if token.startswith("visitor:"):
             # `visitor:<id>:<deployment>`: a host's visitor.
             _, visitor, deployment = token.split(":")
             return Caller(
                 kind="visitor",
                 uid=f"visitor:{visitor}",
-                app_uid="app-1",
+                agentspec_uid="app-1",
                 visit="inst-1",
                 scopes=("session",),
                 deployment_uid=deployment,
@@ -56,7 +56,7 @@ class HostVerifier:
         return Caller(
             kind="host",
             uid=person,
-            app_uid="app-1",
+            agentspec_uid="app-1",
             visit="inst-1",
             scopes=("session", "decide"),
             deployment_uid=deployment,
@@ -94,7 +94,7 @@ def _start(
     **body: Any,
 ) -> Any:
     return remote.post(
-        "/api/v1/apps/sessions",
+        "/api/v1/agents/sessions",
         headers={**as_(who), **(headers or {})},
         json={
             "agent": "notes-assistant",
@@ -133,7 +133,7 @@ def test_a_host_runs_its_deployment_as_its_principal_recorded_as_its_person(
     # Its person opens it on the web, signed in as themselves (Open in
     # Datalayer), its messages read; nobody else does.
     held = remote.get(
-        "/api/v1/apps/sessions/slack-thread-0001/messages", headers=as_("alice")
+        "/api/v1/agents/sessions/slack-thread-0001/messages", headers=as_("alice")
     )
     assert held.status_code == 200
     assert any(
@@ -142,21 +142,21 @@ def test_a_host_runs_its_deployment_as_its_principal_recorded_as_its_person(
     )
     assert (
         remote.get(
-            "/api/v1/apps/sessions/slack-thread-0001", headers=as_("alice")
+            "/api/v1/agents/sessions/slack-thread-0001", headers=as_("alice")
         ).status_code
         == 200
     )
     for other in ("bob", "host:bob:dep-1"):
         assert (
             remote.get(
-                "/api/v1/apps/sessions/slack-thread-0001/messages",
+                "/api/v1/agents/sessions/slack-thread-0001/messages",
                 headers=as_(other),
             ).status_code
             == 404
         )
     assert (
         remote.get(
-            "/api/v1/apps/sessions/slack-thread-0001", headers=as_("host:alice:dep-1")
+            "/api/v1/agents/sessions/slack-thread-0001", headers=as_("host:alice:dep-1")
         ).status_code
         == 200
     )
@@ -168,9 +168,9 @@ def test_a_host_token_runs_no_other_deployment_and_no_preview(
     runtime.make("notes-assistant", ASSISTANT, DEPLOYED)
     refused = _start(remote, "host:alice:dep-2", "slack-thread-0002")
     assert refused.status_code == 403 and "issued for" in refused.json()["detail"]
-    runtime.make("preview-assistant", ASSISTANT, {"app_uid": "app-1", "version": 2})
+    runtime.make("preview-assistant", ASSISTANT, {"agentspec_uid": "app-1", "version": 2})
     refused = remote.post(
-        "/api/v1/apps/sessions",
+        "/api/v1/agents/sessions",
         headers=as_("host:alice:dep-1"),
         json={"agent": "preview-assistant", "opener": "Hello"},
     )
@@ -224,7 +224,7 @@ def test_a_message_retried_under_its_idempotency_key_runs_once(
     model = runtime.make("notes-assistant", ASSISTANT, DEPLOYED)
     events_of(_start(remote, "host:alice:dep-1", "slack-thread-0005"))
     send = lambda text, key: remote.post(  # noqa: E731
-        "/api/v1/apps/sessions/slack-thread-0005/messages",
+        "/api/v1/agents/sessions/slack-thread-0005/messages",
         headers={**as_("host:alice:dep-1"), "Idempotency-Key": key},
         json={"text": text, "external_event_id": "Ev02"},
     )
@@ -242,7 +242,7 @@ def test_a_turn_refused_before_it_ran_is_not_remembered(
     runtime.make("notes-assistant", ASSISTANT, DEPLOYED)
     events_of(_start(remote, "host:alice:dep-1", "slack-thread-0006"))
     send = lambda text: remote.post(  # noqa: E731
-        "/api/v1/apps/sessions/slack-thread-0006/messages",
+        "/api/v1/agents/sessions/slack-thread-0006/messages",
         headers=as_("host:alice:dep-1"),
         json={"text": text, "external_event_id": "Ev03"},
     )
@@ -299,9 +299,9 @@ def _ai_agents(
 
 
 HOST_TOKEN = (
-    # {"aud": "datalayer:app:host", "sub": "alice", "exp": 4102444800}, unsigned: the runtime never checks it itself.
+    # {"aud": "datalayer:agent:host", "sub": "alice", "exp": 4102444800}, unsigned: the runtime never checks it itself.
     "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
-    "eyJhdWQiOiJkYXRhbGF5ZXI6YXBwOmhvc3QiLCJzdWIiOiJhbGljZSIsImV4cCI6NDEwMjQ0NDgwMH0."
+    "eyJhdWQiOiJkYXRhbGF5ZXI6YWdlbnQ6aG9zdCIsInN1YiI6ImFsaWNlIiwiZXhwIjo0MTAyNDQ0ODAwfQ."
     "c2lnbmF0dXJl"
 )
 
@@ -313,7 +313,7 @@ def test_a_host_token_is_the_person_ai_agents_says_it_stands_for(
         "sub": "alice",
         "azp": "inst-1",
         "deployment_uid": "dep-1",
-        "app_uid": "app-1",
+        "agentspec_uid": "app-1",
         "scope": "session decide",
         "expires_in": 600,
     }
@@ -323,12 +323,12 @@ def test_a_host_token_is_the_person_ai_agents_says_it_stands_for(
     assert caller == Caller(
         kind="host",
         uid="alice",
-        app_uid="app-1",
+        agentspec_uid="app-1",
         visit="inst-1",
         scopes=("session", "decide"),
         deployment_uid="dep-1",
     )
-    assert str(asked[0].url) == "https://run1.example/api/ai-agents/v1/apps/hosts/whoami"
+    assert str(asked[0].url) == "https://run1.example/api/ai-agents/v1/agents/hosts/whoami"
     asyncio.run(verifier.verify(HOST_TOKEN, "app-1"))
     assert len(asked) == 1  # remembered, a minute at most
 
@@ -405,7 +405,7 @@ def test_a_turn_carries_its_provenance_as_the_contract_says(
     )
     # A message carries it too.
     sent = remote.post(
-        f"/api/v1/apps/sessions/{session}/messages",
+        f"/api/v1/agents/sessions/{session}/messages",
         headers=as_("host:alice:dep-1"),
         json={
             "text": "And then?",
@@ -530,7 +530,7 @@ def test_an_external_turn_holds_to_the_shared_contract(
 
     model = runtime.make(start["agent"], ASSISTANT, DEPLOYED)
     who = as_("host:alice:dep-1")
-    sessions = "/api/v1/apps/sessions"
+    sessions = "/api/v1/agents/sessions"
     first = _turn(events_of(remote.post(sessions, headers=who, json=start)))
     assert sorted(first) == sorted(event["value_keys"])
     # It names no session: the turn event names the one the runtime minted.
@@ -581,7 +581,7 @@ def test_ai_agents_saying_visitor_makes_a_host_token_a_visitor_of_its_one_deploy
         "sub": "visitor:0a1b2c",
         "azp": "inst-1",
         "deployment_uid": "dep-1",
-        "app_uid": "app-1",
+        "agentspec_uid": "app-1",
         "link": "",
         "visitor": True,
         "scope": "session",
@@ -592,7 +592,7 @@ def test_ai_agents_saying_visitor_makes_a_host_token_a_visitor_of_its_one_deploy
     assert caller == Caller(
         kind="visitor",
         uid="visitor:0a1b2c",
-        app_uid="app-1",
+        agentspec_uid="app-1",
         visit="inst-1",
         scopes=("session",),
         deployment_uid="dep-1",
@@ -600,7 +600,7 @@ def test_ai_agents_saying_visitor_makes_a_host_token_a_visitor_of_its_one_deploy
     assert callers.is_host_visitor(caller)
     # The Anonymous Shared Runtime's visitor names no deployment: not a host's.
     assert not callers.is_host_visitor(
-        Caller(kind="visitor", uid="v-1", app_uid="at:desk")
+        Caller(kind="visitor", uid="v-1", agentspec_uid="at:desk")
     )
     assert not callers.is_host_visitor(
         Caller(kind="host", uid="alice", deployment_uid="dep-1")
@@ -610,7 +610,7 @@ def test_ai_agents_saying_visitor_makes_a_host_token_a_visitor_of_its_one_deploy
 def test_a_host_s_visitor_runs_its_deployment_as_its_principal_reading_only_and_kept_nowhere(
     runtime: Runtime, remote: TestClient, hosted: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from agent_runtimes.apps import anonymous_shared
+    from agent_runtimes.agents import anonymous_shared
 
     entered: List[str] = []
     real_enter = anonymous_shared.enter_visitor_run
@@ -646,7 +646,7 @@ def test_a_host_s_visitor_runs_its_deployment_as_its_principal_reading_only_and_
     # people do not.
     assert (
         remote.get(
-            "/api/v1/apps/sessions/whatsapp-visitor-0001",
+            "/api/v1/agents/sessions/whatsapp-visitor-0001",
             headers=as_("visitor:0a1b2c:dep-1"),
         ).status_code
         == 200
@@ -654,7 +654,7 @@ def test_a_host_s_visitor_runs_its_deployment_as_its_principal_reading_only_and_
     for other in ("visitor:ffff:dep-1", "alice", "host:alice:dep-1"):
         assert (
             remote.get(
-                "/api/v1/apps/sessions/whatsapp-visitor-0001/messages",
+                "/api/v1/agents/sessions/whatsapp-visitor-0001/messages",
                 headers=as_(other),
             ).status_code
             == 404
@@ -667,9 +667,9 @@ def test_a_host_s_visitor_runs_no_other_deployment_and_no_preview(
     runtime.make("notes-assistant", ASSISTANT, DEPLOYED)
     refused = _start(remote, "visitor:0a1b2c:dep-2", "whatsapp-visitor-0002")
     assert refused.status_code == 403 and "issued for" in refused.json()["detail"]
-    runtime.make("preview-assistant", ASSISTANT, {"app_uid": "app-1", "version": 2})
+    runtime.make("preview-assistant", ASSISTANT, {"agentspec_uid": "app-1", "version": 2})
     refused = remote.post(
-        "/api/v1/apps/sessions",
+        "/api/v1/agents/sessions",
         headers=as_("visitor:0a1b2c:dep-1"),
         json={"agent": "preview-assistant", "opener": "Hello"},
     )

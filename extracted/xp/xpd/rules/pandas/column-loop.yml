@@ -1,0 +1,99 @@
+id: column-loop
+language: python
+severity: warning
+message: This reduces one column of $FRAME per pass. Select the columns at once and reduce them in one call, as in $FRAME[names].sub($FRAME["base"], axis=0).abs().mean(), which returns one value per column.
+rule:
+  any:
+    - kind: for_statement
+      all:
+        - has: { field: left, kind: identifier, pattern: $NAME }
+        - has: { field: body, has: { stopBy: end, matches: reduced-column } }
+    - any: [{ kind: list_comprehension }, { kind: dictionary_comprehension }, { kind: generator_expression }]
+      all:
+        - has: { kind: for_in_clause, has: { field: left, kind: identifier, pattern: $NAME } }
+        - has: { stopBy: end, matches: reduced-column }
+utils:
+  reduced-column:
+    any:
+      - kind: call
+        all:
+          - has: { field: function, kind: attribute, has: { field: attribute, regex: ^(mean|median|sum|std|var|min|max|count|nunique|abs|isna|any|all|fillna)$ } }
+          - has:
+              field: function
+              has:
+                field: object
+                any:
+                  - pattern: $FRAME[$NAME]
+                  - has: { stopBy: end, kind: subscript, pattern: '$FRAME[$NAME]' }
+      - kind: binary_operator
+        all:
+          - has: { kind: subscript, pattern: '$FRAME[$NAME]' }
+          - has: { kind: subscript, pattern: '$FRAME[$OTHER]', has: { field: subscript, kind: string } }
+---
+id: column-loop
+language: python
+severity: warning
+message: This handles one column of $FRAME per pass, with a name built from $NAME. Build the list of names once and select the columns together, as in $FRAME[names].fillna(0.0).
+rule:
+  kind: for_statement
+  all:
+    - has:
+        field: left
+        any:
+          - { kind: identifier, pattern: $NAME }
+          - has: { stopBy: end, kind: identifier, pattern: $NAME }
+    - has:
+        field: body
+        has:
+          stopBy: end
+          kind: subscript
+          all:
+            - has: { field: value, pattern: $FRAME }
+            - has:
+                field: subscript
+                kind: string
+                has: { kind: interpolation, has: { kind: identifier, pattern: $NAME } }
+            - inside: { kind: attribute, field: object, inside: { kind: call, field: function } }
+---
+id: column-loop
+language: python
+severity: warning
+message: This applies .$M to one column of $FRAME per pass. Select the columns at once and transform them in one call, as in $FRAME[names].$M(...), and join new columns with .add_suffix("_lag1") or pd.concat.
+rule:
+  kind: for_statement
+  all:
+    - has: { field: left, kind: identifier, pattern: $NAME }
+    - has:
+        field: body
+        all:
+          - has:
+              stopBy: end
+              kind: assignment
+              all:
+                - has: { field: left, kind: subscript, has: { field: value, pattern: $FRAME } }
+                - has:
+                    field: right
+                    kind: call
+                    all:
+                      - has: { field: function, kind: attribute, has: { field: attribute, pattern: $M } }
+                      - has: { field: function, has: { field: object, pattern: '$FRAME[$NAME]' } }
+          - not: { has: { stopBy: end, matches: reduced-column } }
+constraints:
+  M: { regex: '^(shift|diff|pct_change|clip|rank|cumsum|cumprod|cummax|cummin|round|interpolate|ffill|bfill)$' }
+utils:
+  reduced-column:
+    any:
+      - kind: call
+        all:
+          - has: { field: function, kind: attribute, has: { field: attribute, regex: ^(mean|median|sum|std|var|min|max|count|nunique|abs|isna|any|all|fillna)$ } }
+          - has:
+              field: function
+              has:
+                field: object
+                any:
+                  - pattern: $FRAME[$NAME]
+                  - has: { stopBy: end, kind: subscript, pattern: '$FRAME[$NAME]' }
+      - kind: binary_operator
+        all:
+          - has: { kind: subscript, pattern: '$FRAME[$NAME]' }
+          - has: { kind: subscript, pattern: '$FRAME[$OTHER]', has: { field: subscript, kind: string } }

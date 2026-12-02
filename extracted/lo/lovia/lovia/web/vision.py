@@ -1,0 +1,121 @@
+"""Vision-as-a-tool: let a text-only main model "see" images via a VLM.
+
+When the app is configured with a dedicated vision model and the main model
+itself isn't vision-capable, the builder registers a ``describe_image`` tool.
+The main model calls it with an image's path (one the user attached, as the
+message's note names it, or one the run produced) and a question; the tool runs a
+one-shot turn on the vision model with the image inlined as an
+:class:`~lovia.ImagePart` and returns its text answer.
+
+The name states the contract: the model gets a *description*, never the
+pixels — the counterpart of the core ``view_image`` tool, which returns the
+image itself and is what a vision-capable main model gets instead (the two
+are never registered together; see ``resolve_vision_tool`` in
+``lovia.web.builder``).
+
+Same "separate ad-hoc model for a sub-task" pattern as :mod:`lovia.web.titles`.
+Paths go through the same read pipeline as ``read_file``/``view_image``: the
+workspace session enforces the path ACL (``read_outside`` honored), the
+approval predicate resolves the ask side, and the shared 3.75 MB cap applies.
+"""
+
+from __future__ import annotations
+
+import base64
+import logging
+from typing import Annotated, Any
+
+from ..agent import Agent
+from ..exceptions import ToolError
+from ..messages import user
+from ..parts import ImagePart, TextPart, image_mime, sniff_image_mime
+from ..providers import Provider
+from ..run_context import RunContext
+from ..runner import Runner
+from ..tools import Tool, tool
+from ..workspace.errors import FileTooLargeError
+from ..workspace.tools import (
+    DOWNSCALE_HINT,
+    VIEW_IMAGE_MAX_BYTES,
+    path_permission,
+    require_workspace,
+)
+
+log = logging.getLogger(__name__)
+
+# The tool's name: stored in transcripts, and how a rebuilt agent finds it.
+DESCRIBE_IMAGE = "describe_image"
+DEFAULT_QUESTION = "Describe this image in detail, including any text it contains."
+
+VISION_INSTRUCTIONS = (
+    "You are a vision assistant. Study the image and answer the question "
+    "accurately and concisely, grounded only in what is visible. Transcribe "
+    "any important text verbatim. If the image does not answer the question, "
+    "say so plainly."
+)
+
+
+def make_describe_image_tool(vision_model: str | Provider) -> Tool:
+    """Build a ``describe_image`` tool backed by ``vision_model``.
+
+    ``vision_model`` is anything :class:`Agent` accepts — a ``"vendor:model"``
+    string or a :class:`~lovia.providers.Provider`. The image is read through
+    the run's workspace session, so the workspace policy bounds what the tool
+    may look at exactly like ``read_file``.
+    """
+    viewer: Agent[Any] = Agent(
+        name="vision", instructions=VISION_INSTRUCTIONS, model=vision_model
+    )
+
+    @tool(
+        name=DESCRIBE_IMAGE,
+        idempotent=True,
+        description=(
+            "Have an image file described to you (you will get text, not the "
+            "image). The paths of images the user attaches are listed in their "
+            "message's [Attached: …] note. Use this whenever the user refers "
+            "to an image you cannot otherwise see.\n"
+            "- path is workspace-relative or absolute; outside paths may need "
+            "approval or be denied by policy.\n"
+            "- Supported: jpg, jpeg, png, gif, webp; over 3.75 MB is refused."
+        ),
+        permission=path_permission("read"),
+    )
+    async def describe_image(
+        ctx: RunContext[Any],
+        path: Annotated[
+            str,
+            "Path to the image: workspace-relative, or an attachment's absolute path.",
+        ],
+        question: Annotated[
+            str, "What to ask about the image; defaults to a full description."
+        ] = DEFAULT_QUESTION,
+    ) -> str:
+        session = require_workspace(ctx)
+        mime = image_mime(path)
+        if mime is None:
+            raise ToolError(
+                f"Not a supported image type: {path!r}",
+                hint="describe_image reads jpg, jpeg, png, gif, or webp files.",
+            )
+        try:
+            file = await session.read_bytes(path, max_bytes=VIEW_IMAGE_MAX_BYTES)
+        except FileTooLargeError as exc:
+            raise ToolError(str(exc), hint=DOWNSCALE_HINT) from exc
+        # Sent as the type its bytes are: a provider refuses a mismatch.
+        sniffed = sniff_image_mime(file.data)
+        if sniffed is None:
+            raise ToolError(
+                f"Not a supported image: {path!r} is not PNG, JPEG, GIF or WebP inside"
+            )
+        image = ImagePart(
+            data=base64.b64encode(file.data).decode("ascii"), mime_type=sniffed
+        )
+        try:
+            result = await Runner.run(viewer, [user([TextPart(question), image])])
+        except Exception as exc:
+            log.warning("describe_image failed for %s: %s", file.path, exc)
+            raise ToolError(f"Could not analyze the image ({exc}).") from exc
+        return result.output if isinstance(result.output, str) else str(result.output)
+
+    return describe_image

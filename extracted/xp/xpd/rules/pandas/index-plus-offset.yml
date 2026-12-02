@@ -1,0 +1,13 @@
+id: index-plus-offset
+language: python
+severity: warning
+message: shift(freq=) moves the index by an offset and leaves the values alone. Write $X = $X.shift(freq=$D).
+rule:
+  any:
+    - pattern: $X.index = $X.index + $D
+    - pattern: $X.index += $D
+constraints:
+  X: { kind: identifier }
+  D: { regex: '^((pd|pandas)\.(Timedelta|DateOffset|offsets\.[A-Za-z]+)|timedelta|datetime\.timedelta|dt\.timedelta)\(' }
+fix: $X = $X.shift(freq=$D)
+metadata: { fix: unsafe }

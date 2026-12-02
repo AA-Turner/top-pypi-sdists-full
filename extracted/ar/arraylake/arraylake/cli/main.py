@@ -3,6 +3,7 @@ import typer
 from arraylake import __version__
 from arraylake import config as config_obj
 from arraylake.api_utils import set_client_name
+from arraylake.cli.apps import app as apps_app
 from arraylake.cli.auth import auth
 from arraylake.cli.compute import app as compute_app
 from arraylake.cli.config import app as config_app
@@ -58,3 +59,4 @@ app.add_typer(iceberg_app, name="iceberg")
 app.add_typer(config_app, name="config")
 app.add_typer(compute_app, name="compute")
 app.add_typer(skills_app, name="skills")
+app.add_typer(apps_app, name="apps")

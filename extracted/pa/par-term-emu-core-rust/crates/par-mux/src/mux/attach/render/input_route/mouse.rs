@@ -1,0 +1,1069 @@
+//! Mouse routing: the read pass ([`Hit`] and the `*_hit` hit-testers)
+//! and the apply pass (the `apply_*` dispatchers and the handlers they
+//! name), plus the strip handlers and pane forwarding.
+
+use super::super::{
+    trace_input, DividerHit, DragState, MenuTarget, Modal, OverlayAnchor, PickerState,
+    PromptTarget, Selection, TextDrag, WindowSession,
+};
+use crate::mux::attach::input::SgrMouse;
+use crate::mux::attach::layout::PaneRect;
+
+/// What one host mouse report hits — the pure result of
+/// [`WindowSession::mouse_hit`], which [`WindowSession::route_mouse`]
+/// applies. Coordinates are as each consumer takes them: `TabPress`
+/// carries the RAW host column, everything below the strip row the
+/// strip-rebased content coordinates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::mux::attach::render) enum Hit {
+    /// Nothing happens: zero coordinates, a modal swallowing the event,
+    /// or a point that hits nothing.
+    Consumed,
+    /// A press on the open context menu's panel row.
+    MenuRow(usize),
+    /// A press outside the open context menu: close it.
+    MenuClose,
+    /// A press on the settings dialog at overlay row `row`, inner column
+    /// `col`.
+    SettingsAt { row: usize, col: usize },
+    /// A press outside the settings dialog: close it.
+    SettingsClose,
+    /// A wheel while the settings dialog is up: move the selection by
+    /// the delta (the arrows' move, scroll-into-view included).
+    SettingsMove(isize),
+    /// A wheel while a context menu is up: move the selection by the
+    /// delta (the arrows' move).
+    MenuMove(isize),
+    /// A press on the layouts dialog at overlay row `row`.
+    LayoutsRow(usize),
+    /// A press outside the layouts dialog: close it.
+    LayoutsClose,
+    /// A press on the in-app toast: focus its agent's pane.
+    ToastPress { pane: Option<u32> },
+    /// The side panel's ` new ` chip: open the new-workspace prompt.
+    SidebarNewWorkspace,
+    /// The side panel's ` menu ` chip: open the command menu.
+    SidebarMenu,
+    /// The side panel's chevron: collapse to the rail, or expand it.
+    SidebarCollapse,
+    /// The agents header's right-aligned sort label: flip the roster's
+    /// grouped/priority ordering (herdr's `agent_sort_toggle`).
+    SidebarAgentsSort,
+    /// A side panel workspace row (`+N`): land on it, or open its
+    /// context menu on a right press (`menu`).
+    SidebarWorkspace { id: String, menu: bool },
+    /// An agent row in the side panel: the pane id (`%N`) to focus.
+    SidebarPane { pane: u32 },
+    /// Motion or release while a divider drag is in flight.
+    Drag { x: u16, y: u16, release: bool },
+    /// Motion or release while a text-selection drag is in flight.
+    TextDrag { x: u16, y: u16, release: bool },
+    /// A picker wheel: move the selection by the delta.
+    PickerMove(isize),
+    /// A press on the picker's filter line: open the filter box.
+    PickerFilter,
+    /// A press on picker content row `n` of the visible window.
+    PickerRow(usize),
+    /// A help panel wheel: scroll the panel by the delta.
+    HelpScroll(isize),
+    /// A right press on a tab: open that window's (`@N`) context menu,
+    /// anchored under the tab's block (left edge, the row below the
+    /// strip).
+    TabMenu { id: String, anchor: (u16, u16) },
+    /// A wheel over an overflowing tab strip: shift the visible run.
+    TabWheel(isize),
+    /// Motion or release while a tab drag is armed: the raw host
+    /// column to drop at, the 0-based HOST row (the strip-band check
+    /// lives in [`Self::tab_drop`]), and whether this is the drag's
+    /// RELEASE (motion keeps the drag armed — the eager take() left a
+    /// real drag inert, card 01a2301b). A release off the strip band
+    /// is the abandon path (card 01a2337a).
+    TabDrop { rx: u16, row: u16, release: bool },
+    /// A left press on the tab strip at this raw host column.
+    TabPress(u16),
+    /// A left press on the session strip at this raw host column.
+    SessionPress(u16),
+    /// A wheel over an overflowing session strip: shift the visible run.
+    SessionWheel(isize),
+    /// A wheel over a pane: scroll the client's scrollback, or forward
+    /// when the pane owns the mouse.
+    Wheel {
+        rect: PaneRect,
+        x: u16,
+        cy: u16,
+        delta: isize,
+    },
+    /// Motion or release over a mouse-owning pane: forward it.
+    PaneForward(PaneRect),
+    /// A press on the side panel's right edge: start a width drag.
+    SidebarResize,
+    /// A press on the side panel's rule row: start a split drag.
+    SidebarSplitDrag,
+    /// Motion or release while a sidebar drag (width or split) is in
+    /// flight — host coordinates, like the press stored them.
+    SidebarDrag { x: u16, y: u16, release: bool },
+    /// A press near a divider: start a (pending) drag.
+    DragStart { divider: DividerHit, x: u16, y: u16 },
+    /// A press on a pane: focus it, forwarding when it owns the mouse.
+    PanePress(PaneRect),
+}
+
+/// The help panel is modal for the pointer: while it is up every mouse
+/// event is consumed — wheels scroll the PANEL (the round-3 defect: they
+/// fell through to the pane scrollback / pane forwarding), clicks and
+/// drags do nothing.
+fn help_hit(mouse: &SgrMouse) -> Hit {
+    if mouse.is_wheel_up() {
+        Hit::HelpScroll(-3)
+    } else if mouse.is_wheel_down() {
+        Hit::HelpScroll(3)
+    } else {
+        Hit::Consumed
+    }
+}
+
+impl WindowSession {
+    /// One host mouse report. Clicks on the tab strip switch windows;
+    /// clicks in the content area focus the pane under the pointer
+    /// (select-pane daemon-side, so the daemon's own active-pane state
+    /// follows); events forward pane-relative SGR when the pane owns
+    /// mouse tracking; the wheel scrolls the client's scrollback when it
+    /// does not. A press within one cell of a divider starts a drag: it
+    /// must not focus or forward (a drag on a divider is not a
+    /// click-through), motion adjusts the adjacent split via the wire's
+    /// relative `resize-pane`, and release without any motion falls
+    /// through as a click (focus, plus the pane's release when owned).
+    ///
+    /// [`Self::mouse_hit`] decides what the report hits without touching
+    /// state; this applies it.
+    pub(in crate::mux::attach::render) fn route_mouse(
+        &mut self,
+        conn: &mut crate::mux::attach::conn::AttachConn,
+        mouse: SgrMouse,
+    ) {
+        trace_input(format_args!(
+            "mouse cb={} col={} row={} release={}",
+            mouse.cb, mouse.col, mouse.row, mouse.release
+        ));
+        // The menu's selection rides no-button motion (any-event
+        // tracking): the row under the pointer becomes the selected row
+        // — the same index the arrow keys move; motion off the panel
+        // leaves the selection where it was.
+        if matches!(self.modals.current, Modal::Menu(_))
+            && mouse.is_motion()
+            && !mouse.release
+            && mouse.motion_button().is_none()
+        {
+            if let (Some(x), Some(y)) = (mouse.col.checked_sub(1), mouse.row.checked_sub(1)) {
+                self.menu_hover(x, y);
+            }
+        }
+        let hit = self.mouse_hit(&mouse);
+        if hit != Hit::Consumed && self.apply_hit(conn, &mouse, hit) {
+            // A client-consumed wheel or press (the pane group) ends
+            // routing here: the pointer update would run against the
+            // state the handler already changed.
+            return;
+        }
+        // After the dispatch, not before: a release that ends a drag
+        // must already see `drag` cleared, or the pointer would keep
+        // the resize shape until an unrelated motion report arrives.
+        self.update_pointer(&mouse);
+    }
+
+    /// Apply one dispatched [`Hit`] along concern lines: the overlay
+    /// surfaces, the side panel, the tab/session strips, and the pane
+    /// content area. Returns true when the hit consumed the event
+    /// client-side and [`Self::route_mouse`] must stop — skipping its
+    /// pointer update — and false otherwise.
+    fn apply_hit(
+        &mut self,
+        conn: &mut crate::mux::attach::conn::AttachConn,
+        mouse: &SgrMouse,
+        hit: Hit,
+    ) -> bool {
+        if let Some(consumed) = self.apply_overlay_hit(conn, mouse, hit.clone()) {
+            return consumed;
+        }
+        if let Some(consumed) = self.apply_sidebar_hit(conn, mouse, hit.clone()) {
+            return consumed;
+        }
+        if let Some(consumed) = self.apply_strip_hit(conn, mouse, hit.clone()) {
+            return consumed;
+        }
+        self.apply_pane_hit(conn, mouse, hit).unwrap_or(false)
+    }
+
+    /// The overlay surfaces: the context menus, the settings and
+    /// layouts dialogs, the picker, the help panel, the toast, and the
+    /// tab context menu. None of these consume the event client-side;
+    /// routing continues to the pointer update.
+    fn apply_overlay_hit(
+        &mut self,
+        conn: &mut crate::mux::attach::conn::AttachConn,
+        _mouse: &SgrMouse,
+        hit: Hit,
+    ) -> Option<bool> {
+        match hit {
+            Hit::MenuRow(row) => self.menu_click(conn, row),
+            Hit::SettingsAt { row, col } => self.settings_click(conn, row, col),
+            Hit::SettingsClose => self.leave_settings(),
+            Hit::SettingsMove(delta) => self.settings_move_selection(delta),
+            Hit::MenuMove(delta) => self.menu_move(delta),
+            Hit::LayoutsRow(row) => self.layouts_click(conn, row),
+            Hit::LayoutsClose => self.leave_layouts(),
+            Hit::MenuClose => self.leave_menu(),
+            Hit::ToastPress { pane } => self.toast_press(conn, pane),
+            Hit::PickerMove(delta) => self.picker_move(delta),
+            Hit::PickerFilter => self.picker_open_filter(),
+            Hit::PickerRow(content) => self.picker_click_row(conn, content),
+            Hit::HelpScroll(delta) => self.help_scroll_by(delta),
+            Hit::TabMenu { id, anchor } => self.open_tab_menu(id, anchor),
+            _ => return None,
+        }
+        Some(false)
+    }
+
+    /// The side panel: workspace and agent rows, the chips, and the
+    /// panel's width/split drags. None of these consume the event
+    /// client-side; routing continues to the pointer update.
+    fn apply_sidebar_hit(
+        &mut self,
+        conn: &mut crate::mux::attach::conn::AttachConn,
+        mouse: &SgrMouse,
+        hit: Hit,
+    ) -> Option<bool> {
+        match hit {
+            Hit::SidebarNewWorkspace => self.enter_prompt(PromptTarget::NewWorkspace),
+            Hit::SidebarMenu => self.open_sidebar_menu(),
+            Hit::SidebarCollapse => self.toggle_sidebar_collapse(conn),
+            Hit::SidebarAgentsSort => self.toggle_agents_sort(conn),
+            Hit::SidebarWorkspace { id, menu: true } => {
+                self.open_menu(MenuTarget::Workspace(id));
+            }
+            Hit::SidebarWorkspace { id, menu: false } => self.land_on_workspace(conn, &id),
+            Hit::SidebarPane { pane } => self.focus_pane(conn, pane),
+            Hit::SidebarResize => self.start_sidebar_width_drag(mouse.col - 1),
+            Hit::SidebarSplitDrag => self.start_sidebar_split_drag(mouse.row - 1),
+            Hit::SidebarDrag { x, y, release } => self.sidebar_drag_event(x, y, release),
+            _ => return None,
+        }
+        Some(false)
+    }
+
+    /// The tab and session strips: presses switch or focus, wheels
+    /// shift an overflowing strip. None of these consume the event
+    /// client-side; routing continues to the pointer update.
+    fn apply_strip_hit(
+        &mut self,
+        conn: &mut crate::mux::attach::conn::AttachConn,
+        _mouse: &SgrMouse,
+        hit: Hit,
+    ) -> Option<bool> {
+        match hit {
+            Hit::TabPress(rx) => self.tab_click(conn, rx),
+            Hit::SessionPress(rx) => self.session_click(conn, rx),
+            Hit::SessionWheel(delta) => {
+                self.chrome.session_strip.wheel(delta);
+                self.draw_session_strip_only();
+            }
+            Hit::TabWheel(delta) => {
+                self.chrome.tab_strip.wheel(delta);
+                self.draw_tab_strip();
+            }
+            Hit::TabDrop { rx, row, release } => self.tab_drop(conn, rx, row, release),
+            _ => return None,
+        }
+        Some(false)
+    }
+
+    /// The pane content area: divider/text drags, the wheel (scrollback
+    /// scroll or forward), forwarding for mouse-owning panes, presses,
+    /// and drag arming. The wheel and the press can consume the event
+    /// client-side, which stops route_mouse before its pointer update.
+    fn apply_pane_hit(
+        &mut self,
+        conn: &mut crate::mux::attach::conn::AttachConn,
+        mouse: &SgrMouse,
+        hit: Hit,
+    ) -> Option<bool> {
+        let mut consumed = false;
+        match hit {
+            Hit::Drag { x, y, release } => self.drag_event(conn, x, y, release),
+            Hit::Wheel { rect, x, cy, delta } => {
+                if self.pane_wheel(conn, mouse, &rect, x, cy, delta) {
+                    consumed = true;
+                }
+            }
+            Hit::PaneForward(rect) => self.forward_mouse(conn, &rect, mouse),
+            Hit::DragStart { divider, x, y } => {
+                self.drag = Some(DragState::Pending { divider, x, y });
+            }
+            Hit::TextDrag { x, y, release } => self.text_drag_event(x, y, release),
+            Hit::PanePress(rect) => {
+                if self.pane_press(conn, mouse, &rect) {
+                    consumed = true;
+                }
+            }
+            _ => return None,
+        }
+        Some(consumed)
+    }
+
+    /// A press on the in-app toast: dismiss it and focus its agent's pane.
+    fn toast_press(&mut self, conn: &mut crate::mux::attach::conn::AttachConn, pane: Option<u32>) {
+        self.notify.toast_until = None;
+        self.renderer.set_toast(None);
+        if let Some(pane) = pane {
+            self.focus_pane(conn, pane);
+        }
+    }
+
+    /// The side panel's ` menu ` chip: the command menu, anchored above
+    /// the chip.
+    fn open_sidebar_menu(&mut self) {
+        let anchor = self
+            .renderer
+            .sidebar_menu_chip_anchor()
+            .map(|(x, y)| OverlayAnchor::Above(x, y));
+        self.open_menu(MenuTarget::Commands);
+        self.renderer.set_overlay_anchor(anchor);
+    }
+
+    /// A right press on a tab: that window's context menu, anchored under
+    /// the tab's block.
+    fn open_tab_menu(&mut self, id: String, anchor: (u16, u16)) {
+        self.open_menu(MenuTarget::Tab(id));
+        self.renderer
+            .set_overlay_anchor(Some(OverlayAnchor::Below(anchor.0, anchor.1)));
+    }
+
+    /// A press on the picker's filter line: open the filter box.
+    fn picker_open_filter(&mut self) {
+        if let Modal::Picker(picker) = &mut self.modals.current {
+            picker.filtering = true;
+        }
+        self.refresh_picker();
+    }
+
+    /// Move the cursor to the clicked row and activate it (start maps the
+    /// windowed index onto the filtered list).
+    fn picker_click_row(
+        &mut self,
+        conn: &mut crate::mux::attach::conn::AttachConn,
+        content: usize,
+    ) {
+        if let Modal::Picker(picker) = &mut self.modals.current {
+            picker.selected = picker.start + content;
+        }
+        self.refresh_picker();
+        self.picker_activate(conn);
+    }
+
+    /// A wheel over a pane: forward when the pane owns the mouse, else
+    /// scroll the client's scrollback. Returns true when the scrollback
+    /// consumed it (the pointer update is skipped then).
+    fn pane_wheel(
+        &mut self,
+        conn: &mut crate::mux::attach::conn::AttachConn,
+        mouse: &SgrMouse,
+        rect: &PaneRect,
+        x: u16,
+        cy: u16,
+        delta: isize,
+    ) -> bool {
+        let forwards = self.pane_accepts_mouse(rect.pane, mouse);
+        if !forwards && self.renderer.wheel_scroll(x, cy, delta) {
+            return true;
+        }
+        if forwards {
+            self.forward_mouse(conn, rect, mouse);
+        }
+        false
+    }
+
+    /// A press in a pane: focus it, then either arm a text selection or
+    /// forward the report to a mouse-owning pane. Returns true when a
+    /// text selection was armed (the pointer update is skipped then).
+    fn pane_press(
+        &mut self,
+        conn: &mut crate::mux::attach::conn::AttachConn,
+        mouse: &SgrMouse,
+        rect: &PaneRect,
+    ) -> bool {
+        // A re-click on the focused pane must not re-select it:
+        // `select-pane` always broadcasts `%layout-change`, and
+        // the re-seed repaints the whole window — htop read it
+        // as the menu opening twice. Focus follows press on
+        // change alone.
+        let changed = self.renderer.focused() != Some(rect.pane);
+        trace_input(format_args!(
+            "PanePress pane=%{} changed={}",
+            rect.pane, changed
+        ));
+        self.renderer.focus(rect.pane);
+        if changed {
+            let _ = conn.send_forget(&format!("select-pane -t %{}", rect.pane));
+        }
+        // The mouse-owning pane keeps its report; anything else
+        // (or shift, the bypass modifier) arms a text selection
+        // instead — the drag sweeps the pane's cells and release
+        // copies, tmux's own mouse-copy gating.
+        if mouse.is_left_press() && (mouse.shift() || !self.pane_accepts_mouse(rect.pane, mouse)) {
+            let (x, cy) = self
+                .geometry
+                .host_to_content_clamped(mouse.col.saturating_sub(1), mouse.row.saturating_sub(1));
+            if let Some(anchor) = self.renderer.pane_view_cell(rect, x, cy) {
+                self.text_drag = Some(TextDrag::Pending {
+                    pane: rect.pane,
+                    anchor,
+                });
+                // A fresh press clears whatever was selected.
+                self.renderer.set_selection(None);
+                return true;
+            }
+        }
+        if self.pane_accepts_mouse(rect.pane, mouse) {
+            self.forward_mouse(conn, rect, mouse);
+        }
+        false
+    }
+
+    /// What one host mouse report hits, in the router's precedence order:
+    /// an in-flight text drag's release, the context menu, the side
+    /// panel's strip, a drag in flight, the prompt, the picker, the help
+    /// panel, the tab strip row, then the pane area. Reads state only —
+    /// [`Self::route_mouse`] applies it.
+    pub(in crate::mux::attach::render) fn mouse_hit(&self, mouse: &SgrMouse) -> Hit {
+        // Window-relative, 0-based host coordinates.
+        let Some(x) = mouse.col.checked_sub(1) else {
+            return Hit::Consumed;
+        };
+        let Some(y) = mouse.row.checked_sub(1) else {
+            return Hit::Consumed;
+        };
+        let strip = self.renderer.sidebar_width();
+
+        // A text-selection drag in flight ends at its RELEASE, above
+        // every other branch: the press armed it and the release is its
+        // match, and each full-pointer modal (menu, settings, layouts)
+        // consumes every event while it is up, so a release landing
+        // there used to be swallowed and the drag stayed armed until the
+        // next release after the modal closed. Motion stays modal-gated:
+        // a modal that owns the pointer takes precedence over a stale
+        // armed drag.
+        if self.text_drag.is_some()
+            && (mouse.release
+                || (mouse.is_motion()
+                    && matches!(self.modals.current, Modal::None | Modal::Copy(_))))
+        {
+            let (x, content_y) = self.geometry.host_to_content_clamped(x, y);
+            return Hit::TextDrag {
+                x,
+                y: content_y,
+                release: mouse.release,
+            };
+        }
+        // An armed tab drag ends at its RELEASE wherever the pointer
+        // is — above the full-pointer modals and the pane area, which
+        // swallowed or pane-forwarded a below-strip release and
+        // stranded the armed drag (card 01a2337a): in any-event mode
+        // the next hover motion across another tab then fired
+        // `move-window` with no button held. The same strand-the-drag
+        // class as the text-selection release above. Motion is NOT
+        // hijacked: crossing tab columns below the strip is not a drag
+        // gesture, and on-strip motion keeps offering drops through
+        // tab_strip_hit.
+        if self.tab_drag_from.is_some() && mouse.release {
+            return Hit::TabDrop {
+                rx: x,
+                row: y,
+                release: true,
+            };
+        }
+        if matches!(self.modals.current, Modal::Menu(_)) {
+            return self.menu_hit(mouse, x, y);
+        }
+        if matches!(self.modals.current, Modal::Settings(_)) {
+            return self.settings_hit(mouse, x, y);
+        }
+        if matches!(self.modals.current, Modal::Layouts(_)) {
+            return self.layouts_hit(mouse, x, y);
+        }
+        if let Some(hit) = self.toast_hit(mouse, x, y) {
+            return hit;
+        }
+        // The TOP row stays the tab strip's (the panel begins under it),
+        // so a click there falls through to the tab strip even inside
+        // the strip's width — the sidebar path used to consume it (the
+        // round-5 report).
+        // A sidebar drag in flight follows the pointer anywhere (a
+        // pointer over the panes must not strand it), like the pane
+        // divider drags below.
+        if self.sidebar_drag.is_some() && (mouse.release || mouse.is_motion()) {
+            return Hit::SidebarDrag {
+                x,
+                y,
+                release: mouse.release,
+            };
+        }
+        // Pane coordinates are layout coordinates: the host x less the
+        // side panel's strip width. The TOP row is exempt — the strip
+        // paints the panel's title at 0..strip when the panel is up and
+        // lays the tabs out from it onward in ABSOLUTE host columns, so
+        // the tab hit-test takes the RAW host column (the round-6 fix:
+        // the rebase used to run before this branch and shift every
+        // panel-up top-row click one panel width left, killing the +
+        // button's clickability).
+        let rx = x;
+        let (x, content_y) = self.geometry.host_to_content_clamped(x, y);
+
+        // A drag in flight continues over motion/release regardless of
+        // where the pointer is — BEFORE the side panel's branch, whose
+        // hit-test consumes motion and release for its own rows: a drag
+        // whose release landed there stayed armed forever, eating every
+        // later wheel (the pane-area guard) and re-driving `resize-pane`
+        // on motion. The drag's press stored content coordinates, so the
+        // strip row saturates to content row 0.
+        if self.drag.is_some() && (mouse.release || mouse.is_motion()) {
+            return Hit::Drag {
+                x,
+                y: content_y,
+                release: mouse.release,
+            };
+        }
+        if strip > 0 && y > 0 && rx < strip {
+            return self.sidebar_hit(mouse, rx, y);
+        }
+        match &self.modals.current {
+            // The rename prompt is modal for the pointer too: every event
+            // is consumed while it is up.
+            Modal::Prompt(_) => return Hit::Consumed,
+            Modal::Picker(picker) => return self.picker_hit(picker, mouse, x, y),
+            Modal::Help(_) => return help_hit(mouse),
+            Modal::None
+            | Modal::Copy(_)
+            | Modal::Menu(_)
+            | Modal::Settings(_)
+            | Modal::Layouts(_)
+            | Modal::Resize => {}
+        }
+        if y < self.geometry.session_strip_rows {
+            return self.session_strip_hit(mouse, rx);
+        }
+        if y < self.geometry.strip_rows {
+            return self.tab_strip_hit(mouse, rx, y);
+        }
+        // Below the strip, content coordinates are host rows minus the
+        // strip row.
+        self.pane_area_hit(mouse, x, content_y)
+    }
+
+    /// The settings dialog is modal for the pointer, like the menu:
+    /// wheels move the selection (the arrows' move), a press on a tab or
+    /// a choice acts, everything else is consumed.
+    fn settings_hit(&self, mouse: &SgrMouse, x: u16, y: u16) -> Hit {
+        if mouse.is_wheel_up() {
+            return Hit::SettingsMove(-1);
+        }
+        if mouse.is_wheel_down() {
+            return Hit::SettingsMove(1);
+        }
+        match (
+            mouse.is_press(),
+            self.renderer.overlay_row_at(x, y),
+            self.renderer.overlay_col_at(x),
+        ) {
+            (true, Some(row), Some(col)) => Hit::SettingsAt { row, col },
+            // A press outside the box closes the dialog (herdr's
+            // click-away dismissal).
+            (true, _, _) if !self.renderer.overlay_contains(x, y) => Hit::SettingsClose,
+            _ => Hit::Consumed,
+        }
+    }
+
+    /// The layouts dialog is modal for the pointer the same way: a press
+    /// on a row acts, a press outside closes, the rest is consumed.
+    fn layouts_hit(&self, mouse: &SgrMouse, x: u16, y: u16) -> Hit {
+        match (mouse.is_press(), self.renderer.overlay_row_at(x, y)) {
+            (true, Some(row)) => Hit::LayoutsRow(row),
+            (true, None) if !self.renderer.overlay_contains(x, y) => Hit::LayoutsClose,
+            _ => Hit::Consumed,
+        }
+    }
+
+    /// The in-app toast sits over the panes: a press on it focuses the
+    /// agent's pane and dismisses the card. `None` when the report is not
+    /// a press on the toast (or a modal other than scroll is up).
+    fn toast_hit(&self, mouse: &SgrMouse, x: u16, y: u16) -> Option<Hit> {
+        if !matches!(self.modals.current, Modal::None | Modal::Copy(_)) || !mouse.is_press() {
+            return None;
+        }
+        self.geometry
+            .host_to_frame(x, y)
+            .and_then(|(fx, fy)| self.renderer.toast_pane_at(fx, fy))
+            .map(|pane| Hit::ToastPress { pane })
+    }
+
+    /// The context menu is modal for the pointer: wheels move the
+    /// selection (the arrows' move), a press on an action row dispatches
+    /// it, a press outside the box closes it (click-away, like the
+    /// settings dialog), everything else is consumed while it is up. The
+    /// modal centers over the HOST width (the pane layout already
+    /// carries the strip offset), so the click maps by the raw column.
+    fn menu_hit(&self, mouse: &SgrMouse, x: u16, y: u16) -> Hit {
+        if mouse.is_wheel_up() {
+            return Hit::MenuMove(-1);
+        }
+        if mouse.is_wheel_down() {
+            return Hit::MenuMove(1);
+        }
+        if !mouse.release && !mouse.is_motion() && !mouse.is_wheel_up() && !mouse.is_wheel_down() {
+            if let Some(row) = self.renderer.overlay_row_at(x, y) {
+                return Hit::MenuRow(row);
+            }
+            if !self.renderer.overlay_contains(x, y) {
+                return Hit::MenuClose;
+            }
+        }
+        Hit::Consumed
+    }
+
+    /// The side panel owns its strip below the tab-strip row: a press on
+    /// a workspace row lands on it (the select+resync every switch
+    /// follows), a right-press opens the workspace menu, the footer chips
+    /// open the new-workspace prompt / the command menu, and every other
+    /// event in the strip is consumed — no pane, divider, or drag lives
+    /// in the panel.
+    fn sidebar_hit(&self, mouse: &SgrMouse, x: u16, y: u16) -> Hit {
+        if mouse.release || mouse.is_motion() {
+            return Hit::Consumed;
+        }
+        use crate::mux::attach::panels::SidebarRowId;
+        // The chevron sits beside the divider on the panel's last row,
+        // and on the rail (no divider) in its glyph column: it wins
+        // over both drag handles.
+        if self.renderer.sidebar_row_at(x, y) == Some(SidebarRowId::Collapse) {
+            return Hit::SidebarCollapse;
+        }
+        // The strip's right edge — the painted divider column — is the
+        // width-drag handle; the rule row is the split-drag handle.
+        // Both before the row lookup: neither is a row. The rail has no
+        // divider (its edge column is the status glyph's) and a fixed
+        // width.
+        if !self.sidebar.is_collapsed() && x + 1 == self.renderer.sidebar_width() {
+            return Hit::SidebarResize;
+        }
+        if self.renderer.sidebar_rule_at(x, y) {
+            return Hit::SidebarSplitDrag;
+        }
+        let Some(id) = self.renderer.sidebar_row_at(x, y) else {
+            return Hit::Consumed;
+        };
+        match id {
+            SidebarRowId::New => Hit::SidebarNewWorkspace,
+            SidebarRowId::Menu => Hit::SidebarMenu,
+            SidebarRowId::Collapse => Hit::SidebarCollapse,
+            SidebarRowId::AgentsSort => Hit::SidebarAgentsSort,
+            SidebarRowId::Pane(pane) => Hit::SidebarPane { pane },
+            SidebarRowId::Workspace(id) => Hit::SidebarWorkspace {
+                id,
+                menu: mouse.is_right_press(),
+            },
+        }
+    }
+
+    /// The picker is modal for the pointer: wheels move the selection, a
+    /// click on a content row selects AND activates it (switch through
+    /// the select+resync), a click on the filter line opens the filter
+    /// box, and everything else — drags, releases, the footer — is
+    /// consumed. `x` is the strip-rebased column.
+    fn picker_hit(&self, picker: &PickerState, mouse: &SgrMouse, x: u16, y: u16) -> Hit {
+        if mouse.is_wheel_up() {
+            return Hit::PickerMove(-1);
+        }
+        if mouse.is_wheel_down() {
+            return Hit::PickerMove(1);
+        }
+        if mouse.release || mouse.is_motion() {
+            return Hit::Consumed;
+        }
+        let Some(row) = self.renderer.overlay_row_at(x, y) else {
+            return Hit::Consumed;
+        };
+        // The panel's row 0 is the filter line only while a filter is
+        // open or set; idle, content starts at row 0 (the idle
+        // placeholder row the old mapping assumed is gone). The footer —
+        // the panel's last row — does nothing.
+        let filtering = picker.filtering || !picker.filter.is_empty();
+        let filter_lines = usize::from(filtering);
+        if filtering && row == 0 {
+            return Hit::PickerFilter;
+        }
+        match row.checked_sub(filter_lines) {
+            Some(content) if content < picker.panel_len.saturating_sub(filter_lines + 1) => {
+                Hit::PickerRow(content)
+            }
+            _ => Hit::Consumed,
+        }
+    }
+
+    /// The session strip owns host row 0 while it shows: a left press
+    /// hit-tests the entries and switches sessions (the handler resolves
+    /// the entry); a wheel shifts an overflowing run. A RIGHT press hits
+    /// nothing — the tabs' context menu has no session counterpart. `rx`
+    /// is the RAW host column, the layout's own space.
+    fn session_strip_hit(&self, mouse: &SgrMouse, rx: u16) -> Hit {
+        if mouse.is_wheel_up() || mouse.is_wheel_down() {
+            let delta = if mouse.is_wheel_up() { 3 } else { -3 };
+            if self.chrome.session_strip.overflowing() {
+                return Hit::SessionWheel(delta);
+            }
+            return Hit::Consumed;
+        }
+        let is_press =
+            !mouse.release && !mouse.is_motion() && !mouse.is_wheel_up() && !mouse.is_wheel_down();
+        if is_press {
+            Hit::SessionPress(rx)
+        } else {
+            Hit::Consumed
+        }
+    }
+
+    /// The tab strip owns the top row: a left press hit-tests the tabs,
+    /// arms a tab drag, and switches windows through the select+resync
+    /// contract; a RIGHT press on a tab opens that window's context
+    /// menu; no pane focus, no pane forwarding. `rx` is the RAW
+    /// host column, `y` the 0-based host row (within the strip band).
+    fn tab_strip_hit(&self, mouse: &SgrMouse, rx: u16, y: u16) -> Hit {
+        if mouse.is_right_press() {
+            let Some(cell) = self.chrome.tab_strip.tab_cell_at(rx) else {
+                return Hit::Consumed;
+            };
+            let Some((id, _)) = self.status.windows().get(cell.window_index) else {
+                return Hit::Consumed;
+            };
+            // The menu anchors under the tab's block: its left edge on
+            // frame row 0, the first row below the strip the tab paints
+            // on.
+            return Hit::TabMenu {
+                id: id.clone(),
+                anchor: (cell.col, 0),
+            };
+        }
+        if mouse.is_wheel_up() || mouse.is_wheel_down() {
+            // A wheel only matters when the strip hides tabs; anything
+            // else falls through consumed (the panes get nothing from
+            // the strip row).
+            let delta = if mouse.is_wheel_up() { 3 } else { -3 };
+            if self.chrome.tab_strip.overflowing() {
+                return Hit::TabWheel(delta);
+            }
+            return Hit::Consumed;
+        }
+        let is_press =
+            !mouse.release && !mouse.is_motion() && !mouse.is_wheel_up() && !mouse.is_wheel_down();
+        if is_press {
+            Hit::TabPress(rx)
+        } else if self.tab_drag_from.is_some() {
+            Hit::TabDrop {
+                rx,
+                row: y,
+                release: mouse.release,
+            }
+        } else {
+            Hit::Consumed
+        }
+    }
+
+    /// The pane area (content coordinates `x`, `cy`): wheels go to the
+    /// pane under the pointer (unless a held button owns the pointer);
+    /// motion and release continue a drag or forward to a mouse-owning
+    /// pane; a press ON a divider cell starts a drag — only the painted
+    /// divider column/row itself, never the pane content cells beside it
+    /// (a one-cell tolerance hijacked edge clicks from the app: the
+    /// manual-pass trace's swallowed htop click) — unless the cell is an
+    /// embedded border label (text cells are not drag handles, herdr's
+    /// semantics; the plain border segments around a label stay
+    /// draggable) — and otherwise focuses the pane.
+    fn pane_area_hit(&self, mouse: &SgrMouse, x: u16, cy: u16) -> Hit {
+        if mouse.is_wheel_up() || mouse.is_wheel_down() {
+            if self.drag.is_some() {
+                return Hit::Consumed; // the held button owns the pointer; wheels wait
+            }
+            if self.text_drag.is_some() {
+                return Hit::Consumed; // ditto a selection drag mid-sweep
+            }
+            return match self.renderer.pane_at(x, cy) {
+                Some(rect) => Hit::Wheel {
+                    rect: *rect,
+                    x,
+                    cy,
+                    delta: if mouse.is_wheel_up() { 3 } else { -3 },
+                },
+                None => Hit::Consumed,
+            };
+        }
+        if mouse.release || mouse.is_motion() {
+            if self.drag.is_some() {
+                return Hit::Drag {
+                    x,
+                    y: cy,
+                    release: mouse.release,
+                };
+            }
+            if self.text_drag.is_some()
+                && matches!(self.modals.current, Modal::None | Modal::Copy(_))
+            {
+                return Hit::TextDrag {
+                    x,
+                    y: cy,
+                    release: mouse.release,
+                };
+            }
+            // Drag/release only matter to a pane whose mode accepts
+            // them; focus follows press only.
+            return match self.renderer.pane_at(x, cy) {
+                Some(rect) if self.pane_accepts_mouse(rect.pane, mouse) => Hit::PaneForward(*rect),
+                _ => Hit::Consumed,
+            };
+        }
+        if let Some(divider) = self.renderer.divider_near(x, cy, 0) {
+            if !self.renderer.label_cell_at(x, cy) {
+                return Hit::DragStart { divider, x, y: cy };
+            }
+        }
+        match self.renderer.pane_at(x, cy) {
+            Some(rect) => Hit::PanePress(*rect),
+            None => Hit::Consumed,
+        }
+    }
+
+    /// One motion or release while a text-selection drag is in flight.
+    /// The first motion promotes the pending press to an active
+    /// selection (anchor set, head following the pointer); release ends
+    /// it — an ACTIVE drag copies the swept text as an OSC 52 write and
+    /// clears, a release that never moved is just the click the press
+    /// already handled (focus only, nothing selected, nothing copied).
+    /// A pointer outside the drag's own pane clamps to that pane's view,
+    /// the same saturation the paint path gives it.
+    fn text_drag_event(&mut self, x: u16, y: u16, release: bool) {
+        let state = match self.text_drag.take() {
+            Some(state) => state,
+            // A release with no drag armed (the modal-precedence case):
+            // the click already cleared any selection on its press.
+            None => {
+                return;
+            }
+        };
+        let pane = match &state {
+            TextDrag::Pending { pane, .. } | TextDrag::Active { pane } => *pane,
+        };
+        let Some(rect) = self.renderer.pane_rect(pane) else {
+            self.renderer.set_selection(None);
+            return;
+        };
+        let head = self.renderer.pane_view_cell(&rect, x, y);
+        match (state, release, head) {
+            (TextDrag::Pending { anchor, .. }, false, Some(head)) => {
+                self.renderer
+                    .set_selection(Some(Selection::Chars { pane, anchor, head }));
+                self.text_drag = Some(TextDrag::Active { pane });
+            }
+            // Motion without a cell (pane vanished mid-drag): drop it.
+            (TextDrag::Pending { .. }, false, None) => {}
+            // A click, not a drag: focus already followed the press.
+            (TextDrag::Pending { .. }, true, _) => {}
+            (TextDrag::Active { .. }, false, Some(head)) => {
+                if let Some(Selection::Chars { anchor, .. }) = self.renderer.selection {
+                    self.renderer
+                        .set_selection(Some(Selection::Chars { pane, anchor, head }));
+                }
+                self.text_drag = Some(TextDrag::Active { pane });
+            }
+            (TextDrag::Active { .. }, false, None) => {
+                self.text_drag = Some(TextDrag::Active { pane })
+            }
+            (TextDrag::Active { .. }, true, _) => self.copy_selection(),
+        }
+    }
+
+    /// A press on the tab strip: the ` + ` button opens the new-tab
+    /// prompt; any tab column switches to that window through the
+    /// existing select+resync contract (daemon-side `select-window`,
+    /// then a full re-seed). A click on the already-shown window, or on
+    /// a pad/marker column, does nothing. No pane focus, no pane
+    /// forwarding.
+    pub(in crate::mux::attach::render) fn tab_click(
+        &mut self,
+        conn: &mut crate::mux::attach::conn::AttachConn,
+        x: u16,
+    ) {
+        // A press arms a drag regardless of what the press does: motion
+        // to another tab and a release reorder.
+        self.tab_drag_from = self.chrome.tab_strip.hit_test(x);
+        if self.chrome.tab_strip.plus_hit(x) {
+            self.enter_prompt(PromptTarget::NewWindow);
+            return;
+        }
+        let Some(index) = self.chrome.tab_strip.hit_test(x) else {
+            return;
+        };
+        let Some((id, _)) = self.status.windows().get(index) else {
+            return;
+        };
+        let id = id.clone();
+        if id == self.window {
+            return; // the shown window: a no-op click
+        }
+        self.land_window(conn, &id);
+    }
+
+    /// Motion or release while a tab drag is armed: a strip drop on
+    /// another tab reorders (`move-window -s @from -t <slot>`, the
+    /// %sessions-changed reply refreshing the strip). The drag stays
+    /// armed across same-tab motion and gap/`+`/off-strip columns — a
+    /// real drag begins with motion inside the origin tab, and the old
+    /// eager `take()` disarmed there, leaving every later event inert
+    /// (Paul's "dragging tabs does nothing", card 01a2301b) — so only
+    /// the release decides, and even a reorder does not: a continuous
+    /// drag reorders through each tab the pointer crosses, the origin
+    /// advancing with each drop (the consumed drop left one reorder per
+    /// gesture, Paul 2026-12-01). A failed move abandons the drag. The
+    /// wheel scroll offset resets with the fresh order.
+    ///
+    /// The router sends off-strip-band drops only as the drag's RELEASE
+    /// (card 01a2337a): the pointer left the strip, so the column hit
+    /// test is meaningless — a pane sits under the tab's columns — and
+    /// the gesture ends without a reorder, and without forwarding the
+    /// release to the pane (the press never went to the pane).
+    pub(in crate::mux::attach::render) fn tab_drop(
+        &mut self,
+        conn: &mut crate::mux::attach::conn::AttachConn,
+        x: u16,
+        row: u16,
+        release: bool,
+    ) {
+        let Some(from) = self.tab_drag_from else {
+            return;
+        };
+        // The tab strip's band: host rows [session_strip_rows,
+        // strip_rows).
+        if row < self.geometry.session_strip_rows || row >= self.geometry.strip_rows {
+            self.tab_drag_from = None;
+            return;
+        }
+        let to = self.chrome.tab_strip.hit_test(x);
+        match to {
+            // A drop on another tab reorders. A MOTION drop keeps the
+            // drag armed — a continuous drag reorders through each tab
+            // the pointer crosses, the origin advancing with each
+            // drop (the consumed drop left one reorder per gesture,
+            // Paul 2026-12-01) — while the RELEASE is the gesture's
+            // end and disarms, its reorder still sending.
+            Some(to) if to != from => {
+                self.tab_drag_from = if release { None } else { Some(to) };
+                let Some((id, _)) = self.status.windows().get(from) else {
+                    return;
+                };
+                let id = id.clone();
+                self.send_then(
+                    conn,
+                    &format!("move-window -s {id} -t {to}"),
+                    |s, _c, reply| {
+                        if reply.ok {
+                            s.chrome.tab_strip.reset_scroll();
+                            s.status_inflight.dirty = true;
+                            s.draw_tab_strip();
+                        } else {
+                            // The advanced origin assumes a strip
+                            // refresh that a refused move never
+                            // brings: abandon rather than strand the
+                            // drag.
+                            s.tab_drag_from = None;
+                        }
+                    },
+                );
+            }
+            // The origin tab (or an off-strip column) on MOTION: the
+            // drag keeps waiting. On RELEASE it ends: the origin is the
+            // click the press already handled, off-strip abandons.
+            _ => {
+                if release {
+                    self.tab_drag_from = None;
+                }
+            }
+        }
+    }
+
+    /// Whether the pane's negotiated mouse mode accepts THIS report —
+    /// the per-event forwarding gate. The host captures in any-event
+    /// mode (crossterm's `EnableMouseCapture` enables 1003), so every
+    /// hover arrives as a report, but a pane that negotiated only 1000
+    /// (htop, vim's defaults) never asked for motion, and a forwarded
+    /// hover (cb 35) reads as button-3 activity to an ncurses app.
+    /// Presses go to any tracking pane; releases need 1000+; drag
+    /// motion needs 1002+; hover motion needs 1003.
+    pub(in crate::mux::attach::render) fn pane_accepts_mouse(
+        &self,
+        pane: u32,
+        mouse: &SgrMouse,
+    ) -> bool {
+        use par_term_emu_core::mouse::MouseMode;
+        let Some(mode) = self.renderer.pane_terminal(pane).map(|t| t.mouse_mode()) else {
+            return false;
+        };
+        match mode {
+            MouseMode::Off => false,
+            MouseMode::X10 => mouse.is_press(),
+            MouseMode::Normal => !mouse.is_motion(),
+            MouseMode::ButtonEvent => mouse.motion_button().is_some() || !mouse.is_motion(),
+            MouseMode::AnyEvent => true,
+        }
+    }
+
+    /// Re-encode one host mouse report pane-relative, in the dialect the
+    /// pane negotiated, and send it. The report's row is host 1-based;
+    /// the pane rects live in content coordinates (below the strip row),
+    /// so the strip comes off first.
+    pub(in crate::mux::attach::render) fn forward_mouse(
+        &mut self,
+        conn: &mut crate::mux::attach::conn::AttachConn,
+        rect: &PaneRect,
+        mouse: &SgrMouse,
+    ) {
+        // The click in content coordinates: the host report loses its
+        // 1-based origin, the side panel's strip width, and the strip
+        // row; content_view adds the pane-borders/pane-gaps inset the
+        // paint path uses, so the pane sees the cell the user actually
+        // clicked (the manual-pass +1-row/+1-col report: the border ring
+        // was never subtracted).
+        let (x, cy) = self
+            .geometry
+            .host_to_content_clamped(mouse.col.saturating_sub(1), mouse.row.saturating_sub(1));
+        let (inset_x, inset_y, view_w, view_h) = self.renderer.content_view(rect);
+        let rel_col = x
+            .saturating_sub(rect.x + inset_x)
+            .min(view_w.saturating_sub(1));
+        let rel_row = cy
+            .saturating_sub(rect.y + inset_y)
+            .min(view_h.saturating_sub(1));
+        // The pane's dialect picks the wire format: a pane that skipped
+        // 1006 gets the classic `ESC[M` spelling it can decode — an SGR
+        // report it never asked for is misparsed as keystrokes (the
+        // manual-pass htop sort-dialog report: htop under iTerm.app's
+        // bundled terminfo enables only 1000).
+        let encoding = self
+            .renderer
+            .pane_terminal(rect.pane)
+            .map(|t| t.mouse_encoding())
+            .unwrap_or(par_term_emu_core::mouse::MouseEncoding::Sgr);
+        let bytes = mouse.reencode(encoding, rel_col, rel_row);
+        trace_input(format_args!(
+            "forward pane=%{} bytes={:?}",
+            rect.pane,
+            String::from_utf8_lossy(&bytes)
+        ));
+        self.forward_keys(conn, format!("%{}", rect.pane), &bytes);
+    }
+}

@@ -1,0 +1,680 @@
+id: arch-unknown-option
+language: python
+severity: error
+message: 'arch_model takes mean "zero", "constant", "harx", "har", "ar", "arx" or "ls", in any case. arch 9.0.0 raises ValueError for $V. Build another mean model from its class, such as MAMean.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(zero|constant|harx|har|ar|arx|ls)(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^mean$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has: { field: function, pattern: $C, regex: '(^|\.)(arch_model)$' }
+  not: { matches: expected-to-raise }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: 'arch_model takes vol "arch", "figarch", "fiaparch", "aparch", "garch", "harch", "constant", "egarch" or "ngarch", in any case. arch 9.0.0 raises ValueError for $V. A GJR-GARCH is vol="garch" with o=1, and a TARCH is that with power=1.0.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(arch|figarch|fiaparch|aparch|garch|harch|constant|egarch|ngarch)(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^vol$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has: { field: function, pattern: $C, regex: '(^|\.)(arch_model)$' }
+  not: { matches: expected-to-raise }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: 'arch_model takes dist "normal", "gaussian", "studentst", "t", "skewstudent", "skewt", "ged" or "generalized error", in any case. arch 9.0.0 raises ValueError for $V.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(normal|gaussian|studentst|t|skewstudent|skewt|ged|generalized error)(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^dist$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has: { field: function, pattern: $C, regex: '(^|\.)(arch_model)$' }
+  not: { matches: expected-to-raise }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: '$C takes trend "n", "c", "ct" or "ctt", in any case. arch 9.0.0 raises ValueError for $V.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(n|c|ct|ctt)(''|")$' }
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")nc(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^trend$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has: { field: function, pattern: $C, regex: '(^|\.)(ADF|engle_granger|phillips_ouliaris|DynamicOLS|FullyModifiedOLS|CanonicalCointegratingReg)$' }
+  not: { matches: expected-to-raise }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: '$C takes trend "c" or "ct", in any case. arch 9.0.0 raises ValueError for $V.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(c|ct)(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^trend$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has: { field: function, pattern: $C, regex: '(^|\.)(DFGLS|KPSS)$' }
+  not: { matches: expected-to-raise }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: '$C takes trend "n", "c" or "ct", in any case. arch 9.0.0 raises ValueError for $V.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(n|c|ct)(''|")$' }
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")nc(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^trend$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has: { field: function, pattern: $C, regex: '(^|\.)(PhillipsPerron)$' }
+  not: { matches: expected-to-raise }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: '$C takes trend "n" or "c", in any case. arch 9.0.0 raises ValueError for $V.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(n|c)(''|")$' }
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")nc(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^trend$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has: { field: function, pattern: $C, regex: '(^|\.)(VarianceRatio)$' }
+  not: { matches: expected-to-raise }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: '$C takes trend "n" for no deterministic term, and "nc" is the name statsmodels uses. arch 9.0.0 raises ValueError for $V. Write "n".'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '(?i)^[rbu]{0,2}(''|")nc(''|")$'
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^trend$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has: { field: function, pattern: $C, regex: '(^|\.)(ADF|engle_granger|phillips_ouliaris|DynamicOLS|FullyModifiedOLS|CanonicalCointegratingReg|PhillipsPerron|VarianceRatio)$' }
+  not: { matches: expected-to-raise }
+transform:
+  N: { replace: { source: $V, replace: '(?i)nc', by: 'n' } }
+fix: $N
+metadata: { fix: unsafe }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: '$C takes trend "c", "t" or "ct", in any case. arch 9.0.0 raises ValueError for $V.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(c|t|ct)(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^trend$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has: { field: function, pattern: $C, regex: '(^|\.)(ZivotAndrews)$' }
+  not: { matches: expected-to-raise }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: '$C takes method "aic", "bic", "t-stat", "maic", "t" or "tstat", in any case. arch 9.0.0 raises ValueError for $V.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(aic|bic|t\-stat|maic|t|tstat)(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^method$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has: { field: function, pattern: $C, regex: '(^|\.)(ADF|DFGLS|ZivotAndrews|engle_granger)$' }
+  not: { matches: expected-to-raise }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: '$C takes method "aic", "bic" or "hqic", in any case. arch 9.0.0 raises ValueError for $V.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(aic|bic|hqic)(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^method$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has: { field: function, pattern: $C, regex: '(^|\.)(DynamicOLS)$' }
+  not: { matches: expected-to-raise }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: 'PhillipsPerron takes test_type "tau" or "rho", in any case. arch 9.0.0 raises ValueError for $V. arch 8.0.0 raised nothing, and test_type="z" gave the "tau" statistic there.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(tau|rho)(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^test_type$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has: { field: function, pattern: $C, regex: '(^|\.)(PhillipsPerron)$' }
+  not: { matches: expected-to-raise }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: 'phillips_ouliaris takes test_type "za", "zt", "pu" or "pz", in any case. arch 9.0.0 raises ValueError for $V.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(za|zt|pu|pz)(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^test_type$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has: { field: function, pattern: $C, regex: '(^|\.)(phillips_ouliaris)$' }
+  not: { matches: expected-to-raise }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: 'auto_bandwidth takes kernel "ba", "bartlett", "nw", "pa", "parzen", "gallant", "qs" or "andrews", in any case. arch 9.0.0 raises ValueError for $V.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(ba|bartlett|nw|pa|parzen|gallant|qs|andrews)(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^kernel$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has: { field: function, pattern: $C, regex: '(^|\.)(auto_bandwidth)$' }
+  not: { matches: expected-to-raise }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: 'MCS takes method "r" or "max", in any case. arch 9.0.0 raises ValueError for $V. arch 8.0.0 raised nothing, and method="range" gave the p-values of "max" there.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(r|max)(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^method$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has:
+              field: function
+              pattern: $C
+              any:
+                - { kind: attribute, regex: '^arch\.bootstrap(\.multiple_comparison)?\.(MCS)$' }
+                - kind: identifier
+                  regex: '^(MCS)$'
+                  inside:
+                    kind: module
+                    stopBy: end
+                    has: { kind: import_from_statement, stopBy: end, all: [{ has: { field: module_name, regex: '^arch\.bootstrap(\.multiple_comparison)?$' } }, { has: { stopBy: end, kind: identifier, pattern: $C } }] }
+  not: { matches: expected-to-raise }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: '$C takes bootstrap "circular", "cbb", "stationary", "sb", "moving_block" or "mbb", in any case, and a space is read as an underscore. arch 9.0.0 raises ValueError for $V.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(circular|cbb|stationary|sb|moving[_ ]block|mbb)(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^bootstrap$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has:
+              field: function
+              pattern: $C
+              any:
+                - { kind: attribute, regex: '^arch\.bootstrap(\.multiple_comparison)?\.(SPA|StepM|MCS|RealityCheck)$' }
+                - kind: identifier
+                  regex: '^(SPA|StepM|MCS|RealityCheck)$'
+                  inside:
+                    kind: module
+                    stopBy: end
+                    has: { kind: import_from_statement, stopBy: end, all: [{ has: { field: module_name, regex: '^arch\.bootstrap(\.multiple_comparison)?$' } }, { has: { stopBy: end, kind: identifier, pattern: $C } }] }
+  not: { matches: expected-to-raise }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: 'fit takes cov_type "robust" or "classic", in any case. arch 9.0.0 raises ValueError for $V. arch 8.0.0 raised nothing, and cov_type="mle" gave the standard errors of "classic" there.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(robust|classic)(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^cov_type$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^fit$' } }, { has: { field: object, matches: model } }] }
+  not: { matches: expected-to-raise }
+utils:
+  model-call: { kind: call, has: { field: function, regex: '(^|\.)(arch_model|ConstantMean|ZeroMean|ARX|HARX|LS|MAMean|ARCHInMean)$' } }
+  model:
+    any:
+      - matches: model-call
+      - kind: identifier
+        pattern: $M
+        all:
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $M } }, { has: { field: right, matches: model-call } }] } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $M } }, { not: { has: { field: right, matches: model-call } } }] } } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $M } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $M } }, { kind: named_expression, has: { field: name, pattern: $M } }] } } }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: 'fit takes disp "off" or "final", in any case. arch 9.0.0 raises ValueError for $V.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(off|final)(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^disp$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^fit$' } }, { has: { field: object, matches: model } }] }
+  not: { matches: expected-to-raise }
+utils:
+  model-call: { kind: call, has: { field: function, regex: '(^|\.)(arch_model|ConstantMean|ZeroMean|ARX|HARX|LS|MAMean|ARCHInMean)$' } }
+  model:
+    any:
+      - matches: model-call
+      - kind: identifier
+        pattern: $M
+        all:
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $M } }, { has: { field: right, matches: model-call } }] } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $M } }, { not: { has: { field: right, matches: model-call } } }] } } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $M } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $M } }, { kind: named_expression, has: { field: name, pattern: $M } }] } } }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: 'forecast takes method "analytic", "simulation" or "bootstrap", in any case. arch 9.0.0 raises ValueError for $V.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(analytic|simulation|bootstrap)(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^method$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^forecast$' } }, { has: { field: object, any: [{ matches: result }, { matches: model }] } }] }
+  not: { matches: expected-to-raise }
+utils:
+  model-call: { kind: call, has: { field: function, regex: '(^|\.)(arch_model|ConstantMean|ZeroMean|ARX|HARX|LS|MAMean|ARCHInMean)$' } }
+  model:
+    any:
+      - matches: model-call
+      - kind: identifier
+        pattern: $M
+        all:
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $M } }, { has: { field: right, matches: model-call } }] } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $M } }, { not: { has: { field: right, matches: model-call } } }] } } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $M } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $M } }, { kind: named_expression, has: { field: name, pattern: $M } }] } } }
+  fit-call: { kind: call, has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(fit|fix)$' } }, { has: { field: object, matches: model } }] } }
+  result:
+    any:
+      - matches: fit-call
+      - kind: identifier
+        pattern: $R
+        all:
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $R } }, { has: { field: right, matches: fit-call } }] } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $R } }, { not: { has: { field: right, matches: fit-call } } }] } } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $R } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $R } }, { kind: named_expression, has: { field: name, pattern: $R } }] } } }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: 'forecast takes align "origin", "target" or "horizon", in any case. arch 9.0.0 raises ValueError for $V.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(origin|target|horizon)(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^align$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^forecast$' } }, { has: { field: object, any: [{ matches: result }, { matches: model }] } }] }
+  not: { matches: expected-to-raise }
+utils:
+  model-call: { kind: call, has: { field: function, regex: '(^|\.)(arch_model|ConstantMean|ZeroMean|ARX|HARX|LS|MAMean|ARCHInMean)$' } }
+  model:
+    any:
+      - matches: model-call
+      - kind: identifier
+        pattern: $M
+        all:
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $M } }, { has: { field: right, matches: model-call } }] } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $M } }, { not: { has: { field: right, matches: model-call } } }] } } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $M } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $M } }, { kind: named_expression, has: { field: name, pattern: $M } }] } } }
+  fit-call: { kind: call, has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(fit|fix)$' } }, { has: { field: object, matches: model } }] } }
+  result:
+    any:
+      - matches: fit-call
+      - kind: identifier
+        pattern: $R
+        all:
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $R } }, { has: { field: right, matches: fit-call } }] } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $R } }, { not: { has: { field: right, matches: fit-call } } }] } } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $R } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $R } }, { kind: named_expression, has: { field: name, pattern: $R } }] } } }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: 'hedgehog_plot takes plot_type "volatility" or "mean", in any case. arch 9.0.0 raises ValueError for $V. arch 8.0.0 raised nothing for another value.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(volatility|mean)(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^plot_type$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^hedgehog_plot$' } }, { has: { field: object, matches: result } }] }
+  not: { matches: expected-to-raise }
+utils:
+  model-call: { kind: call, has: { field: function, regex: '(^|\.)(arch_model|ConstantMean|ZeroMean|ARX|HARX|LS|MAMean|ARCHInMean)$' } }
+  model:
+    any:
+      - matches: model-call
+      - kind: identifier
+        pattern: $M
+        all:
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $M } }, { has: { field: right, matches: model-call } }] } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $M } }, { not: { has: { field: right, matches: model-call } } }] } } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $M } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $M } }, { kind: named_expression, has: { field: name, pattern: $M } }] } } }
+  fit-call: { kind: call, has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(fit|fix)$' } }, { has: { field: object, matches: model } }] } }
+  result:
+    any:
+      - matches: fit-call
+      - kind: identifier
+        pattern: $R
+        all:
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $R } }, { has: { field: right, matches: fit-call } }] } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $R } }, { not: { has: { field: right, matches: fit-call } } }] } } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $R } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $R } }, { kind: named_expression, has: { field: name, pattern: $R } }] } } }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: 'hedgehog_plot takes method "analytic", "simulation" or "bootstrap", in any case. arch 9.0.0 raises ValueError for $V.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(analytic|simulation|bootstrap)(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^method$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^hedgehog_plot$' } }, { has: { field: object, matches: result } }] }
+  not: { matches: expected-to-raise }
+utils:
+  model-call: { kind: call, has: { field: function, regex: '(^|\.)(arch_model|ConstantMean|ZeroMean|ARX|HARX|LS|MAMean|ARCHInMean)$' } }
+  model:
+    any:
+      - matches: model-call
+      - kind: identifier
+        pattern: $M
+        all:
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $M } }, { has: { field: right, matches: model-call } }] } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $M } }, { not: { has: { field: right, matches: model-call } } }] } } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $M } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $M } }, { kind: named_expression, has: { field: name, pattern: $M } }] } } }
+  fit-call: { kind: call, has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(fit|fix)$' } }, { has: { field: object, matches: model } }] } }
+  result:
+    any:
+      - matches: fit-call
+      - kind: identifier
+        pattern: $R
+        all:
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $R } }, { has: { field: right, matches: fit-call } }] } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $R } }, { not: { has: { field: right, matches: fit-call } } }] } } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $R } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $R } }, { kind: named_expression, has: { field: name, pattern: $R } }] } } }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: 'conf_int takes method "basic", "percentile", "studentized", "norm", "var", "cov", "bc", "debiased", "bias-corrected" or "bca", in any case. arch 9.0.0 raises ValueError for $V.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(basic|percentile|studentized|norm|var|cov|bc|debiased|bias\-corrected|bca)(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^method$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^conf_int$' } }, { has: { field: object, matches: bootstrap } }] }
+  not: { matches: expected-to-raise }
+utils:
+  bootstrap-call: { kind: call, has: { field: function, regex: '(^|\.)(IIDBootstrap|IndependentSamplesBootstrap|StationaryBootstrap|CircularBlockBootstrap|MovingBlockBootstrap|LocalBlockBootstrap)$' } }
+  bootstrap:
+    any:
+      - matches: bootstrap-call
+      - kind: identifier
+        pattern: $B
+        all:
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { has: { field: right, matches: bootstrap-call } }] } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { not: { has: { field: right, matches: bootstrap-call } } }] } } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $B } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $B } }, { kind: named_expression, has: { field: name, pattern: $B } }] } } }
+---
+id: arch-unknown-option
+language: python
+severity: error
+message: 'conf_int takes tail "two", "lower" or "upper", in any case. arch 9.0.0 raises ValueError for $V.'
+rule:
+  kind: string
+  pattern: $V
+  all:
+    - regex: '^[rbuRBU]{0,2}(''|")[^''"\\]*(''|")$'
+    - not: { regex: '(?i)^[rbu]{0,2}(''|")(two|lower|upper)(''|")$' }
+    - not: { has: { kind: interpolation } }
+    - inside:
+        kind: keyword_argument
+        field: value
+        has: { field: name, regex: '^tail$' }
+        inside:
+          kind: argument_list
+          inside:
+            kind: call
+            has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^conf_int$' } }, { has: { field: object, matches: bootstrap } }] }
+  not: { matches: expected-to-raise }
+utils:
+  bootstrap-call: { kind: call, has: { field: function, regex: '(^|\.)(IIDBootstrap|IndependentSamplesBootstrap|StationaryBootstrap|CircularBlockBootstrap|MovingBlockBootstrap|LocalBlockBootstrap)$' } }
+  bootstrap:
+    any:
+      - matches: bootstrap-call
+      - kind: identifier
+        pattern: $B
+        all:
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { has: { field: right, matches: bootstrap-call } }] } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { not: { has: { field: right, matches: bootstrap-call } } }] } } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $B } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $B } }, { kind: named_expression, has: { field: name, pattern: $B } }] } } }

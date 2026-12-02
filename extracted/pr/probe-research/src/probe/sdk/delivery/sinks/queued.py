@@ -18,7 +18,7 @@ from ..status_fields import StatusField
 from ..ops.classify import classify as _journal_classify
 from ..sender import SendPolicy, is_queue_only
 from ..sink import HeldClient, SinkKind
-from ... import routes
+from ... import errors, routes
 
 #: Outbox directories this process has already warned about falling back from.
 _FALLBACK_WARNED: set[str] = set()
@@ -211,6 +211,11 @@ class QueuedSink:
             # half-written: `write_text_atomic` unlinks its temp file, and the op file
             # either landed whole (it delivers) or not at all.
             raise
+        except errors.ForeignRunWrite as refused:
+            # Another run's write under this process's run token: lost for good, as the server's
+            # 404 would have dead-lettered it, so counted and said as a dead letter (A2).
+            client._record_refused_write({"method": method, "path": path, "run_ref": refused.target_run}, refused)
+            return False
         except BaseException as enqueue_error:  # noqa: BLE001
             if (
                 direct_ok
@@ -275,6 +280,9 @@ class QueuedSink:
                 kwargs["meta"] = client._redact(kwargs["meta"])
             # scanning disabled: kwargs = default_scrub(kwargs)
             return client.journal.append_upload(**kwargs)
+        except errors.ForeignRunWrite as refused:
+            client._record_refused_write({"kind": "upload", "run_ref": refused.target_run}, refused)
+            return None
         except Exception as enqueue_error:  # noqa: BLE001 -- see the docstring
             client.dropped_writes += 1
             try:

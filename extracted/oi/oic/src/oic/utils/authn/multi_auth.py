@@ -5,8 +5,7 @@ __author__ = "danielevertsson"
 
 
 class MultiAuthnMethod(UserAuthnMethod):
-    """
-    Small auth module just to kick off multi auth chains (it must be the first module in the chain).
+    """Small auth module just to kick off multi auth chains (it must be the first module in the chain).
 
     Do no instantiate this object, use setup_multi_auth instead!
     """
@@ -16,17 +15,14 @@ class MultiAuthnMethod(UserAuthnMethod):
         self.auth_module = auth_module
 
     def __call__(self, **kwargs):
-        cookie = self.create_cookie(
-            kwargs["query"], "query", UserAuthnMethod.MULTI_AUTH_COOKIE
-        )
+        cookie = self.create_cookie(kwargs["query"], "query", UserAuthnMethod.MULTI_AUTH_COOKIE)
         resp = self.auth_module(**kwargs)
         resp.headers.append(cookie)
         return resp
 
 
 def setup_multi_auth(auth_broker, urls, auth_modules):
-    """
-    Set up multiauthn chain.
+    """Set up multiauthn chain.
 
     :param auth_broker: auth broker
     :param urls: list of (callback) endpoint URLS and their associated callback functions
@@ -55,8 +51,7 @@ def setup_multi_auth(auth_broker, urls, auth_modules):
 
 
 class AuthnIndexedEndpointWrapper(UserAuthnMethod):
-    """
-    Wrapper class for using an authn module with multiple endpoints.
+    """Wrapper class for using an authn module with multiple endpoints.
 
     Encapsulates the desired index of the endpoint.
     """
@@ -71,9 +66,7 @@ class AuthnIndexedEndpointWrapper(UserAuthnMethod):
         return self.authn_instance(end_point_index=self.end_point_index, **kwargs)
 
     def verify(self, **kwargs):
-        return self.authn_instance.verify(
-            end_point_index=self.end_point_index, **kwargs
-        )
+        return self.authn_instance.verify(end_point_index=self.end_point_index, **kwargs)
 
     @property
     def srv(self):

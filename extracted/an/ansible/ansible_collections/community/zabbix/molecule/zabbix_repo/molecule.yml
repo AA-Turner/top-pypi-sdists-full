@@ -9,11 +9,10 @@ driver:
   name: default
 
 platforms:
-  - name: zabbix-repo-${MY_MOLECULE_VERSION:-v74}-${MY_MOLECULE_CONTAINER:-rockylinux10}
+  - name: zabbix-repo-${MY_MOLECULE_VERSION:-v74}-${MY_MOLECULE_IMAGE:-rockylinux10}
     image: geerlingguy/docker-${MY_MOLECULE_IMAGE:-rockylinux10}-ansible:latest
     privileged: true
     pre_build_image: true
-    command: ${MOLECULE_DOCKER_COMMAND:-""}
     networks:
       - name: zabbix
     volumes:
@@ -37,8 +36,6 @@ provisioner:
         ansible_connection: community.docker.docker
       v74:
         zabbix_proxy_version: 7.4
-      v72:
-        zabbix_server_version: 7.2
       v70:
         zabbix_server_version: 7.0
       v60:

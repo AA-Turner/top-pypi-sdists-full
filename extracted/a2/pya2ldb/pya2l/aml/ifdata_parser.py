@@ -317,8 +317,9 @@ class IfDataParser:
         self.token_idx = 0
         self.num_tokens = 0
         self.level = 0
-        if self.root is None:
-            self._diagnose("Parser not initialized properly", 0)
+        if self.root is None or not self.aml_available:
+            # Logging to noisy if there is no AML section, so just return empty result and diagnostics.
+            # self._diagnose("Parser not initialized properly (probably empty AML section)", 0)
             return {}, tuple(self._diagnostics)
 
         initial_stack = self.syntax_stack[:1]
@@ -363,6 +364,10 @@ class IfDataParser:
             self.syntax_stack = initial_stack
             self.level = 0
         return result, tuple(self._diagnostics)
+
+    @property
+    def aml_available(self) -> bool:
+        return not self.root == Root()
 
     def _diagnose(self, message: str, position: int | None = None) -> None:
         if position is None:
@@ -500,12 +505,7 @@ class IfDataParser:
             # Check if the token is a valid member
             if tk_value not in self.syntax_tos.members:
                 ancestors = self.syntax_stack[:-1]
-                parent_tags = {
-                    name
-                    for node in ancestors
-                    if isinstance(node, (TaggedStruct, TaggedUnion))
-                    for name in node.members
-                }
+                parent_tags = {name for node in ancestors if isinstance(node, (TaggedStruct, TaggedUnion)) for name in node.members}
                 if (
                     self._strict
                     or any(isinstance(node, Struct) for node in ancestors)
@@ -662,10 +662,7 @@ class IfDataParser:
                 self._diagnose(str(exc) or "Unexpected end of input")
                 result.append(None)
                 enclosing_tags = {
-                    name
-                    for node in self.syntax_stack
-                    if isinstance(node, (TaggedStruct, TaggedUnion))
-                    for name in node.members
+                    name for node in self.syntax_stack if isinstance(node, (TaggedStruct, TaggedUnion)) for name in node.members
                 }
                 if self.token_idx >= self.num_tokens:
                     result.extend([None] * (len(members) - index - 1))
@@ -676,9 +673,11 @@ class IfDataParser:
                     if self.ref_dict is None:
                         raise RuntimeError("AML references are not initialized")
                     node = self.ref_dict[node.category][node.identifier]
-                if token.type in (IfDataTokenType.BEGIN, IfDataTokenType.END) or (
-                    token.type == IfDataTokenType.IDENT and token.value in enclosing_tags
-                ) or not isinstance(node, PDT):
+                if (
+                    token.type in (IfDataTokenType.BEGIN, IfDataTokenType.END)
+                    or (token.type == IfDataTokenType.IDENT and token.value in enclosing_tags)
+                    or not isinstance(node, PDT)
+                ):
                     result.extend([None] * (len(members) - index - 1))
                     break
                 if token.type == IfDataTokenType.IDENT and index + 1 < len(members):

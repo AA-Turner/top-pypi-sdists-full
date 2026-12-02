@@ -125,6 +125,7 @@ from .synthetic_axes import record_strategy_axis_branch_path
 from .thread_budget import CUTE_REGISTER_TILE_MAX_ELEMENTS
 from .thread_budget import MAX_THREADS_PER_BLOCK
 from .tile_packing import packed_grid_block
+from .unpadded_rows import resident_row_layout
 from .unpadded_rows import unpadded_row_layout
 
 if TYPE_CHECKING:
@@ -1117,11 +1118,21 @@ class CutePersistentReductionEmitter(
         # multi-warp vector row ``plan_synthetic_lanes`` keeps.  A row an
         # ``hl.reduce`` reduces keeps its padded slots, which fold the user's
         # ``other`` (``cute_user_reduce_block_ids``).
+        #
+        # A resident row holds ``threads x lanes`` elements in registers and
+        # needs no knob: it runs unpadded whenever the requested threads tile
+        # it in whole lanes (``resident_row_layout``).  The lowering proves
+        # the rest of its layout, and refuses the config where it cannot.
         if (
-            fn.config.config.get("cute_unpadded_rows") is not True
-            or block_index
+            block_index
             in CompileEnvironment.current().config_spec.cute_user_reduce_block_ids
         ):
+            return False
+        if supports_resident_threads(fn, block_index):
+            return resident_row_layout(
+                _configured_block_entry(fn, "num_threads", block_index, 0), numel
+            )
+        if fn.config.config.get("cute_unpadded_rows") is not True:
             return False
         return unpadded_row_layout(
             _configured_block_entry(fn, "num_threads", block_index, 0),
@@ -1367,26 +1378,36 @@ class CutePersistentReductionEmitter(
                 # elements per warp instruction instead of the whole row.
                 strategy._cute_reduction_vec_width = requested_vec
                 strategy._cute_reduction_vec_chunks = lane_extent // requested_vec
-        if strategy._unpadded_extent and strategy._cute_reduction_vec_width <= 1:
+        if (
+            strategy._unpadded_extent
+            # A resident row's lanes are its registers' (``_unpadded_lanes``).
+            and not strategy._cute_resident_reduction
+            and strategy._cute_reduction_vec_width <= 1
+        ):
             raise exc.BackendUnsupported(
                 "cute",
                 "cute_unpadded_rows: the row did not become one vector per thread",
             )
 
     def _unpadded_lanes(self, size_hint: int, shared_axis: bool) -> int:
-        """The lanes of an unpadded row: the config's vector width, when its
-        threads survived the thread budget whole."""
+        """The lanes of an unpadded row, when its threads survived the thread
+        budget whole: the config's vector width, or the whole lanes of a
+        resident row's threads."""
         strategy = self.strategy
         threads = strategy._thread_count
         if shared_axis:
             refusal = f"the {size_hint}-wide row runs on another block's threads"
-        elif strategy._cute_resident_reduction:
-            refusal = f"the {size_hint}-wide row is resident in registers"
         elif threads != strategy._cute_requested_threads:
             refusal = f"{threads} threads do not cover the {size_hint}-wide row exactly"
         else:
             return size_hint // threads
-        raise exc.BackendUnsupported("cute", f"cute_unpadded_rows: {refusal}")
+        # A resident row is unpadded without the knob (``plan_unpadded_extent``).
+        layout = (
+            "resident reduction row"
+            if strategy._cute_resident_reduction
+            else "cute_unpadded_rows"
+        )
+        raise exc.BackendUnsupported("cute", f"{layout}: {refusal}")
 
     def check_shared_thread_extent(self, extent: int) -> None:
         strategy = self.strategy
@@ -2205,7 +2226,9 @@ class CutePersistentReductionEmitter(
                 self._sibling_axis_group_params(state) if group_params is None else None
             )
 
-            def marker(value: str, combine: str, identity: str) -> str:
+            def marker(
+                value: str, combine: str, identity: str, index_candidates: bool = False
+            ) -> str:
                 if group_params is not None:
                     group_pre, group_span, group_lane_expr = group_params
                     return _lane_reduce_marker_expr(
@@ -2218,6 +2241,7 @@ class CutePersistentReductionEmitter(
                         group_lane_expr=group_lane_expr,
                         owner_lane=owner_lane,
                         broadcast_owner=broadcast_owner,
+                        index_candidates=index_candidates,
                     )
                 if sibling_params is not None:
                     (
@@ -2239,6 +2263,7 @@ class CutePersistentReductionEmitter(
                         owner_lane=owner_lane,
                         broadcast_owner=broadcast_owner,
                         shared_lane_expr=shared_lane_expr,
+                        index_candidates=index_candidates,
                     )
                 return _lane_reduce_marker_expr(
                     value,
@@ -2247,6 +2272,7 @@ class CutePersistentReductionEmitter(
                     threads,
                     owner_lane=owner_lane,
                     broadcast_owner=broadcast_owner,
+                    index_candidates=index_candidates,
                 )
 
             if not backend.is_indexed_reduction(reduction_type):
@@ -2279,7 +2305,7 @@ class CutePersistentReductionEmitter(
                     + argreduce_candidate_expr(index, input_expr, value_var, max_index)
                 )
                 expr = backend.cast_expr(
-                    marker(candidate_var, "min", max_index),
+                    marker(candidate_var, "min", max_index, index_candidates=True),
                     backend.dtype_str(fake_output.dtype),
                 )
             return expr_from_string(
@@ -4023,6 +4049,7 @@ class CuteBlockReductionEmitter(
         threads: int,
         *,
         strided_restore: bool = False,
+        index_candidates: bool = False,
     ) -> str:
         """Emit the two-pass lane-reduction marker for a lane-looped block.
 
@@ -4074,6 +4101,7 @@ class CuteBlockReductionEmitter(
                 threads,
                 owner_lane=owner_lane,
                 strided_restore=strided_restore,
+                index_candidates=index_candidates,
             )
         group_pre, group_span, group_count, group_lane_expr = group_params
         return _lane_reduce_marker_expr(
@@ -4088,6 +4116,7 @@ class CuteBlockReductionEmitter(
             group_cluster_n=cluster_n,
             owner_lane=owner_lane,
             strided_restore=strided_restore,
+            index_candidates=index_candidates,
         )
 
     def emit_device_lane_loop_marker(
@@ -4216,6 +4245,7 @@ class CuteBlockReductionEmitter(
                 max_index,
                 threads,
                 strided_restore=strided_restore,
+                index_candidates=True,
             ),
             backend.dtype_str(torch.int64),
         )

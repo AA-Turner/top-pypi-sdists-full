@@ -13,14 +13,13 @@ use super::{
 use crate::id_lists_adapter::{
     IdListPublicationMode, IdListUpdate, IdListsAdapter, IdListsUpdateListener,
 };
-use crate::networking::retry::{
-    PrimaryOutcome, RefreshFailureTracker, RetryPolicy, retryable_state_error,
-};
+use crate::networking::retry::{PrimaryOutcome, RefreshFailureTracker, RetryPolicy};
 #[cfg(test)]
 use crate::networking::{
     DEFAULT_CDN_ID_LISTS_MANIFEST_URL_PREFIX, HttpMethod, RequestArgs, ResponseData,
 };
-use crate::networking::{NetworkClient, NetworkError};
+use crate::networking::{NetworkClient, NetworkError, ReadBatch, is_deferred};
+use crate::networking::{ReadKind, SINGLE_THROTTLE_ATTEMPT};
 use crate::observability::observability_client_adapter::{MetricType, ObservabilityEvent};
 use crate::observability::ops_stats::{OPS_STATS, OpsStatsForInstance};
 use crate::sdk_diagnostics::diagnostics::ContextType;
@@ -41,7 +40,7 @@ use std::time::Duration;
 use tokio::sync::{
     Notify, OnceCell, OwnedMutexGuard, OwnedRwLockWriteGuard, RwLock as AsyncRwLock, Semaphore,
 };
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 const DEFAULT_ID_LIST_SYNC_INTERVAL_MS: u32 = 60_000;
 const ID_LIST_DOWNLOAD_CONCURRENCY: usize = 4;
@@ -108,6 +107,7 @@ impl HttpIdListsListener {
 }
 
 pub struct StatsigHttpIdListsAdapter {
+    pending_start: Option<Mutex<Option<Instant>>>,
     output_policy: crate::output_policy::OutputPolicy,
     partial_refresh: bool,
     initial_base_cache: Option<Arc<SharedInitialBaseCache>>,
@@ -160,6 +160,7 @@ impl StatsigHttpIdListsAdapter {
         Self {
             output_policy,
             partial_refresh: Self::partial_refresh_enabled(options),
+            pending_start: options.state_read_429_retry_enabled().then(Mutex::default),
             initial_base_cache: None,
             listener: RwLock::new(None),
             membership_resolver: OnceLock::new(),
@@ -597,7 +598,7 @@ impl StatsigHttpIdListsAdapter {
             })
             .run(
                 |is_fallback, _| self.download_pending_id_lists(batch, is_fallback, build),
-                |error| retryable_state_error(error).then_some(u32::MAX),
+                |error| self.transport.retry_decision(error),
                 |outcome| {
                     let eligible = self.file_failures.record(outcome, background);
                     let has_fallback = batch
@@ -633,9 +634,10 @@ impl StatsigHttpIdListsAdapter {
                 .filter(|_| !is_fallback && batch.use_base_cache);
             (std::mem::take(&mut batch.pending), cache)
         };
+        let reads = ReadBatch::default();
         let mut downloads = stream::iter(
             jobs.into_iter()
-                .map(|job| self.materialize_job(job, cache, is_fallback, build)),
+                .map(|job| self.materialize_job(job, cache, is_fallback, build, &reads)),
         )
         .buffer_unordered(ID_LIST_DOWNLOAD_CONCURRENCY);
         let mut failure = None;
@@ -647,8 +649,11 @@ impl StatsigHttpIdListsAdapter {
                     batch.update_batch.record(name, body.update, body.range);
                 }
                 Err((job, error)) => {
-                    // A terminal error takes precedence over exhausted retryable files.
-                    if failure.as_ref().is_none_or(retryable_state_error) {
+                    // A deferred batch must end here, even if other files could fall back.
+                    if failure.as_ref().is_none_or(|e| {
+                        self.transport.retry_decision(e).allows_fallback()
+                            || (is_deferred(&error) && !is_deferred(e))
+                    }) {
                         failure = Some(error);
                     }
                     batch.pending.push(job);
@@ -664,6 +669,7 @@ impl StatsigHttpIdListsAdapter {
         cache: Option<&Arc<SharedInitialBaseCache>>,
         is_fallback: bool,
         build: Option<&PrivateBuildAttempt>,
+        reads: &ReadBatch,
     ) -> Result<(String, MaterializedIdList), (IdListDownloadJob, StatsigErr)> {
         let cache = cache.filter(|_| {
             job.range_start == 0
@@ -683,7 +689,8 @@ impl StatsigHttpIdListsAdapter {
             }
         }
 
-        let download = match self.transport.download_job(&job, is_fallback, build).await {
+        let read = self.transport.download_job(&job, is_fallback, build);
+        let download = match reads.run(job.url(is_fallback), read).await {
             Ok(download) => download,
             Err(error) => return Err((job, error)),
         };
@@ -1154,6 +1161,16 @@ struct IdListDownloadJob {
     can_download_snapshots: bool,
 }
 
+impl IdListDownloadJob {
+    fn url(&self, fallback: bool) -> &str {
+        if fallback {
+            &self.metadata.url
+        } else {
+            &self.primary_url
+        }
+    }
+}
+
 enum DownloadedIdList {
     Raw {
         changeset: String,
@@ -1379,9 +1396,24 @@ impl IdListsAdapter for StatsigHttpIdListsAdapter {
         _statsig_runtime: &Arc<StatsigRuntime>,
         listener: Arc<dyn IdListsUpdateListener + Send + Sync>,
     ) -> Result<(), StatsigErr> {
-        self.output_policy
-            .scope(self.refresh_with_listener(RefreshTrigger::Initialize, Some(listener)))
-            .await
+        let refresh = self
+            .output_policy
+            .scope(self.refresh_with_listener(RefreshTrigger::Initialize, Some(listener)));
+        let Some(pending_start) = &self.pending_start else {
+            return refresh.await;
+        };
+        // Keep the start time if the caller drops this future at its deadline.
+        *pending_start.lock() = Some(Instant::now());
+        let result = refresh.await;
+        if !result.as_ref().is_err_and(is_deferred)
+            && !matches!(
+                result,
+                Err(StatsigErr::NetworkError(NetworkError::ShutdownError(_)))
+            )
+        {
+            pending_start.lock().take();
+        }
+        result
     }
 
     async fn shutdown(&self, timeout: Duration) -> Result<(), StatsigErr> {
@@ -1420,6 +1452,11 @@ impl IdListsAdapter for StatsigHttpIdListsAdapter {
             .scope(async {
                 let weak_self = Arc::downgrade(&self);
                 let interval_duration = self.sync_interval_duration;
+                let start = self.pending_start.as_ref().and_then(|pending| pending.lock().take());
+                let mut recovery_at = start.and_then(|start| {
+                    self.transport.network.next_retry(&[ReadKind::Manifest, ReadKind::File], start)
+                        .filter(|at| at.saturating_duration_since(Instant::now()) <= interval_duration)
+                });
 
                 let shutdown = self.shutdown.clone();
                 let stopped = self.transport.network.shutdown_flag().clone();
@@ -1431,6 +1468,9 @@ impl IdListsAdapter for StatsigHttpIdListsAdapter {
                             if weak_self.strong_count() == 0 || stopped.load(Ordering::SeqCst) {
                                 break;
                             }
+                            let delay = recovery_at
+                                .map(|at| at.saturating_duration_since(Instant::now()))
+                                .unwrap_or(interval_duration);
                             tokio::select! {
                                 biased;
                                 () = notified => {
@@ -1441,12 +1481,18 @@ impl IdListsAdapter for StatsigHttpIdListsAdapter {
                                     log_d!(TAG, "Runtime shutdown. Shutting down id list background sync");
                                     break;
                                 }
-                                () = sleep(interval_duration) => {}
+                                () = sleep(delay) => {}
                             }
                             let Some(adapter) = weak_self.upgrade() else {
                                 break;
                             };
-                            if let Err(error) = adapter.refresh(RefreshTrigger::Background).await {
+                            let refresh = adapter.refresh(RefreshTrigger::Background);
+                            let result = if recovery_at.take().is_some() {
+                                SINGLE_THROTTLE_ATTEMPT.scope((), refresh).await
+                            } else {
+                                refresh.await
+                            };
+                            if let Err(error) = result {
                                 if !matches!(
                                     error,
                                     StatsigErr::NetworkError(NetworkError::DisableNetworkOn(_))

@@ -20,11 +20,14 @@ def _registered():
     return public.FAMILIES
 
 
-# Core's descriptor stands for every family it has.
-_public = {family.id: family for family in public.FAMILIES}
+# Core's descriptor stands for every family it has, those whose clients ship before their release
+# (CLIENT_ONLY) included, and a client installation runs those too.
+_public = {family.id: family for family in (*public.FAMILIES, *public.CLIENT_ONLY)}
+_entries = _registered()
+_ids = {entry.id for entry in _entries}
 FAMILIES = tuple(
     entry if getattr(entry, "sdk_module", None) else _public.get(entry.id, entry)
-    for entry in _registered()
+    for entry in (*_entries, *(family for family in public.CLIENT_ONLY if family.id not in _ids))
 )
 _by_id = {entry.id: entry for entry in FAMILIES}
 

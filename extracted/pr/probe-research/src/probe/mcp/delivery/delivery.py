@@ -505,6 +505,11 @@ def page(
         if args.get("view") == "readme" and isinstance(data.get("readme"), dict):
             # Which repo and commit the text is from: everything but the text.
             context["readme"] = {k: v for k, v in data["readme"].items() if k != "markdown"}
+    elif offset == 0 and tool == "entity" and args.get("view") == "metrics":
+        # Sorted JSON puts a wide `all_keys` before the pins and the trainer's reward; lead with them (PR #6269).
+        data = stable.get("data", {})
+        # `key_metrics: []` is "nothing pinned", not unknown, so an empty list is kept.
+        context = {key: data[key] for key in ("key_metrics", "reward_curves") if data.get(key) is not None} or None
     elif offset == 0 and path == ["data", "entity", "body"]:
         # A sub-note's TITLE says what the caveat is about; a body fragment
         # without it is text with no subject. (The team note has no title.)

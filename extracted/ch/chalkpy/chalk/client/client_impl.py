@@ -7246,6 +7246,8 @@ https://docs.chalk.ai/cli/apply
         num_shards: int | None = None,
         plan_only: bool = False,
         store_online_summaries: bool | None = None,
+        branch: str | None = None,
+        overlay_branch_tiles: bool | None = None,
     ) -> AggregateBackfillResponse:
         return self._grpc_client.trigger_aggregate_backfill(
             features=features,
@@ -7262,6 +7264,8 @@ https://docs.chalk.ai/cli/apply
             num_shards=num_shards,
             plan_only=plan_only,
             store_online_summaries=store_online_summaries,
+            branch=branch,
+            overlay_branch_tiles=overlay_branch_tiles,
         )
 
     def _workflow_auth_context(

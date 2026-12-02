@@ -7,6 +7,27 @@ from teddy_executor.core.domain.models.config_schema import (
 )
 from teddy_executor.core.ports.inbound.planning_use_case import IPlanningUseCase
 from teddy_executor.core.utils.interruptible_call import run_interruptible
+from teddy_executor.core.utils.money import (
+    format_cached_share,
+    format_cost_usd,
+    resolve_session_cost,
+)
+from teddy_executor.core.utils.paths import session_root_from_turn_dir
+
+
+def waiting_label(agent_name: str) -> str:
+    """Return the single user-facing wording for a wait.
+
+    The transient indicator is the only surface that renders it: the persona is
+    named once per run at startup, so the turn banner no longer repeats it.
+
+    Args:
+        agent_name: The persona that is answering.
+
+    Returns:
+        The label naming the responding persona.
+    """
+    return f"Waiting for {agent_name} to respond..."
 
 
 class PlanningService(IPlanningUseCase):
@@ -42,7 +63,7 @@ class PlanningService(IPlanningUseCase):
         if self._user_interactor:
             session_folder = turn_path.parent.name
             natural_name = re.sub(r"^\d{8}_\d{6}-", "", session_folder)
-            msg = f"\n[cyan][{turn_path.name}] {natural_name} | Waiting for {agent_name} to respond...[/cyan]"
+            msg = f"\n[cyan][{turn_path.name}] {natural_name}[/cyan]"
             self._user_interactor.display_message(msg)
 
         self._run_preflight_check()
@@ -87,15 +108,29 @@ class PlanningService(IPlanningUseCase):
         except Exception:
             system_token_count = 0
 
-        session_root = str(Path(turn_dir).parent)
+        session_root = session_root_from_turn_dir(turn_dir)
+        # The reviewer renders the window from this DTO, so the producer supplies
+        # it. The lookup runs on the interruptible worker because an unregistered
+        # id triggers a catalog fetch that would otherwise block this thread
+        # before the waiting indicator exists.
+        total_window = int(
+            self._safe_float(
+                run_interruptible(
+                    lambda: self._llm_client.get_context_window(model=model)
+                )
+            )
+        )
         context = self._context_service.get_context(
             context_files=resolved_context_files,
             agent_name=agent_name,
             current_turn=Path(turn_dir).name,
             system_prompt_tokens=system_token_count,
-            cache_dir=session_root,
             session_root=session_root,
             model=model,
+            total_window=total_window,
+            session_cost=resolve_session_cost(
+                meta, self._llm_client.supports_pricing(model=model)
+            ),
         )
 
         # Context is purely project state (including initial_request.md via session.context).
@@ -112,8 +147,10 @@ class PlanningService(IPlanningUseCase):
             (turn_path / "input.md").as_posix(), full_context
         )
 
-        response, token_count, plan_content, turn_cost = run_interruptible(
-            lambda: self._run_planning_phase(messages, model, meta, llm_overrides)
+        response, token_count, plan_content, turn_cost = (
+            self._run_interruptible_generation(
+                messages, model, meta, llm_overrides, agent_name=agent_name
+            )
         )
 
         # Persist the explicit recorded-cost signal (Option B): a real price was
@@ -131,8 +168,16 @@ class PlanningService(IPlanningUseCase):
         # This prevents the bug where meta["model"] was missing on first turn (no --model flag)
         # and update_meta overwrote it with the bare actual model.
         meta.setdefault("model", model)
+        # Provider cache accounting is read from the response the cost lookup
+        # already inspected; an uninstrumented client reports zeros.
+        token_usage = self._llm_client.get_token_usage(response)
         self._prompt_manager.update_meta(
-            meta, response, token_count, turn_cost, meta_file_path
+            meta,
+            response,
+            token_count,
+            turn_cost,
+            meta_file_path,
+            token_usage=token_usage,
         )
 
         return plan_path, cost_val, context
@@ -143,6 +188,8 @@ class PlanningService(IPlanningUseCase):
         model: str,
         meta: Dict[str, Any],
         llm_overrides: Optional[Dict[str, Any]] = None,
+        *,
+        agent_name: str,
     ) -> tuple[Any, int, str, float]:
         """Perform every blocking planning call on the interruptible worker.
 
@@ -171,14 +218,45 @@ class PlanningService(IPlanningUseCase):
             messages,
             model=model,
             llm_overrides=llm_overrides,
+            agent_name=agent_name,
         )
         return response, token_count, plan_content, turn_cost
+
+    def _run_interruptible_generation(
+        self,
+        messages: list[Dict[str, str]],
+        model: str,
+        meta: Dict[str, Any],
+        llm_overrides: Optional[Dict[str, Any]],
+        *,
+        agent_name: str,
+    ) -> tuple[Any, int, str, float]:
+        """Run the planning phase on the worker, erasing the wait on a quit.
+
+        The wait lives on the worker, so a quit unwinds this thread while the
+        worker stays blocked: without this erase the transient line survives and
+        the boundary notice prints on top of it. When the worker's own late
+        erase does run it has already landed, so this is a no-op rather than a
+        second stop.
+        """
+        try:
+            return run_interruptible(
+                lambda: self._run_planning_phase(
+                    messages, model, meta, llm_overrides, agent_name=agent_name
+                )
+            )
+        except KeyboardInterrupt:
+            if self._user_interactor:
+                self._user_interactor.end_waiting()
+            raise
 
     def _perform_generation_with_retry(
         self,
         messages: list[Dict[str, str]],
         model: str,
         llm_overrides: Optional[Dict[str, Any]] = None,
+        *,
+        agent_name: str,
     ) -> tuple[Any, str, float]:
         """Implements retry loop for empty LLM content."""
         max_retries_val = self._config_service.get_setting("llm.max_retries")
@@ -186,28 +264,41 @@ class PlanningService(IPlanningUseCase):
         response = None
         plan_content = ""
         turn_cost = 0.0
+        interactor = self._user_interactor
 
-        for attempt in range(max_retries):
-            # The overlay key is added only when the persona configures one, so a
-            # project without an ``agents`` block issues the same call shape as
-            # before this feature existed.
-            completion_kwargs: Dict[str, Any] = {"messages": messages, "model": model}
-            if llm_overrides:
-                completion_kwargs["llm_overrides"] = llm_overrides
-            response = self._llm_client.get_completion(**completion_kwargs)
-            plan_content = self._extract_plan_content(response)
-            attempt_cost = self._llm_client.get_completion_cost(
-                response, model_override=model
-            )
-            turn_cost += attempt_cost
-
-            if plan_content and plan_content.strip():
-                break
-
-            if attempt < max_retries - 1 and self._user_interactor:
-                self._user_interactor.display_message(
-                    f"[yellow]Empty response received (Attempt {attempt + 1}/{max_retries}). Retrying...[/yellow]"
+        # One wait spans every attempt, so the indicator neither flickers
+        # between the retry notice and the next completion nor survives a
+        # failure: the ``finally`` erases it before the error propagates.
+        if interactor:
+            interactor.begin_waiting(waiting_label(agent_name))
+        try:
+            for attempt in range(max_retries):
+                # The overlay key is added only when the persona configures one, so a
+                # project without an ``agents`` block issues the same call shape as
+                # before this feature existed.
+                completion_kwargs: Dict[str, Any] = {
+                    "messages": messages,
+                    "model": model,
+                }
+                if llm_overrides:
+                    completion_kwargs["llm_overrides"] = llm_overrides
+                response = self._llm_client.get_completion(**completion_kwargs)
+                plan_content = self._extract_plan_content(response)
+                attempt_cost = self._llm_client.get_completion_cost(
+                    response, model_override=model
                 )
+                turn_cost += attempt_cost
+
+                if plan_content and plan_content.strip():
+                    break
+
+                if attempt < max_retries - 1 and interactor:
+                    interactor.display_message(
+                        f"[yellow]Empty response received (Attempt {attempt + 1}/{max_retries}). Retrying...[/yellow]"
+                    )
+        finally:
+            if interactor:
+                interactor.end_waiting()
 
         return response, plan_content, turn_cost
 
@@ -259,7 +350,6 @@ class PlanningService(IPlanningUseCase):
         context_window = self._safe_float(
             self._llm_client.get_context_window(model=model)
         )
-        cumulative_cost = self._safe_float(meta.get("cumulative_cost"))
 
         self._user_interactor.display_message(
             f"[blue]• Model:[/blue] [magenta]{model}[/magenta]"
@@ -270,18 +360,20 @@ class PlanningService(IPlanningUseCase):
             f"[blue]• Context:[/blue] [magenta]{token_count / 1000:.1f}k / {window_str} tokens[/magenta]"
         )
 
-        pricing_supported = self._llm_client.supports_pricing(model=model)
-        # Option B: gate on an explicit recorded-cost signal, never on
-        # `cumulative_cost > 0`, because a free model legitimately records 0.0
-        # and cannot be distinguished from "no cost" by cost > 0.
-        cost_recorded = meta.get("cost_recorded") is True
-        cost_str = (
-            f"${cumulative_cost:.4f}"
-            if context_window > 0 and (pricing_supported or cost_recorded)
-            else "$???"
+        session_cost = resolve_session_cost(
+            meta, self._llm_client.supports_pricing(model=model)
         )
+
+        cumulative_prompt = int(self._safe_float(meta.get("cumulative_prompt_tokens")))
+        cumulative_cached = int(self._safe_float(meta.get("cumulative_cached_tokens")))
+        cached_suffix = format_cached_share(
+            session_cost, cumulative_prompt, cumulative_cached
+        )
+
         self._user_interactor.display_message(
-            f"[blue]• Session Cost:[/blue] [magenta]{cost_str}[/magenta]\n"
+            f"[blue]• Session Cost:[/blue]"
+            f" [magenta]{format_cost_usd(session_cost)}{cached_suffix}"
+            "[/magenta]\n"
         )
 
     def _check_context_budget(self, token_count: int, model: str) -> None:

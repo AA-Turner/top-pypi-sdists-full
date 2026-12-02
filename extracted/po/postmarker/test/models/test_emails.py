@@ -632,6 +632,19 @@ async def test_email_attach_forwarded_message(email, api_request, inner):
     ]
 
 
+def test_email_from_mime_forwarded_multipart_message(client):
+    inner = MIMEMultipart()
+    inner.attach(MIMEText("\xe9t\xe9", "plain", "iso-8859-1"))
+    inner.attach(MIMEImage(b"GIF89a", "gif"))
+    outer = MIMEMultipart()
+    outer.attach(MIMEText("<p>See attached</p>", "html"))
+    outer.attach(MIMEMessage(inner))
+    email = Email.from_mime(outer, client.emails)
+    assert email.TextBody is None
+    assert email.HtmlBody == "<p>See attached</p>"
+    assert [attachment["ContentType"] for attachment in email.as_dict()["Attachments"]] == ["message/rfc822"]
+
+
 async def test_email_from_mime_encoded_headers(client):
     message = MIMEText("Text")
     # An encoded word followed by plain text decodes into parts with and without a charset
@@ -644,6 +657,15 @@ async def test_email_from_mime_set_content(client):
     # `set_content` appends a newline the sender never wrote
     message.set_content("Text")
     assert Email.from_mime(message, client.emails).TextBody == "Text"
+
+
+@pytest.mark.parametrize(
+    ("charset", "declared"), (("iso-8859-1", "iso-8859-1"), ("utf-8", "unknown-8bit")), ids=("latin-1", "unknown")
+)
+def test_email_from_mime_body_charset(client, charset, declared):
+    message = MIMEText("\xe9t\xe9", "plain", charset)
+    message.set_param("charset", declared)
+    assert Email.from_mime(message, client.emails).TextBody == "\xe9t\xe9"
 
 
 async def test_batch_rejects_other_flavor(client, flavor):

@@ -10,10 +10,9 @@ license = { file = "LICENSE.txt" }
 authors = [
   { name = "Callum Rollo", email = "c.rollo@outlook.com" },
 ]
-requires-python = ">=3.7"
+requires-python = ">=3.8"
 classifiers = [
   "Programming Language :: Python :: 3 :: Only",
-  "Programming Language :: Python :: 3.7",
   "Programming Language :: Python :: 3.8",
   "Programming Language :: Python :: 3.9",
   "Programming Language :: Python :: 3.10",
@@ -21,6 +20,7 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
 ]
 dynamic = [
   "version",
@@ -43,7 +43,7 @@ write_to = "cmcrameri/_version.py"
 write_to_template = "__version__ = '{version}'"
 
 [tool.ruff]
-target-version = "py37"
+target-version = "py314"
 line-length = 120
 per-file-ignores."docs/conf.py" = [ "E402" ]
 select = [
@@ -55,4 +55,4 @@ select = [
 [tool.pyproject-fmt]
 column_width = 120
 indent = 2
-max_supported_python = "3.14"
+max_supported_python = "3.15"

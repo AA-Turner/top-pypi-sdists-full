@@ -42,6 +42,10 @@ _RULES = (
         finding_type="review",
     ),
     RuleCatalogEntry(
+        "SKY-U009", "Unused private Rust enum variant", "dead_code", "LOW",
+        finding_type="review",
+    ),
+    RuleCatalogEntry(
         "SKY-UC001", "Unreachable Python code", "dead_code", finding_type="defect"
     ),
     RuleCatalogEntry(
@@ -350,8 +354,23 @@ _RULES = (
         "SKY-Q414", "Unresolved import", "quality", "MEDIUM",
         finding_type="defect",
     ),
+    RuleCatalogEntry(
+        "SKY-Q415",
+        "Repository comment and docstring density",
+        "quality",
+        "LOW",
+        finding_type="advice",
+    ),
     RuleCatalogEntry("SKY-Q501", "God class", "quality", finding_type="advice"),
     RuleCatalogEntry("SKY-Q502", "File too large", "quality", finding_type="advice"),
+    RuleCatalogEntry("SKY-Q503", "Unused PostgreSQL SELECT CTE", "quality", "LOW", finding_type="review"),
+    RuleCatalogEntry("SKY-Q504", "PostgreSQL filter compares with NULL", "quality", "MEDIUM", finding_type="review"),
+    RuleCatalogEntry("SKY-Q505", "Literal NULL in a PostgreSQL NOT IN filter", "quality", "MEDIUM", finding_type="review"),
+    RuleCatalogEntry("SKY-Q506", "Concurrent PostgreSQL index command inside a transaction", "quality", "MEDIUM", finding_type="review"),
+    RuleCatalogEntry("SKY-Q507", "Unsupported concurrent PostgreSQL index drop", "quality", "MEDIUM", finding_type="review"),
+    RuleCatalogEntry("SKY-Q508", "Mismatched PostgreSQL foreign key column counts", "quality", "MEDIUM", finding_type="review"),
+    RuleCatalogEntry("SKY-Q509", "Unreachable PostgreSQL CASE arm", "quality", "LOW", finding_type="review"),
+    RuleCatalogEntry("SKY-Q510", "PostgreSQL COUNT includes every CASE result", "quality", "MEDIUM", finding_type="review"),
     RuleCatalogEntry("SKY-Q701", "High coupling", "quality", finding_type="advice"),
     RuleCatalogEntry("SKY-Q702", "Low cohesion", "quality", finding_type="advice"),
     RuleCatalogEntry(
@@ -374,6 +393,13 @@ _RULES = (
     ),
     RuleCatalogEntry(
         "SKY-Q806", "Opaque identifier", "quality", "LOW", finding_type="advice"
+    ),
+    RuleCatalogEntry(
+        "SKY-Q807",
+        "Sibling package dependency cycle",
+        "quality",
+        "LOW",
+        finding_type="review",
     ),
     RuleCatalogEntry(
         "SKY-L001", "Mutable default argument", "quality", finding_type="defect"
@@ -1489,6 +1515,115 @@ _RULES = (
         finding_type="review",
     ),
     RuleCatalogEntry(
+        "SKY-D380", "SSH host-key verification disabled", "security", "HIGH",
+        finding_type="review", cwe=("CWE-322",),
+    ),
+    RuleCatalogEntry(
+        "SKY-D383", "Undersized RSA key generation", "security", "MEDIUM",
+        finding_type="review",
+    ),
+    RuleCatalogEntry(
+        "SKY-D384", "ECB mode selected for encryption", "security", "MEDIUM",
+        finding_type="review", cwe=("CWE-327",),
+    ),
+    RuleCatalogEntry(
+        "SKY-D385",
+        "Django view saves a debit from a previously checked balance",
+        "security",
+        "MEDIUM",
+        aliases=("race condition", "lost update"),
+        finding_type="review",
+        cwe=("CWE-362",),
+    ),
+    RuleCatalogEntry(
+        "SKY-D386",
+        "Legacy cipher used for encryption",
+        "security",
+        "HIGH",
+        finding_type="review",
+        cwe=("CWE-327",),
+    ),
+    RuleCatalogEntry(
+        "SKY-D387",
+        "Exposed password written to a database",
+        "security",
+        "HIGH",
+        finding_type="review",
+        cwe=("CWE-256",),
+    ),
+    RuleCatalogEntry(
+        "SKY-D388",
+        "Symmetric key embedded in source",
+        "security",
+        "HIGH",
+        finding_type="review",
+        cwe=("CWE-321",),
+    ),
+    RuleCatalogEntry(
+        "SKY-D389",
+        "Request text inserted into a regular expression",
+        "security",
+        "MEDIUM",
+        finding_type="review",
+        cwe=("CWE-74",),
+    ),
+    RuleCatalogEntry(
+        "SKY-D390",
+        "Request controls initial allocation capacity",
+        "security",
+        "HIGH",
+        finding_type="review",
+        cwe=("CWE-789",),
+    ),
+    RuleCatalogEntry(
+        "SKY-D391",
+        "Exposed secret in a request URL",
+        "security",
+        "HIGH",
+        finding_type="review",
+        cwe=("CWE-598",),
+    ),
+    RuleCatalogEntry(
+        "SKY-D392",
+        "Decoded request text in a log message",
+        "security",
+        "MEDIUM",
+        finding_type="review",
+        cwe=("CWE-117",),
+    ),
+    RuleCatalogEntry(
+        "SKY-D430", "Obsolete TLS protocol configured", "security", "HIGH",
+        finding_type="review", cwe=("CWE-327",),
+    ),
+    RuleCatalogEntry(
+        "SKY-D431", "Unvalidated browser message origin", "security", "HIGH",
+        finding_type="review", cwe=("CWE-346",),
+    ),
+    RuleCatalogEntry(
+        "SKY-D432", "Spring Boot Actuator wildcard exposure", "security", "MEDIUM",
+        finding_type="review", cwe=("CWE-200",),
+    ),
+    RuleCatalogEntry(
+        "SKY-D433", "Spring Security CSRF disabled", "security", "MEDIUM",
+        finding_type="review", cwe=("CWE-352",),
+    ),
+    RuleCatalogEntry(
+        "SKY-D434", "Sensitive data stored in UserDefaults", "security", "HIGH",
+        finding_type="review", cwe=("CWE-922",),
+    ),
+    RuleCatalogEntry(
+        "SKY-D435", "Unbounded C library write", "security", "MEDIUM",
+        finding_type="review", cwe=("CWE-676",),
+    ),
+    RuleCatalogEntry(
+        "SKY-D436", "Repeated free of a local allocation", "security", "HIGH",
+        finding_type="review", cwe=("CWE-415",),
+    ),
+    RuleCatalogEntry(
+        "SKY-D437", "Local pointer used after free", "security", "HIGH",
+        finding_type="review", cwe=("CWE-416",),
+    ),
+    RuleCatalogEntry(
         "SKY-D510", "Prototype pollution", "security", "HIGH", finding_type="review"
     ),
     RuleCatalogEntry(
@@ -1835,6 +1970,46 @@ _RULES = (
         finding_type="review",
     ),
     RuleCatalogEntry(
+        "SKY-D413",
+        "Envoy HTTP/1 listener accepts ambiguous message framing",
+        "security",
+        "MEDIUM",
+        aliases=("HTTP request smuggling",),
+        finding_type="review",
+        cwe=("CWE-444",),
+    ),
+    RuleCatalogEntry(
+        "SKY-D414",
+        "Terraform plan deletes an S3 bucket while retaining its DNS record",
+        "security",
+        "MEDIUM",
+        aliases=("dangling DNS", "subdomain takeover", "terraform-plan"),
+        finding_type="review",
+    ),
+    RuleCatalogEntry(
+        "SKY-D415",
+        "Unix permission value grants write access to all users",
+        "security",
+        "MEDIUM",
+        finding_type="review",
+        cwe=("CWE-732",),
+    ),
+    RuleCatalogEntry(
+        "SKY-D416",
+        "Non-octal Unix permission mode literal",
+        "security",
+        "MEDIUM",
+        finding_type="review",
+        cwe=("CWE-732",),
+    ),
+    RuleCatalogEntry(
+        "SKY-D417", "PostgreSQL privileged routine inherits search_path",
+        "security", "MEDIUM", finding_type="review", cwe=("CWE-426",),
+    ),
+    RuleCatalogEntry("SKY-D418", "PostgreSQL schema creation privilege granted to PUBLIC", "security", "MEDIUM", finding_type="review", cwe=("CWE-266",)),
+    RuleCatalogEntry("SKY-D419", "PostgreSQL login role bypasses row-level security", "security", "MEDIUM", finding_type="review", cwe=("CWE-266",)),
+    RuleCatalogEntry("SKY-D420", "PostgreSQL table write privileges granted to PUBLIC", "security", "MEDIUM", finding_type="review", cwe=("CWE-266",)),
+    RuleCatalogEntry(
         "SKY-DEP001",
         "Externally deployed route is missing a required auth guard",
         "security",
@@ -2035,6 +2210,7 @@ _SECURITY_RULE_CWES = {
     "SKY-D349": ("CWE-1336",),
     "SKY-D378": ("CWE-22",),
     "SKY-D379": ("CWE-1333",),
+    "SKY-D383": ("CWE-326",),
     "SKY-SC001": ("CWE-862",),
 }
 
@@ -2107,6 +2283,13 @@ def get_rule_name(rule_id: str, default: str = "Security issue") -> str:
         return entry.name
     else:
         return default
+
+
+def known_rule_id(rule_id) -> str | None:
+    """The catalog's spelling of ``rule_id`` (any case), or None when the
+    catalog has no such rule."""
+    entry = _BY_ID.get(str(rule_id or "").strip().upper())
+    return entry.id if entry is not None else None
 
 
 def get_rule_cwes(rule_id) -> tuple[str, ...]:

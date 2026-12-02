@@ -1,0 +1,8 @@
+defaultCategory: models
+workflows: [time-series]
+categoryPrefixes:
+  statsforecast.distributed: workflow
+  statsforecast.distributions: statistics
+  statsforecast.feature_engineering: features
+  statsforecast.simulation: statistics
+  statsforecast.utils: workflow

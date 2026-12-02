@@ -1,0 +1,583 @@
+from __future__ import annotations
+
+import functools
+import hashlib
+import json
+import os
+import sys
+from collections.abc import Callable, Iterator
+
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from anton.core.llm.provider import LLMResponse, ProviderConnectionInfo, ToolCall, Usage
+from anton.core.session import _SHARED_VERIFIER_LATCHES
+
+# Tests that drive full turns reach the turn-cost analytics sink (ENG-1288):
+# _emit_turn_cost falls back to a fresh AntonSettings(), whose default sinks are
+# the real collector and the real PostHog project. Kill analytics for the whole
+# suite so no test run ever fires a real event. (CI is also dropped by
+# send_event's own CI detection; this covers local dev runs.)
+#
+# Assignment, not setdefault (ENG-2055). setdefault writes only when the key is
+# absent, so a developer with ANTON_ANALYTICS_ENABLED exported — which is exactly
+# what someone working on an analytics ticket sets — cancelled this line without
+# any warning, and the suite shipped real events to production for four months.
+# Measured 2026-08-28 with the variable exported, counted at two different
+# points, because they do not agree and the difference is the interesting part:
+#
+#   on the wire (local capture server)   260 requests, 13 event names, 5 families
+#                                        tool_completed 149, ds_connect_* 89,
+#                                        ask_user_* 16, turn_completed 5,
+#                                        scratchpad_package_installed 1
+#   at the emitter (send_event calls)    277 invocations, 16 event names
+#
+# Quote the wire number: 260 is what reached production. Do NOT subtract the two
+# — they count different populations, in both directions. Some send_event calls
+# never send (they die inside its own try/except), and some wire requests have no
+# send_event call in this process at all: test_cloud_turn_process.py does
+# `env = os.environ.copy()` and runs the real entrypoint as a child, which
+# produced 5 wire events against 0 in-process calls when measured alone. The tell
+# is that the wire shows MORE tool_completed than the emitter does (149 vs 148),
+# which no amount of swallowed exceptions can explain.
+#
+# That child is also why this line must be an assignment rather than setdefault
+# for a second reason: children inherit os.environ, so the write reaches them.
+# Same file, measured before and after this fix: 5 events -> 0.
+#
+# Two traps live in that gap, and both cost a review round here.
+#
+# First, enumerating leakers by GREPPING THE EVENT NAME is unsound. For
+# scratchpad_package_installed the grep finds only TestPackageInstallTelemetry,
+# whose four tests monkeypatch send_event and fire nothing — but a fifth caller,
+# test_scratchpad_observer_dispatch.py::TestHandleScratchpadObserverIntegration::
+# test_non_exec_actions_do_not_fire_observers, reaches send_package_install_event
+# through the dispatch path while containing no occurrence of send_event, patch(,
+# monkeypatch, or the event name. It is structurally invisible to that method.
+# Instrument the emitter instead.
+#
+# Second, reaching send_event is NOT sending, and the same event demonstrates
+# both halves. Instrumenting send_event itself (not send_package_install_event —
+# that is what made an earlier revision name the wrong culprit) shows THREE
+# callers reaching it with scratchpad_package_installed, with three outcomes:
+#
+#   test_analytics.py::test_scratchpad_package_installed_goes_to_posthog_...
+#       _PosthogSettings, host ph.example.test — body builds, goes nowhere real
+#   test_chat_scratchpad.py::TestScratchpadInstallViaChat::
+#       test_install_action_dispatch
+#       real AntonSettings — reads the environment and SENDS. This is the 1
+#       scratchpad_package_installed on the wire above
+#   test_scratchpad_observer_dispatch.py::TestHandleScratchpadObserverIntegration::
+#       test_non_exec_actions_do_not_fire_observers
+#       MagicMock session, so send_event sails past both guards below (every
+#       MagicMock attribute is truthy) and dies in _posthog_body with "Object of
+#       type MagicMock is not JSON serializable", swallowed by send_event's own
+#       `except Exception: pass`
+#
+# The MagicMock one is safe BY ACCIDENT — not by either guard in this file — and
+# an earlier revision generalised that into "it never leaked". It does leak, from
+# the middle caller, which needs no more realistic settings object because it
+# already builds a real one.
+#
+# That middle caller fires only on a COLD workspace, and this is the thing to
+# know before re-measuring. The event is gated on
+# `install_call_installed_something(result)` (tool_handlers.py:719), and the
+# `workspace` fixture is a PERSISTENT directory in the repo —
+# `<repo>/.pytest-workspace` (test_chat_scratchpad.py:20), not tmp_path. So the
+# first run on a machine really pip-installs cowsay and emits the event; every
+# run after that gets "already satisfied", emits nothing, and reports 259/four
+# forever. Both counts are correct, for different machine states:
+#
+#   cold (.pytest-workspace absent)    260 requests, 5 families
+#   warm (cowsay already in the venv)  259 requests, 4 families
+#
+# To reproduce the 260: `rm -rf .pytest-workspace` first, or you will measure
+# 259 and conclude this comment is wrong. It is not ordering — ordering within a
+# run cannot change it, because the gate is the state of a directory that
+# outlives the run.
+#
+# Both points stand and neither subsumes the other: a name-grep cannot find the
+# third caller, and reaching send_event does not mean sending. The accidental
+# safety of the third is still worth its own ticket — a caller that stopped
+# passing a MagicMock would start sending, with nothing in this file catching it.
+#
+# ENG-1692's script-traffic guard does not cover this. It lives inside
+# _emit_turn_cost alone, so four of those five families have no guard at all, and
+# it only takes effect once a developer updates their installed build. This line
+# is read from the checkout, so it takes effect on the next test run after a pull
+# or rebase — cheaper than a reinstall, but a long-lived branch cut before this
+# landed does not get it automatically.
+#
+# The escape hatch is removed deliberately. Nothing loses coverage: the tests that
+# exercise the analytics layer build their own settings objects and never read the
+# environment (test_analytics.py::_Settings and ::S, test_tool_completed.py::
+# _PosthogSettings, test_tool_outcome_tracking.py's SimpleNamespace), and
+# tests/e2e/harness.py sets the variable explicitly per subprocess rather than
+# relying on inheritance. Same call cowork-server's own conftest already makes for
+# the database: "Force isolation (assignment, not setdefault, never touch a real DB)."
+os.environ["ANTON_ANALYTICS_ENABLED"] = "false"
+#
+# Belt and braces: blank the sinks too, so the suite is fail-safe rather than
+# fail-open. The flag above is honoured by exactly one `if` in `send_event`, and
+# this whole bug exists because ENG-1288 added an emitter that reached a real
+# sink — the next one, or any refactor of that single check, reopens it, and the
+# test below would not notice because it asserts on a resolved setting rather
+# than on "no bytes left the process". Both of these are documented kill
+# switches in analytics.py: blanking `analytics_url` has always stopped every
+# event, and an empty `posthog_key` disables the direct PostHog sink. Measured
+# with the enabled-check bypassed: flag alone still emitted, flag plus these two
+# emitted nothing. Costs no coverage — the full suite passes unchanged.
+os.environ["ANTON_ANALYTICS_URL"] = ""
+os.environ["ANTON_POSTHOG_KEY"] = ""
+#
+# The live-app slot settings belong to a host deployment. A shell that exports
+# them would turn live apps on for tests that expect them off; the tests that
+# need them set them with monkeypatch.
+for _name in ("ANTON_LIVE_APP_SLOTS", "ANTON_LIVE_APP_CONNECTIONS_FILE", "ANTON_LIVE_APP_ADDRESS"):
+    os.environ.pop(_name, None)
+
+@functools.cache
+def _landlock_abi() -> int:
+    from anton.core.backends.sandbox import landlock_abi
+
+    return landlock_abi()
+
+
+def _landlock_required() -> bool:
+    """Whether a host without Landlock fails the `landlock` tests instead of skipping them.
+
+    A Linux runner under GitHub Actions has Landlock, so a skip there would
+    mean the real-Landlock tests silently stopped running. LANDLOCK_REQUIRED=1
+    asks the same of any host.
+    """
+    if os.environ.get("LANDLOCK_REQUIRED") == "1":
+        return True
+    return sys.platform.startswith("linux") and os.environ.get("GITHUB_ACTIONS") == "true"
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    group = parser.getgroup("CI shards")
+    group.addoption("--shard-index", type=int, default=None, help="Zero-based CI shard index")
+    group.addoption("--shard-count", type=int, default=None, help="Number of isolated CI shards")
+
+
+def pytest_configure(config) -> None:
+    index, count = config.getoption("shard_index"), config.getoption("shard_count")
+    if (index is None) != (count is None):
+        raise pytest.UsageError("--shard-index and --shard-count must be supplied together")
+    if count is not None and (count < 1 or not 0 <= index < count):
+        raise pytest.UsageError("Shards require --shard-count > 0 and 0 <= --shard-index < --shard-count")
+    config.addinivalue_line(
+        "markers",
+        "landlock: locks a process with real Landlock; skipped without Landlock, failed instead on Linux "
+        "under GitHub Actions or with LANDLOCK_REQUIRED=1",
+    )
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    index, count = config.getoption("shard_index"), config.getoption("shard_count")
+    if count is None:
+        return
+    selected, deselected = [], []
+    for item in items:
+        module = item.path.relative_to(config.rootpath).as_posix()
+        shard = int(hashlib.sha256(module.encode()).hexdigest(), 16) % count
+        (selected if shard == index else deselected).append(item)
+    items[:] = selected
+    config.hook.pytest_deselected(items=deselected)
+
+
+def pytest_report_header(config) -> str:
+    required = "required" if _landlock_required() else "skipped where missing"
+    return f"landlock: ABI {_landlock_abi()} ({required})"
+
+
+def _landlock_missing(item) -> str | None:
+    """Why a `landlock` test can't run here, or None when it can (or isn't one)."""
+    if item.get_closest_marker("landlock") is None:
+        return None
+    from anton.core.backends.sandbox import MIN_LANDLOCK_ABI
+
+    abi = _landlock_abi()
+    if abi >= MIN_LANDLOCK_ABI:
+        return None
+    return f"needs Linux with Landlock ABI >= {MIN_LANDLOCK_ABI}; this host reports {abi}"
+
+
+def pytest_runtest_setup(item) -> None:
+    """Skip a `landlock` test where the kernel has no usable Landlock, unless one is required."""
+    reason = _landlock_missing(item)
+    if reason is not None and not _landlock_required():
+        pytest.skip(reason)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_call(item) -> None:
+    """Fail a `landlock` test, without running it, where Landlock is required and missing."""
+    reason = _landlock_missing(item)
+    if reason is not None:
+        pytest.fail(f"{reason}, and this run requires it (Linux under GitHub Actions, or LANDLOCK_REQUIRED=1)",
+                    pytrace=False)
+
+
+#: The developer's real home, captured at import — before `_no_real_home` below
+#: redirects both `Path.home()` and `$HOME`. Tests that must prove the suite did
+#: not touch the real machine compare against this; after the fixture is armed
+#: there is no other way to name it.
+REAL_HOME = os.path.expanduser("~")
+
+
+async def run_turn(session, user_input) -> str:
+    """Drive one turn through `turn_stream`, return all streamed text.
+
+    Not equivalent to `turn()` (which returns only the last assistant
+    message) except for single-round turns. Call `session.turn(...)`
+    directly to test `turn()` itself.
+    """
+    from anton.core.llm.provider import StreamTextDelta
+
+    parts: list[str] = []
+    async for event in session.turn_stream(user_input):
+        if isinstance(event, StreamTextDelta):
+            parts.append(event.text)
+    return "".join(parts)
+
+
+def make_mock_llm() -> AsyncMock:
+    """Return an AsyncMock LLM client with coding_provider configured for sync use.
+
+    ``AsyncMock`` makes all child attributes ``AsyncMock`` too, which means
+    methods we call synchronously on the provider would otherwise return
+    coroutines.  This helper fixes that for both providers — ``coding_provider``
+    (whose ``export_connection_info()`` is read in ``ChatSession.__init__``) and
+    ``planning_provider`` (whose ``native_web_tools()`` is read in the same
+    constructor to resolve the per-session web tool routing).
+    """
+    mock = AsyncMock()
+    mock.coding_provider = MagicMock()
+    mock.coding_provider.export_connection_info = MagicMock(
+        return_value=ProviderConnectionInfo(provider="anthropic", api_key="test")
+    )
+    mock.coding_model = "claude-sonnet-4-6"
+    # The real client defaults the router role to the coding model; mirror it,
+    # and give the planning role the same id, so window-derived budgets read a
+    # real model id, not a Mock.
+    mock.router_model = "claude-sonnet-4-6"
+    mock.planning_model = "claude-sonnet-4-6"
+    mock.max_tokens = 8192  # LLMClient's own default output ceiling
+    mock.planning_provider = MagicMock()
+    # Default test posture: no native web tools — fallback tools also off
+    # unless a specific test configures otherwise via ChatSessionConfig.
+    mock.planning_provider.native_web_tools = MagicMock(return_value=set())
+    # Streaming adapter: `turn_stream` calls `plan_stream`, but most session
+    # tests configure `mock.plan` (a return_value or side_effect list). This
+    # default delegates plan_stream -> plan, wrapping the response in the one
+    # StreamComplete the loop needs, so a test's plan mock drives the
+    # streaming path unchanged. Tests that exercise streaming specifics set
+    # their own `plan_stream` and override this. Reads `mock.plan` at call
+    # time, so a test re-assigning `.plan` after construction still routes.
+    def _plan_stream_from_plan(**kw):
+        async def gen():
+            from anton.core.llm.provider import StreamComplete, StreamTextDelta
+
+            resp = await mock.plan(**kw)
+            if not isinstance(resp, LLMResponse):
+                # Unconfigured `plan` (a bare AsyncMock return): normalise to a
+                # clean one-round text turn rather than letting Mock objects
+                # flow into the stream events.
+                resp = LLMResponse(content="ok", stop_reason="end_turn")
+            # Real providers stream the text before the final response event;
+            # mirror that so consumers collecting deltas see the reply.
+            if resp.content:
+                yield StreamTextDelta(text=resp.content)
+            yield StreamComplete(response=resp)
+        return gen()
+
+    mock.plan_stream = _plan_stream_from_plan
+    return mock
+
+
+@pytest.fixture()
+def make_session():
+    """A ChatSession with a mock LLM and no console — the minimum needed to
+    exercise session-level wiring without touching a terminal or a provider.
+    """
+
+    def _factory(**over):
+        from anton.core.session import ChatSession, ChatSessionConfig
+
+        kwargs = dict(llm_client=make_mock_llm())
+        kwargs.update(over)
+        return ChatSession(ChatSessionConfig(**kwargs))
+
+    return _factory
+
+
+@pytest.fixture()
+def make_llm_response():
+    def _factory(
+        content: str = "",
+        tool_calls: list[ToolCall] | None = None,
+        input_tokens: int = 10,
+        output_tokens: int = 20,
+        stop_reason: str | None = "end_turn",
+    ) -> LLMResponse:
+        return LLMResponse(
+            content=content,
+            tool_calls=tool_calls or [],
+            usage=Usage(input_tokens=input_tokens, output_tokens=output_tokens),
+            stop_reason=stop_reason,
+        )
+
+    return _factory
+
+
+@pytest.fixture(autouse=True)
+def _no_shared_memory_pins():
+    """Memory pins live in the process by conversation id, and tests reuse ids."""
+    from anton.core import session
+
+    session._MEMORY_PINS.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_browser_windows(monkeypatch):
+    """No test may pop a real browser window.
+
+    Every /publish, /share and `anton setup` path ends in ``webbrowser.open``,
+    and a stubbed prompt is all it takes to reach one: three tests in
+    test_openai_setup.py answer ``Confirm.ask`` with a blanket ``False``, which
+    the first prompt in ``_setup_minds`` reads as "no, I don't have an API key"
+    and so opens the MindsHub signup page — three windows on every local run.
+
+    Same *intent* as the analytics kill above — the suite never touches the
+    world outside the process — but not the same mechanism, which matters for
+    what it reaches: that one is a module-level env var, so it is live during
+    collection and inherited by subprocesses, while this is per-test and
+    parent-process only. Hence the one call site it cannot cover, the
+    module-level ``webbrowser.open`` in demo_data/nvda_btc_scratchpad_backup.py
+    that ``_agent_zero`` runs in a scratchpad subprocess (ENG-1453). No test
+    goes near it today.
+
+    Tests that assert on the call still patch it themselves. Deleting this
+    fixture is caught by tests/test_suite_guards.py.
+    """
+    import webbrowser
+
+    for name in ("open", "open_new", "open_new_tab"):
+        monkeypatch.setattr(webbrowser, name, lambda *a, **kw: True)
+
+
+@pytest.fixture(scope="session")
+def _suite_home(tmp_path_factory):
+    """One isolated home for the whole run.
+
+    Session-scoped on purpose. A fresh directory per test gave every e2e
+    subprocess a virgin home to first-run into and took the suite from 193s to
+    425s; the e2e scenarios are the entire cost. Sharing one home is also no
+    more coupled than what the suite did before, which was to share the
+    developer's real home — it is the same sharing, minus the real credentials.
+    """
+    return tmp_path_factory.mktemp("suite-home")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_home(_suite_home, monkeypatch):
+    """No test may write to the developer's real home directory.
+
+    Same intent as the analytics kill and ``_no_browser_windows`` above — the
+    suite does not touch the world outside the process — for the last write
+    path that still did. anton addresses its global config vault as
+    ``Workspace(Path.home())`` (``~/.anton/.env``), and several tests reach a
+    writer: ``_handle_publish`` persists the API key there after a successful
+    publish, and onboarding writes ``ANTON_FIRST_RUN_DONE``. Measured on
+    ``origin/staging`` before this fixture, a full run left this in the real
+    ``~/.anton/.env``::
+
+        ANTON_FIRST_RUN_DONE=true
+        ANTON_MINDS_API_KEY=goodkey
+
+    The suite passed while doing it, which is what made it survive: the tests
+    mock the *project* workspace and assert on that mock, so nothing ever
+    looked at the global vault. ``goodkey`` is a 7-character all-letters string
+    — indistinguishable from a user typo once it starts returning 401, and
+    ENG-1424's evidence table recorded exactly such a value on a developer
+    machine as an unexplained invalid key.
+
+    Covers both idioms and both process boundaries. `Path.home()` is patched
+    for anton's `Workspace(Path.home())` form, and `$HOME` is redirected for
+    the `Path("~/...").expanduser()` form — which is the more common one in
+    this codebase (20+ call sites) and the one a `Path.home()`-only guard
+    silently missed. Redirecting `$HOME` also reaches CHILD processes, which is
+    what closes the last leak: `tests/e2e/scenarios/test_boot_config.py` boots
+    anton through `tests/e2e/harness.py`, and that child was writing
+    `ANTON_FIRST_RUN_DONE=true` to the real `~/.anton/.env`.
+
+    `UV_CACHE_DIR` / `PIP_CACHE_DIR` / `XDG_CACHE_HOME` are pointed back at the
+    real home so package caches survive the redirect. Not cosmetic: without the
+    session-scoped home below the suite went 193s -> 425s, and the whole cost
+    was e2e subprocesses first-running into a virgin home.
+
+    It cannot cover `expanduser()` inside `config/settings.py::_build_env_files`,
+    which is evaluated at import time, before any fixture exists.
+
+    A test that isolated `$HOME` for itself still wins over this fixture.
+    Several do (`test_chat_context.py::TestMindsSetupRecovery`) and then assert
+    on files under *their* home; redirecting `Path.home()` somewhere else
+    unconditionally broke them. Deferring is also the more honest rule — a test
+    that named its own home meant it.
+
+    Named `_no_real_home`, not `_isolated_home`: tests/test_build_chat_session_google_drive.py
+    already defines a module-level autouse fixture with the latter name, and a
+    module-level fixture SHADOWS a conftest one of the same name — this guard
+    would have been silently switched off for that whole module, with
+    test_suite_guards.py unable to see it (it asserts inside its own module,
+    where no shadow exists).
+
+    Deleting this fixture is caught by tests/test_suite_guards.py.
+    """
+    from pathlib import Path
+
+    ambient = os.environ.get("HOME")
+    fallback = _suite_home
+
+    def _home(cls):
+        current = os.environ.get("HOME")
+        if current and current != ambient:
+            # This test set $HOME deliberately — honour it.
+            return Path(current)
+        return fallback
+
+    monkeypatch.setattr(Path, "home", classmethod(_home))
+    monkeypatch.setenv("HOME", str(fallback))
+
+    # Keep the package caches on the real home. Redirecting $HOME alone moved
+    # uv and pip onto a cold cache for every scratchpad/venv subprocess test
+    # and took the suite from 193s to 425s; these three put the caches back
+    # without putting the credential files back. Only set when the developer
+    # has not already chosen a location.
+    for var, rel in (("UV_CACHE_DIR", ".cache/uv"),
+                     ("PIP_CACHE_DIR", ".cache/pip"),
+                     ("XDG_CACHE_HOME", ".cache")):
+        if not os.environ.get(var) and ambient:
+            monkeypatch.setenv(var, str(Path(ambient) / rel))
+
+    return fallback
+
+
+# The live e2e harness (tests/e2e/harness.py) snapshots these at import, before
+# the fixture below strips them, so a real key set by CI still reaches the wheel.
+CREDENTIAL_ENV_VARS = ("ANTON_MINDS_API_KEY", "ANTON_OPENAI_API_KEY", "ANTON_ANTHROPIC_API_KEY")
+
+
+@pytest.fixture(autouse=True)
+def _no_leaked_credentials(monkeypatch):
+    """No test may leave a credential in `os.environ` for the next one.
+
+    `Workspace.set_secret` writes `os.environ` as a side effect, and
+    `monkeypatch.delenv(..., raising=False)` records nothing when the variable
+    is absent — so a value a test body sets through `set_secret` survives for
+    the rest of the session. `os.environ` outranks every `env_file`, so a later
+    test building `AntonSettings()` resolves the leaked key and the suite
+    becomes order-dependent. Touching the name first puts it on monkeypatch's
+    undo list, whatever the test does with it afterwards.
+    """
+    for name in CREDENTIAL_ENV_VARS:
+        monkeypatch.setenv(name, "__sentinel__")
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_builtin_skills(tmp_path_factory, monkeypatch):
+    """Point the built-in skills root at an empty dir for all tests.
+
+    Built-in skills (anton/core/memory/builtin_skills/) would otherwise appear
+    in every SkillStore listing and break empty-store assumptions. Tests that
+    exercise built-ins pass an explicit `builtin_root=` to SkillStore.
+    """
+    from anton.core.memory import skills as skills_mod
+
+    empty = tmp_path_factory.mktemp("no-builtin-skills")
+    monkeypatch.setattr(skills_mod, "_BUILTIN_SKILLS_ROOT", empty)
+
+
+@pytest.fixture(autouse=True)
+def _no_user_registry(tmp_path_factory, monkeypatch):
+    """Keep the developer's ~/.anton/datasources.md out of DatasourceRegistry.
+
+    `_USER_PATH` is bound when the module is imported, before `_no_real_home`
+    redirects $HOME, so that fixture cannot cover it. Tests that exercise a
+    user registry set `_USER_PATH` themselves.
+    """
+    from anton.core.datasources.datasource_registry import DatasourceRegistry
+
+    empty = tmp_path_factory.mktemp("no-user-registry")
+    monkeypatch.setattr(DatasourceRegistry, "_USER_PATH", empty / "datasources.md")
+
+
+@pytest.fixture()
+def skills_tmp(tmp_path_factory, monkeypatch):
+    """Route a cloud turn's per-turn mkdtemp skills staging into pytest tmp.
+
+    Outside `tmp_path`, which the cloud session tests use as the workspace
+    mount, because the real staging lives outside the mount."""
+    import tempfile
+
+    root = tmp_path_factory.mktemp("skills-scratch")
+    monkeypatch.setattr(tempfile, "tempdir", str(root))
+    return root
+
+
+@pytest.fixture()
+def usage_lines(caplog) -> Callable[[], list[dict]]:
+    """Read back the `llm_usage` lines logged so far, parsed; the test sets ANTON_USAGE_LOG."""
+    caplog.set_level("INFO", logger="anton.usage")
+
+    def lines() -> list[dict]:
+        messages = [r.getMessage() for r in caplog.records if r.name == "anton.usage"]
+        return [json.loads(m.removeprefix("llm_usage ")) for m in messages if m.startswith("llm_usage ")]
+
+    return lines
+
+
+@pytest.fixture()
+def yaml_parses(monkeypatch) -> Iterator[list[str]]:
+    """Every text PyYAML actually parses during the test, from an empty parse cache.
+
+    `safe_load_cached` keeps parses for the whole process, so a text an earlier
+    test parsed would otherwise not be parsed, or counted, here.
+    """
+    from anton.core.utils import yaml_cache
+
+    yaml_cache._parse.cache_clear()
+    seen: list[str] = []
+    real = yaml_cache._load
+
+    def counting(text):
+        seen.append(text)
+        return real(text)
+
+    monkeypatch.setattr(yaml_cache, "_load", counting)
+    yield seen
+    yaml_cache._parse.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_shared_verifier_latches():
+    """Start and end every test with no host-shared verifier latch.
+
+    The registry is process state, so a latch one test leaves would otherwise
+    skip or re-probe the verifier in whichever test next uses the same key.
+    """
+    _SHARED_VERIFIER_LATCHES.clear()
+    yield
+    _SHARED_VERIFIER_LATCHES.clear()
+
+
+@pytest.fixture
+def decline_fast_path(monkeypatch):
+    """For tests of the full page pipeline, which a page takes when the fast path declines."""
+    from anton.core.tools.generate_artifact import fast_static
+
+    monkeypatch.setattr(fast_static, "prepare", AsyncMock(return_value=False))

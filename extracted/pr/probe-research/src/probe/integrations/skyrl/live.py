@@ -132,7 +132,8 @@ class SkyrlLive:
         steps = getattr(output, "step_outputs", None)
         last = steps[-1] if isinstance(steps, list) and steps else output
         is_error = getattr(last, "stop_reason", None) == "error"
-        reward, _ = read_reward(getattr(last, "reward", None))
+        # A broken loop's number is no grade (its row sends none, `outputs.py`), so its end is judged without it.
+        reward = None if is_error else read_reward(getattr(last, "reward", None))[0]
         end: dict[str, Any] = {"key": key, "outcome": self.attempts.get_outcome(reward, is_error=is_error)}
         if is_error:
             end.update(error_reason="unknown", error_message="SkyRL stop_reason=error")
@@ -185,7 +186,8 @@ class SkyrlLive:
 
 def _read_grade(event: Any) -> float | None:
     """A Harbor trial's valid grade at its END (the connector's own reading), else None: a result Probe cannot read
-    still ends its sample, `ungraded`."""
+    still ends its sample, `ungraded`. Never its test counts: in a SkyRL run Harbor's part (role `harbor`) cannot carry
+    `passed` and SkyRL's row holds the reward, so the recorded result judges the reward alone, and so does this."""
     from probe.connectors.harbor.samples import read_event, read_rewards
 
     try:

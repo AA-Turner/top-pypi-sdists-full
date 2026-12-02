@@ -1,4 +1,4 @@
-"""run reads: lists and pages, the bundle, spans and trials, metrics and series, files, code, reproduction."""
+"""run reads: lists and pages, the bundle, spans, metrics and series, files, code, reproduction."""
 
 from __future__ import annotations
 import base64
@@ -8,6 +8,7 @@ from ...sdk.reads import nonfinite
 from ...sdk.values.run_command_words import CommandListPart
 from ...sdk.client.resources.runs.metrics import SOURCE_READ_CONTRACT
 from ...sdk.client import RunsPage
+from ...sdk.delivery.transport.transport import Page
 from probe.mcp.source.people import PeopleFilters
 
 
@@ -49,12 +50,15 @@ class RunReadsMixin:
             limit=limit,
         ).items
 
-    def bundle(self, run_id: str) -> dict:
+    def bundle(self, run_id: str, *, include: str | None = None) -> dict:
         """The run bundle, read under the coverage contract. A source-backed run
         (a W&B mirror) answers 422 without it -- which made every view built on
         the bundle (`handoff`, `sessions`) fail on exactly the imported runs. The
-        MCP reads the catalog's coverage receipts rather than rendering them."""
-        return self.client.run_bundle(run_id, source_read_contract=SOURCE_READ_CONTRACT)
+        MCP reads the catalog's coverage receipts rather than rendering them.
+        `include="metrics"`: only the run, its catalog, chart settings and key metrics."""
+        return self.client.run_bundle(
+            run_id, source_read_contract=SOURCE_READ_CONTRACT, include=include
+        )
 
     # -- reads the SDK already had, which the MCP simply never surfaced --------
 
@@ -64,19 +68,10 @@ class RunReadsMixin:
         what they did."""
         return self.client.run_spans(run_id, **filters)
 
-    def run_trials(self, run_id: str, **kw: Any) -> Any:
-        """One cursor-aware page of the run's AUTHORED trials (0135).
-
-        Not the same read as filtering `run_spans(span_type="rollout")`. That
-        returns the producer's spans; this returns the sidecar rows, which is
-        where a researcher's title, description and note live -- and the sidecar
-        exists even when its rollout falls outside a bounded run-wide span slice,
-        which is exactly when the span read would have said the trial was not
-        there."""
-        return self.client.list_run_trials(run_id, **kw)
-
-    def run_series(self, run_id: str) -> list[dict]:
-        return self.client.run_series(run_id)
+    def run_series_page(self, run_id: str, *, limit: int, search: str | None = None, kind: str | None = None) -> Page:
+        """The first `limit` rows of a run's catalog (or of its keys containing `search`); `next_cursor` says
+        more exist. A tool response cannot carry a whole catalog past the series cap, so no view reads one."""
+        return self.client.run_series_page(run_id, limit=limit, search=search, kind=kind)
 
     def query_series(self, run_ids: list[str], **kw: Any) -> dict:
         """`POST /v1/series/query` -- the only points door a SOURCE-BACKED run
@@ -100,8 +95,9 @@ class RunReadsMixin:
         paging; the service bounds the total through `max_rows`."""
         return self.client.get_metrics_grouped(run_id, key, **kw)
 
-    def run_coordinates(self, run_id: str) -> list[dict]:
-        return self.client.list_run_coordinates(run_id)
+    def run_coordinates_page(self, run_id: str) -> Page:
+        """The first page of a run's coordinate catalog (the server's largest); `next_cursor` says more exist."""
+        return self.client.run_coordinates_page(run_id)
 
     def export_points(self, run_id: str, **kw: Any):
         """The lossless raw-point generator; the service slices one bounded page

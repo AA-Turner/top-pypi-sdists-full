@@ -1,0 +1,157 @@
+id: legacy-polynomial
+language: python
+severity: info
+message: $NP.polyfit is part of NumPy's legacy polynomial API, and its docs recommend Polynomial.fit as more stable numerically. Write $NP.polynomial.Polynomial.fit($X, $Y, $DEG).convert().coef[::-1], which keeps the coefficients from the highest degree down.
+rule: { pattern: "$NP.polyfit($X, $Y, $DEG)" }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  X: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+  Y: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+  DEG: { any: [{ not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }, { regex: '^deg\s*=' }] }
+fix: $NP.polynomial.Polynomial.fit($X, $Y, $DEG).convert().coef[::-1]
+metadata: { fix: unsafe }
+---
+id: legacy-polynomial
+language: python
+severity: info
+message: $NP.poly1d is part of NumPy's legacy polynomial API. Write $NP.polynomial.Polynomial($PC[::-1]), because the new class takes coefficients from degree zero up.
+rule: { pattern: "$NP.poly1d($C)" }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  C: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+rewriters:
+  - id: tight
+    rule: { pattern: $K, any: [{ kind: identifier }, { kind: attribute }, { kind: subscript }, { kind: call }, { kind: parenthesized_expression }, { kind: list }, { kind: tuple }] }
+    fix: $K
+  - id: wrap
+    rule: { pattern: $K }
+    fix: ($K)
+transform:
+  PC: { rewrite: { source: $C, rewriters: [tight, wrap] } }
+fix: $NP.polynomial.Polynomial($PC[::-1])
+metadata: { fix: unsafe }
+---
+id: legacy-polynomial
+language: python
+severity: info
+message: $NP.polyval is part of NumPy's legacy polynomial API. Write $NP.polynomial.polynomial.polyval($X, $PC[::-1]), which takes x first and coefficients from degree zero up.
+rule: { pattern: "$NP.polyval($C, $X)" }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  C: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+  X: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+rewriters:
+  - id: tight
+    rule: { pattern: $K, any: [{ kind: identifier }, { kind: attribute }, { kind: subscript }, { kind: call }, { kind: parenthesized_expression }, { kind: list }, { kind: tuple }] }
+    fix: $K
+  - id: wrap
+    rule: { pattern: $K }
+    fix: ($K)
+transform:
+  PC: { rewrite: { source: $C, rewriters: [tight, wrap] } }
+fix: $NP.polynomial.polynomial.polyval($X, $PC[::-1])
+metadata: { fix: unsafe }
+---
+id: legacy-polynomial
+language: python
+severity: info
+message: $NP.roots is part of NumPy's legacy polynomial API. Write $NP.polynomial.polynomial.polyroots($PC[::-1]), because the new functions take coefficients from degree zero up.
+rule: { pattern: "$NP.roots($C)" }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  C: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+rewriters:
+  - id: tight
+    rule: { pattern: $K, any: [{ kind: identifier }, { kind: attribute }, { kind: subscript }, { kind: call }, { kind: parenthesized_expression }, { kind: list }, { kind: tuple }] }
+    fix: $K
+  - id: wrap
+    rule: { pattern: $K }
+    fix: ($K)
+transform:
+  PC: { rewrite: { source: $C, rewriters: [tight, wrap] } }
+fix: $NP.polynomial.polynomial.polyroots($PC[::-1])
+metadata: { fix: unsafe }
+---
+id: legacy-polynomial
+language: python
+severity: info
+message: $NP.poly is part of NumPy's legacy polynomial API. Write $NP.polynomial.polynomial.polyfromroots($R)[::-1], which gives the same coefficients from the highest degree down.
+rule: { pattern: "$NP.poly($R)" }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  R: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+fix: $NP.polynomial.polynomial.polyfromroots($R)[::-1]
+metadata: { fix: unsafe }
+---
+id: legacy-polynomial
+language: python
+severity: info
+message: $NP.polyder is part of NumPy's legacy polynomial API. Write $NP.polynomial.polynomial.polyder($PC[::-1])[::-1], because the new functions take coefficients from degree zero up.
+rule: { pattern: "$NP.polyder($C)" }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  C: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+rewriters:
+  - id: tight
+    rule: { pattern: $K, any: [{ kind: identifier }, { kind: attribute }, { kind: subscript }, { kind: call }, { kind: parenthesized_expression }, { kind: list }, { kind: tuple }] }
+    fix: $K
+  - id: wrap
+    rule: { pattern: $K }
+    fix: ($K)
+transform:
+  PC: { rewrite: { source: $C, rewriters: [tight, wrap] } }
+fix: $NP.polynomial.polynomial.polyder($PC[::-1])[::-1]
+metadata: { fix: unsafe }
+---
+id: legacy-polynomial
+language: python
+severity: info
+message: $NP.polyint is part of NumPy's legacy polynomial API. Write $NP.polynomial.polynomial.polyint($PC[::-1])[::-1], because the new functions take coefficients from degree zero up.
+rule: { pattern: "$NP.polyint($C)" }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  C: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+rewriters:
+  - id: tight
+    rule: { pattern: $K, any: [{ kind: identifier }, { kind: attribute }, { kind: subscript }, { kind: call }, { kind: parenthesized_expression }, { kind: list }, { kind: tuple }] }
+    fix: $K
+  - id: wrap
+    rule: { pattern: $K }
+    fix: ($K)
+transform:
+  PC: { rewrite: { source: $C, rewriters: [tight, wrap] } }
+fix: $NP.polynomial.polynomial.polyint($PC[::-1])[::-1]
+metadata: { fix: unsafe }
+---
+id: legacy-polynomial
+language: python
+severity: info
+message: $NP.$F is part of NumPy's legacy polynomial API. Make $NP.polynomial.Polynomial objects from coef[::-1] and use the + - * and divmod operators on them.
+rule: { pattern: $NP.$F($$$ARGS) }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  F: { regex: '^(polyadd|polysub|polymul|polydiv)$' }
+---
+id: legacy-polynomial
+language: python
+severity: info
+message: $NP.$F is part of NumPy's legacy polynomial API. $HINT
+rule:
+  pattern: $NP.$F($$$ARGS)
+  not:
+    any:
+      - all: [{ pattern: "$NP.polyfit($X, $Y, $DEG)" }, { has: { field: arguments, all: [{ has: { nthChild: 1, matches: plain } }, { has: { nthChild: 2, matches: plain } }, { has: { nthChild: 3, any: [{ matches: plain }, { regex: '^deg\s*=' }] } }] } }]
+      - all: [{ pattern: "$NP.polyval($C, $X)" }, { has: { field: arguments, all: [{ has: { nthChild: 1, matches: plain } }, { has: { nthChild: 2, matches: plain } }] } }]
+      - all: [{ pattern: "$NP.$G($C)" }, { has: { field: function, regex: '\.(poly1d|roots|poly|polyder|polyint)$' } }, { has: { field: arguments, has: { nthChild: 1, matches: plain } } }]
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  F: { regex: '^(polyfit|poly1d|polyval|roots|poly|polyder|polyint)$' }
+utils:
+  plain: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+transform:
+  H1: { replace: { source: $F, replace: '^polyfit$', by: 'Its docs recommend Polynomial.fit as more stable numerically. Write numpy.polynomial.Polynomial.fit(x, y, deg), and call .convert().coef for the coefficients from degree zero up.' } }
+  H2: { replace: { source: $H1, replace: '^poly1d$', by: 'Write numpy.polynomial.Polynomial(coef[::-1]), because the new class takes coefficients from degree zero up.' } }
+  H3: { replace: { source: $H2, replace: '^polyval$', by: 'Write numpy.polynomial.polynomial.polyval(x, coef[::-1]), which takes x first and coefficients from degree zero up.' } }
+  H4: { replace: { source: $H3, replace: '^roots$', by: 'Write numpy.polynomial.polynomial.polyroots(coef[::-1]), because the new functions take coefficients from degree zero up.' } }
+  H5: { replace: { source: $H4, replace: '^poly$', by: 'Write numpy.polynomial.polynomial.polyfromroots(roots), which gives coefficients from degree zero up.' } }
+  HINT: { replace: { source: $H5, replace: '^(polyder|polyint)$', by: 'Write numpy.polynomial.polynomial.$1(coef[::-1]), because the new functions take coefficients from degree zero up.' } }

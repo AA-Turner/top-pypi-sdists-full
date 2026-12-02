@@ -17,6 +17,7 @@ for _piece in (
     "probe.sdk.catalog.server",
     "probe.sdk.catalog.catalog",
     "probe.sdk.catalog.environments",
+    "probe.sdk.catalog.evals",
 ):
     importlib.import_module(_piece)
 del _piece
@@ -133,6 +134,11 @@ _HOMES = {
     # probe.sdk.catalog.catalog
     "REQUEST_SECONDS": "probe.sdk.catalog.catalog",
     "OBSERVED": "probe.sdk.catalog.catalog",
+    "DECLARED": "probe.sdk.catalog.catalog",
+    "UseResult": "probe.sdk.catalog.catalog",
+    "record_use": "probe.sdk.catalog.catalog",
+    "_use_label": "probe.sdk.catalog.catalog",
+    "_post_use": "probe.sdk.catalog.catalog",
     "_role": "probe.sdk.catalog.catalog",
     "_send": "probe.sdk.catalog.catalog",
     "_ambient": "probe.sdk.catalog.catalog",
@@ -155,6 +161,11 @@ _HOMES = {
     "environment": "probe.sdk.catalog.environments",
     "RunEnvironments": "probe.sdk.catalog.environments",
     "count_tasks": "probe.sdk.catalog.environments",
+    # probe.sdk.catalog.evals
+    "EvalRef": "probe.sdk.catalog.evals",
+    "build_eval_body": "probe.sdk.catalog.evals",
+    "get_prompt_sha256": "probe.sdk.catalog.evals",
+    "eval": "probe.sdk.catalog.evals",
 }
 
 

@@ -12,12 +12,12 @@ from traveltimepy.requests.transportation import (
     Walking,
     Cycling,
     DrivingTrain,
+    DrivingPublicTransport,
     CyclingPublicTransport,
 )
 from traveltimepy.requests.common import (
     CellProperty,
-    Coordinates,
-    H3Centroid,
+    Coords,
     Snapping,
     Range,
 )
@@ -42,10 +42,11 @@ class H3DepartureSearch(BaseModel):
         transportation: Transportation method (public_transport, driving, walking, etc.)
         range: Optional distance/time range constraints
         snapping: Optional road network lookup settings
+        remove_water_bodies: Optional flag to exclude cells covering large water bodies
     """
 
     id: str
-    coords: typing.Union[Coordinates, H3Centroid]
+    coords: Coords
     departure_time: datetime
     travel_time: int
     transportation: typing.Union[
@@ -55,10 +56,12 @@ class H3DepartureSearch(BaseModel):
         Walking,
         Cycling,
         DrivingTrain,
+        DrivingPublicTransport,
         CyclingPublicTransport,
     ]
     range: Optional[Range] = None
     snapping: Optional[Snapping] = None
+    remove_water_bodies: Optional[bool] = None
 
 
 class H3ArrivalSearch(BaseModel):
@@ -74,10 +77,11 @@ class H3ArrivalSearch(BaseModel):
         transportation: Transportation method (public_transport, driving, walking, etc.)
         range: Optional distance/time range constraints
         snapping: Optional road network lookup settings
+        remove_water_bodies: Optional flag to exclude cells covering large water bodies
     """
 
     id: str
-    coords: typing.Union[Coordinates, H3Centroid]
+    coords: Coords
     arrival_time: datetime
     travel_time: int
     transportation: typing.Union[
@@ -87,10 +91,12 @@ class H3ArrivalSearch(BaseModel):
         Walking,
         Cycling,
         DrivingTrain,
+        DrivingPublicTransport,
         CyclingPublicTransport,
     ]
     range: Optional[Range] = None
     snapping: Optional[Snapping] = None
+    remove_water_bodies: Optional[bool] = None
 
 
 class H3Intersection(BaseModel):

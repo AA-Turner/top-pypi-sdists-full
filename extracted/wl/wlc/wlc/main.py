@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import csv
-import errno
 import html
 import json
 import os
@@ -181,13 +180,13 @@ def _download_destination_stat(path: Path) -> os.stat_result | None:
         return None
 
 
-def _open_download_temporary(path: Path) -> tuple[int, str]:
+def _open_download_temporary(path: Path, mode: int = 0o666) -> tuple[int, str]:
     """Create a short, exclusive temporary download file."""
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
     for _attempt in range(10):
         temporary_name = f".wlc-{secrets.token_hex(4)}"
         try:
-            descriptor = os.open(path.parent / temporary_name, flags, 0o666)
+            descriptor = os.open(path.parent / temporary_name, flags, mode)
         except FileExistsError:
             continue
         return descriptor, temporary_name
@@ -206,48 +205,56 @@ def _replace_download_file(path: Path, temporary_name: str) -> None:
     (path.parent / temporary_name).replace(path)
 
 
-def _write_existing_download_file(
-    path: Path,
-    content: bytes,
-    destination_stat: os.stat_result,
-) -> None:
-    """Safely update an existing file while preserving its inode metadata."""
-    flags = (
-        os.O_WRONLY
-        | getattr(os, "O_BINARY", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-    )
-    try:
-        opened_descriptor = os.open(path, flags)
-    except OSError as error:
-        if error.errno == errno.ELOOP:
-            msg = f"Refusing to write downloaded file through symlink: {path}"
-            raise CommandError(msg) from error
-        raise
+def _set_download_temporary_mode(descriptor: int, path: Path, mode: int) -> None:
+    """Set a temporary file's mode using its open descriptor when possible."""
+    if hasattr(os, "fchmod"):
+        try:
+            os.fchmod(descriptor, mode)
+        except NotImplementedError:
+            pass
+        else:
+            return
+    Path(path).chmod(mode)
 
-    descriptor = opened_descriptor
-    descriptor_open = True
+
+def _open_private_download_temporary(
+    path: Path, destination_mode: int | None
+) -> tuple[int, str, int]:
+    """Open a private writable file, retaining the intended final mode."""
+    descriptor, name = _open_download_temporary(
+        path, 0o600 if destination_mode is not None else 0o666
+    )
+    if destination_mode is not None:
+        return descriptor, name, destination_mode
+
+    final_mode = stat.S_IMODE(os.fstat(descriptor).st_mode)
     try:
-        opened_stat = os.fstat(descriptor)
-        # Recheck the opened inode to catch type, hard-link, and replacement races
-        # between the initial lstat() and open().
-        if (
-            not stat.S_ISREG(opened_stat.st_mode)
-            or opened_stat.st_nlink != 1
-            or (opened_stat.st_dev, opened_stat.st_ino)
-            != (destination_stat.st_dev, destination_stat.st_ino)
-        ):
-            msg = f"Refusing to write downloaded file after destination changed: {path}"
-            raise CommandError(msg)
-        os.ftruncate(descriptor, 0)
-        handle = os.fdopen(descriptor, "wb")
-        descriptor_open = False
-        with handle:
-            handle.write(content)
-    finally:
-        if descriptor_open:
-            os.close(descriptor)
+        # Capture the umask-derived mode, then make the empty temporary
+        # private before any downloaded bytes are written.
+        _set_download_temporary_mode(descriptor, path.parent / name, 0o600)
+    except (OSError, NotImplementedError):
+        # A filesystem without usable chmod can still receive new content
+        # privately, although it cannot preserve the normal creation mode.
+        os.close(descriptor)
+        _unlink_download_temporary(path, name)
+        descriptor, name = _open_download_temporary(path, 0o600)
+        final_mode = stat.S_IMODE(os.fstat(descriptor).st_mode)
+    return descriptor, name, final_mode
+
+
+def _check_download_destination_unchanged(
+    path: Path, destination_stat: os.stat_result
+) -> None:
+    """Reject a replacement of an existing destination before installing data."""
+    current_stat = _download_destination_stat(path)
+    if (
+        current_stat is None
+        or not stat.S_ISREG(current_stat.st_mode)
+        or (current_stat.st_dev, current_stat.st_ino)
+        != (destination_stat.st_dev, destination_stat.st_ino)
+    ):
+        msg = f"Refusing to write downloaded file after destination changed: {path}"
+        raise CommandError(msg)
 
 
 def _write_download_file(
@@ -267,24 +274,28 @@ def _write_download_file(
             msg = f"Refusing to write downloaded file to non-regular path: {path}"
             raise CommandError(msg)
         destination_mode = stat.S_IMODE(destination_stat.st_mode)
-        if destination_stat.st_nlink == 1:
-            _write_existing_download_file(path, content, destination_stat)
-            return
 
-    opened_descriptor, temporary_name = _open_download_temporary(path)
-    descriptor = opened_descriptor
+    descriptor, temporary_name, final_mode = _open_private_download_temporary(
+        path, destination_mode
+    )
     descriptor_open = True
     temporary_exists = True
     try:
-        if destination_mode is not None and hasattr(os, "fchmod"):
-            # Preserve the replaced file's mode where supported. Some platforms
-            # expose fchmod without implementing it for every filesystem.
-            with suppress(NotImplementedError):
-                os.fchmod(descriptor, destination_mode)
+        temporary_path = path.parent / temporary_name
         handle = os.fdopen(descriptor, "wb")
         descriptor_open = False
         with handle:
             handle.write(content)
+            handle.flush()
+            try:
+                _set_download_temporary_mode(
+                    handle.fileno(), temporary_path, final_mode
+                )
+            except (OSError, NotImplementedError):
+                if destination_stat is not None:
+                    raise
+        if destination_stat is not None:
+            _check_download_destination_unchanged(path, destination_stat)
         _replace_download_file(path, temporary_name)
         temporary_exists = False
     finally:
@@ -552,6 +563,11 @@ class ObjectCommand(Command, Generic[ObjectT]):
     @staticmethod
     def check_result(result: Mapping[str, object], message: str) -> None:
         """Check result json data."""
+        if not isinstance(result, Mapping) or not isinstance(
+            result.get("result"), bool
+        ):
+            msg = "Server returned an invalid operation response."
+            raise CommandError(msg)
         if not result["result"]:
             detail = result.get("detail")
             completion = result.get("completion_message")

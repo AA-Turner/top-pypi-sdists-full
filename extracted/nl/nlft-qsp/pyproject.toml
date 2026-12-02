@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nlft-qsp"
+version = "2.1.0"
+description = "A package for computing Quantum Signal Processing phase factors."
+authors = [
+    { name = "Lorenzo Laneve" }
+]
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "LICENSE"} # or {file = "LICENSE"}
+keywords = ["quantum", "signal-processing", "fourier"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "License :: OSI Approved :: MIT License",
+]
+
+dependencies = [
+    "numpy>=1.26,<3.0",
+    "scipy>=1.15,<2.0",
+    "matplotlib>=3.10,<4.0",
+    "click>=8.0",
+    "cloup>=2.0.0"
+]
+
+[project.urls]
+Repository = "https://github.com/LorenzoLaneve/nlft-qsp"
+
+[project.scripts]
+qspx = "nlft_qsp.__main__:main"
+
+[tool.setuptools]
+packages = ["nlft_qsp", "nlft_qsp.solvers", "nlft_qsp.solvers.completion"]

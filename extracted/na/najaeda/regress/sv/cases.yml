@@ -1,0 +1,845 @@
+# SPDX-FileCopyrightText: 2026 The Naja authors <https://github.com/najaeda/naja/blob/main/AUTHORS>
+#
+# SPDX-License-Identifier: Apache-2.0
+
+cases:
+  - name: borg
+    repo: https://github.com/gonsolo/Borg.git
+    commit: fe915b3763768c7f49be18cc541ad6c96e9de5d8
+    submodules:
+      - PeakRDL-chisel
+    top: tt_um_gonsolo_borg
+    flist: "{artifacts}/borg.flist"
+    expected_source_count: 37
+    output: borg_naja.v
+    setup_commands:
+      - - python3
+        - "{naja}/regress/sv/cases/borg/borg_generate.py"
+        - --repo
+        - "{repo}"
+        - --artifacts
+        - "{artifacts}"
+    setup_timeout_seconds: 7200
+    dump:
+      rtl_infos_as_attributes: true
+    verilator:
+      image: verilator/verilator:v5.046
+      timeout_seconds: 7200
+      suppressions:
+        - ASCRANGE
+        - TIMESCALEMOD
+    borg_cocotb_sim:
+      timeout_seconds: 7200
+      tool_checks:
+        - iverilog
+        - vvp
+        - cocotb-config
+      commands:
+        - - python3
+          - "{naja}/regress/sv/cases/borg/borg_cocotb_sim.py"
+          - --repo
+          - "{repo}"
+          - --artifacts
+          - "{artifacts}"
+          - --generated
+          - "{artifacts}/borg_naja.v"
+          - --primitives
+          - "{artifacts}/naja_primitives.v"
+      pass_regex: BORG_COCOTB_SIM_PASS
+
+  - name: black_parrot
+    repo: https://github.com/black-parrot/black-parrot.git
+    commit: 05ef10db21254c0b54fac4439a08de8329b05699
+    top: bp_multicore
+    flist: bp_top/flist.vcs
+    flist_append:
+      - $BP_DIR/external/basejump_stl/bsg_dataflow/bsg_fifo_1r1w_small_hardened.sv
+      - $BP_DIR/external/basejump_stl/bsg_dataflow/bsg_fifo_1r1w_small_hardened_multi.sv
+    output: black_parrot_naja.v
+    env:
+      BP_DIR: "{repo}"
+      BP_ROOT: "{repo}"
+    dump:
+      rtl_infos_as_attributes: true
+    verilator:
+      image: verilator/verilator:v5.046
+      timeout_seconds: 7200
+      suppressions:
+        - ASCRANGE
+
+  - name: cva6
+    repo: https://github.com/xtofalex/cva6.git
+    commit: bead12b083b4457a1ae87b8b9c8812a9d64bfc54
+    top: cva6
+    flist: core/Flist.cva6
+    output: cva6_naja.v
+    env:
+      CVA6_REPO_DIR: "{repo}"
+      HPDCACHE_DIR: "{repo}/core/cache_subsystem/hpdcache"
+      TARGET_CFG: cv64a6_imafdc_sv39
+    dump:
+      rtl_infos_as_attributes: true
+    # Structural integration signatures are intentionally tied to the pinned
+    # CVA6 commit above. Update these counts only after reviewing the cone diff.
+    # Repeated mux selections in the AXI adapter/shim replace 46 mux nodes
+    # with 33 OR and 5 AND nodes: 8 fewer internal nodes and 18 fewer edges.
+    # Root/port occurrences, register hierarchy/model/source identities,
+    # boundary counts and individual-bit probes are unchanged.
+    logic_cones:
+      - term: noc_req_o
+        direction: fanin
+        expected:
+          nodes: 1584
+          edges: 2226
+          leaves: 19
+          roots: 471
+          registers: 16
+          ports: 3
+          blackboxes: 0
+          internal: 1094
+      - term: noc_req_o
+        bit: 468
+        direction: fanin
+        expected:
+          nodes: 3
+          edges: 2
+          leaves: 0
+          roots: 1
+          registers: 0
+          ports: 0
+          blackboxes: 0
+          internal: 2
+      - term: noc_req_o
+        bit: 469
+        direction: fanin
+        expected:
+          nodes: 3
+          edges: 2
+          leaves: 0
+          roots: 1
+          registers: 0
+          ports: 0
+          blackboxes: 0
+          internal: 2
+    verilator:
+      image: verilator/verilator:v5.046
+      timeout_seconds: 7200
+      suppressions:
+        - ASCRANGE
+
+  # CVA6 'ariane' synthesizable DUT — Path B simulation target.
+  #
+  # ariane is the correct Naja top: it is the synthesizable processor that
+  # ariane_testharness wraps.  The testbench (ariane_testharness + SimDTM +
+  # SimJTAG + rvfi_tracer + peripherals) is the VERIFICATION ENVIRONMENT — it
+  # stays unmodified and wraps the Naja-generated ariane netlist at sim time.
+  # Loading ariane_testharness in Naja would bring in simulation-only constructs
+  # (DPI calls, string variables) that are not representable in SNL.
+  #
+  # Pattern: identical to ibex (top: ibex_top, tb: ariane_testharness wraps DUT).
+  # CVA6 'cva6' DUT for Path B simulation.
+  #
+  # ariane.sv defaults to config_pkg::cva6_cfg_empty (all-zeros) — using it
+  # as the top would give CVA6Cfg.XLEN=0 and cause Slang elaboration errors.
+  # cva6.sv defaults to build_config(cva6_config_pkg::cva6_cfg) which IS a
+  # concrete 64-bit config that Slang can evaluate → top: cva6 is correct.
+  #
+  # Simulation model (helloworld_sim):
+  #   ariane_testharness.sv (unchanged) + ariane.sv + SoC files + cva6_naja.v
+  #   → replaces cva6.sv with the Naja netlist in the testbench hierarchy
+  - name: cva6_testharness
+    repo: https://github.com/xtofalex/cva6.git
+    commit: bead12b083b4457a1ae87b8b9c8812a9d64bfc54
+    top: cva6
+    flist: core/Flist.cva6
+    output: cva6_testharness_naja.v
+    env:
+      CVA6_REPO_DIR: "{repo}"
+      HPDCACHE_DIR: "{repo}/core/cache_subsystem/hpdcache"
+      TARGET_CFG: cv64a6_imafdc_sv39
+    dump:
+      rtl_infos_as_attributes: true
+    verilator:
+      image: verilator/verilator:v5.046
+      timeout_seconds: 7200
+      suppressions:
+        - ASCRANGE
+        - TIMESCALEMOD
+    helloworld_sim:
+      timeout_seconds: 14400
+      tool_checks:
+        - verilator
+        - make
+        - spike
+        - - riscv64-unknown-elf-gcc
+          - riscv-none-elf-gcc
+          - riscv32-unknown-elf-gcc
+        - - riscv64-unknown-elf-objcopy
+          - riscv-none-elf-objcopy
+          - riscv32-unknown-elf-objcopy
+        - - riscv64-unknown-elf-nm
+          - riscv-none-elf-nm
+          - riscv32-unknown-elf-nm
+      commands:
+        - - python3
+          - "{naja}/regress/sv/cases/cva6/cva6_testharness.py"
+          - "--repo"
+          - "{repo}"
+          - "--artifacts"
+          - "{artifacts}"
+          - "--generated"
+          - "{artifacts}/cva6_testharness_naja.v"
+          - "--primitives"
+          - "{artifacts}/naja_primitives.v"
+      pass_regex: "CVA6_HELLOWORLD_SIM_PASS"
+    cva6_extended_sim:
+      timeout_seconds: 21600
+      tool_checks:
+        - verilator
+        - make
+        - spike
+        - - riscv64-unknown-elf-gcc
+          - riscv-none-elf-gcc
+          - riscv32-unknown-elf-gcc
+        - - riscv64-unknown-elf-objcopy
+          - riscv-none-elf-objcopy
+          - riscv32-unknown-elf-objcopy
+        - - riscv64-unknown-elf-nm
+          - riscv-none-elf-nm
+          - riscv32-unknown-elf-nm
+      commands:
+        - - python3
+          - "{naja}/regress/sv/cases/cva6/cva6_testharness.py"
+          - "--repo"
+          - "{repo}"
+          - "--artifacts"
+          - "{artifacts}"
+          - "--generated"
+          - "{artifacts}/cva6_testharness_naja.v"
+          - "--primitives"
+          - "{artifacts}/naja_primitives.v"
+          - "--program"
+          - "hello_world"
+          - "--program"
+          - "corev_dhrystone"
+          - "--max-cycles"
+          - "10000000"
+      pass_regex: "CVA6_HELLOWORLD_SIM_PASS"
+    cva6_local_verif_sim:
+      timeout_seconds: 21600
+      tool_checks:
+        - verilator
+        - make
+        - spike
+        - - riscv64-unknown-elf-gcc
+          - riscv-none-elf-gcc
+          - riscv32-unknown-elf-gcc
+        - - riscv64-unknown-elf-objcopy
+          - riscv-none-elf-objcopy
+          - riscv32-unknown-elf-objcopy
+        - - riscv64-unknown-elf-nm
+          - riscv-none-elf-nm
+          - riscv32-unknown-elf-nm
+      commands:
+        - - python3
+          - "{naja}/regress/sv/cases/cva6/cva6_testharness.py"
+          - "--repo"
+          - "{repo}"
+          - "--artifacts"
+          - "{artifacts}"
+          - "--generated"
+          - "{artifacts}/cva6_testharness_naja.v"
+          - "--primitives"
+          - "{artifacts}/naja_primitives.v"
+          - "--program"
+          - "corev_return0"
+          - "--program"
+          - "corev_custom_template"
+          - "--program"
+          - "corev_isacov_branch_to_zero"
+          - "--program"
+          - "corev_isacov_jump"
+          - "--program"
+          - "corev_isacov_isa"
+          - "--program"
+          - "corev_isacov_seq_hazard"
+          - "--program"
+          - "corev_pmp_exact_csrr"
+          - "--program"
+          - "corev_pmp_granularity"
+          - "--program"
+          - "corev_pmp_lsu_tor"
+          - "--max-cycles"
+          - "10000000"
+      pass_regex: "CVA6_HELLOWORLD_SIM_PASS"
+    cva6_full_sim:
+      timeout_seconds: 28800
+      tool_checks:
+        - verilator
+        - make
+        - spike
+        - - riscv64-unknown-elf-gcc
+          - riscv-none-elf-gcc
+          - riscv32-unknown-elf-gcc
+        - - riscv64-unknown-elf-objcopy
+          - riscv-none-elf-objcopy
+          - riscv32-unknown-elf-objcopy
+        - - riscv64-unknown-elf-nm
+          - riscv-none-elf-nm
+          - riscv32-unknown-elf-nm
+      commands:
+        - - python3
+          - "{naja}/regress/sv/cases/cva6/cva6_testharness.py"
+          - "--repo"
+          - "{repo}"
+          - "--artifacts"
+          - "{artifacts}"
+          - "--generated"
+          - "{artifacts}/cva6_testharness_naja.v"
+          - "--primitives"
+          - "{artifacts}/naja_primitives.v"
+          - "--program"
+          - "hello_world"
+          - "--program"
+          - "corev_dhrystone"
+          - "--program"
+          - "corev_return0"
+          - "--program"
+          - "corev_custom_template"
+          - "--program"
+          - "corev_isacov_branch_to_zero"
+          - "--program"
+          - "corev_isacov_jump"
+          - "--program"
+          - "corev_isacov_isa"
+          - "--program"
+          - "corev_isacov_seq_hazard"
+          - "--program"
+          - "corev_pmp_exact_csrr"
+          - "--program"
+          - "corev_pmp_granularity"
+          - "--program"
+          - "corev_pmp_lsu_tor"
+          - "--max-cycles"
+          - "10000000"
+      pass_regex: "CVA6_HELLOWORLD_SIM_PASS"
+
+  # CORE-V MCU's FuseSoC default target is the synthesizable integration
+  # boundary. The lint target adds generic simulation memories, boot/PLL
+  # models, and rtl/simulation/top.sv; those models are intentionally not part
+  # of this SNL load. Unknown definitions in the default target are technology
+  # hard macros and are preserved as AutoBlackBox models.
+  - name: core_v_mcu
+    repo: https://github.com/openhwgroup/core-v-mcu.git
+    commit: 4608714d3f6c2a2e67141b03a7aeb24ccdb3f73d
+    top: core_v_mcu
+    flist: build/fusesoc/openhwgroup.org_systems_core-v-mcu_0/default-verilator/openhwgroup.org_systems_core-v-mcu_0.vc
+    flist_glob: build/fusesoc/**/default-verilator/*.vc
+    flist_format: fusesoc_vc
+    flist_append:
+      - +define+VERILATOR
+      - +define+protect=
+      - +define+endprotect=
+    expected_source_count: 370
+    blackbox_unknown_modules: true
+    expected_unknown_modules:
+      - QL_eFPGA_ArcticPro2_32X32_GF_22_Arnold2
+      - a2_bootrom
+      - apb_pll
+      - cluster_clock_gating
+      - cluster_clock_inverter
+      - core_v_mcu_interleaved_ram
+      - core_v_mcu_private_ram
+      - cv32e40p_clock_gate
+      - pulp_clock_gating
+      - pulp_clock_inverter
+      - pulp_clock_mux2
+      - sram512x64
+    setup_timeout_seconds: 3600
+    setup_commands:
+      - - fusesoc
+        - --cores-root
+        - "{repo}"
+        - run
+        - --target=default
+        - --tool=verilator
+        - --setup
+        - --build-root
+        - "{repo}/build/fusesoc"
+        - openhwgroup.org:systems:core-v-mcu
+    output: core_v_mcu_naja.v
+    env:
+      XDG_CACHE_HOME: "{case}/.cache"
+    generate_timeout_seconds: 7200
+    dump:
+      rtl_infos_as_attributes: true
+      assigns_as_instances: false
+    verilator:
+      image: verilator/verilator:v5.046
+      timeout_seconds: 3600
+      suppressions:
+        - MULTITOP
+
+  - name: ibex
+    repo: https://github.com/lowRISC/ibex.git
+    commit: eede2fbbef007d53cafbd85d937b897751c40a54
+    top: ibex_top
+    flist: build/fusesoc/lowrisc_ibex_ibex_top_0.1/lint-verilator/lowrisc_ibex_ibex_top_0.1.vc
+    flist_glob: build/fusesoc/**/lint-verilator/*.vc
+    flist_format: fusesoc_vc
+    setup_timeout_seconds: 3600
+    setup_commands:
+      - - fusesoc
+        - --cores-root
+        - "{repo}"
+        - run
+        - --target=lint
+        - --setup
+        - --build-root
+        - "{repo}/build/fusesoc"
+        - --mapping=lowrisc:prim_generic:all:0.1
+        - lowrisc:ibex:ibex_top
+    output: ibex_naja.v
+    env:
+      XDG_CACHE_HOME: "{case}/.cache"
+    dump:
+      rtl_infos_as_attributes: true
+      assigns_as_instances: false
+    verilator:
+      image: verilator/verilator:v5.046
+      timeout_seconds: 3600
+    github_sim:
+      image: verilator/verilator:v5.046
+      timeout_seconds: 900
+      top_module: tb_ibex_top_smoke
+      sources:
+        - "{naja}/regress/sv/cases/ibex/tb_ibex_top_smoke.sv"
+      pass_regex: "IBEX_SMOKE_PASS"
+      suppressions:
+        - TIMESCALEMOD
+        - PINMISSING
+    helloworld_sim:
+      timeout_seconds: 7200
+      tool_checks:
+        - verilator
+        - fusesoc
+        - make
+        - - riscv32-unknown-elf-gcc
+          - riscv-none-elf-gcc
+          - riscv64-unknown-elf-gcc
+        - - riscv32-unknown-elf-objcopy
+          - riscv-none-elf-objcopy
+          - riscv64-unknown-elf-objcopy
+      commands:
+        - - python3
+          - "{naja}/regress/sv/cases/ibex/ibex_simple_system.py"
+          - "--repo"
+          - "{repo}"
+          - "--artifacts"
+          - "{artifacts}"
+          - "--generated"
+          - "{artifacts}/ibex_naja.v"
+          - "--primitives"
+          - "{artifacts}/naja_primitives.v"
+      pass_regex: "IBEX_HELLOWORLD_SIM_PASS"
+    ibex_dit_sim:
+      timeout_seconds: 7200
+      tool_checks:
+        - verilator
+        - fusesoc
+        - make
+        - - riscv32-unknown-elf-gcc
+          - riscv-none-elf-gcc
+          - riscv64-unknown-elf-gcc
+        - - riscv32-unknown-elf-objcopy
+          - riscv-none-elf-objcopy
+          - riscv64-unknown-elf-objcopy
+      commands:
+        - - python3
+          - "{naja}/regress/sv/cases/ibex/ibex_secure_netlist.py"
+          - "--repo"
+          - "{repo}"
+          - "--artifacts"
+          - "{artifacts}"
+          - "--najaeda-pythonpath"
+          - "{naja}/build/test/najaeda"
+          - "--output"
+          - "{artifacts}/ibex_secure_naja.v"
+        - - python3
+          - "{naja}/regress/sv/cases/ibex/ibex_simple_system.py"
+          - "--repo"
+          - "{repo}"
+          - "--artifacts"
+          - "{artifacts}"
+          - "--generated"
+          - "{artifacts}/ibex_secure_naja.v"
+          - "--primitives"
+          - "{artifacts}/naja_primitives.v"
+          - "--program"
+          - "dit_test"
+          - "--secure-ibex"
+          - "--max-cycles"
+          - "2000000"
+      pass_regex: "IBEX_DIT_SIM_PASS"
+    ibex_dummy_instr_sim:
+      timeout_seconds: 7200
+      tool_checks:
+        - verilator
+        - fusesoc
+        - make
+        - - riscv32-unknown-elf-gcc
+          - riscv-none-elf-gcc
+          - riscv64-unknown-elf-gcc
+        - - riscv32-unknown-elf-objcopy
+          - riscv-none-elf-objcopy
+          - riscv64-unknown-elf-objcopy
+      commands:
+        - - python3
+          - "{naja}/regress/sv/cases/ibex/ibex_secure_netlist.py"
+          - "--repo"
+          - "{repo}"
+          - "--artifacts"
+          - "{artifacts}"
+          - "--najaeda-pythonpath"
+          - "{naja}/build/test/najaeda"
+          - "--output"
+          - "{artifacts}/ibex_secure_naja.v"
+        - - python3
+          - "{naja}/regress/sv/cases/ibex/ibex_simple_system.py"
+          - "--repo"
+          - "{repo}"
+          - "--artifacts"
+          - "{artifacts}"
+          - "--generated"
+          - "{artifacts}/ibex_secure_naja.v"
+          - "--primitives"
+          - "{artifacts}/naja_primitives.v"
+          - "--program"
+          - "dummy_instr_test"
+          - "--secure-ibex"
+          - "--max-cycles"
+          - "2000000"
+      pass_regex: "IBEX_DUMMY_INSTR_SIM_PASS"
+    ibex_pmp_sim:
+      timeout_seconds: 7200
+      tool_checks:
+        - verilator
+        - fusesoc
+        - make
+        - - riscv32-unknown-elf-gcc
+          - riscv-none-elf-gcc
+          - riscv64-unknown-elf-gcc
+        - - riscv32-unknown-elf-objcopy
+          - riscv-none-elf-objcopy
+          - riscv64-unknown-elf-objcopy
+      commands:
+        - - python3
+          - "{naja}/regress/sv/cases/ibex/ibex_secure_netlist.py"
+          - "--repo"
+          - "{repo}"
+          - "--artifacts"
+          - "{artifacts}"
+          - "--najaeda-pythonpath"
+          - "{naja}/build/test/najaeda"
+          - "--variant"
+          - "pmp"
+          - "--output"
+          - "{artifacts}/ibex_pmp_naja.v"
+        - - python3
+          - "{naja}/regress/sv/cases/ibex/ibex_simple_system.py"
+          - "--repo"
+          - "{repo}"
+          - "--artifacts"
+          - "{artifacts}"
+          - "--generated"
+          - "{artifacts}/ibex_pmp_naja.v"
+          - "--primitives"
+          - "{artifacts}/naja_primitives.v"
+          - "--program"
+          - "pmp_smoke_test"
+          - "--max-cycles"
+          - "2000000"
+      pass_regex: "IBEX_PMP_SIM_PASS"
+    ibex_secure_dit_sim:
+      timeout_seconds: 7200
+      tool_checks:
+        - verilator
+        - fusesoc
+        - make
+        - - riscv32-unknown-elf-gcc
+          - riscv-none-elf-gcc
+          - riscv64-unknown-elf-gcc
+        - - riscv32-unknown-elf-objcopy
+          - riscv-none-elf-objcopy
+          - riscv64-unknown-elf-objcopy
+      commands:
+        - - python3
+          - "{naja}/regress/sv/cases/ibex/ibex_secure_netlist.py"
+          - "--repo"
+          - "{repo}"
+          - "--artifacts"
+          - "{artifacts}"
+          - "--najaeda-pythonpath"
+          - "{naja}/build/test/najaeda"
+          - "--output"
+          - "{artifacts}/ibex_secure_naja.v"
+        - - python3
+          - "{naja}/regress/sv/cases/ibex/ibex_simple_system.py"
+          - "--repo"
+          - "{repo}"
+          - "--artifacts"
+          - "{artifacts}"
+          - "--generated"
+          - "{artifacts}/ibex_secure_naja.v"
+          - "--primitives"
+          - "{artifacts}/naja_primitives.v"
+          - "--program"
+          - "dit_test"
+          - "--secure-ibex"
+          - "--max-cycles"
+          - "2000000"
+      pass_regex: "IBEX_DIT_SIM_PASS"
+    ibex_secure_dummy_instr_sim:
+      timeout_seconds: 7200
+      tool_checks:
+        - verilator
+        - fusesoc
+        - make
+        - - riscv32-unknown-elf-gcc
+          - riscv-none-elf-gcc
+          - riscv64-unknown-elf-gcc
+        - - riscv32-unknown-elf-objcopy
+          - riscv-none-elf-objcopy
+          - riscv64-unknown-elf-objcopy
+      commands:
+        - - python3
+          - "{naja}/regress/sv/cases/ibex/ibex_secure_netlist.py"
+          - "--repo"
+          - "{repo}"
+          - "--artifacts"
+          - "{artifacts}"
+          - "--najaeda-pythonpath"
+          - "{naja}/build/test/najaeda"
+          - "--output"
+          - "{artifacts}/ibex_secure_naja.v"
+        - - python3
+          - "{naja}/regress/sv/cases/ibex/ibex_simple_system.py"
+          - "--repo"
+          - "{repo}"
+          - "--artifacts"
+          - "{artifacts}"
+          - "--generated"
+          - "{artifacts}/ibex_secure_naja.v"
+          - "--primitives"
+          - "{artifacts}/naja_primitives.v"
+          - "--program"
+          - "dummy_instr_test"
+          - "--secure-ibex"
+          - "--max-cycles"
+          - "2000000"
+      pass_regex: "IBEX_DUMMY_INSTR_SIM_PASS"
+
+  # CHERIoT Ibex (lowRISC/ibex) RTL against its Naja netlist: random-stimulus
+  # lockstep co-simulation of six parameter configurations (default, PMP, ICache,
+  # CHERIoT, RV32B, full opentitan), plus a determinism check (two loads must
+  # dump identical netlists). See cases/ibex_cheriot/ibex_cosim.py.
+  - name: ibex_cheriot
+    repo: https://github.com/lowRISC/ibex.git
+    commit: 7a4697f578c67c550fcad5e5e3078415e1f088d7
+    top: ibex_top
+    flist: "{naja}/regress/sv/cases/ibex_cheriot/ibex_top.f"
+    output: ibex_cheriot_naja.v
+    verilator:
+      image: verilator/verilator:v5.046
+      timeout_seconds: 3600
+    ibex_cosim:
+      timeout_seconds: 3600
+      tool_checks:
+        - verilator
+        - c++
+      commands:
+        - - python3
+          - "{naja}/regress/sv/cases/ibex_cheriot/ibex_cosim.py"
+          - "--repo"
+          - "{repo}"
+          - "--artifacts"
+          - "{artifacts}"
+          - "--najaeda-pythonpath"
+          - "{naja}/build/test/najaeda"
+          - "--rtl-cache"
+          - "{work}/ibex-cosim-rtl-cache"
+      pass_regex: "IBEX_COSIM_PASS"
+
+  - name: cv32e40p
+    repo: https://github.com/openhwgroup/cv32e40p.git
+    commit: 360d272898d81806be3377193870dbf83a3ea79f
+    top: cv32e40p_top
+    flist: cv32e40p_manifest.flist
+    output: cv32e40p_naja.v
+    env:
+      DESIGN_RTL_DIR: "{repo}/rtl"
+    dump:
+      rtl_infos_as_attributes: true
+      assigns_as_instances: false
+    verilator:
+      image: verilator/verilator:v5.046
+      timeout_seconds: 3600
+    github_sim:
+      image: verilator/verilator:v5.046
+      timeout_seconds: 900
+      top_module: tb_cv32e40p_top_smoke
+      sources:
+        - "{naja}/regress/sv/cases/cv32e40p/tb_cv32e40p_top_smoke.sv"
+      pass_regex: "CV32E40P_SMOKE_PASS"
+      suppressions:
+        - TIMESCALEMOD
+        - PINMISSING
+    helloworld_sim:
+      timeout_seconds: 7200
+      tool_checks:
+        - verilator
+        - make
+        - - riscv32-unknown-elf-gcc
+          - riscv-none-elf-gcc
+          - riscv64-unknown-elf-gcc
+        - - riscv32-unknown-elf-objcopy
+          - riscv-none-elf-objcopy
+          - riscv64-unknown-elf-objcopy
+      commands:
+        - - python3
+          - "{naja}/regress/sv/cases/cv32e40p/cv32e40p_example_tb.py"
+          - "--repo"
+          - "{repo}"
+          - "--artifacts"
+          - "{artifacts}"
+          - "--generated"
+          - "{artifacts}/cv32e40p_naja.v"
+          - "--primitives"
+          - "{artifacts}/naja_primitives.v"
+      pass_regex: "CV32E40P_HELLOWORLD_SIM_PASS"
+    interrupt_sim:
+      timeout_seconds: 7200
+      tool_checks:
+        - verilator
+        - make
+        - - riscv32-unknown-elf-gcc
+          - riscv-none-elf-gcc
+          - riscv64-unknown-elf-gcc
+        - - riscv32-unknown-elf-objcopy
+          - riscv-none-elf-objcopy
+          - riscv64-unknown-elf-objcopy
+      commands:
+        - - python3
+          - "{naja}/regress/sv/cases/cv32e40p/cv32e40p_example_tb.py"
+          - "--repo"
+          - "{repo}"
+          - "--artifacts"
+          - "{artifacts}"
+          - "--generated"
+          - "{artifacts}/cv32e40p_naja.v"
+          - "--primitives"
+          - "{artifacts}/naja_primitives.v"
+          - "--program"
+          - "interrupt"
+          - "--max-cycles"
+          - "20000000"
+      pass_regex: "CV32E40P_INTERRUPT_SIM_PASS"
+    cv32e40p_hwlp_sim:
+      timeout_seconds: 7200
+      tool_checks:
+        - verilator
+        - - riscv32-unknown-elf-gcc
+          - riscv-none-elf-gcc
+          - riscv64-unknown-elf-gcc
+        - - riscv32-unknown-elf-objcopy
+          - riscv-none-elf-objcopy
+          - riscv64-unknown-elf-objcopy
+      commands:
+        - - python3
+          - "{naja}/regress/sv/cases/cv32e40p/cv32e40p_variant_netlist.py"
+          - "--repo"
+          - "{repo}"
+          - "--artifacts"
+          - "{artifacts}"
+          - "--najaeda-pythonpath"
+          - "{naja}/build/test/najaeda"
+          - "--variant"
+          - "pulp"
+          - "--output"
+          - "{artifacts}/cv32e40p_pulp_naja.v"
+        - - python3
+          - "{naja}/regress/sv/cases/cv32e40p/cv32e40p_example_tb.py"
+          - "--repo"
+          - "{repo}"
+          - "--artifacts"
+          - "{artifacts}"
+          - "--generated"
+          - "{artifacts}/cv32e40p_pulp_naja.v"
+          - "--primitives"
+          - "{artifacts}/naja_primitives.v"
+          - "--program"
+          - "hwlp"
+          - "--max-cycles"
+          - "2000000"
+      pass_regex: "CV32E40P_HWLP_SIM_PASS"
+
+  # The source list and simulator flow mirror tb/Makefile in the pinned Z-Core
+  # repository. Naja elaborates, dumps, lints, and simulates the complete SoC.
+  - name: zcore
+    repo: https://github.com/paudiaz99/Z-Core.git
+    commit: 4fae65b7bc3fa1efc4b83ffe868e0f490cc36201
+    top: z_core_top
+    flist: rtl/flist.vc
+    flist_format: fusesoc_vc
+    output: zcore_naja.v
+    dump:
+      rtl_infos_as_attributes: true
+    generate_timeout_seconds: 7200
+    verilator:
+      image: verilator/verilator:v5.046
+      timeout_seconds: 3600
+      suppressions:
+        - TIMESCALEMOD
+    github_sim:
+      image: verilator/verilator:v5.046
+      timeout_seconds: 900
+      top_module: tb_zcore_top_smoke
+      sources:
+        - "{naja}/regress/sv/cases/zcore/tb_zcore_top_smoke.sv"
+      pass_regex: "ZCORE_TOP_SMOKE_PASS"
+      suppressions:
+        - TIMESCALEMOD
+
+  - name: axi
+    repo: https://github.com/pulp-platform/axi.git
+    commit: e286bb1a4aba6fc145f3cb41bd78665c5868e2a9
+    top: axi_cut_top
+    flist: "{artifacts}/axi.flist"
+    setup_timeout_seconds: 1800
+    setup_commands:
+      - - python3
+        - "{naja}/regress/sv/cases/axi/axi_flist.py"
+        - "--repo"
+        - "{repo}"
+        - "--output"
+        - "{artifacts}/axi.flist"
+    output: axi_naja.v
+    dump:
+      rtl_infos_as_attributes: true
+      assigns_as_instances: false
+    verilator:
+      image: verilator/verilator:v5.046
+      timeout_seconds: 3600
+    github_sim:
+      image: verilator/verilator:v5.046
+      timeout_seconds: 900
+      top_module: tb_axi_cut_smoke
+      sources:
+        - "{repo}/src/axi_pkg.sv"
+        - "{naja}/regress/sv/cases/axi/tb_axi_cut_smoke.sv"
+      extra_args:
+        - "+incdir+repo/include"
+      pass_regex: "AXI_CUT_SMOKE_PASS"
+      suppressions:
+        - TIMESCALEMOD
+        - WIDTHEXPAND

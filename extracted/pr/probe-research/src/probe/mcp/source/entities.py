@@ -17,6 +17,18 @@ from probe.mcp.source.catalog import _CATALOG_DETAIL_ROUTES, dataset_ref_problem
 #: schema. Delete it when stale clients stop asking.
 _RETIRED_REF_KIND = "wiki"
 
+#: Probe's per-rollout trial records were removed: a rollout is a span, and a trial id IS its
+#: rollout span id.
+_RETIRED_TRIAL_KIND = "trial"
+
+_RETIRED_TRIAL_DETAIL = (
+    "trial refs were removed: a run's rollouts are spans, and a trial id is its rollout span id. "
+    'Read the rollout as a span: entity(refs=["run:<run id>"], view="trajectory", '
+    'view_options={"span_type": "rollout"}) lists them, entity(refs=["run:<run id>"], '
+    'view="trajectory", view_options={"rollout": "<rollout span id>"}) reads one rollout\'s whole '
+    "tree, and `probe span get <id>` reads the span itself."
+)
+
 _RETIRED_REF_DETAIL = (
     "that surface was removed. Its shared-prose role is now the TEAM NOTE: "
     'get_entity(ref="team-note") reads it, and editing the synced '
@@ -181,6 +193,10 @@ class EntityReadsMixin:
         # retired or where the prose went.
         if ref.split(":", 1)[0] == _RETIRED_REF_KIND:
             raise errors.ValidationError(_RETIRED_REF_DETAIL, status=410)
+        # Old answers and links still carry `trial:<id>`; say where that rollout lives now
+        # rather than "malformed ref".
+        if ref.split(":", 1)[0] == _RETIRED_TRIAL_KIND:
+            raise errors.ValidationError(_RETIRED_TRIAL_DETAIL, status=410)
         # The TEAM NOTE (0125), the second singleton and checked here for the same
         # reason: `ref="team-note"` carries no colon, so the bare-ref branch below
         # would report it as a malformed UUID.
@@ -228,11 +244,6 @@ class EntityReadsMixin:
             EntityType.EXPERIMENT.value: self.client.get_experiment,
             EntityType.PROJECT.value: self.client.get_project,
             EntityType.GROUP.value: self.client.get_group,
-            # 0135. Keyed by ROLLOUT SPAN id, which is why it is safe in the
-            # bare-ref sweep below: it shares an id space with spans, not with
-            # the four above, so no bare UUID can resolve to both a trial and
-            # something else.
-            EntityType.TRIAL.value: self.client.get_trial,
         }
         if kind == EntityType.ARTIFACT.value:
             return kind, self.artifact_ref(value)
@@ -277,7 +288,7 @@ class EntityReadsMixin:
             uuid.UUID(value)
         except ValueError:
             raise errors.NotFoundError(
-                f"no run, experiment, project, group, trial, or paper matches {ref!r}: "
+                f"no run, experiment, project, group, or paper matches {ref!r}: "
                 f"a bare ref must be a UUID id (names are reached as artifact:<name>)"
             ) from None
         for candidate in getters:
@@ -294,7 +305,7 @@ class EntityReadsMixin:
         except errors.NotFoundError:
             pass
         raise errors.NotFoundError(
-            f"no run, experiment, project, group, trial, or paper matches {ref}"
+            f"no run, experiment, project, group, or paper matches {ref}"
         )
 
     def _sub_note_entity(self, value: str) -> dict:

@@ -1,0 +1,582 @@
+"""FastAPI application factory + convenience launcher."""
+
+from __future__ import annotations
+
+import hashlib
+import inspect
+import mimetypes
+from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Mapping
+
+try:
+    from fastapi import Depends, FastAPI, HTTPException, Request
+    from fastapi.staticfiles import StaticFiles
+except ImportError as exc:  # pragma: no cover - depends on optional env
+    from ._deps import raise_missing_web_extra
+
+    raise_missing_web_extra(exc)
+
+from .. import __version__
+from ..agent import Agent
+from ..exceptions import UserError
+from ..context import ContextPolicy
+from ..providers import Provider
+from ..reliability import DEFAULT_MAX_TURNS, RetryPolicy, RunBudget
+from ..session import Session
+from ..tracing import Tracer
+from .api import RouterDeps, build_api_router
+from ..tools.human import HumanChannel
+from .questions import QuestionRegistry
+from .auth import (
+    generate_token,
+    host_allowed,
+    host_name,
+    is_loopback,
+    token_dependency,
+)
+from .errors import WebError
+from .followups import FollowupFn
+from .store import ChatStore
+from .transcribe import TranscribeFn
+
+if TYPE_CHECKING:
+    from .config import ConfigRuntime
+from ..workspace import LocalWorkspace
+from .run_deps import RunDepsFn
+from .workspaces import WorkspaceSwitch
+from .ui import ASSETS_PATH, ChatUI, build_ui_router
+
+_STATIC = Path(__file__).parent / "static"
+
+# Long-cache directive for the versioned static mount. Safe *only* because the
+# mount path carries a build-specific token (see `_asset_token`): the bytes at
+# any given URL never change, so the browser may keep them forever and never
+# revalidate — a new build simply serves from a new URL prefix.
+_IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
+
+
+def _register_web_mimetypes() -> None:
+    """Pin the content types of the shell assets we serve.
+
+    ``StaticFiles`` types every file through ``mimetypes.guess_type``, which
+    Python seeds from platform sources — ``/etc/*mime.types``, Homebrew's
+    ``/usr/local/etc/mime.types``, and on **Windows** the registry
+    (``HKEY_CLASSES_ROOT\\.js``). Those ``.js`` mappings vary by machine and are
+    infamously ``text/plain`` on Windows, where the browser then refuses our
+    ES-module entry point ("Expected a JavaScript-or-Wasm module script but the
+    server responded with a MIME type of 'text/plain'") and the UI never boots.
+    Registering these makes the served types deterministic on every platform.
+    """
+    mimetypes.add_type("text/javascript", ".js")
+    mimetypes.add_type("text/javascript", ".mjs")
+    mimetypes.add_type("text/css", ".css")
+
+
+# Run at import: `add_type` seeds `mimetypes` after its lazy `init()`, so our
+# entries win over whatever the platform database resolved for these extensions.
+_register_web_mimetypes()
+
+
+class _ImmutableStaticFiles(StaticFiles):
+    """``StaticFiles`` that marks successful responses immutable.
+
+    Paired with the version-stamped mount path in :func:`create_app`, this gives
+    the bundled UI proper cache-busting: assets cache forever, and an upgrade
+    changes their URLs so the browser fetches the new module graph with no manual
+    cache clear. 404/405 responses are left alone.
+    """
+
+    async def get_response(self, path: str, scope: Any) -> Any:
+        response = await super().get_response(path, scope)
+        if getattr(response, "status_code", None) == 200:
+            response.headers["Cache-Control"] = _IMMUTABLE_CACHE
+        return response
+
+
+class _AssetFiles(StaticFiles):
+    """A deployer's ``ChatUI(assets=...)`` directory.
+
+    Revalidated on every load (``no-cache`` plus the ETag ``StaticFiles``
+    sends), so an edited file shows on the next reload without a restart.
+    Templates (``*.html``) are Jinja's to render, and dotfiles are nobody's
+    to download: both 404.
+    """
+
+    async def get_response(self, path: str, scope: Any) -> Any:
+        # StaticFiles hands over an OS path: backslash-separated on Windows.
+        parts = path.replace("\\", "/").split("/")
+        if path.endswith(".html") or any(p.startswith(".") for p in parts):
+            raise HTTPException(status_code=404)
+        response = await super().get_response(path, scope)
+        if getattr(response, "status_code", None) in (200, 304):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+def _asset_token() -> str:
+    """A short cache-busting token for the static mount, stable within a run.
+
+    Hashes the package version plus each static file's ``(relpath, size, mtime)``
+    so the token changes on every upgrade (``pip`` rewrites mtimes) and on any
+    local edit across restarts — versioning the asset URL path so browsers pick
+    up the new module graph without a manual cache clear. Falls back to the bare
+    version if the tree can't be walked.
+    """
+    try:
+        h = hashlib.sha256(__version__.encode())
+        for p in sorted(_STATIC.rglob("*")):
+            if p.is_file():
+                st = p.stat()
+                h.update(p.relative_to(_STATIC).as_posix().encode())
+                h.update(f"\0{st.st_size}\0{st.st_mtime_ns}\0".encode())
+        return h.hexdigest()[:12]
+    except OSError:
+        return "".join(c for c in __version__ if c.isalnum()) or "static"
+
+
+def _normalise(
+    agent_or_agents: "Agent[Any] | Mapping[str, Agent[Any]]",
+) -> dict[str, Agent[Any]]:
+    if isinstance(agent_or_agents, Mapping):
+        return dict(agent_or_agents)
+    return {agent_or_agents.name: agent_or_agents}
+
+
+def _default_db_path(name: str) -> Path:
+    """Default SQLite path under ``./.lovia``, derived from the agent's name."""
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in name)
+    return Path(".lovia") / f"{safe}.db"
+
+
+def _clean_token(token: str | None) -> str | None:
+    """Strip a caller-supplied token; reject one that is empty after stripping.
+
+    ``token=""`` must fail fast, not silently disable auth (or, in ``serve``,
+    silently skip the off-loopback auto-generation).
+    """
+    if token is None:
+        return None
+    cleaned = token.strip()
+    if not cleaned:
+        raise ValueError("token must be non-empty")
+    return cleaned
+
+
+Lifespan = Callable[[FastAPI], AbstractAsyncContextManager[Any]]
+"""FastAPI's ``lifespan`` shape: the app in, an async context manager out."""
+
+
+def _around(outer: Lifespan, inner: Lifespan) -> Lifespan:
+    """``outer`` entered first and exited last, yielding its state."""
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[Any]:
+        async with outer(app) as state, inner(app):
+            yield state
+
+    return lifespan
+
+
+def _display_host(host: str) -> str:
+    """A browsable form of ``host`` for printed URLs — wildcards aren't one."""
+    if host in {"0.0.0.0", "::"}:
+        return "127.0.0.1"
+    # An IPv6 literal needs brackets, or the port reads as part of the address.
+    return f"[{host}]" if ":" in host and not host.startswith("[") else host
+
+
+def create_app(
+    agent_or_agents: "Agent[Any] | Mapping[str, Agent[Any]]",
+    *,
+    db_path: str | Path | None = None,
+    session: Session | None = None,
+    store: ChatStore | None = None,
+    context_policy: ContextPolicy | None = None,
+    title_model: str | Provider | None = None,
+    titles: bool = True,
+    followups: bool | FollowupFn = False,
+    followup_model: str | Provider | None = None,
+    transcribe: TranscribeFn | None = None,
+    title: str = "lovia",
+    max_turns: int | Mapping[str, int] = DEFAULT_MAX_TURNS,
+    budget: RunBudget | None = None,
+    retry: RetryPolicy | None = None,
+    tracer: Tracer | None = None,
+    max_background_runs: int = 8,
+    suspend_after: float | None = None,
+    question_channel: HumanChannel | None = None,
+    scheduler_poll: float = 1.0,
+    wire_subagents: bool = True,
+    ui: bool | ChatUI = True,
+    cors_origins: Sequence[str] | None = None,
+    token: str | None = None,
+    auth: Callable[..., Any] | None = None,
+    lifespan: Lifespan | None = None,
+    config_runtime: ConfigRuntime | None = None,
+    run_deps: RunDepsFn | None = None,
+    workspaces: WorkspaceSwitch | None = None,
+) -> FastAPI:
+    """Build a FastAPI app that exposes the given agent(s).
+
+    Storage precedence (highest first):
+
+    * ``store`` — fully-formed :class:`ChatStore`.
+    * ``db_path`` — persist transcripts + metadata to a SQLite file.
+    * ``session`` — bring-your-own :class:`Session`; metadata kept in-memory.
+    * neither — default: SQLite file ``./.lovia/<agent_name>.db``.
+
+    ``titles`` generates each new chat's title in the background (one model
+    call per new chat); ``title_model`` overrides the model it uses, which
+    defaults to the first agent's own ``model``.
+
+    ``followups`` offers suggested next questions as clickable chips once a
+    turn finishes: ``False`` (default) is off, ``True`` uses the built-in
+    suggester, and any ``async def f(FollowupRequest) -> Sequence[str]``
+    replaces it wholesale (see :mod:`lovia.web.followups`). Off by default
+    because — unlike a title — it costs one model call per *run*;
+    ``followup_model`` points that call at a cheaper model than the agent's.
+
+    ``transcribe`` turns on voice input: the composer records a take and
+    ``POST /api/transcribe`` hands it to this
+    ``async def f(TranscriptionRequest) -> str``. For an OpenAI-compatible
+    endpoint, pass :func:`lovia.web.transcribe.openai_transcriber`. ``None``
+    (default): no microphone, and the route answers 404.
+
+    ``context_policy`` is a server-level override applied to every served
+    agent; ``None`` (default) lets each agent's own ``context_policy`` — or
+    the standard :class:`Compaction` — apply. Pass ``NoopContextPolicy()``
+    to disable compaction server-wide.
+
+    Run limits apply to every chat turn the server drives: ``max_turns`` caps
+    the agent loop per request — one number for every agent, or one per
+    agent by registry key (an agent left out gets core's default, 200) — and
+    ``budget`` (a :class:`RunBudget`) caps token
+    spend, wall-clock, and tool calls. ``budget`` is a template — copied per run
+    — so its clock and counters never carry across runs. A background
+    subagent task runs on its ``Subagents`` plugin's own ``max_turns`` and
+    ``budget`` where it sets them, on these where it doesn't. ``retry`` (a
+    :class:`RetryPolicy`) overrides the agent's own provider-retry posture for
+    server-driven turns; ``None`` inherits it.
+
+    ``suspend_after`` suspends a run whose approval card is unanswered after
+    that many seconds (default ``None``: wait live forever). The run stops at
+    the call, keeps its checkpoint and frees its slot; the card stays, and
+    answering it — whenever, even after a restart — resumes the run (a
+    subagent task's, while this process lives). Set it when using scheduled runs
+    with approval-gated tools — a clientless run parked on an approval
+    otherwise occupies one of the ``max_background_runs`` slots until someone
+    opens the chat and decides.
+
+    ``question_channel`` wires an agent's ``ask_human`` tool into the UI: pass
+    the same :class:`~lovia.tools.HumanChannel` the tool was built with, and
+    pending questions render as interactive cards answered over
+    ``POST /api/chat/answer``. ``suspend_after`` applies to them as to
+    approval cards: an unanswered question suspends its run, and answering
+    it later resumes the run.
+
+    ``ui`` controls the bundled single-page chat UI: when ``True`` (default) the
+    app also serves ``GET /`` and ``/static``; a :class:`~lovia.web.ChatUI`
+    serves it customized (blank-state copy, starter prompts, ``login_url``);
+    ``False`` makes a pure JSON + SSE server you drive from your own front-end
+    (see :func:`lovia.web.build_api_router`). ``cors_origins`` lists the origins such
+    a front-end is served from (e.g. ``["http://localhost:5173"]``) — omitted,
+    no CORS headers are sent and cross-origin browsers are refused.
+
+    ``token`` guards every ``/api/*`` route with bearer-token auth (see
+    :mod:`lovia.web.auth`: ``Authorization: Bearer`` header or the UI's token
+    cookie). ``auth`` replaces that check with your own FastAPI dependency
+    (sessions, OAuth, …) — pass one or the other, not both; ``/healthz`` stays
+    open under either. Neither is set by default: :func:`create_app` alone
+    imposes no auth, while :func:`serve` refuses to run such an app on a
+    non-loopback host.
+
+    ``lifespan`` opens and closes your own resources (a database pool, a
+    client) with the app — the same callable you would pass to
+    ``FastAPI(lifespan=...)``. It wraps lovia's own lifespan, so the resources
+    are up before the first run and close only after live runs wound down; a
+    state mapping it yields reaches ``request.state`` as usual.
+
+    ``run_deps`` builds each run's ``RunContext.deps`` — what tools,
+    instructions and hooks see as ``ctx.deps`` — from a
+    :class:`~lovia.web.RunTrigger`: the page's ``client`` context (UI state,
+    via ``window.lovia.provideContext``) and the ``request`` that started the
+    run, where your ``auth=`` dependency left the user's identity. Sync or
+    async; called once per run, chat turns, resumes, schedules and subagent
+    tasks alike. ``None`` (default) runs without deps, like the core
+    ``Runner``.
+
+    ``config_runtime`` is :func:`~lovia.web.default_app`'s
+    runtime-reconfiguration surface (a
+    :class:`lovia.web.config.ConfigRuntime`); passing one mounts the
+    ``/api/config`` routes and allows an *empty* agents mapping — the
+    not-yet-configured state whose first ``/api/config`` write brings the
+    default agent up. Leave it ``None``: for the app Settings configures,
+    call ``default_app``. A save in Settings replaces the served agents,
+    and only what it changed besides: the title and follow-up model when
+    it changes the aux role, ``max_turns`` when the file's limit changed.
+    Voice input is Settings' too, so ``transcribe`` can't go with it.
+
+    ``workspaces`` (a :class:`~lovia.web.WorkspaceSwitch`) lets each chat
+    pick its own permission mode — the composer offers the switch's modes,
+    and each run rebuilds its agent's workspace for the chat's mode. ``None``
+    (default) runs every chat on its agent's own workspace.
+    """
+    agents = _normalise(agent_or_agents)
+    if not agents and config_runtime is None:
+        # Without the reconfiguration API there is no way to ever add an
+        # agent to this server — an empty mapping would serve nothing forever.
+        raise ValueError(
+            "agent_or_agents is empty; pass at least one agent "
+            "(an empty mapping is only valid with config_runtime=)"
+        )
+
+    token = _clean_token(token)
+    if token is not None and auth is not None:
+        raise ValueError("pass either token= or auth=, not both")
+    if transcribe is not None and config_runtime is not None:
+        # The runtime's Settings → Voice decides; this one would never run.
+        raise ValueError("pass either transcribe= or config_runtime=, not both")
+
+    if store is not None:
+        chat_store = store
+    elif db_path is not None:
+        chat_store = ChatStore.sqlite(db_path)
+    elif session is not None:
+        chat_store = ChatStore(session, meta_path=":memory:")
+    else:
+        chat_store = ChatStore.sqlite(_default_db_path(next(iter(agents), "lovia")))
+
+    questions = (
+        QuestionRegistry(question_channel, suspend_after=suspend_after)
+        if question_channel is not None
+        else None
+    )
+
+    if (
+        workspaces is not None
+        and agents
+        and not any(
+            isinstance(getattr(a.workspace, "workspace", a.workspace), LocalWorkspace)
+            for a in agents.values()
+        )
+    ):
+        raise ValueError(
+            "workspaces= switches a local workspace's mode, but no served "
+            "agent has one (Workspace.local(...))"
+        )
+
+    deps = RouterDeps(
+        agents=agents,
+        store=chat_store,
+        workspace_switch=workspaces,
+        config_runtime=config_runtime,
+        run_deps=run_deps,
+        title=title,
+        # ``None`` = no server-level override: each agent's own context_policy
+        # (or the loop's default Compaction) applies per run.
+        context_policy=context_policy,
+        title_model=title_model,
+        titles=titles,
+        followups=followups,
+        followup_model=followup_model,
+        transcribe=transcribe,
+        max_turns=max_turns,
+        budget=budget,
+        retry=retry,
+        tracer=tracer,
+        max_background_runs=max_background_runs,
+        suspend_after=suspend_after,
+        scheduler_poll=scheduler_poll,
+        questions=questions,
+    )
+
+    if lifespan is not None:
+        lifespan = _around(lifespan, deps.lifespan)
+    app = FastAPI(
+        title=title,
+        lifespan=lifespan or deps.lifespan,
+        docs_url="/api/docs",
+        openapi_url="/api/openapi.json",
+    )
+    if cors_origins:
+        from fastapi.middleware.cors import CORSMiddleware
+
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(cors_origins),
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+    # Adapt any served Subagents plugin still on core defaults to this app:
+    # supervised child sessions + inject-or-start report delivery. Attaching
+    # the plugin was the user's choice; this only fits it to the serving
+    # context (like tool approvals route through the web channel).
+    if wire_subagents:
+        from .subagents import _wire
+
+        _wire(deps)
+
+    # Auth guards the API router only. The probe, the UI shell and the static
+    # assets carry no data; serving the shell lets the UI collect the token.
+    @app.get("/healthz")
+    async def healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
+    guard = auth if auth is not None else (token_dependency(token) if token else None)
+    if config_runtime is not None:
+        config_runtime.bind(deps)
+        # Without an auth guard the config write endpoints fall back to a
+        # loopback-Host check (the DNS-rebinding guard in api/config.py).
+        config_runtime.require_local_host = guard is None
+    deps.desktop = guard is None
+    serving = _Serving(token=token, guarded=guard is not None)
+
+    async def local_host(request: Request) -> None:
+        # No token tells this machine's browser from a foreign page whose
+        # domain was pointed at 127.0.0.1 (DNS rebinding): the Host does.
+        hosts = serving.local_hosts
+        host = request.headers.get("host")
+        if hosts is not None and not host_allowed(host, hosts):
+            raise WebError(
+                403,
+                "local_origin_required",
+                f"this server does not answer to {host_name(host) or 'that name'}",
+                hint="behind a proxy that signs people in, name it: lovia web "
+                "--allowed-host NAME (serve(allowed_hosts=[...])); or give the "
+                "server a token",
+            )
+
+    app.include_router(
+        build_api_router(deps),
+        dependencies=[Depends(guard if guard is not None else local_host)],
+    )
+    if ui:
+        chat_ui = ui if isinstance(ui, ChatUI) else ChatUI()
+        app.include_router(build_ui_router(chat_ui, title=title))
+        # Version-stamp the static URL prefix so `url_for('static', …)` (and the
+        # relative ES-module imports resolved beneath it) change on every build —
+        # the cache-busting seam. Assets under it are served immutable; the HTML
+        # shell (ui.py) is no-cache so it always re-reads the current prefix.
+        app.mount(
+            f"/static/{_asset_token()}",
+            _ImmutableStaticFiles(directory=str(_STATIC), check_dir=False),
+            name="static",
+        )
+        if chat_ui.assets is not None:
+            app.mount(
+                ASSETS_PATH,
+                _AssetFiles(directory=str(Path(chat_ui.assets).expanduser())),
+                name="ui-assets",
+            )
+
+    # The app's served agents, store, and live runs, for introspection.
+    app.state.deps = deps
+    app.state.lovia_serving = serving
+    return app
+
+
+@dataclass
+class _Serving:
+    """What :func:`serve` needs to know about an app :func:`create_app` built.
+
+    A private type, so a foreign app's ``app.state`` can never pass for one.
+    """
+
+    token: str | None
+    guarded: bool
+    # Set by serve() for an unguarded app on loopback: the API then answers a
+    # local Host alone, plus these names (``allowed_hosts``). None: unchecked.
+    # Only the one binding the socket knows it is loopback — an unguarded app
+    # mounted or run elsewhere keeps its own front door.
+    local_hosts: frozenset[str] | None = None
+
+
+def _generated_token(host: str) -> str | None:
+    """A fresh token for a non-loopback ``host``, printed; ``None`` on loopback."""
+    if is_loopback(host):
+        return None
+    token = generate_token()
+    # stdout on purpose: this must be visible at every log level — it is the
+    # only copy of the credential.
+    print(
+        f"web API token (generated): {token}\n"
+        "  fix it with create_app(token=...), --token, or LOVIA_WEB_TOKEN",
+        flush=True,
+    )
+    return token
+
+
+def serve(
+    target: "FastAPI | Agent[Any] | Mapping[str, Agent[Any]]",
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    allowed_hosts: Sequence[str] = (),
+    **uvicorn_kwargs: Any,
+) -> None:
+    """Run a lovia app under uvicorn (blocking).
+
+    ``target`` is an app from :func:`create_app` — every serving option is
+    configured there — or an agent (or ``{name: agent}`` mapping) to serve
+    with ``create_app``'s defaults. Remaining keyword arguments go to
+    ``uvicorn.run`` (e.g. ``log_level``, ``ssl_certfile``, ``workers``, or
+    ``root_path`` behind a proxy that serves the app under a path prefix).
+
+    Safe by default off-loopback: agents get a generated token, printed with
+    a ready ``/?token=...`` UI link, and an app built with neither ``token``
+    nor ``auth`` is refused — the API is never exposed unauthenticated.
+
+    On loopback an app with neither answers this machine's own address alone
+    (the ``Host`` header; what keeps a page whose domain was pointed at
+    127.0.0.1 out). ``allowed_hosts`` adds the names or addresses a reverse
+    proxy forwards under. It is not authentication: the proxy signs people in.
+    """
+    try:
+        import uvicorn
+    except ImportError as exc:  # pragma: no cover - depends on optional env
+        from ._deps import raise_missing_web_extra
+
+        raise_missing_web_extra(exc)
+
+    misplaced = sorted(set(uvicorn_kwargs) & _CREATE_APP_OPTIONS)
+    if misplaced:
+        raise TypeError(
+            f"serve() got create_app() options {misplaced}; build the app with "
+            f"them: serve(create_app(agent, {misplaced[0]}=...), host=...)"
+        )
+    app = (
+        target
+        if isinstance(target, FastAPI)
+        else create_app(target, token=_generated_token(host))
+    )
+    names = frozenset(filter(None, map(host_name, allowed_hosts)))
+    # Only an app create_app built is judged; any other brings its own auth.
+    serving = getattr(app.state, "lovia_serving", None)
+    if isinstance(serving, _Serving):
+        if not serving.guarded and not is_loopback(host):
+            raise UserError(
+                f"refusing to serve an app without authentication on {host!r}",
+                hint="build it with create_app(..., token=...) or auth=..., "
+                "or bind to 127.0.0.1",
+            )
+        if not serving.guarded:
+            serving.local_hosts = names
+            runtime = app.state.deps.config_runtime
+            if runtime is not None:
+                runtime.allowed_hosts = names
+        if serving.token:
+            # Under a root_path the page is reachable only through the proxy
+            # that strips it, and this process doesn't know that proxy's address.
+            root = str(uvicorn_kwargs.get("root_path") or "").rstrip("/")
+            origin = "<your proxy>" if root else f"http://{_display_host(host)}:{port}"
+            ui_url = f"{origin}{root}/?token={serving.token}"
+            print(f"web API auth enabled — UI: {ui_url}", flush=True)
+    uvicorn.run(app, host=host, port=port, **uvicorn_kwargs)
+
+
+_CREATE_APP_OPTIONS = frozenset(inspect.signature(create_app).parameters) - {
+    "agent_or_agents"
+}

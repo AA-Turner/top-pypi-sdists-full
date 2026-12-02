@@ -42,7 +42,6 @@ _MODE_OWN_ARGS: dict[BrowseMode, frozenset[str]] = {
             "workspace_id",
             "limit",
             "runs_cursor",
-            "subprojects_cursor",
         }
     ),
     # `status` and `tags` are the runs list's own server filters, so they mean

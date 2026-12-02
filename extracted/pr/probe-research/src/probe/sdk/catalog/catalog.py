@@ -29,6 +29,7 @@ Full text: DESIGN.md in this folder.
 from __future__ import annotations
 import threading
 import time
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Mapping
 
 from .. import errors
@@ -52,6 +53,8 @@ REQUEST_SECONDS = 10.0
 #: `lineage_edges.provenance` for a use the SDK saw; the CLI's are a person's word. The server
 #: stores the daemon's key as `inferred` whatever it sends.
 OBSERVED = "observed_call"
+#: `lineage_edges.provenance` for a use the training code named in `config_inputs` (a config line).
+DECLARED = "declared"
 
 
 def _role(role: Any) -> str:
@@ -282,24 +285,63 @@ def source(
         return unsent
 
 
-def use(run: "Run", target: Any, *, role: str = Role.TRAIN.value, share: Any = None, what: str = "use_dataset") -> dict | None:
+@dataclass(frozen=True)
+class UseResult:
+    """What one `/uses` call came to: the edge row, None when queued, or the failure."""
+
+    row: dict | None = None
+    error: BaseException | None = None
+    #: A moving ref the server could not take now, so not queued: a replay could name a newer version (D17).
+    is_unsent_moving: bool = False
+
+
+def use(
+    run: "Run",
+    target: Any,
+    *,
+    role: str = Role.TRAIN.value,
+    share: Any = None,
+    what: str = "use_dataset",
+    provenance: str = OBSERVED,
+    declared_path: str | None = None,
+) -> dict | None:
     """`POST /v1/runs/{run}/uses`: the run used ``target`` (dataset version, source or checkpoint)
     for ``role``. The server pins what a bare `dataset:<name>` means NOW, so a later version
     never rewrites it; for that reason a moving ref is never queued (see `_send`). A `SourceRef`
     not registered (no ``ref``, a ``uri``) goes by its uri: the server finds or registers the
-    source in the same request, which a run token may do. Never raises."""
-    uri = getattr(target, "uri", None) if isinstance(target, SourceRef) else None
-    if isinstance(uri, str) and credential_in_uri(uri) is not None:
-        uri = "a uri carrying a credential"  # never into a warning
-    named = ref_of(target) or uri or getattr(target, "name", None)
-    label = f"{what}({named or repr(target)})"
+    source in the same request, which a run token may do. ``provenance=DECLARED`` with
+    ``declared_path`` (the config line it came from) is a link the training code named in
+    ``config_inputs``. Never raises: a failure warns once."""
+    label = _use_label(target, what)
+    result = record_use(run, target, role=role, share=share, provenance=provenance, declared_path=declared_path)
+    if result.is_unsent_moving:
+        warn_not_queued(run._client, label, result.error)
+    elif result.error is not None:
+        _warn_failure(result.error, label)
+    return result.row
+
+
+def record_use(
+    run: "Run",
+    target: Any,
+    *,
+    role: str = Role.TRAIN.value,
+    share: Any = None,
+    provenance: str = OBSERVED,
+    declared_path: str | None = None,
+) -> UseResult:
+    """`use` without the warning: what the call came to, for a caller that reports it itself
+    (`config_inputs` records each failure in the launch block). Never raises."""
     try:
+        extra: dict[str, Any] = {"provenance": provenance}
+        if declared_path is not None:
+            extra["declared_path"] = declared_path
+        if share is not None:
+            extra["share"] = check_share(share)
         if isinstance(target, SourceRef) and not target.ref and target.uri:
             wire = source_body(target.uri, kind=target.kind, revision=target.revision)
-            body: dict[str, Any] = {"source": wire, "roles": [_role(role)], "provenance": OBSERVED}
-            if share is not None:
-                body["share"] = check_share(share)
-            return _send(run._client, f"/v1/runs/{run.id}/uses", body, what=label)
+            body: dict[str, Any] = {"source": wire, "roles": [_role(role)], **extra}
+            return _post_use(run._client, f"/v1/runs/{run.id}/uses", body, should_queue=True)
         if isinstance(target, DatasetRef) and target.pending and not target.ref:
             # Registered moments ago, still landing: wait briefly.
             target.wait(REQUEST_SECONDS)
@@ -311,13 +353,34 @@ def use(run: "Run", target: Any, *, role: str = Role.TRAIN.value, share: Any = N
         ref = ref_of(target)
         if not ref:
             raise CatalogRefused("no ref to record (a source or dataset that was never registered?)")
-        body = {"target": ref, "roles": [_role(role)], "provenance": OBSERVED}
-        if share is not None:
-            body["share"] = check_share(share)
-        return _send(run._client, f"/v1/runs/{run.id}/uses", body, what=label, queue=not is_moving_ref(ref))
+        body = {"target": ref, "roles": [_role(role)], **extra}
+        return _post_use(run._client, f"/v1/runs/{run.id}/uses", body, should_queue=not is_moving_ref(ref))
     except Exception as exc:  # noqa: BLE001
-        _warn_failure(exc, label)
-        return None
+        return UseResult(error=exc)
+
+
+def _use_label(target: Any, what: str) -> str:
+    """`use_dataset(<ref>)` for a warning, never quoting a credential."""
+    uri = getattr(target, "uri", None) if isinstance(target, SourceRef) else None
+    if isinstance(uri, str) and credential_in_uri(uri) is not None:
+        uri = "a uri carrying a credential"  # never into a warning
+    named = ref_of(target) or uri or getattr(target, "name", None)
+    return f"{what}({named or repr(target)})"
+
+
+def _post_use(client: "Client", path: str, body: dict, *, should_queue: bool) -> UseResult:
+    """`_send` for one use, answering what happened instead of warning."""
+    from ..delivery.transport.deadlines import deadline_scope
+
+    try:
+        with deadline_scope(time.monotonic() + REQUEST_SECONDS):
+            if should_queue:
+                return UseResult(row=client.send("POST", path, body, raise_permanent=True))
+            return UseResult(row=client.send("POST", path, body, strict=True))
+    except errors.RosError as exc:
+        return UseResult(error=exc, is_unsent_moving=not should_queue and could_succeed_later(exc))
+    except Exception as exc:  # noqa: BLE001 - never into the job
+        return UseResult(error=exc)
 
 
 def use_mixture(run: "Run", parts: Mapping[Any, Any], *, role: str = Role.TRAIN.value) -> dict | None:

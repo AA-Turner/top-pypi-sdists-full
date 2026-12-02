@@ -1,0 +1,15 @@
+id: str-replace-regex-default
+language: python
+severity: error
+message: str.replace reads the pattern as plain text since pandas 2.0, so this regular expression matches nothing. Pass regex=True.
+rule:
+  pattern: $S.str.replace($$$ARGS)
+  has:
+    field: arguments
+    has:
+      nthChild: 1
+      kind: string
+      regex: '(\\[dDsSwWbB]|\[[^\]]+\]|[.\])][*+]|^[rR]?["'']\^.|\w\|\w)'
+  not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^regex$' } } } }
+fix: $S.str.replace($$$ARGS, regex=True)
+metadata: { fix: unsafe }

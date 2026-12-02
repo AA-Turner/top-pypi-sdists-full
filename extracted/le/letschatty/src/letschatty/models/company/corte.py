@@ -34,6 +34,9 @@ class MotivoDeCorte(StrEnum):
     GRACIA_VENCIDA = "gracia_vencida"
     ACUERDO = "acuerdo"
     PAGO = "pago"
+    #: Terminó (o está por terminar) la prueba gratis del alta propia: nunca pagó, no hay deuda. Mismos estados y
+    #: plazos que un vencimiento; cambia sólo cómo se le explica (franja, pantalla, mails, el Conector).
+    PRUEBA = "prueba"
 
 
 class AccionCortable(StrEnum):

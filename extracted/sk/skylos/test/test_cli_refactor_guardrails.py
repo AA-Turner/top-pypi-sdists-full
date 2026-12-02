@@ -122,7 +122,8 @@ def test_command_map_covers_every_direct_agent_subcommand():
         and parts[:2] == ["skylos", "agent"]
     }
 
-    assert set(subparsers.choices) <= documented
+    assert set(subparsers.choices) - cli.HIDDEN_AGENT_COMMANDS <= documented
+    assert not documented & cli.HIDDEN_AGENT_COMMANDS
 
 
 def test_cli_grade_render_only_shows_scanned_categories():
@@ -503,11 +504,11 @@ def test_cli_guardrail_clean_dispatch_preserves_argv(monkeypatch):
     mock_clean.assert_called_once_with(["pkg"])
 
 
-def test_cli_guardrail_lint_dispatch_preserves_ruff_argv(monkeypatch):
+def test_cli_guardrail_lint_dispatch_forwards_native_options(monkeypatch):
     monkeypatch.setattr(
         sys,
         "argv",
-        ["skylos", "lint", "src", "--select", "E,F", "--no-cache"],
+        ["skylos", "lint", "src", "--diff", "HEAD", "--format", "json"],
     )
 
     with (
@@ -517,24 +518,24 @@ def test_cli_guardrail_lint_dispatch_preserves_ruff_argv(monkeypatch):
         cli.main()
 
     assert exc.value.code == 1
-    mock_lint.assert_called_once_with(["src", "--select", "E,F", "--no-cache"])
+    mock_lint.assert_called_once_with(["src", "--diff", "HEAD", "--format", "json"])
 
 
-def test_cli_guardrail_lint_help_documents_optional_extra(monkeypatch, capsys):
+def test_cli_guardrail_lint_help_documents_native_checks(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["skylos", "lint", "--help"])
 
     with (
-        patch("skylos.commands.lint_cmd.run_lint_command") as mock_lint,
+        patch("skylos.commands.lint_cmd.scan_architecture") as mock_scan,
         pytest.raises(SystemExit) as exc,
     ):
         cli.main()
 
     assert exc.value.code == 0
-    mock_lint.assert_not_called()
+    mock_scan.assert_not_called()
     output = capsys.readouterr().out
-    assert "skylos lint [RUFF_ARGS ...]" in output
-    assert 'pip install "skylos[lint]"' in output
-    assert "ruff check" in output
+    assert "usage: skylos lint" in output
+    assert "import cycles and configured layers" in output
+    assert "--diff REF" in output
 
 
 def test_cli_guardrail_clean_help_lists_noninteractive_flags(monkeypatch, capsys):
@@ -1218,7 +1219,18 @@ def test_defend_command_json_upload_formats_once(tmp_path):
     mock_print.assert_called_once_with(json_payload)
 
 
-def test_defend_command_table_output_uses_formatter_arguments(tmp_path):
+@pytest.mark.parametrize(
+    ("extra_args", "shows_owasp"),
+    [
+        ([], False),
+        (["--owasp-framework", "llm"], True),
+        (["--owasp-version", "2025"], True),
+        (["--owasp", "LLM01"], True),
+    ],
+)
+def test_defend_command_table_output_uses_formatter_arguments(
+    tmp_path, extra_args, shows_owasp
+):
     target = tmp_path / "repo"
     target.mkdir()
     console = Mock()
@@ -1255,7 +1267,7 @@ def test_defend_command_table_output_uses_formatter_arguments(tmp_path):
         from skylos.commands.defend_cmd import run_defend_command
 
         exit_code = run_defend_command(
-            [str(target)],
+            [str(target), *extra_args],
             console_factory=lambda: console,
             progress_factory=lambda *args, **kwargs: _progress_ctx(),
         )
@@ -1266,7 +1278,7 @@ def test_defend_command_table_output_uses_formatter_arguments(tmp_path):
         score,
         len(integrations),
         1,
-        coverage,
+        coverage if shows_owasp else None,
         ops_score,
         owasp_framework="llm",
         owasp_version="2025",

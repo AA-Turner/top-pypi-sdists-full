@@ -1,0 +1,308 @@
+[build-system]
+requires = ["setuptools>=77.0.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tracebloc"
+version = "7.1.2"
+description = "Build AI with anyone. On data that can't move. SDK for the tracebloc collaborative AI workspace."
+license = "MIT"
+license-files = ["license.txt"]
+# Upper bound tracks the newest interpreter our extras actually have wheels
+# for, NOT the newest one we happen to test on. A cap below the `python3` a
+# user's own notebook runs on makes pip answer "No matching distribution found
+# for tracebloc", which reads like the package does not exist. Widen
+# deliberately, and only re-narrow with a measured resolution failure to point at.
+requires-python = ">=3.11,<3.15"
+readme = "README.md"
+authors = [
+    { name = "tracebloc", email = "lukas@tracebloc.io" },
+]
+dependencies = [
+    # numpy is imported module-level across tracebloc/utils and tracebloc/upload
+    # (reached from `from .user import User`), so it is a DIRECT dependency, not a
+    # transitive one. It was installed only because `pandas` happens to pull it;
+    # declare it so a base install cannot break if pandas ever drops it
+    # The [pytorch]/[sklearn] extras keep their own `numpy` too —
+    # each extra declares what its own code imports, so those copies are
+    # intentional self-documentation, not redundant with this one.
+    "numpy",
+    "pandas",
+    "psutil",
+    # validation/rewriter.py renames the model file's entry point by token.
+    "libcst>=1.8.0",
+    "requests",
+    "rich",
+    "termcolor",
+    "tqdm",
+]
+
+[project.optional-dependencies]
+pytorch = [
+    "numpy",
+    "Pillow",
+    "safetensors>=0.4.3",
+    # FLOORS, not exact pins, with ONE exception: torch/torchvision are capped
+    # below the next minor, so the torch the SDK validates a model on locally
+    # is the minor every training image runs (tracebloc-engine pins
+    # `torch==2.15.0` in use_cases/requirements*.txt). Uncapped, pip once took
+    # 2.14.1 while the cluster ran 2.13.0. The cap moves in
+    # the same change set as the engine's pin; tests/test_torch_matches_training_image.py
+    # holds it. The rest of the engine's exact pins stay in tracebloc-engine.
+    # The floor is the image minor's first release. Every version below 2.13.0
+    # carries GHSA-rrmf-rvhw-rf47 / CVE-2025-3000 (memory corruption via
+    # `torch.jit.script`), so the CVE floor sits below this one and binds no
+    # longer. torchvision's floor moves in lockstep: `torchvision 0.29.0`
+    # requires `torch==2.14.0`. 0.29.1 relaxes that to `torch>=2.14.0`, so
+    # torch's own cap is what holds the minor.
+    "torch>=2.15.0,<2.16",
+    "torchvision>=0.29.2,<0.30",
+    "torchmetrics>=1.9.0",
+    "timm>=1.0.26",
+    "pycox>=0.3.0",
+    "pytorch-forecasting>=1.4.0",
+    "transformers>=5.8.0",
+    "peft>=0.19.1",
+    "torchao>=0.17.0",
+]
+sklearn = [
+    "numpy",
+    "scikit-learn>=1.8.0",
+    # interpret-core, not the `interpret` metapackage: `interpret`
+    # has no module of its own — it only pulls interpret-core plus ~127 MB of
+    # dash / plotly / notebook tooling no uploaded model file uses. `import
+    # interpret` (the EBM glassbox path) is provided by interpret-core.
+    "interpret-core>=0.6.9",
+    "catboost>=1.2.10",
+    "lightgbm>=4.6.0",
+    "xgboost-cpu>=3.2.0; sys_platform == 'linux'",
+    "xgboost>=3.2.0; sys_platform != 'linux'",
+]
+# Per-library boosting extras — restored in 0.8.1 (#142) so users can install a
+# single backend without pulling the full sklearn stack. Keep these in sync
+# with the pins in [sklearn].
+#
+# xgboost-cpu on Linux: the plain `xgboost` wheel hard-requires
+# `nvidia-nccl-cu12; platform_system == "Linux"` (~457 MB unpacked) that a
+# CPU-only install never uses. `xgboost-cpu` is the same `import xgboost` with
+# no nvidia deps. The marker split is because `xgboost-cpu` ships no macOS wheel
+# and non-Linux `xgboost` never pulls NCCL anyway, so macOS/Windows users stay
+# on the plain wheel.
+catboost = [
+    "catboost>=1.2.10",
+]
+lightgbm = [
+    "lightgbm>=4.6.0",
+]
+xgboost = [
+    "xgboost-cpu>=3.2.0; sys_platform == 'linux'",
+    "xgboost>=3.2.0; sys_platform != 'linux'",
+]
+lifelines = [
+    "lifelines>=0.30.3",
+    # tracebloc.downloads.lifelines_weights reads a multi-edge run's downloaded
+    # coefficients file, a SafeTensors container. Same floor as [pytorch].
+    "safetensors>=0.4.3",
+]
+# Heads-up for 3.13+: scikit-survival pulls `ecos`, whose newest release
+# (2.0.14) ships wheels only up to cp312, so pip falls back to building it
+# from its sdist and this extra needs a C toolchain there. Every other extra
+# resolves to prebuilt wheels on 3.13 and 3.14 (measured).
+scikit-survival = [
+    "scikit-survival>=0.27.0",
+]
+all = [
+    "tracebloc[pytorch,sklearn,lifelines,scikit-survival]",
+]
+# The training images' exact versions of every library above, which the
+# converter's version check holds a conversion to: `pip install
+# "tracebloc[training]"`. Generated from tracebloc/contracts/training_requirements.txt
+# by scripts/sync_training_extra.py; tests/test_sync_training_extra.py fails when
+# one moves without the other.
+# BEGIN training extra: generated by scripts/sync_training_extra.py, do not edit
+training = [
+    "numpy==2.4.6",
+    "pandas==2.3.3",
+    "psutil==7.0.0",
+    "requests==2.34.2",
+    "pillow==13.0.0",
+    "safetensors>=0.8.0",
+    "torch==2.15.0",
+    "torchvision==0.29.2",
+    "torchmetrics==1.9.0",
+    "timm==1.0.26",
+    "pycox==0.3.0",
+    "pytorch-forecasting==1.6.1",
+    "transformers==5.22.2",
+    "peft==0.19.1",
+    "torchao==0.17.0",
+    "scikit-learn==1.9.1",
+    "interpret-core==0.6.10",
+    "catboost==1.2.10",
+    "lightgbm==4.6.0",
+    "xgboost-cpu==3.2.0; sys_platform == 'linux'",
+    "xgboost==3.2.0; sys_platform != 'linux'",
+    "lifelines==0.30.3",
+    "scikit-survival==0.28.0",
+]
+# END training extra
+dev = [
+    # The test tools, at org-config's test-pins.yml versions (its scripts/test_pins.py
+    # holds these lines to them); coverage is pytest-cov's, pinned so it cannot float.
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "coverage==7.17.0",
+    # tests/test_check_result_contract.py validates tracebloc.checks' payload
+    # against the backend schema.
+    "jsonschema>=4.18",
+    # Test files read the workflow and mutation-row YAML with `import
+    # yaml` at module level, so they fail collection without it. Only [all]
+    # pulled it in (through transformers), which left `pip install -e .[dev]`
+    # short of a suite that collects.
+    "pyyaml>=6.0",
+    # tests/test_wheel_packages.py asks setuptools which packages the wheel
+    # ships. A 3.12+ environment has no setuptools unless something asks
+    # for it (build isolation keeps the build's copy out), so ask here, at
+    # the same floor as [build-system].
+    "setuptools>=77.0.0",
+    "mypy>=1.5",
+    "ruff==0.16.0",
+    # `make typecheck` runs it under [tool.pyright] below.
+    "pyright==1.1.414",
+    # `make lint` checks the layers contract under [tool.importlinter] below.
+    "import-linter==2.16",
+    # tests/convert/test_convert_tokenizers.py converts a SentencePiece .model and
+    # checks its ids against sentencepiece itself; transformers reads the
+    # .model through protobuf. Those tests fail, not skip, when CI lacks them.
+    "sentencepiece>=0.2.0",
+    "protobuf>=5.29.1",
+    # tests/convert_owncode/ builds and runs converted model code that imports
+    # einops, at the pin the training images ship. Those tests fail, not skip,
+    # when CI lacks it.
+    "einops==0.8.2",
+]
+
+[project.urls]
+Homepage = "https://tracebloc.io"
+
+# An allowlist of the import packages the wheel ships: the SDK, and only
+# the SDK (the pre-0.8.0 `tracebloc_package` shim was removed in 2.0.0).
+# pyproject discovery runs in namespace mode, so every directory
+# counts as a package whether or not it has an `__init__.py`; with no
+# `include` it shipped the repo's `tests/` and `scripts/` into site-packages
+# as top-level `tests` and `scripts` packages. A new public top-level package
+# has to be added here, and tests/test_wheel_packages.py holds the list.
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["tracebloc", "tracebloc.*"]
+
+# The backend's stage -> API URL contract (and its pin), which
+# tracebloc.config reads at import: a wheel or sdist without it cannot
+# import the SDK at all. tests/test_stage_urls_contract.py holds this line.
+# The training images' pins, which the converter's version check reads;
+# tests/test_convert_training_versions.py holds the txt line.
+# py.typed is the PEP 561 marker that has type checkers read the SDK's own
+# annotations; tests/test_py_typed.py builds the wheel and holds it.
+[tool.setuptools.package-data]
+tracebloc = ["contracts/*.json", "contracts/*.txt", "py.typed"]
+# The per-family notebook templates tracebloc.notebook renders; without them
+# notebook.render cannot render anything. tests/test_notebook_render.py
+# holds this line.
+"tracebloc.notebook" = ["templates/*.tpl"]
+
+
+# --- Pytest ---------------------------------------------------------------
+# Custom markers. Register here so ``-m "marker"`` filtering works and
+# pytest doesn't warn about unknown markers.
+
+[tool.pytest.ini_options]
+markers = [
+    "heavy: tests that need more than ~4 GB RAM (e.g. YOLO upload validation). Skipped in CI via ``pytest -m 'not heavy'``; run locally with bare ``pytest`` (default includes them).",
+    "real_producer: compares TaskCategory against data-ingestors' REAL published category enum over the network. DESELECTED unless ``-m`` names it (tests/conftest.py); the required ``tests (3.x)`` jobs select it with ``pytest -m real_producer`` and a minted read token, where an unreadable producer FAILS.",
+    "mutation: a mutation row, set by tests/conftest.py from .github/mutation-coverage.yml's rows: (tests/mutation_selection.py). DESELECTED unless ``-m`` names it; ``make mutation-nightly`` runs them weekly, never a pull request.",
+]
+
+
+# --- Ruff ----------------------------------------------------------------
+# `select` is the set held at zero: `make lint` and org-config's `quality / ruff`
+# fail on any finding. scripts/check_ruff_baseline.py adds E, F, B, BLE, UP, SIM,
+# PERF and T20 and holds their findings to ruff-baseline.json, which only goes
+# down (tracebloc/backend#9172); a rule at zero there can move into `select`.
+# Per-file-ignores call out the intentional exceptions we've accepted; add a
+# justification comment when extending.
+
+[tool.ruff]
+# The repo is written to about 100 columns, not ruff's default 88.
+# Only E501, in the baseline check, reads this.
+line-length = 100
+extend-exclude = [
+    # Example model files users upload — conventional "MyModel" / "Custom_loss"
+    # class names are part of the SDK's contract with user model files.
+    "tests/test_models",
+    # Characterization-corpus golden models (#292) — real user-model files
+    # copied byte-identical from model-zoo; same contract-naming exemption
+    # as tests/test_models (e.g. ``def MyModel()`` factory functions).
+    "tests/characterization/golden_models",
+]
+
+[tool.ruff.lint]
+select = ["N"]
+# `import torch.nn.functional as F` is universal ML convention.
+ignore = ["N812"]
+
+[tool.ruff.lint.per-file-ignores]
+# print() is how a script or a test reports; T20 is about library code.
+"scripts/**" = ["T20"]
+"tests/**" = ["T20"]
+
+# Deprecation helpers: module-level __getattr__/__dir__ are PEP 562 dunders.
+"tracebloc/compat/deprecation.py" = ["N807"]
+
+# Vendored byte-identical from tracebloc-engine (sync-survival-payload.sh): the
+# producer's typing style is its own, and an edit here breaks the pinned blob sha.
+"tracebloc/contracts/survival_payload.py" = ["UP"]
+
+# YOLO / vision math uses single-letter S, B, C, H, W variables per ML
+# convention (grid size, boxes, classes, height, width).
+"tracebloc/utils/detection_utils.py" = ["N803", "N806"]
+
+# sklearn / scikit-learn convention: feature matrix named X.
+"tracebloc/utils/tabular_classification_utils.py" = ["N806"]
+"tracebloc/utils/tabular_regression_utils.py" = ["N806"]
+"tracebloc/utils/time_series_utils.py" = ["N806"]
+"tracebloc/upload/scikit_survival_time_to_event.py" = ["N806"]
+
+# --- pyright (tracebloc/backend#9172) --------------------------------------
+# Strict over every module under tracebloc/, with no list of packages for PRs to
+# edit (tests/test_pyproject_layout.py). `make typecheck` holds the errors to
+# pyright-baseline.json, which only goes down (scripts/check_pyright_baseline.py).
+[tool.pyright]
+include = ["tracebloc"]
+typeCheckingMode = "strict"
+pythonVersion = "3.11"
+
+# --- import-linter (layers, tracebloc/backend#9172) -----------------------
+# `make lint` runs `lint-imports`. A layer may import any layer below it, never
+# one above, directly or through a chain; `validation` sits below `convert`, which
+# reads its header rules and rewriter. Each `ignore_imports` entry is an upward
+# import, one per line, sorted, with a trailing `# tracebloc/<repo>#N` comment
+# naming the ticket that removes it (tests/test_pyproject_layout.py); an entry
+# that no longer matches an import fails the contract, so the list only shrinks.
+
+[tool.importlinter]
+root_package = "tracebloc"
+
+[[tool.importlinter.contracts]]
+name = "tracebloc layers: facades on top, utils at the bottom"
+type = "layers"
+layers = [
+    "tracebloc.user",
+    "tracebloc.linking",
+    "tracebloc.training",
+    "tracebloc.upload",
+    "tracebloc.convert",
+    "tracebloc.validation",
+    "tracebloc.utils",
+]
+unmatched_ignore_imports_alerting = "error"
+ignore_imports = []

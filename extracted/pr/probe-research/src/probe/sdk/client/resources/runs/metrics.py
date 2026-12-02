@@ -6,6 +6,8 @@ from __future__ import annotations
 import builtins
 from collections.abc import Iterator
 from ...resource import Resource
+from ....delivery.transport.pages import iter_pages
+from ....delivery.transport.transport import Page
 import json
 from typing import Any
 from .....generated.models import (
@@ -137,11 +139,21 @@ class RunMetricsMixin:
             params["dimensions"] = json.dumps(dimensions)
         self.transport.request("DELETE", f"/v1/runs/{run_id}/series", params=params)
 
-    def run_series(self, run_id: str) -> list[dict]:
-        """Per-series summary for a run (key/kind/dimensions + first/last/min/max)."""
-        return self.transport.get(
+    def run_series(self, run_id: str, *, search: str | None = None) -> list[dict]:
+        """Per-series summary for a run (key/kind/dimensions + first/last/min/max): every series, the route's
+        pages followed to the end. `search` keeps keys containing it, any case."""
+        return list(iter_pages(self.transport, f"/v1/runs/{run_id}/series", _build_catalog_query(search=search)))
+
+    def run_series_page(
+        self, run_id: str, *, limit: int | None = None, cursor: str | None = None, search: str | None = None,
+        kind: str | None = None,
+    ) -> Page:
+        """One page of `run_series`, in (kind, key, dimensions) order; `next_cursor` (None on the last page) is
+        the `cursor` for the next. No `limit` = the server's largest page. `kind` keeps one kind (a server
+        older than the filter ignores it, so a caller still narrows the rows itself)."""
+        return self.transport.get_page(
             f"/v1/runs/{run_id}/series",
-            params={"source_read_contract": SOURCE_READ_CONTRACT},
+            params=_build_catalog_query(limit=limit, cursor=cursor, search=search, kind=kind),
         )
 
     def get_series_digests(self, run_id: str, keys: list[str], *, kind: str = "model") -> dict:
@@ -307,9 +319,28 @@ class RunMetricsMixin:
     def list_run_coordinates(self, run_id: str) -> list[dict]:
         """The run's coordinate catalog (0060): every non-empty coordinate any
         fact has landed on, with which fact tables have it — enumeration for
-        split/overlay pickers without scanning points/spans/artifacts. Bounded by
-        the series cap's cardinality arithmetic, so no pagination."""
-        return self.transport.get(f"/v1/runs/{run_id}/coordinates")
+        split/overlay pickers without scanning points/spans/artifacts. The
+        route's pages followed to the end."""
+        return list(iter_pages(self.transport, f"/v1/runs/{run_id}/coordinates"))
+
+    def run_coordinates_page(self, run_id: str, *, limit: int | None = None, cursor: str | None = None) -> Page:
+        """One page of `list_run_coordinates` in first-seen order; `next_cursor` (None on the last page) is the
+        `cursor` for the next. No `limit` = the server's largest page."""
+        query = {name: value for name, value in (("limit", limit), ("cursor", cursor)) if value is not None}
+        return self.transport.get_page(f"/v1/runs/{run_id}/coordinates", params=query)
+
+
+def _build_catalog_query(
+    *, limit: int | None = None, cursor: str | None = None, search: str | None = None, kind: str | None = None
+) -> dict:
+    """A `GET /v1/runs/{id}/series` query (`search` goes as `q`). No `limit`: the server's default page is its
+    largest."""
+    query: dict[str, Any] = {"source_read_contract": SOURCE_READ_CONTRACT}
+    # An empty `search` is no filter: the route refuses `q=` (at least one character).
+    for name, value in (("limit", limit), ("cursor", cursor), ("q", search or None), ("kind", kind or None)):
+        if value is not None:
+            query[name] = value
+    return query
 
 
 class MetricsResource(Resource):
@@ -332,9 +363,11 @@ class MetricsResource(Resource):
             ),
         )
 
-    def list_series(self, run_id: str) -> builtins.list[MetricSeriesOut]:
+    def list_series(self, run_id: str, *, search: str | None = None) -> builtins.list[MetricSeriesOut]:
         """`Client.run_series` as `MetricSeriesOut`s."""
-        return self._to_models(MetricSeriesOut, self._client.run_series(run_id))
+        # `search` only when asked: a Client subclass overriding the older `run_series(run_id)` keeps working.
+        rows = self._client.run_series(run_id) if search is None else self._client.run_series(run_id, search=search)
+        return self._to_models(MetricSeriesOut, rows)
 
     def get_grouped(
         self, run_id: str, key: str, *, kind: str | None = None, agg: str | None = None,

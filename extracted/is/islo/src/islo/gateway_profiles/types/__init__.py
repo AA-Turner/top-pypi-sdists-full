@@ -23,6 +23,7 @@ if typing.TYPE_CHECKING:
         GatewayRuleCreateContentFilter_Regex,
         GatewayRuleCreateContentFilter_SizeLimit,
     )
+    from .gateway_rule_create_tls_mode import GatewayRuleCreateTlsMode
     from .gateway_rule_update_content_filter import (
         GatewayRuleUpdateContentFilter,
         GatewayRuleUpdateContentFilter_ContentType,
@@ -30,6 +31,7 @@ if typing.TYPE_CHECKING:
         GatewayRuleUpdateContentFilter_Regex,
         GatewayRuleUpdateContentFilter_SizeLimit,
     )
+    from .gateway_rule_update_tls_mode import GatewayRuleUpdateTlsMode
 _dynamic_imports: typing.Dict[str, str] = {
     "GatewayProfileCreateIntegrationPolicy": ".gateway_profile_create_integration_policy",
     "GatewayProfileCreateIntegrationPolicy_All": ".gateway_profile_create_integration_policy",
@@ -42,11 +44,13 @@ _dynamic_imports: typing.Dict[str, str] = {
     "GatewayRuleCreateContentFilter_Judge": ".gateway_rule_create_content_filter",
     "GatewayRuleCreateContentFilter_Regex": ".gateway_rule_create_content_filter",
     "GatewayRuleCreateContentFilter_SizeLimit": ".gateway_rule_create_content_filter",
+    "GatewayRuleCreateTlsMode": ".gateway_rule_create_tls_mode",
     "GatewayRuleUpdateContentFilter": ".gateway_rule_update_content_filter",
     "GatewayRuleUpdateContentFilter_ContentType": ".gateway_rule_update_content_filter",
     "GatewayRuleUpdateContentFilter_Judge": ".gateway_rule_update_content_filter",
     "GatewayRuleUpdateContentFilter_Regex": ".gateway_rule_update_content_filter",
     "GatewayRuleUpdateContentFilter_SizeLimit": ".gateway_rule_update_content_filter",
+    "GatewayRuleUpdateTlsMode": ".gateway_rule_update_tls_mode",
 }
 
 
@@ -83,9 +87,11 @@ __all__ = [
     "GatewayRuleCreateContentFilter_Judge",
     "GatewayRuleCreateContentFilter_Regex",
     "GatewayRuleCreateContentFilter_SizeLimit",
+    "GatewayRuleCreateTlsMode",
     "GatewayRuleUpdateContentFilter",
     "GatewayRuleUpdateContentFilter_ContentType",
     "GatewayRuleUpdateContentFilter_Judge",
     "GatewayRuleUpdateContentFilter_Regex",
     "GatewayRuleUpdateContentFilter_SizeLimit",
+    "GatewayRuleUpdateTlsMode",
 ]

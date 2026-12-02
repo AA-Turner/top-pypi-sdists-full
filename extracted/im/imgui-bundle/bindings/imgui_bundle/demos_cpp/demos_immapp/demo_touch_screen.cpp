@@ -1,9 +1,10 @@
-// On a touch screen: the gestures of a phone, in the browser (the twin of demos_python/demos_immapp/demo_touch_screen.py)
+// On a touch screen: the gestures of a phone (the twin of demos_python/demos_immapp/demo_touch_screen.py)
 //
-// On a mobile or a tablet, Hello ImGui turns a finger into what its user expects: a swipe scrolls, a tap clicks, a held
-// finger opens a context menu, a pinch scales the app (its font), two fingers pan, and a keyboard button appears next
-// to a text field. Nothing to write in the app: the gestures come from RunnerParams::touchScrollMode, touchPinchMode
-// and touchLongPressIsRightClick. On a desktop, tick "Simulate a touch source" to try them with the mouse.
+// On a phone, a tablet or a touch laptop, Hello ImGui turns a finger into what its user expects: a swipe scrolls, a tap
+// clicks, a held finger opens a context menu, a pinch scales the app (its font) or zooms a plot, an image or a node
+// editor, two fingers pan, and a keyboard button appears next to a text field. Nothing to write in the app: the
+// gestures come from RunnerParams::touchConfig (ScrollMode, PinchScalesFont, LongPressIsRightClick...). On a desktop,
+// tick "Simulate a touch source" to try them with the mouse.
 #ifdef IMGUI_BUNDLE_WITH_IMPLOT
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "immapp/immapp.h"
@@ -11,6 +12,7 @@
 #include "implot/implot.h"
 #include "demo_utils/api_demos.h"
 #include "hello_imgui/hello_imgui.h"
+#include "imgui_touch/imgui_touch.h"
 #include "imgui.h"
 #include "imgui_stdlib.h"
 #ifdef IMGUI_BUNDLE_WITH_IMMVISION
@@ -28,34 +30,37 @@ const char* GESTURES = R"(
 - **Swipe** anywhere, on this text, on the button below or on a scroll bar: the content scrolls, with inertia, and a bounce at the end.
 - **Tap** a button: a click. **Hold** a slider a moment, then drag it.
 - **Hold** a word of this text half a second, until a ring shows, then lift: the menu of a right click (Copy, Select All). The same on the button: its menu.
-- **Pinch** with two fingers: the app (its font) scales.
+- **Pinch** with two fingers: the app (its font) scales. On a plot, an image or a node editor, the pinch zooms it.
 - **Drag with two fingers**: a right drag, which box-selects in the plot.
 - **Tap a text field**, then the keyboard button that appears under it: type, move the caret from the keyboard's space bar.
 
 > [!NOTE]
-> * Those gestures are only available when running an application with hello_imgui or immapp. They are not available when using your own backend / loop.
+> * Hello ImGui and ImmApp install them. With your own backend and loop, add them with [imgui_touch](https://github.com/pthom/imgui_touch): `ImGuiTouch::Setup()`.
 > * They are enabled by default. You do not need to change anything to get them.
-> * Configure them with `RunnerParams::touchScrollMode`, `touchPinchMode` and `touchLongPressIsRightClick`.
+> * Configure them with `RunnerParams::touchConfig` (`ScrollMode`, `PinchScalesFont`, `LongPressIsRightClick`...).
 )";
 
 const char* PLOTS = R"(
 - **Box select**: a right drag on a desktop, a **two-finger drag** on a touch screen.
+- **Zoom**: the mouse wheel on a desktop, a **pinch** on a touch screen, around the fingers.
 - **Pan**: a left drag on a desktop. With a finger, **hold** a moment, then drag (a swipe scrolls the page).
 - The guide lines and the box of the second plot: drag them the same way.
 - A double click (a double tap) fits the plot.
+
+> [!NOTE]
+> In Dear ImGui Bundle, ImPlot, ImPlot3D, ImmVision and the node editor take the pinch themselves. Another widget takes it with imgui_touch, right after it: `ImGuiTouch::ItemPinch()` returns the gesture; a widget that zooms with the wheel calls `ImGuiTouch::SetItemPinchAsWheel()` instead.
 )";
 
 const char* IMAGES = R"(
 - **The first image** resizes by its bottom right corner: hold the corner, then drag.
 - **The second one** pans by a drag (hold, then drag), and zooms with the mouse wheel or its + / - buttons.
-- A pinch scales the app, not the image.
+- A **pinch** zooms it too, around the fingers.
 )";
 
 const std::vector<std::string> BUTTON_NAMES = {"Mercury", "Venus", "Earth", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune"};
 constexpr float PHONE_WIDTH_EM = 26.f;  // on a desktop, the page shows in a column of this width: the layout of a phone
 
 // The state of the widgets
-bool simulateTouch = false;
 int clicks = 0;
 std::string menuChoice;
 float slider = 0.5f;
@@ -89,8 +94,6 @@ void Label(const char* name)
 void Page()
 {
     ImGuiIO& io = ImGui::GetIO();
-    if (simulateTouch)
-        io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
     if (pointsX.empty())
     {
         std::mt19937 rng(42);
@@ -113,9 +116,8 @@ void Page()
     ImGui::PopStyleColor();
     if (!(io.ConfigFlags & ImGuiConfigFlags_IsTouchScreen))
     {
-        // A desktop, in the browser too: the mouse plays the finger (the source applies to the events that follow)
-        if (ImGui::Checkbox("Simulate a touch source", &simulateTouch) && !simulateTouch)
-            io.AddMouseSourceEvent(ImGuiMouseSource_Mouse);
+        // A desktop, in the browser too: the mouse plays the finger
+        ImGui::Checkbox("Simulate a touch source", &ImGuiTouch::GetConfig().SimulateTouch);
         ImGui::SameLine();
         const char* source = io.MouseSource == ImGuiMouseSource_TouchScreen ? "touch screen"
                              : io.MouseSource == ImGuiMouseSource_Pen ? "pen" : "mouse";

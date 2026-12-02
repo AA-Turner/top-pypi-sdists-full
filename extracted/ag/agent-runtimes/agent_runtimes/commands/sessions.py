@@ -14,16 +14,16 @@ person's account: open or paused, it is the Operator's (its sessions API,
 ``/api/runtimes/v1/sessions`` through Runtimes, read with your token), its
 title and turns joined from the record; ended, it is the record's history
 (ai-agents). The CLI never opens a cloud session at the Operator: the
-opening entry its runtime writes to ai-agents (``POST /apps/records``) is
+opening entry its runtime writes to ai-agents (``POST /agents/records``) is
 what opens its ``AgentSession`` there (ai-agents calls the Operator; one
 writer). `transfer` moves one between the two under the same uid,
 `delete` deletes one, on this machine or, signed in, on Datalayer.
 
-A session is one conversation of one person with one application's agent,
-kept in the application's record: one id a person lists, resumes, swaps,
+A session is one conversation of one person with one agent's agent,
+kept in the agent's record: one id a person lists, resumes, swaps,
 clones, exports and ends — on the web, here, from the phone later. The verbs
-act on a runtime that runs the application, through its session API
-(``/api/v1/apps/sessions``): ``--server`` names it (``AGENT_RUNTIMES_URL``,
+act on a runtime that runs the agent, through its session API
+(``/api/v1/agents/sessions``): ``--server`` names it (``AGENT_RUNTIMES_URL``,
 else the local server on port 8000); ``--cloud`` signs the calls with the
 token ``datalayer login`` left (or ``DATALAYER_API_KEY``), for a runtime on
 Datalayer. The session id is the same in both, because the record is one.
@@ -44,6 +44,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import typer
 from rich.console import Console
 
+from agent_runtimes.agents.record import session_kind_label
+
 app = typer.Typer(
     name="sessions",
     help=(
@@ -62,8 +64,8 @@ DEFAULT_SERVER = "http://localhost:8000"
 
 #: The old verbs, retired: each answers with this sentence.
 RETIRED = {
-    "threads": "`agent apps threads` is retired: list your conversations with `agent sessions list [--app <id>]`.",
-    "feedback": "`agent apps feedback` is retired: read what people said of a conversation with `agent sessions feedback <uid>`.",
+    "threads": "`agent specs threads` is retired: list your conversations with `agent sessions list [--agent <id>]`.",
+    "feedback": "`agent specs feedback` is retired: read what people said of a conversation with `agent sessions feedback <uid>`.",
 }
 
 
@@ -76,7 +78,7 @@ def _server_option() -> Any:
         None,
         "--server",
         "-s",
-        help="The runtime that runs the application (AGENT_RUNTIMES_URL, else the local server).",
+        help="The runtime that runs the agent (AGENT_RUNTIMES_URL, else the local server).",
     )
 
 
@@ -145,7 +147,7 @@ def _ask(client: Any, method: str, path: str, **kwargs: Any) -> Any:
     import httpx
 
     try:
-        response = client.request(method, f"/api/v1/apps/sessions{path}", **kwargs)
+        response = client.request(method, f"/api/v1/agents/sessions{path}", **kwargs)
     except httpx.TransportError:
         # No runtime there: one sentence, never a traceback.
         base = str(getattr(client, "base_url", "") or DEFAULT_SERVER).rstrip("/")
@@ -165,7 +167,7 @@ def _record_listing(params: Dict[str, Any]) -> Dict[str, Any]:
     ones are the Operator's (``GET /api/runtimes/v1/sessions[?state=]``,
     `agent_runtimes.agent.cloud_sessions`), their titles and turns joined
     from the record; ``--state ended`` reads the record's history
-    (ai-agents' ``/apps/sessions?state=ended``). An Operator that does not
+    (ai-agents' ``/agents/sessions?state=ended``). An Operator that does not
     answer is a refusal: nothing falls back to the record. A test installs
     its own through :func:`use_record`.
     """
@@ -175,8 +177,8 @@ def _record_listing(params: Dict[str, Any]) -> Dict[str, Any]:
 
     from agent_runtimes.agent.cloud_sessions import CloudSessionsRefused, live_sessions
     from agent_runtimes.agent.launch import NotSignedIn, make_client
-    from agent_runtimes.apps.callers import VERIFIER
-    from agent_runtimes.apps.session_store import SessionStoreError, _list_sessions
+    from agent_runtimes.agents.callers import VERIFIER
+    from agent_runtimes.agents.session_store import SessionStoreError, _list_sessions
 
     try:
         _, token = make_client()
@@ -198,11 +200,11 @@ def _record_listing(params: Dict[str, Any]) -> Dict[str, Any]:
         live = asyncio.run(live_sessions(token, state))
     except CloudSessionsRefused as refused:
         raise SessionsRefused(str(refused)) from None
-    app_id = str(params.get("app") or "")
+    app_id = str(params.get("agentspec") or "")
     kept = [
         session
         for session in live
-        if (not app_id or app_id in (session["app_uid"], session["deployment_uid"]))
+        if (not app_id or app_id in (session["agentspec_uid"], session["deployment_uid"]))
         and (params.get("archived") or not session["archived"])
     ]
     limit = int(params.get("limit") or 50)
@@ -237,8 +239,8 @@ def session_line(session: Dict[str, Any]) -> str:
         for part in (
             str(session.get("uid") or ""),
             f"{session.get('state', ''):<6}",
-            # What it is a session of: an application, or an agent run as such.
-            f"{'agent' if session.get('kind') == 'agent' else 'app':<5}",
+            # What it is a session of: an agent, or a runtime agent.
+            f"{session_kind_label(session.get('kind')):<7}",
             str(session.get("agent") or ""),
             f"{turns} turn{'s' if turns != 1 else ''}",
             where,
@@ -281,7 +283,7 @@ def show_lines(session: Dict[str, Any]) -> List[str]:
         f"state      {session.get('state')}  turn {session.get('turn', 'idle')}  held {'yes' if session.get('held') else 'no'}",
         f"agent      {session.get('agent')}"
         + (f"  harness {session['harness']}" if session.get("harness") else ""),
-        f"app        {(session.get('app') or {}).get('id')}  version {(session.get('instance') or session.get('app') or {}).get('version')}",
+        f"agent      {(session.get('agentspec') or {}).get('id')}  version {(session.get('instance') or session.get('agentspec') or {}).get('version')}",
         f"turns      {session.get('turns')}",
         f"runs on    {json.dumps(session.get('runs_on')) if session.get('runs_on') else 'nothing'}",
         f"lineage    {json.dumps(session.get('lineage'))}",
@@ -375,13 +377,13 @@ def resume_command(row: Any) -> List[str]:
 
 
 def start_over_command(row: Any) -> List[str]:
-    """What opens a new session of the same agent or application, where this one lives."""
+    """What opens a new session of the same agent or agent, where this one lives."""
     from agent_runtimes.agent.paused import ON_DATALAYER
 
     place = "--cloud" if row.where == ON_DATALAYER else "--local"
-    if row.kind == "agent":
+    if row.kind == "runtime-agent":
         return ["-a", row.agent, place]
-    return ["apps", "run", row.app_uid] + (["--cloud"] if place == "--cloud" else [])
+    return ["specs", "run", row.agentspec_uid] + (["--cloud"] if place == "--cloud" else [])
 
 
 def agent_program() -> str:
@@ -408,8 +410,8 @@ def export_to_file(row: Any, token: str, folder: Optional[Path] = None) -> str:
     """A session written as a session file in the folder, from where it is kept."""
     import asyncio
 
-    from agent_runtimes.apps.record import session_from_entries
-    from agent_runtimes.apps.session_files import format_named
+    from agent_runtimes.agents.record import session_from_entries
+    from agent_runtimes.agents.session_files import format_named
 
     entries = asyncio.run(_place_of(row, token).entries(row.uid))
     described = session_from_entries(row.uid, [dict(entry) for entry in entries])
@@ -443,7 +445,7 @@ def end_session(row: Any, token: str) -> str:
                     "payload": {"state": "ended"},
                 }
             ],
-            {"app_uid": row.app_uid},
+            {"agentspec_uid": row.agentspec_uid},
         )
     )
     return f"Ended {row.uid}: its record stays, and it is not resumed. Clone it to go on from it."
@@ -459,7 +461,7 @@ def delete_session(uid: str, token: str, where: str = "") -> str:
 
     from agent_runtimes.agent.paused import ON_DATALAYER, ON_THIS_MACHINE
     from agent_runtimes.agent.transfer import OnDatalayer
-    from agent_runtimes.apps.session_store import FileSessionStore, SessionStoreError
+    from agent_runtimes.agents.session_store import FileSessionStore, SessionStoreError
 
     store = FileSessionStore()
     if where != ON_DATALAYER and store.delete(uid):
@@ -670,7 +672,7 @@ def sessions(
     """Your sessions. With nothing else: the picker of `agents`.
 
     Two groups, each a table: a session's uid, state, kind, agent or
-    application, turns, age and title. Listed: the sessions that run (open)
+    agent, turns, age and title. Listed: the sessions that run (open)
     and those you can go on with (paused); an ended one is not resumed, and
     is listed with --all. Piped, the tables are markdown.
 
@@ -805,7 +807,7 @@ def _delete_each() -> None:
 @app.command(name="list")
 def list_sessions(
     app_id: str = typer.Option(
-        "", "--app", help="One application's sessions, by its id."
+        "", "--agent", help="One agent's sessions, by its id."
     ),
     archived: bool = typer.Option(
         False, "--archived", help="The archived ones too; each is marked `archived`."
@@ -829,7 +831,7 @@ def list_sessions(
     """
     params: Dict[str, Any] = {"limit": limit}
     if app_id:
-        params["app"] = app_id
+        params["agentspec"] = app_id
     if archived:
         params["archived"] = "true"
     if state:
@@ -910,12 +912,12 @@ def resume(
     agent: str = typer.Option(
         "",
         "--agent",
-        help="The application's agent on the runtime, for a session it no longer holds.",
+        help="The agent's agent on the runtime, for a session it no longer holds.",
     ),
     server: Optional[str] = _server_option(),
     cloud: bool = _cloud_option(),
 ) -> None:
-    """Resume a paused session — held, or from its record on a runtime of its application."""
+    """Resume a paused session — held, or from its record on a runtime of its agent."""
     try:
         client = _client(server, cloud)
         response = _ask(client, "POST", f"/{uid}/resume", json={"agent": agent})
@@ -1110,7 +1112,7 @@ def import_(
         f"Imported as {answer['uid']} (paused, {answer['turns']} turn{'s' if answer['turns'] != 1 else ''}, "
         f"{answer['redactions']} redaction{'s' if answer['redactions'] != 1 else ''}"
         + (
-            f"; the file is version {versions['file']} of the application, this is {versions['current']}"
+            f"; the file is version {versions['file']} of the agent, this is {versions['current']}"
             if versions and versions.get("file") != versions.get("current")
             else ""
         )
@@ -1164,7 +1166,7 @@ def feedback(
 
 
 def retired(verb: str) -> str:
-    """The sentence a retired `agent apps` verb answers with."""
+    """The sentence a retired `agent specs` verb answers with."""
     return RETIRED[verb]
 
 

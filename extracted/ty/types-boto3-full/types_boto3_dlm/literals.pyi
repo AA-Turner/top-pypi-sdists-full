@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_boto3_dlm.literals import DefaultPoliciesTypeValuesType
+    from types_boto3_dlm.literals import CopyIntervalUnitValuesType
 
-    data: DefaultPoliciesTypeValuesType = "ALL"
+    data: CopyIntervalUnitValuesType = "DAYS"
     ```
 """
 
@@ -22,6 +22,7 @@ else:
     from typing_extensions import Literal
 
 __all__ = (
+    "CopyIntervalUnitValuesType",
     "DLMServiceName",
     "DefaultPoliciesTypeValuesType",
     "DefaultPolicyTypeValuesType",
@@ -31,6 +32,7 @@ __all__ = (
     "GettablePolicyStateValuesType",
     "IntervalUnitValuesType",
     "LocationValuesType",
+    "PolicyClassValuesType",
     "PolicyLanguageValuesType",
     "PolicyTypeValuesType",
     "RegionName",
@@ -43,6 +45,7 @@ __all__ = (
     "StageValuesType",
 )
 
+CopyIntervalUnitValuesType = Literal["DAYS", "HOURS"]
 DefaultPoliciesTypeValuesType = Literal["ALL", "INSTANCE", "VOLUME"]
 DefaultPolicyTypeValuesType = Literal["INSTANCE", "VOLUME"]
 EventSourceValuesType = Literal["MANAGED_CWE"]
@@ -51,6 +54,7 @@ ExecutionHandlerServiceValuesType = Literal["AWS_SYSTEMS_MANAGER"]
 GettablePolicyStateValuesType = Literal["DISABLED", "ENABLED", "ERROR"]
 IntervalUnitValuesType = Literal["HOURS"]
 LocationValuesType = Literal["CLOUD", "LOCAL_ZONE", "OUTPOST_LOCAL"]
+PolicyClassValuesType = Literal["MULTI_AVAILABILITY_ZONE_POLICY"]
 PolicyLanguageValuesType = Literal["SIMPLIFIED", "STANDARD"]
 PolicyTypeValuesType = Literal["EBS_SNAPSHOT_MANAGEMENT", "EVENT_BASED_POLICY", "IMAGE_MANAGEMENT"]
 ResourceLocationValuesType = Literal["CLOUD", "LOCAL_ZONE", "OUTPOST"]
@@ -74,6 +78,7 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",

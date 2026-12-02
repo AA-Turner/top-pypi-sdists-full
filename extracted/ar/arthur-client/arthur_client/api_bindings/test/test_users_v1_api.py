@@ -110,6 +110,13 @@ class TestUsersV1Api(unittest.TestCase):
         """
         pass
 
+    def test_revoke_organization_user_invite(self) -> None:
+        """Test case for revoke_organization_user_invite
+
+        Revoke User Invitation
+        """
+        pass
+
 
 if __name__ == '__main__':
     unittest.main()

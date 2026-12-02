@@ -1,0 +1,67 @@
+id: row-loop
+language: python
+severity: warning
+ignores: ["**/tests/**", "**/test_*.py", "**/*_test.py", "**/conftest.py"]
+message: iterrows() builds a Series for every row. Compute on whole columns instead, such as df["a"] * df["w"]. When each row has to become a Python object, loop over itertuples() or to_dict("records").
+rule:
+  pattern: $DF.iterrows()
+  inside:
+    any: [{ kind: for_statement }, { kind: for_in_clause }]
+    field: right
+---
+id: row-loop
+language: python
+severity: warning
+ignores: ["**/tests/**", "**/test_*.py", "**/*_test.py", "**/conftest.py"]
+message: A loop over rows runs Python once per row. Compute on whole columns instead, such as df["a"] * df["w"].
+rule:
+  all:
+    - any:
+        - pattern: $DF.itertuples($$$)
+        - pattern: $DF.to_dict("records")
+        - pattern: $DF.to_dict('records')
+        - pattern: $DF.to_dict(orient="records")
+        - pattern: $DF.to_dict(orient='records')
+    - any:
+        - inside:
+            kind: for_statement
+            field: right
+            all:
+              - has: { field: left, pattern: $ROW }
+              - not: { has: { field: body, stopBy: end, matches: row-passed-to-function } }
+        - inside:
+            kind: for_in_clause
+            field: right
+            all:
+              - has: { field: left, pattern: $ROW }
+              - not: { inside: { has: { field: body, any: [{ matches: row-passed-to-function }, { has: { stopBy: end, matches: row-passed-to-function } }] } } }
+utils:
+  row-passed-to-function:
+    kind: call
+    all:
+      - not:
+          has:
+            field: function
+            regex: '(^|\.)(append|extend|add|update|insert|print|len|int|float|str|bool|round|abs|min|max|sum|tuple|list|set|dict|sorted|any|all|isinstance|getattr)$'
+      - has:
+          field: arguments
+          has: { stopBy: end, kind: identifier, pattern: $ROW }
+---
+id: row-loop
+language: python
+severity: warning
+ignores: ["**/tests/**", "**/test_*.py", "**/*_test.py", "**/conftest.py"]
+message: A loop over row numbers runs Python once per row. Compute on whole columns instead, such as df["a"] * df["w"].
+rule:
+  kind: for_statement
+  all:
+    - has: { field: right, pattern: range(len($DF)) }
+    - has:
+        field: body
+        stopBy: end
+        any:
+          - pattern: $DF.iloc[$$$]
+          - pattern: $DF.loc[$$$]
+          - pattern: $DF.at[$$$]
+          - pattern: $DF.iat[$$$]
+          - pattern: $DF[$C][$I]

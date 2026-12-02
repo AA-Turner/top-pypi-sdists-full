@@ -1,22 +1,17 @@
 import base64
 import json
 import time
-from typing import Dict
-from urllib.parse import parse_qs
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qs, parse_qsl
 
 from jwkest import jws
 from jwkest.jwk import keyrep
 from jwkest.jws import JWS
 
-from oic.extension.signed_http_req import SignedHttpRequest
-from oic.extension.signed_http_req import ValidationError
+from oic.extension.signed_http_req import SignedHttpRequest, ValidationError
 from oic.oauth2 import error_response
-from oic.oic.message import AccessTokenRequest
-from oic.oic.message import AccessTokenResponse
+from oic.oic.message import AccessTokenRequest, AccessTokenResponse
 from oic.oic.provider import Provider
-from oic.utils.http_util import Response
-from oic.utils.http_util import get_post
+from oic.utils.http_util import Response, get_post
 
 __author__ = "regu0004"
 
@@ -27,21 +22,19 @@ class NonPoPTokenError(Exception):
 
 class PoPProvider(Provider):
     def __init__(self, *args, **kwargs):
-        super(PoPProvider, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
         # mapping from signed pop token to access token in db
-        self.access_tokens: Dict[JWS, str] = {}
+        self.access_tokens: dict[JWS, str] = {}
 
-    def token_endpoint(self, dtype="urlencoded", **kwargs):
+    def token_endpoint(self, request="", authn="", dtype="urlencoded", **kwargs):
         atr = AccessTokenRequest().deserialize(kwargs["request"], dtype)
-        resp = super(PoPProvider, self).token_endpoint(**kwargs)
+        resp = super().token_endpoint(**kwargs)
 
         if "token_type" not in atr or atr["token_type"] != "pop":
             return resp
 
-        client_public_key = base64.urlsafe_b64decode(atr["key"].encode("utf-8")).decode(
-            "utf-8"
-        )
+        client_public_key = base64.urlsafe_b64decode(atr["key"].encode("utf-8")).decode("utf-8")
         pop_key = json.loads(client_public_key)
         atr = AccessTokenResponse().deserialize(resp.message, method="json")
         data = self.sdb.read(atr["access_token"])
@@ -60,7 +53,7 @@ class PoPProvider(Provider):
         atr["token_type"] = "pop"  # nosec
         return Response(atr.to_json(), content="application/json")
 
-    def userinfo_endpoint(self, request, **kwargs):
+    def userinfo_endpoint(self, request="", **kwargs):
         access_token = self._parse_access_token(request)
         shr = SignedHttpRequest(self._get_client_public_key(access_token))
         http_signature = self._parse_signature(request)
@@ -77,24 +70,18 @@ class PoPProvider(Provider):
                 strict_headers_verification=False,
             )
         except ValidationError:
-            return error_response(
-                "access_denied", descr="Could not verify proof of " "possession"
-            )
+            return error_response("access_denied", descr="Could not verify proof of possession")
 
         return self._do_user_info(self.access_tokens[access_token], **kwargs)
 
     def _get_client_public_key(self, access_token):
         _jws = jws.factory(access_token)
         if _jws:
-            data = _jws.verify_compact(
-                access_token, self.keyjar.get_verify_key(owner="")
-            )
+            data = _jws.verify_compact(access_token, self.keyjar.get_verify_key(owner=""))
             try:
                 return keyrep(data["cnf"]["jwk"])
-            except KeyError:
-                raise NonPoPTokenError(
-                    "Could not extract public key as JWK from access token"
-                )
+            except KeyError as err:
+                raise NonPoPTokenError("Could not extract public key as JWK from access token") from err
 
         raise NonPoPTokenError("Unsigned access token, maybe not PoP?")
 
@@ -133,10 +120,7 @@ class PoPProvider(Provider):
             return request["query"]["access_token"]
         elif "access_token" in request["body"]:
             return parse_qs(request["body"])["access_token"][0]
-        elif (
-            "Authorization" in request["headers"]
-            and request["headers"]["Authorization"]
-        ):
+        elif "Authorization" in request["headers"] and request["headers"]["Authorization"]:
             auth_header = request["headers"]["Authorization"]
             if auth_header.startswith("pop "):
                 return auth_header[len("pop ") :]

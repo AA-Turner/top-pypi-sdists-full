@@ -48,12 +48,17 @@ __all__ = (
     "IdentityResolutionJobStatusType",
     "IncludeOptionsType",
     "IncludeType",
+    "IntentDomainType",
+    "IntentErrorCodeType",
+    "IntentFilterComparisonOperatorType",
+    "IntentTypeType",
     "JobScheduleDayOfTheWeekType",
     "LayoutTypeType",
     "ListDomainLayoutsPaginatorName",
     "ListDomainObjectTypesPaginatorName",
     "ListEventStreamsPaginatorName",
     "ListEventTriggersPaginatorName",
+    "ListIntentTypesPaginatorName",
     "ListObjectTypeAttributesPaginatorName",
     "ListRecommenderFiltersPaginatorName",
     "ListRecommenderRecipesPaginatorName",
@@ -208,6 +213,21 @@ IdentityResolutionJobStatusType = Literal[
 ]
 IncludeOptionsType = Literal["ALL", "ANY", "NONE"]
 IncludeType = Literal["ALL", "ANY", "NONE"]
+IntentDomainType = Literal["DEFAULT"]
+IntentErrorCodeType = Literal["INSUFFICIENT_DATA", "INTENT_NOT_ENABLED", "INTERNAL_SERVER_ERROR"]
+IntentFilterComparisonOperatorType = Literal[
+    "CONTAINS",
+    "EQUAL",
+    "EXCLUSIVE",
+    "GREATER_THAN",
+    "GREATER_THAN_OR_EQUAL",
+    "INCLUSIVE",
+    "LESS_THAN",
+    "LESS_THAN_OR_EQUAL",
+]
+IntentTypeType = Literal[
+    "LAST_SEARCH_INTENT", "PRICE_SENSITIVITY", "UPGRADE_UPSELL_PROPENSITY", "WEB_SESSION_SUMMARY"
+]
 JobScheduleDayOfTheWeekType = Literal[
     "FRIDAY", "MONDAY", "SATURDAY", "SUNDAY", "THURSDAY", "TUESDAY", "WEDNESDAY"
 ]
@@ -216,6 +236,7 @@ ListDomainLayoutsPaginatorName = Literal["list_domain_layouts"]
 ListDomainObjectTypesPaginatorName = Literal["list_domain_object_types"]
 ListEventStreamsPaginatorName = Literal["list_event_streams"]
 ListEventTriggersPaginatorName = Literal["list_event_triggers"]
+ListIntentTypesPaginatorName = Literal["list_intent_types"]
 ListObjectTypeAttributesPaginatorName = Literal["list_object_type_attributes"]
 ListRecommenderFiltersPaginatorName = Literal["list_recommender_filters"]
 ListRecommenderRecipesPaginatorName = Literal["list_recommender_recipes"]
@@ -455,6 +476,7 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
@@ -902,6 +924,7 @@ PaginatorName = Literal[
     "list_domain_object_types",
     "list_event_streams",
     "list_event_triggers",
+    "list_intent_types",
     "list_object_type_attributes",
     "list_recommender_filters",
     "list_recommender_recipes",

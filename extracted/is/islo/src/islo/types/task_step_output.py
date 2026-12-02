@@ -4,10 +4,12 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import UniversalBaseModel
+from .run_decision_step_action import RunDecisionStepAction
 from .snapshot_step_action import SnapshotStepAction
 from .task_step_output_exec import TaskStepOutputExec
 from .task_step_output_outputs import TaskStepOutputOutputs
 from .task_step_output_run_agent import TaskStepOutputRunAgent
+from .task_step_output_timeout import TaskStepOutputTimeout
 
 
 class TaskStepOutput(UniversalBaseModel):
@@ -21,49 +23,50 @@ class TaskStepOutput(UniversalBaseModel):
     explicit outputs list, requires every writer to claim.
     """
 
-    name: typing.Optional[str] = pydantic.Field(default=None)
-    """
-    Unique non-blank step name within the task.
-    """
-
-    workdir: typing.Optional[str] = pydantic.Field(default=None)
-    """
-    Override [run].workdir for this step. Supports {{name}} placeholders.
-    """
-
-    timeout: typing.Optional[int] = pydantic.Field(default=None)
-    """
-    Max wall-clock duration for this step in seconds.
-    """
-
-    user: typing.Optional[str] = None
-    exec: typing.Optional[TaskStepOutputExec] = pydantic.Field(default=None)
-    """
-    Shell command. Supports {{name}} placeholders in each argv element. Control plane sets $ISLO_OUTPUT to /dev/null when the step claims no output keys, or /tmp/islo_output.<job_run_id>.<random> when it claims keys. Write key=value lines (JSON after =, raw string fallback for type=string). Do not pre-create the file. Cap is 64 KiB.
-    """
-
-    run_agent: typing.Optional[TaskStepOutputRunAgent] = pydantic.Field(default=None)
-    """
-    Run an agent step. Session mode publishes claimed producer keys as structured JSON. Exec mode uses $ISLO_OUTPUT like exec.
-    """
-
-    snapshot: typing.Optional[SnapshotStepAction] = None
-    pause: typing.Optional[bool] = None
-    resume: typing.Optional[bool] = None
     delete: typing.Optional[bool] = None
-    upload: typing.Optional[str] = pydantic.Field(default=None)
-    """
-    Not implemented yet; do not author.
-    """
-
     download: typing.Optional[str] = pydantic.Field(default=None)
     """
     Not implemented yet; do not author.
     """
 
+    exec: typing.Optional[TaskStepOutputExec] = pydantic.Field(default=None)
+    """
+    Shell command. Supports {{name}} placeholders in each argv element. Control plane sets $ISLO_OUTPUT to /dev/null when the step claims no output keys, or /tmp/islo_output.<job_run_id>.<random> when it claims keys. Write key=value lines (JSON after =, raw string fallback for type=string). Do not pre-create the file. Cap is 64 KiB.
+    """
+
+    name: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    Unique non-blank step name within the task.
+    """
+
     outputs: typing.Optional[TaskStepOutputOutputs] = pydantic.Field(default=None)
     """
     Claim job output keys. List shortcut: outputs = ["summary"]. Table: [run.tasks.steps.outputs.summary] from = "agent_key", required = true.
+    """
+
+    pause: typing.Optional[bool] = None
+    resume: typing.Optional[bool] = None
+    run_agent: typing.Optional[TaskStepOutputRunAgent] = pydantic.Field(default=None)
+    """
+    Run an agent step. Session mode publishes claimed producer keys as structured JSON. Exec mode uses $ISLO_OUTPUT like exec.
+    """
+
+    run_decision: typing.Optional[RunDecisionStepAction] = None
+    snapshot: typing.Optional[SnapshotStepAction] = None
+    timeout: typing.Optional[TaskStepOutputTimeout] = pydantic.Field(default=None)
+    """
+    Max wall-clock duration: positive seconds or one s, m, h duration.
+    """
+
+    upload: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    Not implemented yet; do not author.
+    """
+
+    user: typing.Optional[str] = None
+    workdir: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    Override [run].workdir for this step. Supports {{name}} placeholders.
     """
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)

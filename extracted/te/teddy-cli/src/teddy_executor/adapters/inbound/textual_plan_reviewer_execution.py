@@ -5,6 +5,7 @@ import io
 import logging
 from typing import TYPE_CHECKING, Any
 
+from teddy_executor.core.domain.models.config_schema import ReadConfig
 from teddy_executor.core.utils.terminal import emit_user_message
 
 if TYPE_CHECKING:
@@ -40,7 +41,9 @@ def harvest_action_content(action: Any, instruction_marker: str) -> None:
         )
 
 
-def format_action_log(log: ActionLog) -> str:
+def format_action_log(
+    log: ActionLog, read_max_lines: int = ReadConfig.max_lines
+) -> str:
     """
     Formats an ActionLog entry using the global MarkdownReportFormatter to ensure
     exact formatting consistency with the final execution report.
@@ -73,45 +76,45 @@ def format_action_log(log: ActionLog) -> str:
         action_logs=[log],
     )
 
-    formatter = MarkdownReportFormatter()
+    formatter = MarkdownReportFormatter(read_max_lines=read_max_lines)
     return formatter.format(synthetic_report)
 
 
 def resolve_action_parameters(action: ActionData) -> dict[str, Any]:
     """Resolves the full set of parameters for an action, including defaults."""
+    from teddy_executor.adapters.inbound.textual_plan_reviewer_helpers import (
+        DESCRIPTION_DETAIL_KEY,
+    )
     from teddy_executor.core.domain.models.plan import (
         DEFAULT_SIMILARITY_THRESHOLD,
     )
 
-    # Base defaults for all actions
+    # Fallbacks keyed by name. A type's own key list below decides which of
+    # them it renders, so a destructive verb's flag never reaches another pane.
     defaults: dict[str, Any] = {
         "overwrite": False,
         "match_all": False,
         "allow_failure": False,
         "background": False,
+        "recursive": False,
         "timeout": 60.0,
         "similarity_threshold": DEFAULT_SIMILARITY_THRESHOLD,
     }
 
-    # Type-specific relevant parameters
+    # Type-specific relevant parameters. The description is not listed here: the
+    # pane renders it as its own last row from the action's field, so a parameter
+    # entry would only have existed to be cancelled.
     param_map = {
-        "CREATE": ["path", "overwrite", "description"],
-        "EDIT": ["path", "match_all", "similarity_threshold", "description"],
-        "EXECUTE": [
-            "command",
-            "allow_failure",
-            "background",
-            "timeout",
-            "tail",
-            "description",
-        ],
-        "READ": ["resource", "lines", "description"],
-        "RESEARCH": ["queries", "description"],
+        "CREATE": ["path", "overwrite"],
+        "EDIT": ["path", "match_all", "similarity_threshold"],
+        "EXECUTE": ["command", "allow_failure", "background", "timeout", "tail"],
+        "READ": ["resource", "lines"],
+        "RESEARCH": ["queries"],
+        "MOVE": ["source", "destination"],
+        "DELETE": ["path", "recursive"],
     }
 
     keys = param_map.get(action.type, [])
-    # Hide description from the detail view to reduce clutter
-    keys = [k for k in keys if k != "description"]
     resolved: dict[str, Any] = {}
     for key in keys:
         # Use provided value if exists, else fallback to default (if one exists for that key)
@@ -138,12 +141,22 @@ def resolve_action_parameters(action: ActionData) -> dict[str, Any]:
                 resolved["failed_command"] = log.failed_command
             # Details are intentionally omitted here; they are viewed via 'd' binding
 
+    # Appended after the executed-state rows above, so the description is the
+    # pane's last row in both states: an action's identity is not clutter, and
+    # the text a truncated tree row loses stays readable and correctable here.
+    if action.description:
+        resolved[DESCRIPTION_DETAIL_KEY] = action.description
+
     return resolved
 
 
 async def orchestrate_execution(app: ReviewerApp, node: Any, update_fn: Any) -> None:
     """Orchestrates the execution of a single action node."""
-    from teddy_executor.core.domain.models.plan import ActionData, ExecutionStatus
+    from teddy_executor.core.domain.models.plan import (
+        ActionData,
+        ExecutionStatus,
+        Plan,
+    )
 
     action: Any = node.data
     if (
@@ -152,6 +165,12 @@ async def orchestrate_execution(app: ReviewerApp, node: Any, update_fn: Any) -> 
         or action.state == ExecutionStatus.RUNNING
     ):
         return
+
+    # Recorded at resolution, so a hand-executed action carries the number of
+    # the moment it ran rather than the position it holds in the plan.
+    plan = getattr(app, "plan", None)
+    if isinstance(plan, Plan) and action.execution_sequence is None:
+        action.execution_sequence = plan.next_execution_sequence()
 
     action.state = ExecutionStatus.RUNNING
     app._refresh_node(node)
@@ -164,9 +183,22 @@ async def orchestrate_execution(app: ReviewerApp, node: Any, update_fn: Any) -> 
 
         from teddy_executor.core.domain.models.execution_report import ActionStatus
 
-        log = await anyio.to_thread.run_sync(
-            _execute_silently, app._action_dispatcher, action
+        # A hand-executed action runs on a worker thread while SIGINT is
+        # delivered to the main thread, so the guard must already be in its
+        # EXECUTING phase when the worker starts polling: a press then drains
+        # (the shell adapter kills the child and reports interrupted) instead of
+        # raising out of the dispatch. A caller that injects no guard keeps the
+        # previous behaviour unchanged.
+        interrupt_guard = getattr(app, "_interrupt_guard", None)
+        bracket = (
+            interrupt_guard.enter_executing()
+            if interrupt_guard is not None
+            else contextlib.nullcontext()
         )
+        with bracket:
+            log = await anyio.to_thread.run_sync(
+                _execute_silently, app._action_dispatcher, action
+            )
 
         action.executed, action.action_log = True, log
         action.state = (

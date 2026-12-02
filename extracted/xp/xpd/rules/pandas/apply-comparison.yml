@@ -1,0 +1,103 @@
+id: apply-comparison
+language: python
+severity: warning
+message: A comparison per value runs in Python. Write $NEW on the whole column.
+rule:
+  not: { matches: operand }
+  any:
+    - pattern: "$S.apply(lambda $X: $BODY)"
+    - pattern: "$S.map(lambda $X: $BODY)"
+constraints:
+  BODY: { matches: comparison }
+utils:
+  comparison:
+    kind: comparison_operator
+    all:
+      - has: { nthChild: 1, pattern: $X }
+      - has: { field: operators, regex: '^(<|<=|>|>=|==|!=)$' }
+      - not: { has: { nthChild: 3 } }
+      - not: { has: { nthChild: 2, any: [{ pattern: $X }, { has: { stopBy: end, pattern: $X } }] } }
+  operand:
+    inside:
+      any:
+        - kind: binary_operator
+        - kind: unary_operator
+        - kind: boolean_operator
+        - kind: not_operator
+        - kind: comparison_operator
+        - kind: attribute
+        - kind: subscript
+        - kind: await
+rewriters:
+  - id: parameter
+    rule: { kind: identifier, pattern: $X }
+    fix: $S
+transform:
+  NEW: { rewrite: { source: $BODY, rewriters: [parameter] } }
+fix: $NEW
+metadata: { fix: unsafe }
+---
+id: apply-comparison
+language: python
+severity: warning
+message: A comparison per value runs in Python. Write ($NEW) on the whole column.
+rule:
+  matches: operand
+  any:
+    - pattern: "$S.apply(lambda $X: $BODY)"
+    - pattern: "$S.map(lambda $X: $BODY)"
+constraints:
+  BODY: { matches: comparison }
+utils:
+  comparison:
+    kind: comparison_operator
+    all:
+      - has: { nthChild: 1, pattern: $X }
+      - has: { field: operators, regex: '^(<|<=|>|>=|==|!=)$' }
+      - not: { has: { nthChild: 3 } }
+      - not: { has: { nthChild: 2, any: [{ pattern: $X }, { has: { stopBy: end, pattern: $X } }] } }
+  operand:
+    inside:
+      any:
+        - kind: binary_operator
+        - kind: unary_operator
+        - kind: boolean_operator
+        - kind: not_operator
+        - kind: comparison_operator
+        - kind: attribute
+        - kind: subscript
+        - kind: await
+rewriters:
+  - id: parameter
+    rule: { kind: identifier, pattern: $X }
+    fix: $S
+transform:
+  NEW: { rewrite: { source: $BODY, rewriters: [parameter] } }
+fix: ($NEW)
+metadata: { fix: unsafe }
+---
+id: apply-comparison
+language: python
+severity: warning
+message: A membership test per value runs in Python. Write $S.isin($C) on the whole column.
+rule:
+  any:
+    - pattern: "$S.apply(lambda $X: $X in $C)"
+    - pattern: "$S.map(lambda $X: $X in $C)"
+constraints:
+  C: { not: { any: [{ kind: string }, { pattern: $X }, { has: { stopBy: end, pattern: $X } }] } }
+fix: $S.isin($C)
+metadata: { fix: unsafe }
+---
+id: apply-comparison
+language: python
+severity: warning
+message: A membership test per value runs in Python. Write ~$S.isin($C) on the whole column.
+rule:
+  any:
+    - pattern: "$S.apply(lambda $X: $X not in $C)"
+    - pattern: "$S.map(lambda $X: $X not in $C)"
+constraints:
+  C: { not: { any: [{ kind: string }, { pattern: $X }, { has: { stopBy: end, pattern: $X } }] } }
+fix: (~$S.isin($C))
+metadata: { fix: unsafe }

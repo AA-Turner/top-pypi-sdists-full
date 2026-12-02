@@ -1,0 +1,164 @@
+id: same-type-conversion
+language: python
+severity: warning
+message: $VALUE is a float already, because np.float64 is a subclass of float. Drop the float() around it.
+rule:
+  pattern: float($VALUE)
+  not:
+    any:
+      - inside:
+          stopBy: end
+          kind: return_statement
+          inside:
+            stopBy: end
+            kind: function_definition
+            has: { field: return_type, regex: '\bfloat\b' }
+      - inside:
+          stopBy: end
+          kind: assignment
+          has: { field: type, regex: '\bfloat\b' }
+  has:
+    field: arguments
+    has:
+      kind: call
+      pattern: $VALUE
+      all:
+        - has: { field: function, kind: attribute, has: { field: attribute, regex: ^(mean|median|std|var|corr|autocorr)$ } }
+        - not: { has: { field: arguments, has: { stopBy: end, kind: keyword_argument, has: { field: name, regex: ^(axis|level|dtype|out|keepdims)$ } } } }
+        - not: { has: { field: arguments, has: { any: [{ kind: integer }, { kind: tuple }] } } }
+  inside:
+    stopBy: end
+    kind: module
+    matches: numeric-file
+utils:
+  numeric-file:
+    all:
+      - has: { any: [{ kind: import_statement }, { kind: import_from_statement }], regex: \b(numpy|pandas)\b }
+      - not: { has: { any: [{ kind: import_statement }, { kind: import_from_statement }], regex: \b(torch|jax|tensorflow|xarray|cupy|dask|mlx|polars|sympy)\b } }
+fix: $VALUE
+metadata: { fix: unsafe }
+---
+id: same-type-conversion
+language: python
+severity: warning
+message: $VALUE is a float already, because np.float64 is a subclass of float. Drop the float() around it.
+rule:
+  pattern: float($VALUE)
+  not:
+    any:
+      - inside:
+          stopBy: end
+          kind: return_statement
+          inside:
+            stopBy: end
+            kind: function_definition
+            has: { field: return_type, regex: '\bfloat\b' }
+      - inside:
+          stopBy: end
+          kind: assignment
+          has: { field: type, regex: '\bfloat\b' }
+  has:
+    field: arguments
+    has:
+      kind: call
+      pattern: $VALUE
+      all:
+        - has:
+            field: function
+            kind: attribute
+            regex: ^(np|numpy)\.(linalg\.norm|sqrt|exp|expm1|log|log1p|log2|log10|hypot|mean|median|std|var|nanmean|nanmedian|nanstd|nanvar|percentile|quantile|nanpercentile|nanquantile|average|interp|trapezoid)$
+        - not: { has: { field: arguments, has: { stopBy: end, kind: keyword_argument, has: { field: name, regex: ^(axis|dtype|out|keepdims)$ } } } }
+fix: $VALUE
+metadata: { fix: unsafe }
+---
+id: same-type-conversion
+language: python
+severity: warning
+message: A division with / returns a float already. Drop the float() around it.
+rule:
+  pattern: float($A / $B)
+  not:
+    any:
+      - inside:
+          stopBy: end
+          kind: return_statement
+          inside:
+            stopBy: end
+            kind: function_definition
+            has: { field: return_type, regex: '\bfloat\b' }
+      - inside:
+          stopBy: end
+          kind: assignment
+          has: { field: type, regex: '\bfloat\b' }
+---
+id: same-type-conversion
+language: python
+severity: warning
+message: $VALUE is an int already. Drop the int() around it.
+rule:
+  pattern: int($VALUE)
+  has:
+    field: arguments
+    has:
+      pattern: $VALUE
+      any:
+        - kind: call
+          has: { field: function, kind: attribute, has: { field: attribute, regex: ^nunique$ } }
+        - kind: attribute
+          has: { field: attribute, regex: ^(size|ndim)$ }
+        - kind: subscript
+          has: { field: value, kind: attribute, has: { field: attribute, regex: ^shape$ } }
+fix: $VALUE
+metadata: { fix: safe }
+---
+id: same-type-conversion
+language: python
+severity: warning
+message: $VALUE is a str already. Drop the str() around it.
+rule:
+  pattern: str($VALUE)
+  has:
+    field: arguments
+    has:
+      pattern: $VALUE
+      any:
+        - kind: string
+          has: { kind: interpolation }
+        - kind: call
+          has:
+            field: function
+            kind: attribute
+            has:
+              field: attribute
+              regex: ^(isoformat|strftime|format|join|strip|lstrip|rstrip|lower|upper|title|casefold|removeprefix|removesuffix|read_text|decode|hexdigest|as_posix)$
+fix: $VALUE
+metadata: { fix: safe }
+---
+id: same-type-conversion
+language: python
+severity: warning
+message: $VALUE is a bool already. Drop the bool() around it.
+rule:
+  pattern: bool($VALUE)
+  has:
+    field: arguments
+    has:
+      pattern: $VALUE
+      any:
+        - kind: not_operator
+        - kind: comparison_operator
+          regex: \s(in|is)\s
+          not: { regex: '[<>=!]=|[<>]' }
+        - kind: call
+          has: { field: function, kind: identifier, regex: ^(isinstance|issubclass|callable|any|all|hasattr)$ }
+        - kind: call
+          has:
+            field: function
+            kind: attribute
+            has:
+              field: attribute
+              regex: ^(startswith|endswith|exists|is_file|is_dir|is_absolute|isdigit|isnumeric|isalpha|isidentifier)$
+        - kind: attribute
+          has: { field: attribute, regex: ^(empty|is_unique|is_monotonic_increasing|is_monotonic_decreasing)$ }
+fix: $VALUE
+metadata: { fix: safe }

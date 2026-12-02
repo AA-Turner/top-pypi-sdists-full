@@ -1,0 +1,168 @@
+"""A pool of pre-warmed, single-use runner processes.
+
+Importing pandas/pyarrow/duckdb can take seconds (much longer on Windows with
+on-access antivirus). Each idle worker has already paid that cost and is
+blocked on stdin; ``take()`` hands one out and immediately starts warming a
+replacement. Workers are never reused, so node isolation is unchanged. If the
+parent dies, the workers' stdin closes and they exit on their own.
+
+Workers start without exuvia's own settings and keys (``node_environ``):
+node code, which the agent may have written, has no use for the API or
+executor token, the database URL, package index credentials, the agent's
+model provider key or the output bucket's credentials, so it never sees them.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import signal
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from typing import Mapping
+
+# exuvia's own settings, which node code never needs: its tokens, database
+# URL, failure webhook and Portkey gateway (EXUVIA_*, PORTKEY_*), and a package
+# index's credentials, which only the installer uses. Each `_FILE` form too.
+OWN_PREFIXES = ("EXUVIA_", "PORTKEY_")
+INDEX_CREDENTIAL = re.compile(r"^UV_INDEX_[A-Z0-9_]+_(USERNAME|PASSWORD)(_FILE)?$")
+# The keys exuvia itself spends: the agent's model provider (llm.py), and,
+# when outputs go to a bucket (EXUVIA_ARTIFACT_STORE), that bucket's
+# credentials (artifacts.py). Node code, which the agent may have written,
+# would otherwise read the server's keys. A node that needs one of its own
+# gets it as a project, group or hub variable (envvars.py), which a run sets
+# on top of this environment. Without a bucket the AWS_* keys are not
+# exuvia's but the nodes' own, and they stay.
+PROVIDER_KEYS = frozenset({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENROUTER_API_KEY", "OPEN_ROUTER_KEY", "OPENAI_API_KEY"})
+STORE_KEYS = frozenset({"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"})
+
+
+def server_keys(env: Mapping[str, str]) -> frozenset[str]:
+    """The names in ``env`` that hold exuvia's own keys (see PROVIDER_KEYS),
+    each with its ``_FILE`` form."""
+    names = PROVIDER_KEYS | (STORE_KEYS if env.get("EXUVIA_ARTIFACT_STORE", "").strip() else frozenset())
+    return names | {f"{n}_FILE" for n in names}
+
+
+def node_environ(base: Mapping[str, str] | None = None, *, index: bool = True) -> dict[str, str]:
+    """``base`` (default: this process's environment) without exuvia's own
+    settings and keys: what a node's process starts from. ``index=False``
+    keeps package index credentials, for the installer (packages.py)."""
+    env = os.environ if base is None else base
+    keys = server_keys(env)
+    return {
+        k: v for k, v in env.items()
+        if not k.startswith(OWN_PREFIXES) and k not in keys and not (index and INDEX_CREDENTIAL.match(k))
+    }
+
+
+def kill(proc: "subprocess.Popen[bytes]") -> None:
+    """Kill a runner and every process it started. A node that shells out
+    (``subprocess.run``, a database client, ``curl``) leaves a child holding
+    the runner's output pipe: killing the runner alone leaves the run
+    waiting on that pipe for as long as the child lives, which is exactly
+    when a timeout or a cancel is needed. Each runner leads a process group
+    of its own (``_spawn``), so the group goes at once. On Windows only the
+    runner is killed."""
+    if sys.platform != "win32":
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+            return
+        except (ProcessLookupError, PermissionError):
+            pass  # no such group any more, or not one of ours: the runner itself, below
+    proc.kill()
+
+
+class WarmPool:
+    """``size`` idle runners, started in ``cwd``. A runner holds nothing of a
+    project until it is handed a spec (runner.execute moves into the
+    project's folder and takes its packages and variables from the spec), so
+    one pool can serve many projects: a hub's projects share one
+    (Hub.pool). Its ``cwd`` is then a folder of its own, not the hub's: the
+    warm imports search the folder a runner starts in, where a project
+    folder named like a library would shadow it."""
+
+    def __init__(self, cwd: Path, size: int):
+        self.cwd = cwd
+        self.size = max(0, size)
+        self._idle: list[subprocess.Popen[bytes]] = []
+        self._lock = threading.Lock()
+        self._closed = False
+        # One thread refills at a time: with one per take(), a burst of
+        # takes from many projects each saw the pool short and each started
+        # a runner, leaving far more than ``size`` idle afterwards.
+        self._refilling = False
+
+    def _spawn(self) -> subprocess.Popen[bytes]:
+        env = {**node_environ(), "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
+        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        self.cwd.mkdir(parents=True, exist_ok=True)
+        return subprocess.Popen(
+            [sys.executable, "-m", "exuvia.runner", "--warm"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            cwd=self.cwd,
+            env=env,
+            creationflags=flags,
+            # Its own session, so `kill` can end it with whatever it started.
+            # Ctrl-C in the terminal then reaches exuvia alone, which kills
+            # its runners as it closes (LocalExecutor.close).
+            start_new_session=sys.platform != "win32",
+        )
+
+    def _refill(self) -> None:
+        try:
+            while True:
+                with self._lock:
+                    self._idle = [p for p in self._idle if p.poll() is None]
+                    if self._closed or len(self._idle) >= self.size:
+                        self._refilling = False
+                        return
+                proc = self._spawn()
+                with self._lock:
+                    if self._closed:
+                        kill(proc)
+                        self._refilling = False
+                        return
+                    self._idle.append(proc)
+        except BaseException:
+            with self._lock:
+                self._refilling = False
+            raise
+
+    def _start_refill(self) -> None:
+        with self._lock:
+            if self._refilling or self._closed or not self.size:
+                return
+            self._refilling = True
+        threading.Thread(target=self._refill, daemon=True).start()
+
+    def start(self) -> None:
+        self._start_refill()
+
+    def idle(self) -> int:
+        """Runners waiting, warm or still warming."""
+        with self._lock:
+            return sum(1 for p in self._idle if p.poll() is None)
+
+    def take(self) -> subprocess.Popen[bytes]:
+        """A worker waiting for a spec path on stdin (warm if one is ready)."""
+        with self._lock:
+            while self._idle:
+                proc = self._idle.pop(0)
+                if proc.poll() is None:
+                    break
+            else:
+                proc = None
+        self._start_refill()
+        return proc or self._spawn()
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            idle, self._idle = self._idle, []
+        for p in idle:
+            kill(p)

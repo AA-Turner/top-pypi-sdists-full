@@ -1,0 +1,198 @@
+id: default-template
+language: python
+severity: info
+message: 'This file sets no template, and plotly then draws with its default "plotly", which fills the plot area with #E5ECF6 and drew 10 white grid lines on a scatter plot. That ink shows no data, and Tufte asks to erase non-data-ink. Default to the Warm Editorial template (`xpd api xpd/recipe/plotly-chart`) and set pio.templates.default once, or help the user pick or tailor a non-tinted theme (Warm Editorial, Slate Dark, Soft Grid, or Transparent) if they dislike those presets.'
+rule:
+  any: [{ kind: import_statement }, { kind: import_from_statement }]
+  all:
+    - any:
+        - has: { stopBy: end, kind: dotted_name, regex: '^plotly\.express$' }
+        - all: [{ has: { field: module_name, regex: '^plotly$' } }, { has: { stopBy: end, kind: dotted_name, regex: '^express$' } }]
+    - not: { follows: { stopBy: end, any: [{ kind: import_statement }, { kind: import_from_statement }], regex: 'plotly\.express|from plotly import [^\n]*express' } }
+    - inside:
+        kind: module
+        all:
+          - not: { regex: '(^|[^-a-zA-Z])template|plot_bgcolor|streamlit' }
+          - has: { stopBy: end, kind: call, has: { field: function, kind: attribute, all: [{ has: { field: object, matches: { px: { ALIAS: { pattern: $PX } } } } }, { has: { field: attribute, regex: '^[a-z]', not: { regex: '^(pie|treemap|sunburst|icicle|funnel_area|parallel_coordinates|parallel_categories|get_trendline_results|set_mapbox_access_token)$' } } }] } }
+utils:
+  pio:
+    any:
+      - { kind: attribute, regex: '^plotly\.io$' }
+      - kind: identifier
+        pattern: $PIO
+        inside:
+          stopBy: end
+          kind: module
+          has:
+            stopBy: end
+            kind: aliased_import
+            all:
+              - has: { field: alias, pattern: $PIO }
+              - any:
+                  - has: { field: name, regex: '^plotly\.io$' }
+                  - all: [{ has: { field: name, regex: '^io$' } }, { inside: { kind: import_from_statement, has: { field: module_name, regex: '^plotly$' } } }]
+  sets-template:
+    kind: assignment
+    has:
+      field: left
+      kind: attribute
+      any:
+        - all: [{ has: { field: attribute, regex: '^default$' } }, { has: { field: object, kind: attribute, all: [{ has: { field: attribute, regex: '^templates$' } }, { has: { field: object, matches: pio } }] } }]
+        - all: [{ has: { field: attribute, regex: '^template$' } }, { has: { field: object, kind: attribute, all: [{ has: { field: attribute, regex: '^defaults$' } }, { has: { field: object, matches: { px: { ALIAS: { pattern: $PX } } } } }] } }]
+metadata: { style: house, unlessImported: { matches: sets-template } }
+---
+id: default-template
+language: python
+severity: info
+message: 'This file sets no template, and plotly then draws with its default "plotly", which fills the plot area with #E5ECF6 and drew 10 white grid lines on a scatter plot. That ink shows no data, and Tufte asks to erase non-data-ink. Default to the Warm Editorial template (`xpd api xpd/recipe/plotly-chart`) and set pio.templates.default once, or help the user pick or tailor a non-tinted theme (Warm Editorial, Slate Dark, Soft Grid, or Transparent) if they dislike those presets.'
+rule:
+  any: [{ kind: import_statement }, { kind: import_from_statement }]
+  all:
+    - any:
+        - has: { stopBy: end, kind: dotted_name, regex: '^plotly\.graph_obj(ect)?s$' }
+        - all: [{ has: { field: module_name, regex: '^plotly$' } }, { has: { stopBy: end, kind: dotted_name, regex: '^graph_obj(ect)?s$' } }]
+    - not: { follows: { stopBy: end, any: [{ kind: import_statement }, { kind: import_from_statement }], regex: 'plotly\.graph_obj(ect)?s|from plotly import [^\n]*graph_obj(ect)?s' } }
+    - inside:
+        kind: module
+        all:
+          - not: { regex: '(^|[^-a-zA-Z])template|plot_bgcolor|streamlit' }
+          - not: { has: { stopBy: end, any: [{ kind: import_statement }, { kind: import_from_statement }], regex: 'plotly\.express|from plotly import [^\n]*express' } }
+          - has: { stopBy: end, kind: call, has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(Figure|FigureWidget)$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] } }
+          - not:
+              all:
+                - has: { stopBy: end, kind: attribute, all: [{ has: { field: attribute, regex: '^(Pie|Treemap|Sunburst|Icicle|Funnelarea|Parcoords|Parcats|Sankey|Table|Indicator)$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+                - not: { has: { stopBy: end, kind: attribute, all: [{ has: { field: attribute, regex: '^[A-Z]', not: { regex: '^(Pie|Treemap|Sunburst|Icicle|Funnelarea|Parcoords|Parcats|Sankey|Table|Indicator|Figure|FigureWidget|Layout|Frame)$' } } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] } }
+                - not: { has: { stopBy: end, kind: attribute, has: { field: attribute, regex: '^add_', not: { regex: '^add_(annotation|shape|layout_image|trace|traces|vline|hline|vrect|hrect)$' } } } }
+utils:
+  pio:
+    any:
+      - { kind: attribute, regex: '^plotly\.io$' }
+      - kind: identifier
+        pattern: $PIO
+        inside:
+          stopBy: end
+          kind: module
+          has:
+            stopBy: end
+            kind: aliased_import
+            all:
+              - has: { field: alias, pattern: $PIO }
+              - any:
+                  - has: { field: name, regex: '^plotly\.io$' }
+                  - all: [{ has: { field: name, regex: '^io$' } }, { inside: { kind: import_from_statement, has: { field: module_name, regex: '^plotly$' } } }]
+  sets-template:
+    kind: assignment
+    has:
+      field: left
+      kind: attribute
+      any:
+        - all: [{ has: { field: attribute, regex: '^default$' } }, { has: { field: object, kind: attribute, all: [{ has: { field: attribute, regex: '^templates$' } }, { has: { field: object, matches: pio } }] } }]
+metadata: { style: house, unlessImported: { matches: sets-template } }
+---
+id: default-template
+language: python
+severity: info
+message: 'pandas draws with plotly in this file and sets no template, and plotly then draws with its default "plotly", which fills the plot area with #E5ECF6 and drew 10 white grid lines on a scatter plot. That ink shows no data, and Tufte asks to erase non-data-ink. Default to the Warm Editorial template (`xpd api xpd/recipe/plotly-chart`) via plotly.io.templates.default, or help the user pick or tailor a non-tinted theme (Warm Editorial, Slate Dark, Soft Grid, or Transparent).'
+rule:
+  any: [{ kind: assignment }, { kind: call }]
+  all:
+    - any:
+        - all:
+            - has: { field: left, kind: attribute, regex: '(^|\.)options\.plotting\.backend$' }
+            - has: { field: right, kind: string, regex: '^["'']plotly["'']$' }
+        - all:
+            - has: { field: function, regex: '(^|\.)set_option$' }
+            - has: { field: arguments, regex: '^\(\s*["'']plotting\.backend["'']\s*,\s*["'']plotly["'']\s*\)$' }
+    - inside:
+        stopBy: end
+        kind: module
+        all:
+          - matches: pandas-draws-with-plotly
+          - not: { regex: '(^|[^-a-zA-Z])template|plot_bgcolor|streamlit' }
+          - not: { has: { stopBy: end, any: [{ kind: import_statement }, { kind: import_from_statement }], regex: 'plotly' } }
+          - has: { stopBy: end, kind: call, has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(line|bar|barh|area|scatter|box|hist)$' } }, { has: { field: object, kind: attribute, has: { field: attribute, regex: '^plot$' } } }] } }
+utils:
+  pio:
+    any:
+      - { kind: attribute, regex: '^plotly\.io$' }
+      - kind: identifier
+        pattern: $PIO
+        inside:
+          stopBy: end
+          kind: module
+          has:
+            stopBy: end
+            kind: aliased_import
+            all:
+              - has: { field: alias, pattern: $PIO }
+              - any:
+                  - has: { field: name, regex: '^plotly\.io$' }
+                  - all: [{ has: { field: name, regex: '^io$' } }, { inside: { kind: import_from_statement, has: { field: module_name, regex: '^plotly$' } } }]
+  sets-template:
+    kind: assignment
+    has:
+      field: left
+      kind: attribute
+      any:
+        - all: [{ has: { field: attribute, regex: '^default$' } }, { has: { field: object, kind: attribute, all: [{ has: { field: attribute, regex: '^templates$' } }, { has: { field: object, matches: pio } }] } }]
+        - all: [{ has: { field: attribute, regex: '^template$' } }, { has: { field: object, kind: attribute, all: [{ has: { field: attribute, regex: '^defaults$' } }, { has: { field: object, matches: { px: { ALIAS: { pattern: $PX } } } } }] } }]
+metadata: { style: house, unlessImported: { matches: sets-template } }
+---
+id: default-template
+language: python
+severity: info
+message: The template $T fills the plot area with a tint and drew 10 white grid lines on a scatter plot. That ink shows no data, and Tufte asks to erase non-data-ink. Default to Warm Editorial (`xpd api xpd/recipe/plotly-chart`), or help the user pick or tailor a non-tinted theme (Warm Editorial, Slate Dark, Soft Grid, or Transparent) if they dislike those presets.
+rule:
+  kind: string
+  pattern: $T
+  regex: '^["''](plotly|ggplot2|seaborn)["'']$'
+  any:
+    - inside:
+        kind: keyword_argument
+        all:
+          - has: { field: name, regex: '^(layout_)?template$' }
+          - inside:
+              kind: argument_list
+              inside:
+                kind: call
+                any:
+                  - has: { field: function, kind: attribute, has: { field: object, matches: { px: { ALIAS: { pattern: $PX } } } } }
+                  - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(Layout|Figure|FigureWidget)$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+                  - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^update_layout$' } }, { has: { field: object, matches: figure } }] }
+    - inside:
+        kind: assignment
+        field: right
+        has: { field: left, kind: attribute, all: [{ has: { field: attribute, regex: '^default$' } }, { has: { field: object, kind: attribute, all: [{ has: { field: attribute, regex: '^templates$' } }, { has: { field: object, matches: pio } }] } }] }
+utils:
+  pio:
+    any:
+      - { kind: attribute, regex: '^plotly\.io$' }
+      - kind: identifier
+        pattern: $PIO
+        inside:
+          stopBy: end
+          kind: module
+          has:
+            stopBy: end
+            kind: aliased_import
+            all:
+              - has: { field: alias, pattern: $PIO }
+              - any:
+                  - has: { field: name, regex: '^plotly\.io$' }
+                  - all: [{ has: { field: name, regex: '^io$' } }, { inside: { kind: import_from_statement, has: { field: module_name, regex: '^plotly$' } } }]
+  figure-type:
+    kind: type
+    has: { kind: attribute, all: [{ has: { field: attribute, regex: '^Figure(Widget)?$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+  figure-expr:
+    any:
+      - matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } }
+      - kind: call
+        all:
+          - has: { field: function, kind: attribute, has: { field: attribute, regex: '^(update_|add_|for_each_)' } }
+          - has: { stopBy: { not: { any: [{ kind: call }, { kind: attribute }] } }, matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } } }
+  figure:
+    any:
+      - matches: figure-expr
+      - { kind: identifier, pattern: $FIG }
+fix: '"simple_white"'
+metadata: { style: house, fix: unsafe, holds: { FIG: { any: [{ matches: figure-expr }, { matches: figure-type }] } } }

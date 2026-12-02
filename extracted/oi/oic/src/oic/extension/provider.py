@@ -1,53 +1,36 @@
+import hmac
 import json
 import logging
+import re
 import socket
-from typing import Dict
-from urllib.parse import parse_qs
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from jwkest import b64e
 
 from oic import rndstr
-from oic.exception import FailedAuthentication
-from oic.exception import ModificationForbidden
-from oic.exception import RestrictionError
-from oic.exception import UnknownAssertionType
-from oic.exception import UnSupported
+from oic.exception import (
+    FailedAuthentication,
+    ModificationForbidden,
+    RestrictionError,
+    UnknownAssertionType,
+    UnSupported,
+)
 from oic.extension.client import CC_METHOD
-from oic.extension.message import ClientRegistrationError
-from oic.extension.message import ExtensionMessageFactory
-from oic.extension.message import InvalidRedirectUri
-from oic.extension.message import MissingPage
-from oic.oauth2 import TokenErrorResponse
-from oic.oauth2 import compact
-from oic.oauth2 import provider
-from oic.oauth2.exception import CapabilitiesMisMatch
-from oic.oauth2.exception import VerificationError
-from oic.oauth2.message import ErrorResponse
-from oic.oauth2.message import by_schema
+from oic.extension.message import ClientRegistrationError, ExtensionMessageFactory, InvalidRedirectUri, MissingPage
+from oic.oauth2 import TokenErrorResponse, compact, provider, redirect_authz_error
+from oic.oauth2.exception import CapabilitiesMisMatch, VerificationError
+from oic.oauth2.message import ErrorResponse, by_schema
 from oic.oauth2.provider import Endpoint
 from oic.oic import PREFERENCE2PROVIDER
-from oic.oic.provider import RegistrationEndpoint
-from oic.oic.provider import secret
+from oic.oic.provider import RegistrationEndpoint, secret
 from oic.utils import restrict
-from oic.utils.authn.client import AuthnFailure
-from oic.utils.authn.client import UnknownAuthnMethod
-from oic.utils.authn.client import get_client_id
-from oic.utils.authn.client import valid_client_info
-from oic.utils.http_util import OAUTH2_NOCACHE_HEADERS
-from oic.utils.http_util import BadRequest
-from oic.utils.http_util import Forbidden
-from oic.utils.http_util import NoContent
-from oic.utils.http_util import Response
-from oic.utils.http_util import Unauthorized
-from oic.utils.keyio import KeyBundle
-from oic.utils.keyio import KeyJar
+from oic.utils.authn.client import AuthnFailure, UnknownAuthnMethod, get_client_id, valid_client_info
+from oic.utils.http_util import OAUTH2_NOCACHE_HEADERS, BadRequest, Forbidden, NoContent, Response
+from oic.utils.keyio import KeyBundle, KeyJar
 from oic.utils.sanitize import sanitize
-from oic.utils.sdb import AccessCodeUsed
-from oic.utils.sdb import AuthnEvent
+from oic.utils.sdb import AccessCodeUsed, AuthnEvent
 from oic.utils.time_util import utc_time_sans_frac
-from oic.utils.token_handler import NotAllowed
-from oic.utils.token_handler import TokenHandler
+from oic.utils.token_handler import NotAllowed, TokenHandler
 
 __author__ = "roland"
 
@@ -69,6 +52,14 @@ AUTH_METHODS_SUPPORTED = [
     "client_secret_jwt",
     "private_key_jwt",
 ]
+
+# RFC 7636, section 4.1: code-verifier = 43*128unreserved
+# Also used for code_challenge: BASE64URL (section 4.2) is a subset of it.
+PKCE_VALUE_RE = re.compile(r"[A-Za-z0-9\-._~]{43,128}")
+
+
+def _is_pkce_value(value):
+    return isinstance(value, str) and PKCE_VALUE_RE.fullmatch(value) is not None
 
 
 class ClientInfoEndpoint(Endpoint):
@@ -175,10 +166,10 @@ class Provider(provider.Provider):
             self.capabilities = self.provider_features()
         self.baseurl = baseurl or name
         self.hostname = hostname or socket.gethostname()
-        self.kid: Dict[str, Dict[str, str]] = {"sig": {}, "enc": {}}
+        self.kid: dict[str, dict[str, str]] = {"sig": {}, "enc": {}}
         self.config = config or {}
         self.behavior = behavior or {}
-        self.token_policy: Dict[str, Dict[str, Dict[str, int]]] = {
+        self.token_policy: dict[str, dict[str, dict[str, int]]] = {
             "access_token": {},
             "refresh_token": {},
         }
@@ -204,9 +195,7 @@ class Provider(provider.Provider):
         else:
             self.lifetime_policy = lifetime_policy
 
-        self.token_handler = TokenHandler(
-            self.baseurl, self.token_policy, keyjar=self.keyjar
-        )
+        self.token_handler = TokenHandler(self.baseurl, self.token_policy, keyjar=self.keyjar)
 
     @staticmethod
     def _uris_to_tuples(uris):
@@ -226,7 +215,7 @@ class Provider(provider.Provider):
         _uri = []
         for url, query in items:
             if query:
-                _uri.append("%s?%s" % (url, query))
+                _uri.append("{}?{}".format(url, query))
             else:
                 _uri.append(url)
         return _uri
@@ -244,9 +233,7 @@ class Provider(provider.Provider):
             msg = "Failed to load client keys: {}"
             logger.error(msg.format(sanitize(request.to_dict())))
             logger.error("%s", err)
-            error = ClientRegistrationError(
-                error="invalid_configuration_parameter", error_description="%s" % err
-            )
+            error = ClientRegistrationError(error="invalid_configuration_parameter", error_description="{}".format(err))
             return Response(
                 error.to_json(),
                 content="application/json",
@@ -291,8 +278,7 @@ class Provider(provider.Provider):
             self.token_policy[ttyp][cid] = pol
 
     def create_new_client(self, request, restrictions):
-        """
-        Create new client based on request and restrictions.
+        """Create new client based on request and restrictions.
 
         :param request: The Client registration request
         :param restrictions: Restrictions on the client
@@ -315,7 +301,7 @@ class Provider(provider.Provider):
         # If I support client info endpoint
         if ClientInfoEndpoint in self.endp:
             _cinfo["registration_access_token"] = rndstr(32)
-            _cinfo["registration_client_uri"] = "%s%s%s?client_id=%s" % (
+            _cinfo["registration_client_uri"] = "{}{}{}?client_id={}".format(
                 self.name,
                 self.client_info_url,
                 ClientInfoEndpoint.etype,
@@ -357,17 +343,13 @@ class Provider(provider.Provider):
                         if request[_pref] not in self.capabilities[_prov]:
                             raise CapabilitiesMisMatch("Not allowed {}".format(_pref))
                     else:
-                        if not set(request[_pref]).issubset(
-                            set(self.capabilities[_prov])
-                        ):
+                        if not set(request[_pref]).issubset(set(self.capabilities[_prov])):
                             raise CapabilitiesMisMatch("Not allowed {}".format(_pref))
 
     def client_info(self, client_id):
         _cinfo = self.cdb[client_id].copy()
         if not valid_client_info(_cinfo):
-            err = ErrorResponse(
-                error="invalid_client", error_description="Invalid client secret"
-            )
+            err = ErrorResponse(error="invalid_client", error_description="Invalid client secret")
             return BadRequest(err.to_json(), content="application/json")
 
         try:
@@ -410,8 +392,7 @@ class Provider(provider.Provider):
         self.cdb[client_id] = _cinfo
 
     def verify_client(self, environ, areq, authn_method, client_id=""):
-        """
-        Verify the client based on credentials.
+        """Verify the client based on credentials.
 
         :param environ: WSGI environ
         :param areq: The request
@@ -424,45 +405,38 @@ class Provider(provider.Provider):
         try:
             method = self.client_authn_methods[authn_method]
         except KeyError:
-            raise UnSupported()
+            raise UnSupported from None
         return method(self).verify(environ, client_id=client_id)
 
     def consume_software_statement(self, software_statement):
         return {}
 
     def registration_endpoint(self, **kwargs):
-        """
-        Perform dynamic client registration.
+        """Perform dynamic client registration.
 
         :param request: The request
         :param authn: Client authentication information
         :param kwargs: extra keyword arguments
         :return: A Response instance
         """
-        _request = self.server.message_factory.get_request_type(
-            "registration_endpoint"
-        )().deserialize(kwargs["request"], "json")
+        _request = self.server.message_factory.get_request_type("registration_endpoint")().deserialize(
+            kwargs["request"], "json"
+        )
         try:
             _request.verify(keyjar=self.keyjar)
         except InvalidRedirectUri as err:
-            msg = ClientRegistrationError(
-                error="invalid_redirect_uri", error_description="%s" % err
-            )
+            msg = ClientRegistrationError(error="invalid_redirect_uri", error_description="{}".format(err))
             return BadRequest(msg.to_json(), content="application/json")
         except (MissingPage, VerificationError) as err:
-            msg = ClientRegistrationError(
-                error="invalid_client_metadata", error_description="%s" % err
-            )
+            msg = ClientRegistrationError(error="invalid_client_metadata", error_description="{}".format(err))
             return BadRequest(msg.to_json(), content="application/json")
 
         # If authentication is necessary at registration
         if self.authn_at_registration:
             try:
-                self.verify_client(
-                    kwargs["environ"], _request, self.authn_at_registration
-                )
+                self.verify_client(kwargs["environ"], _request, self.authn_at_registration)
             except (AuthnFailure, UnknownAssertionType):
-                return Unauthorized()
+                return self.invalid_token_response()
 
         client_restrictions = {}  # type: ignore
         if "parsed_software_statement" in _request:
@@ -474,21 +448,16 @@ class Provider(provider.Provider):
         try:
             client_id = self.create_new_client(_request, client_restrictions)
         except CapabilitiesMisMatch as err:
-            msg = ClientRegistrationError(
-                error="invalid_client_metadata", error_description="%s" % err
-            )
+            msg = ClientRegistrationError(error="invalid_client_metadata", error_description="{}".format(err))
             return BadRequest(msg.to_json(), content="application/json")
         except RestrictionError as err:
-            msg = ClientRegistrationError(
-                error="invalid_client_metadata", error_description="%s" % err
-            )
+            msg = ClientRegistrationError(error="invalid_client_metadata", error_description="{}".format(err))
             return BadRequest(msg.to_json(), content="application/json")
 
         return self.client_info(client_id)
 
     def client_info_endpoint(self, method="GET", **kwargs):
-        """
-        Operations on this endpoint are switched through the use of different HTTP methods.
+        """Operations on this endpoint are switched through the use of different HTTP methods.
 
         :param method: HTTP method used for the request
         :param kwargs: keyword arguments
@@ -501,37 +470,31 @@ class Provider(provider.Provider):
             return BadRequest("Missing query component")
 
         if _id not in self.cdb:
-            return Unauthorized()
+            return self.invalid_token_response()
 
         # authenticated client
         try:
-            self.verify_client(
-                kwargs["environ"], kwargs["request"], "bearer_header", client_id=_id
-            )
+            self.verify_client(kwargs["environ"], kwargs["request"], "bearer_header", client_id=_id)
         except (AuthnFailure, UnknownAssertionType):
-            return Unauthorized()
+            return self.invalid_token_response()
 
         if method == "GET":
             return self.client_info(_id)
         elif method == "PUT":
             try:
-                _request = self.server.message_factory.get_request_type(
-                    "update_endpoint"
-                )().from_json(kwargs["request"])
+                _request = self.server.message_factory.get_request_type("update_endpoint")().from_json(
+                    kwargs["request"]
+                )
             except ValueError as err:
                 return BadRequest(str(err))
 
             try:
                 _request.verify()
             except InvalidRedirectUri as err:
-                msg = ClientRegistrationError(
-                    error="invalid_redirect_uri", error_description="%s" % err
-                )
+                msg = ClientRegistrationError(error="invalid_redirect_uri", error_description="{}".format(err))
                 return BadRequest(msg.to_json(), content="application/json")
             except (MissingPage, VerificationError) as err:
-                msg = ClientRegistrationError(
-                    error="invalid_client_metadata", error_description="%s" % err
-                )
+                msg = ClientRegistrationError(error="invalid_client_metadata", error_description="{}".format(err))
                 return BadRequest(msg.to_json(), content="application/json")
 
             try:
@@ -543,30 +506,67 @@ class Provider(provider.Provider):
             try:
                 del self.cdb[_id]
             except KeyError:
-                return Unauthorized()
+                return self.invalid_token_response()
             else:
                 return NoContent()
 
+    def auth_init(self, request):
+        info = super().auth_init(request)
+        if isinstance(info, Response):
+            return info
+
+        # RFC 7636, section 4.4.1: reject an unsupported transformation up front.
+        # The client and redirect_uri have been verified at this point.
+        areq = info["areq"]
+        if "code_challenge_method" in areq:
+            method = areq["code_challenge_method"]
+            if not isinstance(method, str) or method not in CC_METHOD:
+                logger.error("Unsupported PKCE code_challenge_method")
+                return redirect_authz_error(
+                    "invalid_request",
+                    info["redirect_uri"],
+                    "Unsupported code_challenge_method",
+                    areq.get("state", ""),
+                    areq["response_type"],
+                )
+        return info
+
     @staticmethod
-    def verify_code_challenge(
-        code_verifier, code_challenge, code_challenge_method="S256"
-    ):
-        """
-        Verify a PKCE (RFC7636) code challenge.
+    def verify_code_challenge(code_verifier, code_challenge, code_challenge_method="S256"):
+        """Verify a PKCE (RFC7636) code challenge.
 
         :param code_verifier: The origin
         :param code_challenge: The transformed verifier used as challenge
-        :return:
+        :param code_challenge_method: The transformation used for the challenge
+        :return: True on success, an error `Response` otherwise
         """
-        _h = CC_METHOD[code_challenge_method](code_verifier.encode("ascii")).digest()
-        _cc = b64e(_h)
-        if _cc.decode("ascii") != code_challenge:
-            logger.error("PCKE Code Challenge check failed")
-            err = TokenErrorResponse(
-                error="invalid_request", error_description="PCKE check failed"
-            )
-            return Response(err.to_json(), content="application/json", status_code=401)
+        # All three values come from client requests (the challenge and method via the
+        # stored authorization request), so they can have any type and content.
+        hash_method = None
+        if isinstance(code_challenge_method, str):
+            hash_method = CC_METHOD.get(code_challenge_method)
+        if hash_method is None:
+            logger.error("PKCE Code Challenge check failed: unsupported code_challenge_method")
+            return Provider._pkce_error("PKCE check failed")
+        if not _is_pkce_value(code_verifier):
+            logger.error("PKCE Code Challenge check failed: malformed code_verifier")
+            return Provider._pkce_error("PKCE check failed")
+        if not _is_pkce_value(code_challenge):
+            logger.error("PKCE Code Challenge check failed: malformed code_challenge")
+            return Provider._pkce_error("PKCE check failed")
+
+        # Both values are pure ASCII now, so encoding cannot fail
+        _cc = b64e(hash_method(code_verifier.encode("ascii")).digest())
+        if not hmac.compare_digest(_cc, code_challenge.encode("ascii")):
+            logger.error("PKCE Code Challenge check failed")
+            return Provider._pkce_error("PKCE check failed")
         return True
+
+    @staticmethod
+    def _pkce_error(description):
+        # RFC 7636, section 4.6 and RFC 6749, section 5.2
+        err = TokenErrorResponse(error="invalid_grant", error_description=description)
+        return BadRequest(err.to_json(), content="application/json")
 
     def do_access_token_response(self, access_token, atinfo, state, refresh_token=None):
         _tinfo = {
@@ -591,31 +591,30 @@ class Provider(provider.Provider):
         try:
             _info = self.sdb[areq["code"]]
         except KeyError:
-            err = TokenErrorResponse(
-                error="invalid_grant", error_description="Unknown access grant"
-            )
-            return Response(
-                err.to_json(), content="application/json", status="401 Unauthorized"
-            )
+            err = TokenErrorResponse(error="invalid_grant", error_description="Unknown access grant")
+            return BadRequest(err.to_json(), content="application/json")
 
         authzreq = json.loads(_info["authzreq"])
-        if "code_verifier" in areq:
-            try:
-                _method = authzreq["code_challenge_method"]
-            except KeyError:
-                _method = "S256"
+        if "code_challenge" in authzreq:
+            # RFC 7636, section 4.6: a code bound to a challenge needs a matching verifier
+            if "code_verifier" not in areq:
+                logger.error("PKCE code_verifier missing")
+                return self._pkce_error("Missing code_verifier")
 
-            resp = self.verify_code_challenge(
-                areq["code_verifier"], authzreq["code_challenge"], _method
-            )
-            if resp:
+            _method = authzreq.get("code_challenge_method", "S256")
+            resp = self.verify_code_challenge(areq["code_verifier"], authzreq["code_challenge"], _method)
+            if resp is not True:
                 return resp
+        elif "code_verifier" in areq:
+            # RFC 9700, section 2.1.1: prevent PKCE downgrade attacks
+            logger.error("PKCE code_verifier sent for a code issued without code_challenge")
+            return self._pkce_error("No PKCE code_challenge for this grant")
 
         if "state" in areq:
             if self.sdb[areq["code"]]["state"] != areq["state"]:
                 logger.error("State value mismatch")
-                err = TokenErrorResponse(error="unauthorized_client")
-                return Unauthorized(err.to_json(), content="application/json")
+                err = TokenErrorResponse(error="invalid_grant", error_description="State values do not match.")
+                return BadRequest(err.to_json(), content="application/json")
 
         resp = self.token_scope_check(areq, _info)
         if resp:
@@ -625,8 +624,8 @@ class Provider(provider.Provider):
         # verify that the one given here is the correct one.
         if "redirect_uri" in _info and areq["redirect_uri"] != _info["redirect_uri"]:
             logger.error("Redirect_uri mismatch")
-            err = TokenErrorResponse(error="unauthorized_client")
-            return Unauthorized(err.to_json(), content="application/json")
+            err = TokenErrorResponse(error="invalid_grant", error_description="Redirect_uris do not match.")
+            return BadRequest(err.to_json(), content="application/json")
 
         issue_refresh = False
         if "scope" in authzreq and "offline_access" in authzreq["scope"]:
@@ -634,27 +633,19 @@ class Provider(provider.Provider):
                 issue_refresh = True
 
         try:
-            _tinfo = self.sdb.upgrade_to_token(
-                areq["code"], issue_refresh=issue_refresh
-            )
+            _tinfo = self.sdb.upgrade_to_token(areq["code"], issue_refresh=issue_refresh)
         except AccessCodeUsed:
-            err = TokenErrorResponse(
-                error="invalid_grant", error_description="Access grant used"
-            )
-            return Response(
-                err.to_json(), content="application/json", status="401 Unauthorized"
-            )
+            err = TokenErrorResponse(error="invalid_grant", error_description="Access grant used")
+            return BadRequest(err.to_json(), content="application/json")
 
-        logger.debug("_tinfo: %s" % _tinfo)
+        logger.debug("_tinfo: %s", _tinfo)
 
         atr_class = self.server.message_factory.get_response_type("token_endpoint")
         atr = atr_class(**by_schema(atr_class, **_tinfo))
 
-        logger.debug("AccessTokenResponse: %s" % atr)
+        logger.debug("AccessTokenResponse: %s", atr)
 
-        return Response(
-            atr.to_json(), content="application/json", headers=OAUTH2_NOCACHE_HEADERS
-        )
+        return Response(atr.to_json(), content="application/json", headers=OAUTH2_NOCACHE_HEADERS)
 
     def client_credentials_grant_type(self, areq):
         _at = self.token_handler.get_access_token(
@@ -662,9 +653,7 @@ class Provider(provider.Provider):
         )
         _info = self.token_handler.token_factory.get_info(_at)
         try:
-            _rt = self.token_handler.get_refresh_token(
-                self.baseurl, _info["access_token"], "client_credentials"
-            )
+            _rt = self.token_handler.get_refresh_token(self.baseurl, _info["access_token"], "client_credentials")
         except NotAllowed:
             atr = self.do_access_token_response(_at, _info, areq["state"])
         else:
@@ -673,8 +662,7 @@ class Provider(provider.Provider):
         return Response(atr.to_json(), content="application/json")
 
     def password_grant_type(self, areq):
-        """
-        Token authorization using Resource owner password credentials.
+        """Token authorization using Resource owner password credentials.
 
         RFC6749 section 4.3
         """
@@ -683,13 +671,11 @@ class Provider(provider.Provider):
             authn, authn_class_ref = self.pick_auth(areq, "any")
         except IndexError:
             err = TokenErrorResponse(error="invalid_grant")
-            return Unauthorized(err.to_json(), content="application/json")
-        identity, _ts = authn.authenticated_as(
-            username=areq["username"], password=areq["password"]
-        )
+            return BadRequest(err.to_json(), content="application/json")
+        identity, _ts = authn.authenticated_as(username=areq["username"], password=areq["password"])
         if identity is None:
             err = TokenErrorResponse(error="invalid_grant")
-            return Unauthorized(err.to_json(), content="application/json")
+            return BadRequest(err.to_json(), content="application/json")
         # We are returning a token
         areq["response_type"] = ["token"]
         authn_event = AuthnEvent(
@@ -702,14 +688,10 @@ class Provider(provider.Provider):
         _at = self.sdb.upgrade_to_token(self.sdb[sid]["code"], issue_refresh=True)
         atr_class = self.server.message_factory.get_response_type("token_endpoint")
         atr = atr_class(**by_schema(atr_class, **_at))
-        return Response(
-            atr.to_json(), content="application/json", headers=OAUTH2_NOCACHE_HEADERS
-        )
+        return Response(atr.to_json(), content="application/json", headers=OAUTH2_NOCACHE_HEADERS)
 
     def refresh_token_grant_type(self, areq):
-        at = self.token_handler.refresh_access_token(
-            self.baseurl, areq["access_token"], "refresh_token"
-        )
+        at = self.token_handler.refresh_access_token(self.baseurl, areq["access_token"], "refresh_token")
 
         atr_class = self.server.message_factory.get_response_type("token_endpoint")
         atr = atr_class(**by_schema(atr_class, **at))
@@ -734,8 +716,7 @@ class Provider(provider.Provider):
         return allow
 
     def get_token_info(self, authn, req, endpoint):
-        """
-        Parse token for information.
+        """Parse token for information.
 
         :param authn:
         :param req:
@@ -743,16 +724,12 @@ class Provider(provider.Provider):
         """
         try:
             client_id = self.client_authn(self, req, authn)
-        except FailedAuthentication as err:
+        except (FailedAuthentication, AuthnFailure) as err:
+            # RFC 6749, section 5.2 (referenced by RFC 7009 and RFC 7662): client authentication failed
             logger.error("%s", err)
-            error = TokenErrorResponse(
-                error="unauthorized_client", error_description="%s" % err
-            )
-            return Response(
-                error.to_json(), content="application/json", status="401 Unauthorized"
-            )
+            return self.invalid_client_response(err)
 
-        logger.debug("{}: {} requesting {}".format(endpoint, client_id, req.to_dict()))
+        logger.debug("%s: %s requesting %s", endpoint, client_id, req.to_dict())
 
         try:
             token_type = req["token_type_hint"]
@@ -761,9 +738,7 @@ class Provider(provider.Provider):
                 _info = self.sdb.token_factory["access_token"].get_info(req["token"])
             except Exception:
                 try:
-                    _info = self.sdb.token_factory["refresh_token"].get_info(
-                        req["token"]
-                    )
+                    _info = self.sdb.token_factory["refresh_token"].get_info(req["token"])
                 except Exception:
                     return self._return_inactive()
                 else:
@@ -782,23 +757,18 @@ class Provider(provider.Provider):
         return client_id, token_type, _info
 
     def _return_inactive(self):
-        ir = self.server.message_factory.get_response_type("introspection_endpoint")(
-            active=False
-        )
+        ir = self.server.message_factory.get_response_type("introspection_endpoint")(active=False)
         return Response(ir.to_json(), content="application/json")
 
     def revocation_endpoint(self, authn="", request=None, **kwargs):
-        """
-        Implement RFC7009 allows a client to invalidate an access or refresh token.
+        """Implement RFC7009 allows a client to invalidate an access or refresh token.
 
         :param authn: Client Authentication information
         :param request: The revocation request
         :param kwargs:
         :return:
         """
-        trr = self.server.message_factory.get_request_type(
-            "revocation_endpoint"
-        )().deserialize(request, "urlencoded")
+        trr = self.server.message_factory.get_request_type("revocation_endpoint")().deserialize(request, "urlencoded")
 
         resp = self.get_token_info(authn, trr, "revocation_endpoint")
 
@@ -807,7 +777,7 @@ class Provider(provider.Provider):
         else:
             client_id, token_type, _info = resp
 
-        logger.info("{} token revocation: {}".format(client_id, trr.to_dict()))
+        logger.info("%s token revocation: %s", client_id, trr.to_dict())
 
         try:
             self.sdb.token_factory[token_type].invalidate(trr["token"])
@@ -817,17 +787,16 @@ class Provider(provider.Provider):
             return Response("OK")
 
     def introspection_endpoint(self, authn="", request=None, **kwargs):
-        """
-        Implement RFC7662.
+        """Implement RFC7662.
 
         :param authn: Client Authentication information
         :param request: The introspection request
         :param kwargs:
         :return:
         """
-        tir = self.server.message_factory.get_request_type(
-            "introspection_endpoint"
-        )().deserialize(request, "urlencoded")
+        tir = self.server.message_factory.get_request_type("introspection_endpoint")().deserialize(
+            request, "urlencoded"
+        )
 
         resp = self.get_token_info(authn, tir, "introspection_endpoint")
 
@@ -836,7 +805,7 @@ class Provider(provider.Provider):
         else:
             client_id, token_type, _info = resp
 
-        logger.info("{} token introspection: {}".format(client_id, tir.to_dict()))
+        logger.info("%s token introspection: %s", client_id, tir.to_dict())
 
         ir = self.server.message_factory.get_response_type("introspection_endpoint")(
             active=self.sdb.token_factory[token_type].is_valid(_info), **_info.to_dict()

@@ -12,7 +12,7 @@ from yaml import safe_load
 from .expression import Expression, Sentence, TextChunk
 from .parse_expression import parse_sentence
 from .trie import Trie
-from .util import fold_case, is_template, merge_dict, normalize_text
+from .util import fold_case, is_template, merge_dict, normalize_text, remove_punctuation
 
 _BREAK_WORDS_TABLE = str.maketrans("-_", "  ")
 
@@ -507,7 +507,9 @@ class Intents:
                                 ).items()
                             },
                             response=data_dict.get("response"),
-                            wildcard_list_names=wildcard_list_names,
+                            wildcard_list_names=_get_wildcard_list_names(
+                                wildcard_list_names, data_dict.get("lists", {})
+                            ),
                             metadata=data_dict.get("metadata"),
                             required_keywords=(
                                 {
@@ -545,6 +547,23 @@ class Intents:
             skip_words=input_dict.get("skip_words", []),
             settings=_parse_settings(input_dict.get("settings", {})),
         )
+
+
+def _get_wildcard_list_names(
+    wildcard_list_names: Set[str], local_lists: Dict[str, Any]
+) -> Set[str]:
+    """Add the wildcard lists of a data block to the top-level wildcard lists.
+
+    A local list replaces a top-level list with the same name.
+    """
+    if not local_lists:
+        return wildcard_list_names
+
+    return (wildcard_list_names - local_lists.keys()) | {
+        list_name
+        for list_name, list_dict in local_lists.items()
+        if list_dict.get("wildcard", False)
+    }
 
 
 def _parse_list(
@@ -633,4 +652,11 @@ def _maybe_parse_template(text: str, allow_template: bool = True) -> Expression:
     if allow_template and is_template(text):
         return parse_sentence(text).expression
 
-    return TextChunk(normalize_text(text))
+    # Incoming text is normalized *and* punctuation-stripped before matching
+    # (normalize_for_matching). A plain value keeps its punctuation unless it is
+    # stripped the same way here, so an internal abbreviation period -- e.g. a
+    # media title or entity name like "Sgt. Pepper" or "Mr. Coffee" -- leaves a
+    # "." in the stored chunk that "Sgt Pepper" can never match. remove_punctuation
+    # runs after normalize_text so both sides are derived the same way, and it
+    # preserves initialisms ("A.C. Milan") exactly as the match path does.
+    return TextChunk(remove_punctuation(normalize_text(text)))

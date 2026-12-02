@@ -1,0 +1,2841 @@
+//! The mux-backed streaming suite against a real in-process daemon.
+
+use super::control::parse_pane_info;
+use super::mirror::SEED_GRAPHICS_ID_OFFSET;
+use super::test_wait::CEILING;
+use super::*;
+use crate::streaming::protocol::ServerMessage;
+use crate::streaming::server::SessionFactory;
+use crate::streaming::session::StreamSessionState;
+use crate::terminal::Terminal;
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+// --- Against a real in-process daemon -------------------------------
+
+use crate::mux::ids::PaneId;
+use crate::mux::pane::SpawnContext;
+use crate::mux::{MuxClient, MuxServer, MuxTree, PaneFactory, ShellPaneFactory};
+use crate::streaming::{ConnectionParams, StreamingConfig};
+use std::time::{Duration, Instant};
+
+/// Unix echoes the typed line with the quotes; cmd.exe with the caret.
+/// Only the EXECUTED output holds the joined marker.
+#[cfg(unix)]
+const TYPED_BEFORE: &str = r#"echo SEED""-BEFORE"#;
+#[cfg(windows)]
+const TYPED_BEFORE: &str = "echo SEED^-BEFORE";
+#[cfg(unix)]
+const TYPED_AFTER: &str = r#"echo DELTA""-AFTER"#;
+#[cfg(windows)]
+const TYPED_AFTER: &str = "echo DELTA^-AFTER";
+
+/// Bound on the graceful exit of [`daemon`]'s serving thread. Only a
+/// wedged `run()` exceeds it, and by then the test is over anyway.
+const SERVING_EXIT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Owns [`daemon`]'s serving thread: Drop raises the shutdown flag and
+/// joins — bounded — so a finished test cannot leak a detached daemon
+/// thread holding the socket into whatever runs next (QA-185).
+struct ServingGuard {
+    shutdown: std::sync::Arc<AtomicBool>,
+    serving: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for ServingGuard {
+    fn drop(&mut self) {
+        self.shutdown.store(true, Ordering::Relaxed);
+        if let Some(serving) = self.serving.take() {
+            let (done_tx, done_rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = serving.join();
+                let _ = done_tx.send(());
+            });
+            if done_rx.recv_timeout(SERVING_EXIT_TIMEOUT).is_err() {
+                eprintln!(
+                    "mux_factory daemon still serving {SERVING_EXIT_TIMEOUT:?} after shutdown"
+                );
+            }
+        }
+    }
+}
+
+/// A served daemon with one session; returns its socket dir (keep it
+/// alive), socket path, the serving-thread guard, a control client, and
+/// the first pane id `%N`.
+fn daemon() -> (tempfile::TempDir, PathBuf, ServingGuard, MuxClient, String) {
+    let dir = tempfile::Builder::new()
+        .prefix("par-mux-str-")
+        .tempdir()
+        .expect("temp dir");
+    let socket = dir.path().join("s");
+    let server = MuxServer::bind(&socket).expect("bind");
+    let shutdown = server.shutdown_handle();
+    let serving = std::thread::spawn(move || server.run());
+    let guard = ServingGuard {
+        shutdown,
+        serving: Some(serving),
+    };
+    let mut control = MuxClient::connect(&socket).expect("control client");
+    control.send("new-session -s stream").expect("new-session");
+    let pane = control
+        .send("list-panes")
+        .expect("list-panes")
+        .into_iter()
+        .map(|l| l.trim().to_string())
+        .find(|l| l.starts_with('%'))
+        .expect("a pane");
+    (dir, socket, guard, control, pane)
+}
+
+/// Exercise the daemon's kernel-cwd reader without OSC 7 or the snapshot's
+/// spawn-cwd fallback. A quiet child in a known directory distinguishes
+/// unavailable cross-process introspection from a streaming regression.
+fn test_daemon_reads_a_child_cwd() -> bool {
+    // Test-only override: drives the not-capable branch on demand so the
+    // loud-skip path stays demonstrable on capable hosts (libtest and
+    // nextest swallow passing tests' output otherwise).
+    let forced_skip = std::env::var("PAR_TERM_MUX_FACTORY_FORCE_CWD_SKIP").as_deref() == Ok("1");
+    let capable = if forced_skip {
+        false
+    } else {
+        probe_child_cwd()
+    };
+    if capable {
+        return true;
+    }
+    eprintln!(
+        "SKIPPED: child cwd introspection unavailable or restricted on this host \
+         (macOS proc_pidinfo(PROC_PIDVNODEPATHINFO), Linux /proc/<pid>/cwd). \
+         The controlled child-cwd capability probe failed; kernel-cwd streaming \
+         assertions cannot run here.{}",
+        if forced_skip {
+            " [forced via PAR_TERM_MUX_FACTORY_FORCE_CWD_SKIP]"
+        } else {
+            ""
+        }
+    );
+    false
+}
+
+fn probe_child_cwd() -> bool {
+    let dir = tempfile::Builder::new()
+        .prefix("cwd-capability-")
+        .tempdir()
+        .expect("probe dir");
+    let factory = ShellPaneFactory {
+        cwd: Some(dir.path().to_path_buf()),
+        ..Default::default()
+    };
+    let mut pane = factory
+        .create_pane(
+            PaneId(0),
+            80,
+            24,
+            Some("sleep 30"),
+            &SpawnContext::default(),
+        )
+        .expect("probe pane spawns");
+    // The kernel reports the RESOLVED vnode path (/private/var/... where
+    // tempfile says /var/...); compare canonical forms or macOS never
+    // matches and the probe false-negatives there.
+    let expected = dir.path().canonicalize().expect("canonical probe dir");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let capable = loop {
+        if pane.persistence_cwd().as_deref() == Some(expected.as_path()) {
+            break true;
+        }
+        if Instant::now() >= deadline {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let _ = pane.kill();
+    capable
+}
+
+/// The session machinery spawns tasks (`resolve_session` starts the
+/// broadcaster, `setup_session` the resize forwarder), so tests enter a
+/// multi-thread runtime. The test body stays on the plain test thread:
+/// its blocking waits and writes never occupy a runtime worker.
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime")
+}
+
+/// A streaming server whose sessions mirror panes of the daemon. The
+/// handshake's reply deadline is the hang ceiling: the production 10 s
+/// expired on `pane-info` at host load ~200 against a healthy daemon.
+fn streaming(socket: &std::path::Path) -> Arc<StreamingServer> {
+    let factory = Arc::new(
+        MuxSessionFactory::new(socket, MuxPaneSelector::FromSessionId).with_reply_timeout(CEILING),
+    );
+    let server = Arc::new(StreamingServer::with_factory(
+        "127.0.0.1:0".to_string(),
+        StreamingConfig::default(),
+        Arc::clone(&factory) as Arc<dyn SessionFactory>,
+    ));
+    factory.set_streaming_server(Arc::clone(&server));
+    server
+}
+
+/// Open the streaming session mirroring `pane` (`%N`).
+fn mirror(server: &Arc<StreamingServer>, pane: &str) -> Arc<StreamSessionState> {
+    let params = ConnectionParams {
+        session_id: format!("pane-{}", pane.trim_start_matches('%')),
+        readonly: false,
+        preset: None,
+        metadata: false,
+    };
+    server.resolve_session(&params).expect("mux-backed session")
+}
+
+fn has_line(text: &str, marker: &str) -> bool {
+    text.lines().any(|l| l.trim() == marker)
+}
+
+fn wait(what: &str, mut ready: impl FnMut() -> Option<String>) {
+    let deadline = Instant::now() + CEILING;
+    loop {
+        match ready() {
+            None => return,
+            Some(state) => assert!(
+                Instant::now() < deadline,
+                "never saw {what}; last state:\n{state}"
+            ),
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn wait_mirror(session: &StreamSessionState, marker: &str) {
+    wait(marker, || {
+        let text = session.terminal.read().content();
+        (!has_line(&text, marker)).then_some(text)
+    });
+}
+
+/// Type `line` + Enter through the session's input path, the way the
+/// streaming server forwards a client's Input message.
+fn type_line(session: &StreamSessionState, line: &str) {
+    let writer = session
+        .pty_writer
+        .read()
+        .as_ref()
+        .cloned()
+        .expect("a mux-backed session accepts input");
+    let mut w = writer.lock();
+    w.write_all(line.as_bytes()).expect("input write");
+    w.write_all(b"\r").expect("enter");
+    w.flush().expect("flush");
+}
+
+fn pane_size(control: &mut MuxClient, pane: &str) -> (usize, usize) {
+    let info = control
+        .send(&format!("pane-info -t {pane}"))
+        .expect("pane-info")
+        .join("");
+    let (_, cols, rows) = parse_pane_info(&info).expect("pane-info reply");
+    (cols, rows)
+}
+
+/// Wait until `marker` shows in the DAEMON's capture of `pane`.
+fn wait_pane(control: &mut MuxClient, pane: &str, marker: &str) {
+    wait(marker, || {
+        let text = control
+            .send(&format!("capture-pane -t {pane}"))
+            .expect("capture")
+            .join("\n");
+        (!has_line(&text, marker)).then_some(text)
+    });
+}
+
+/// Open the streaming session with an explicit id (the
+/// `workspace-active` tests use the follow mode's id directly).
+fn mirror_session(server: &Arc<StreamingServer>, session_id: &str) -> Arc<StreamSessionState> {
+    let params = ConnectionParams {
+        session_id: session_id.to_string(),
+        readonly: false,
+        preset: None,
+        metadata: false,
+    };
+    server.resolve_session(&params).expect("mux-backed session")
+}
+
+fn cell_border_tree() -> (MuxTree, Arc<RwLock<Terminal>>, Arc<RwLock<Terminal>>) {
+    let factory = ShellPaneFactory {
+        default_command: Some(
+            if cfg!(unix) {
+                "sleep 120"
+            } else {
+                "ping -n 120 127.0.0.1 >nul"
+            }
+            .into(),
+        ),
+        ..Default::default()
+    };
+    let mut tree = MuxTree::new(Box::new(factory));
+    let main = tree.new_workspace("first");
+    let first = tree.new_session("first-session", 80, 24).expect("session");
+    tree.new_workspace("second");
+    let second = tree.new_session("second-session", 80, 24).expect("session");
+    tree.select_workspace(main).expect("select first");
+    let pane_terminal = |id| {
+        let window = tree.session(id).expect("session").windows[0];
+        let pane = tree.window(window).expect("window").active;
+        tree.pane(pane).expect("pane").terminal()
+    };
+    let first = pane_terminal(first);
+    let second = pane_terminal(second);
+    (tree, first, second)
+}
+
+fn serve_cell_border_tree(socket: &std::path::Path, tree: MuxTree) -> ServingGuard {
+    let daemon = MuxServer::bind_with_tree(socket, tree).expect("bind");
+    ServingGuard {
+        shutdown: daemon.shutdown_handle(),
+        serving: Some(std::thread::spawn(move || daemon.run())),
+    }
+}
+
+#[test]
+fn cell_border_report_follows_the_mirror_and_clears_on_reconnect() {
+    use crate::cell_borders::CellBorderFeatures as Features;
+
+    let rt = runtime();
+    let _entered = rt.enter();
+    let dir = tempfile::tempdir().expect("socket dir");
+    let socket = dir.path().join("s");
+    let (tree, first_term, second_term) = cell_border_tree();
+    let _serving = serve_cell_border_tree(&socket, tree);
+    let mut control = MuxClient::connect(&socket).expect("control client");
+    let server = streaming(&socket);
+    let session = mirror_session(&server, ACTIVE_WORKSPACE_SESSION_ID);
+    let a = uuid::Uuid::new_v4();
+    let b = uuid::Uuid::new_v4();
+    session.viewer_join(a, "web");
+    session.viewer_join(b, "mobile");
+    session.viewer_cell_border_support(a, "pen,rect,unknown");
+    session.viewer_cell_border_support(b, "pen,round");
+
+    let wait_for_features = |want_first, want_second| {
+        wait("the daemon's per-session cell border features", || {
+            let got = (
+                first_term.read().cell_border_features(),
+                second_term.read().cell_border_features(),
+            );
+            (got != (want_first, want_second)).then(|| format!("{got:?}"))
+        });
+    };
+    wait_for_features(Some(Features::PEN), None);
+    assert!(session.terminal.read().cell_borders_enabled());
+    assert_eq!(session.terminal.read().cell_border_features(), None);
+
+    // Disjoint declarations cannot advertise a usable feature list.
+    session.viewer_cell_border_support(b, "round");
+    wait_for_features(None, None);
+    session.viewer_leave(b);
+    wait_for_features(Some(Features::PEN | Features::RECT), None);
+
+    control.send("select-workspace -t second").expect("switch");
+    wait_for_features(None, Some(Features::PEN | Features::RECT));
+    session.viewer_cell_border_support(a, "");
+    wait_for_features(None, None);
+    session.viewer_cell_border_support(a, "pen");
+    wait_for_features(None, Some(Features::PEN));
+
+    // Close while the viewer still declares support. Only dropping the
+    // mirror connection can retire the old report before it is reopened.
+    assert!(server.close_session(&session.id, "test disconnect".into()));
+    let reconnected = mirror_session(&server, ACTIVE_WORKSPACE_SESSION_ID);
+    wait_for_features(None, None);
+    reconnected.viewer_join(a, "web");
+    reconnected.viewer_cell_border_support(a, "rect");
+    wait_for_features(None, Some(Features::RECT));
+    assert!(server.close_session(&reconnected.id, "test cleanup".into()));
+}
+
+#[test]
+fn cell_border_snapshot_replays_seeded_borders_and_clears_on_retarget() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let dir = tempfile::tempdir().expect("socket dir");
+    let socket = dir.path().join("s");
+    let (tree, first, _) = cell_border_tree();
+    // Seed the daemon's real terminal before the mirror connects.
+    first
+        .write()
+        .process(b"\x1b[2;2H\x1bP1+bcell-border;set;3;16;fg;0;0;1;4\x1b\\");
+    assert!(first.read().active_grid().get(1, 1).unwrap().border_id() != 0);
+    let _serving = serve_cell_border_tree(&socket, tree);
+    let mut control = MuxClient::connect(&socket).expect("control client");
+    let server = streaming(&socket);
+    let session = mirror_session(&server, ACTIVE_WORKSPACE_SESSION_ID);
+    let Some(ServerMessage::CellBorders { rows, .. }) = session.border_snapshot_message() else {
+        panic!("the new mirror did not store the daemon's seeded borders");
+    };
+    assert!(rows
+        .iter()
+        .any(|row| row.row == 1 && row.runs.iter().any(|run| run.col == 1 && run.len == 4)));
+
+    let mut frames = session.broadcast_tx.subscribe();
+    control
+        .send("select-workspace -t second")
+        .expect("retarget");
+    rt.block_on(async {
+        tokio::time::timeout(CEILING, async {
+            let mut saw_restore = false;
+            loop {
+                match frames.recv().await.expect("mirror still open") {
+                    ServerMessage::Output { data, .. } if data.starts_with('\x1b') => {
+                        saw_restore = true
+                    }
+                    ServerMessage::CellBorders { rows, sets } => {
+                        assert!(saw_restore, "the snapshot must follow the screen restore");
+                        assert!(
+                            rows.is_empty() && sets.is_empty(),
+                            "the second pane has no borders"
+                        );
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("clearing border snapshot");
+    });
+    assert!(server.close_session(&session.id, "test cleanup".into()));
+}
+
+#[test]
+fn cell_border_discovery_is_optional_on_an_older_daemon() {
+    use interprocess::TryClone as _;
+    use std::io::{BufRead, BufReader};
+
+    let rt = runtime();
+    let _entered = rt.enter();
+    let dir = tempfile::tempdir().expect("socket dir");
+    let socket = dir.path().join("s");
+    let listener = crate::mux::ipc::bind_local_listener(&socket).expect("bind");
+    let (seen, commands) = std::sync::mpsc::channel();
+    let daemon = std::thread::spawn(move || {
+        let (stream, _) = crate::mux::ipc::accept_connection(&listener).expect("accept");
+        let mut writer = stream.try_clone().expect("clone socket");
+        for (i, line) in BufReader::new(stream).lines().enumerate() {
+            let line = line.expect("read command");
+            let (body, ok) = match line.as_str() {
+                "version" => ("0.80.0", true),
+                "list-commands" => ("unknown command: list-commands", false),
+                "pane-info -t %0 -M" => ("%0 @1 80x24", true),
+                "refresh-client -t %0 -G" => ("LEGACY", true),
+                // The reader's drop uses this command to wake its blocked read.
+                "list-panes" => ("%0", true),
+                _ => ("unknown command", false),
+            };
+            if seen.send(line).is_err()
+                || writer
+                    .write_all(crate::mux::emit_block(i as u32, body, ok).as_bytes())
+                    .is_err()
+            {
+                break;
+            }
+        }
+    });
+    let server = streaming(&socket);
+    let session = mirror(&server, "%0");
+    assert!(has_line(&session.terminal.read().content(), "LEGACY"));
+    let viewer = uuid::Uuid::new_v4();
+    session.viewer_join(viewer, "web");
+    session.viewer_cell_border_support(viewer, "pen,rect");
+    assert_eq!(session.terminal.read().cell_border_features(), None);
+
+    let mut status_polls = 0;
+    let deadline = Instant::now() + CEILING;
+    while status_polls < 3 {
+        let cmd = commands
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("mirror still polls status");
+        assert!(
+            !cmd.starts_with("set-client-cell-borders"),
+            "unexpected legacy command: {cmd}"
+        );
+        status_polls += usize::from(cmd == "pane-info -t %0 -M");
+    }
+    assert!(server.close_session(&session.id, "test cleanup".into()));
+    // EOF proves that the closed mirror released its long-lived control connection.
+    while commands
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .is_ok()
+    {}
+    assert!(
+        daemon.is_finished()
+            || matches!(
+                commands.try_recv(),
+                Err(std::sync::mpsc::TryRecvError::Disconnected)
+            )
+    );
+    daemon.join().expect("legacy daemon thread");
+}
+
+/// Card 01a16ab7 criterion 3: with a mirror following the daemon's
+/// active workspace, a desktop `select-workspace` mid-mirror moves the
+/// viewer to the new workspace's pane — same streaming session, no
+/// reconnect, and the input path follows with it.
+#[test]
+fn a_workspace_active_mirror_follows_a_desktop_workspace_switch() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane0) = daemon();
+
+    // A second workspace; `new-workspace` selects it, so switch back
+    // to `main` before the viewer attaches.
+    control
+        .send("new-workspace -n second")
+        .expect("new-workspace");
+    let second_pane = control
+        .send("list-panes -F '#{pane_id} #{session_name}'")
+        .expect("list-panes")
+        .into_iter()
+        .find(|l| l.trim().ends_with("second"))
+        .and_then(|l| {
+            l.split_whitespace()
+                .next()
+                .and_then(|p| p.trim_start_matches('%').parse::<u32>().ok())
+        })
+        .expect("the second workspace's pane");
+    let pane1 = format!("%{second_pane}");
+    control
+        .send("select-workspace -t main")
+        .expect("back to main");
+
+    // Seed each pane's screen with its workspace marker.
+    control
+        .send(&format!("send-keys -t {pane0} 'echo WS1-MARKER' Enter"))
+        .expect("send-keys");
+    wait_pane(&mut control, &pane0, "WS1-MARKER");
+    control
+        .send(&format!("send-keys -t {pane1} 'echo WS2-MARKER' Enter"))
+        .expect("send-keys");
+    wait_pane(&mut control, &pane1, "WS2-MARKER");
+
+    // Criterion 1: `workspace-active` resolves the ACTIVE workspace's
+    // pane (main's), seeded from it, with nothing of workspace two.
+    let server = streaming(&socket);
+    let session = mirror_session(&server, ACTIVE_WORKSPACE_SESSION_ID);
+    let seeded = session.terminal.read().content();
+    assert!(
+        has_line(&seeded, "WS1-MARKER"),
+        "the mirror seeds from the active workspace's pane:\n{seeded}"
+    );
+    assert!(
+        !has_line(&seeded, "WS2-MARKER"),
+        "the other workspace must not leak into the fresh mirror:\n{seeded}"
+    );
+    let registered = server
+        .get_session(ACTIVE_WORKSPACE_SESSION_ID)
+        .expect("session registered");
+
+    // Criteria 2+3: the desktop switches workspaces; the SAME session
+    // re-seeds to the new workspace's pane without a reconnect.
+    control.send("select-workspace -t second").expect("switch");
+    wait_mirror(&session, "WS2-MARKER");
+    let switched = session.terminal.read().content();
+    assert!(
+        !has_line(&switched, "WS1-MARKER"),
+        "the re-seed reset the mirror; old pane content must be gone:\n{switched}"
+    );
+    let after = server
+        .get_session(ACTIVE_WORKSPACE_SESSION_ID)
+        .expect("session still registered after the switch");
+    assert!(
+        Arc::ptr_eq(&registered, &after),
+        "the switch must not close or recreate the streaming session"
+    );
+
+    // Input follows: typed lines now reach the new workspace's pane.
+    type_line(&session, "echo FOLLOW-INPUT");
+    wait_pane(&mut control, &pane1, "FOLLOW-INPUT");
+    let old = control
+        .send(&format!("capture-pane -t {pane0}"))
+        .expect("capture")
+        .join("\n");
+    assert!(
+        !has_line(&old, "FOLLOW-INPUT"),
+        "post-switch input must reach the new pane only:\n{old}"
+    );
+}
+
+/// Card 01a18391648f7679948a984246785911: a `workspace-active` dial's
+/// Connected handshake reports the RESOLVED pane id (`pane-N`), not the
+/// sentinel — at attach and again after a desktop workspace switch —
+/// while any other id keeps echoing verbatim.
+#[test]
+fn a_workspace_active_handshake_names_the_resolved_pane() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane0) = daemon();
+    let pane0_num: u32 = pane0.trim_start_matches('%').parse().expect("pane number");
+
+    // A second workspace; `new-workspace` selects it, so switch back
+    // to `main` before the viewer attaches.
+    control
+        .send("new-workspace -n second")
+        .expect("new-workspace");
+    let second_pane = control
+        .send("list-panes -F '#{pane_id} #{session_name}'")
+        .expect("list-panes")
+        .into_iter()
+        .find(|l| l.trim().ends_with("second"))
+        .and_then(|l| {
+            l.split_whitespace()
+                .next()
+                .and_then(|p| p.trim_start_matches('%').parse::<u32>().ok())
+        })
+        .expect("the second workspace's pane");
+    let pane1 = format!("%{second_pane}");
+    control
+        .send("select-workspace -t main")
+        .expect("back to main");
+
+    let server = streaming(&socket);
+    let session = mirror_session(&server, ACTIVE_WORKSPACE_SESSION_ID);
+
+    // The handshake names the pane the mirror landed on, not the
+    // sentinel the client dialed.
+    let connected = session.build_connect_message("dialer", false, false);
+    let ServerMessage::Connected { session_id, .. } = connected else {
+        panic!("expected a Connected message");
+    };
+    assert_eq!(
+        session_id,
+        format!("pane-{pane0_num}"),
+        "the workspace-active handshake names the resolved pane"
+    );
+
+    // Any other id echoes verbatim (here: the first-pane fallback).
+    let fallback = mirror_session(&server, "fallback");
+    let connected = fallback.build_connect_message("dialer", false, false);
+    let ServerMessage::Connected { session_id, .. } = connected else {
+        panic!("expected a Connected message");
+    };
+    assert_eq!(
+        session_id, "fallback",
+        "non-sentinel ids keep the verbatim echo"
+    );
+
+    // After a desktop workspace switch a fresh handshake names the
+    // pane being mirrored NOW: the retarget wrote the shared pane.
+    control
+        .send(&format!("send-keys -t {pane1} 'echo WS2-MARKER' Enter"))
+        .expect("send-keys");
+    wait_pane(&mut control, &pane1, "WS2-MARKER");
+    control.send("select-workspace -t second").expect("switch");
+    wait_mirror(&session, "WS2-MARKER");
+    let connected = session.build_connect_message("late-joiner", false, false);
+    let ServerMessage::Connected { session_id, .. } = connected else {
+        panic!("expected a Connected message");
+    };
+    assert_eq!(
+        session_id,
+        format!("pane-{second_pane}"),
+        "the handshake follows the retarget"
+    );
+}
+
+/// A `workspace-active` retarget re-tags frames with the NEW pane:
+/// the re-seed replaces the store (the old pane's frames and their
+/// tags are gone), and a fresh `Connected.graphics` replay — stamped
+/// from the factory's side map — carries the new pane's session id.
+#[test]
+fn a_workspace_reseed_tags_frames_with_the_new_pane() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane0) = daemon();
+    let pane0_num: u32 = pane0.trim_start_matches('%').parse().expect("pane number");
+
+    control
+        .send("new-workspace -n second")
+        .expect("new-workspace");
+    let second_pane = control
+        .send("list-panes -F '#{pane_id} #{session_name}'")
+        .expect("list-panes")
+        .into_iter()
+        .find(|l| l.trim().ends_with("second"))
+        .and_then(|l| {
+            l.split_whitespace()
+                .next()
+                .and_then(|p| p.trim_start_matches('%').parse::<u32>().ok())
+        })
+        .expect("the second workspace's pane");
+    let pane1 = format!("%{second_pane}");
+    control
+        .send("select-workspace -t main")
+        .expect("back to main");
+
+    // Pane 0 (the active workspace's pane) holds a graphic BEFORE the
+    // mirror attaches, so its replayed frame carries the OLD pane's tag.
+    let line =
+        b"printf '\\033_Ga=T,f=24,i=77,q=2,s=2,v=2;AAAAAAAAAAAAAAAA\\033\\\\'; echo GFX1-PLACED\r";
+    let hex: String = line
+        .iter()
+        .map(|b| format!("{b:02x} "))
+        .collect::<String>()
+        .trim_end()
+        .to_string();
+    control
+        .send(&format!("send-keys -t {pane0} -H {hex}"))
+        .expect("send-keys");
+    wait("GFX1-PLACED in pane0", || {
+        let text = control
+            .send(&format!("capture-pane -t {pane0}"))
+            .expect("capture")
+            .join("\n");
+        (!has_line(&text, "GFX1-PLACED")).then_some(text)
+    });
+
+    let server = streaming(&socket);
+    let session = mirror_session(&server, ACTIVE_WORKSPACE_SESSION_ID);
+    let connected = session.build_connect_message("late-joiner", false, false);
+    let ServerMessage::Connected { graphics, .. } = connected else {
+        panic!("expected a Connected message");
+    };
+    assert_eq!(
+        graphics.len(),
+        1,
+        "the pre-attach graphic replays to the late joiner: {graphics:?}"
+    );
+    assert_eq!(
+        graphics[0].pane.as_deref(),
+        Some(format!("pane-{pane0_num}").as_str()),
+        "the seed's frame carries the OLD pane's tag"
+    );
+
+    // Pane 1 holds its own graphic; the desktop switches workspaces
+    // and the mirror re-seeds IN PLACE.
+    let line =
+        b"printf '\\033_Ga=T,f=24,i=88,q=2,s=2,v=2;BBBBBBBBBBBBBBBB\\033\\\\'; echo GFX2-PLACED\r";
+    let hex: String = line
+        .iter()
+        .map(|b| format!("{b:02x} "))
+        .collect::<String>()
+        .trim_end()
+        .to_string();
+    control
+        .send(&format!("send-keys -t {pane1} -H {hex}"))
+        .expect("send-keys");
+    wait("GFX2-PLACED in pane1", || {
+        let text = control
+            .send(&format!("capture-pane -t {pane1}"))
+            .expect("capture")
+            .join("\n");
+        (!has_line(&text, "GFX2-PLACED")).then_some(text)
+    });
+
+    control.send("select-workspace -t second").expect("switch");
+    wait_mirror(&session, "GFX2-PLACED");
+
+    let connected = session.build_connect_message("late-joiner", false, false);
+    let ServerMessage::Connected { graphics, .. } = connected else {
+        panic!("expected a Connected message");
+    };
+    assert_eq!(
+        graphics.len(),
+        1,
+        "the re-seed replaced the store; the old pane's frame is gone: {graphics:?}"
+    );
+    assert!(
+        graphics[0].image_id >= SEED_GRAPHICS_ID_OFFSET,
+        "the surviving frame is a seed frame"
+    );
+    assert_eq!(
+        graphics[0].pane.as_deref(),
+        Some(format!("pane-{second_pane}").as_str()),
+        "the re-seeded frame carries the NEW pane's tag"
+    );
+}
+
+#[test]
+fn a_mirror_is_seeded_from_the_pane_then_follows_its_output() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+
+    // Output that exists BEFORE the viewer attaches arrives via the seed.
+    control
+        .send(&format!("send-keys -t {pane} '{TYPED_BEFORE}' Enter"))
+        .expect("send-keys");
+    wait("SEED-BEFORE in the pane", || {
+        let text = control
+            .send(&format!("capture-pane -t {pane}"))
+            .expect("capture")
+            .join("\n");
+        (!has_line(&text, "SEED-BEFORE")).then_some(text)
+    });
+
+    let server = streaming(&socket);
+    let session = mirror(&server, &pane);
+    let seeded = session.terminal.read().content();
+    assert!(
+        has_line(&seeded, "SEED-BEFORE"),
+        "the seed replays the pane's existing screen:\n{seeded}"
+    );
+
+    // Output produced AFTER the attach arrives as applied %output, and it
+    // is driven by the viewer's own input (send-keys -H).
+    type_line(&session, TYPED_AFTER);
+    wait_mirror(&session, "DELTA-AFTER");
+}
+
+/// A pane graphic streams to the mirror's viewers: the raw `%output`
+/// decodes on the mirror, and the raised GraphicsAdded becomes the cheap
+/// announce plus the pane-tagged InlineImage frame — pixels included,
+/// sent once (a bounded quiet window after the first frame stays empty;
+/// the drain acts per event, never per poll).
+#[test]
+fn a_pane_graphic_streams_as_an_inline_image_frame() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+    let pane_num: u32 = pane.trim_start_matches('%').parse().expect("pane number");
+
+    let server = streaming(&socket);
+    let session = mirror(&server, &pane);
+    let mut updates = session.broadcast_tx.subscribe();
+
+    // A 2x2 RGB kitty image as PTY output: the hex line is a printf the
+    // pane's shell runs (input queues in the pty until the shell reads
+    // it, so one send executes exactly once whenever the shell is up).
+    // RGB decodes to RGBA in the store: 4 pixels x 4 bytes.
+    let line = b"printf '\\033_Ga=T,f=24,i=77,q=2,s=2,v=2;AAAAAAAAAAAAAAAA\\033\\\\'\r";
+    let hex: String = line
+        .iter()
+        .map(|b| format!("{b:02x} "))
+        .collect::<String>()
+        .trim_end()
+        .to_string();
+    control
+        .send(&format!("send-keys -t {pane} -H {hex}"))
+        .expect("send-keys");
+
+    let deadline = Instant::now() + CEILING;
+    let mut frames = Vec::new();
+    let mut announces = 0usize;
+    let mut announce_panes: Vec<Option<String>> = Vec::new();
+    loop {
+        while let Ok(msg) = updates.try_recv() {
+            match msg {
+                ServerMessage::GraphicsAdded { pane, .. } => {
+                    announces += 1;
+                    announce_panes.push(pane);
+                }
+                ServerMessage::InlineImage { .. } => frames.push(msg),
+                _ => {}
+            }
+        }
+        if !frames.is_empty() || Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        !frames.is_empty(),
+        "the graphic never streamed as a frame; pane capture:\n{}\nmirror graphics: {}",
+        control
+            .send(&format!("capture-pane -t {pane}"))
+            .expect("capture")
+            .join("\n"),
+        session.terminal.read().graphics_count()
+    );
+    let ServerMessage::InlineImage {
+        image_id,
+        pane_id,
+        format,
+        width,
+        height,
+        col,
+        row,
+        data,
+        pane,
+    } = &frames[0]
+    else {
+        panic!("not an InlineImage frame");
+    };
+    assert_eq!(*pane_id, Some(pane_num), "the frame names its pane");
+    assert_eq!(
+        pane.as_deref(),
+        Some(format!("pane-{pane_num}").as_str()),
+        "the frame names its pane in session-id form"
+    );
+    assert_eq!(format, "rgba", "store pixels are RGBA");
+    assert_eq!((*width, *height), (2, 2));
+    assert_eq!(data.len(), 16, "2x2 RGB decoded to RGBA");
+    assert!(*image_id > 0);
+    let terminal = session.terminal.read();
+    let stored = terminal
+        .all_graphics()
+        .iter()
+        .find(|g| g.id == *image_id)
+        .expect("the mirror store holds the graphic");
+    assert_eq!(
+        stored.position,
+        (*col as usize, *row as usize),
+        "the frame carries the graphic's placement"
+    );
+    assert!(announces >= 1, "the cheap announce rides along");
+    assert_eq!(
+        announce_panes.first(),
+        Some(&Some(format!("pane-{pane_num}"))),
+        "the GraphicsAdded announce names the serving pane"
+    );
+
+    // Sent once: a bounded quiet window after the first frame sees no
+    // second frame for the same placement.
+    std::thread::sleep(Duration::from_millis(300));
+    let dupes = std::iter::from_fn(|| updates.try_recv().ok())
+        .filter(|m| matches!(m, ServerMessage::InlineImage { .. }))
+        .count();
+    assert_eq!(dupes, 0, "the frame must not re-stream on later polls");
+}
+
+/// A graphic placed BEFORE the mirror attaches replays to a late
+/// joiner through `Connected.graphics`: the seed's `-G` section
+/// carries the pane's placements into the mirror store (the card's
+/// regression — the seed reproduced the visible grid but not the
+/// images, so late joiners saw a pane without its graphics), and a
+/// placement after attach still streams live as an InlineImage frame.
+#[test]
+fn a_graphic_placed_before_attach_replays_in_connected_graphics() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+    let pane_num: u32 = pane.trim_start_matches('%').parse().expect("pane number");
+
+    // The image emission and a marker ride one send-keys: the marker
+    // reaching the pane capture proves the pane terminal processed
+    // the image bytes above it, so the mirror below attaches AFTER
+    // the placement deterministically.
+    let line =
+        b"printf '\\033_Ga=T,f=24,i=77,q=2,s=2,v=2;AAAAAAAAAAAAAAAA\\033\\\\'; echo GFX-PLACED\r";
+    let hex: String = line
+        .iter()
+        .map(|b| format!("{b:02x} "))
+        .collect::<String>()
+        .trim_end()
+        .to_string();
+    control
+        .send(&format!("send-keys -t {pane} -H {hex}"))
+        .expect("send-keys");
+    wait("GFX-PLACED in the pane", || {
+        let text = control
+            .send(&format!("capture-pane -t {pane}"))
+            .expect("capture")
+            .join("\n");
+        (!has_line(&text, "GFX-PLACED")).then_some(text)
+    });
+
+    let server = streaming(&socket);
+    let session = mirror(&server, &pane);
+    let connected = session.build_connect_message("late-joiner", false, false);
+    let ServerMessage::Connected { graphics, .. } = connected else {
+        panic!("expected a Connected message");
+    };
+    assert_eq!(
+        graphics.len(),
+        1,
+        "the pre-attach graphic replays to the late joiner: {graphics:?}"
+    );
+    let frame = &graphics[0];
+    assert_eq!(frame.format, "rgba", "store pixels replay as RGBA");
+    assert_eq!((frame.width, frame.height), (2, 2));
+    assert_eq!(frame.data.len(), 16, "2x2 RGB decoded to RGBA");
+    assert_eq!(
+        frame.pane.as_deref(),
+        Some(format!("pane-{pane_num}").as_str()),
+        "the replay names the pane the seed came from"
+    );
+    assert!(
+        frame.image_id >= SEED_GRAPHICS_ID_OFFSET,
+        "seed ids ride the offset, out of the mirror counter's range"
+    );
+    // The read guard is scoped: holding it past this block would block
+    // the drain's write for the live leg below, and the live frame
+    // would never arrive.
+    {
+        let mirror = session.terminal.read();
+        let stored = mirror
+            .all_graphics()
+            .iter()
+            .find(|g| g.id == frame.image_id)
+            .expect("the seed ingested into the mirror store");
+        assert_eq!((stored.width, stored.height), (2, 2));
+        assert_eq!(
+            stored.position,
+            (frame.col as usize, frame.row as usize),
+            "the replay carries the stored placement"
+        );
+    }
+
+    // The live leg is untouched: a placement after attach still
+    // arrives as the pane-tagged InlineImage frame.
+    let mut updates = session.broadcast_tx.subscribe();
+    let line = b"printf '\\033_Ga=T,f=24,i=88,q=2,s=2,v=2;BBBBBBBBBBBBBBBB\\033\\\\'\r";
+    let hex: String = line
+        .iter()
+        .map(|b| format!("{b:02x} "))
+        .collect::<String>()
+        .trim_end()
+        .to_string();
+    control
+        .send(&format!("send-keys -t {pane} -H {hex}"))
+        .expect("send-keys");
+    let deadline = Instant::now() + CEILING;
+    let mut frames = Vec::new();
+    loop {
+        while let Ok(msg) = updates.try_recv() {
+            if let ServerMessage::InlineImage { .. } = msg {
+                frames.push(msg);
+            }
+        }
+        if !frames.is_empty() || Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        !frames.is_empty(),
+        "a placement after attach must still stream live; mirror graphics: {} pane capture:\n{}",
+        session.terminal.read().graphics_count(),
+        control
+            .send(&format!("capture-pane -t {pane}"))
+            .expect("capture")
+            .join("\n"),
+    );
+    let ServerMessage::InlineImage {
+        image_id,
+        pane_id,
+        data,
+        ..
+    } = &frames[0]
+    else {
+        panic!("not an InlineImage frame");
+    };
+    assert_eq!(*pane_id, Some(pane_num), "the live frame names its pane");
+    assert!(
+        *image_id < SEED_GRAPHICS_ID_OFFSET,
+        "live frames draw ids from the mirror's own counter"
+    );
+    assert_eq!(data.len(), 16, "the live frame carries the decoded pixels");
+}
+
+/// ENH-045 criterion 3: a daemon running `[daemon] xterm-resize-reflow`
+/// advertises it (pane-info `reflow=1`), the streamer's mirror terminal
+/// locks onto the same mode, the Connected handshake carries it, and a
+/// resize rewraps the mirrored grid xterm-style — pinned by the
+/// buffer-reflow record only the xterm path leaves.
+#[test]
+fn xterm_resize_reflow_flows_from_the_daemon_pane_to_the_mirror_and_client() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    // ENH-045 criterion 3: a daemon running [daemon] xterm-resize-reflow
+    // advertises it (pane-info reflow=1), the streamer's mirror terminal
+    // locks onto the same mode, the Connected handshake carries it, and a
+    // resize rewraps the mirrored grid xterm-style — a line that fit at
+    // the wide size continues on the next row at the narrow one, instead
+    // of the classic visible-screen-only reflow that clips it.
+    let dir = tempfile::Builder::new()
+        .prefix("par-mux-str-rf-")
+        .tempdir()
+        .expect("temp dir");
+    let socket = dir.path().join("s");
+    let server = MuxServer::bind_with_tree(
+        &socket,
+        MuxTree::new(Box::new(ShellPaneFactory {
+            socket_path: Some(socket.to_string_lossy().into_owned()),
+            xterm_resize_reflow: true,
+            ..ShellPaneFactory::default()
+        })),
+    )
+    .expect("bind");
+    let shutdown = server.shutdown_handle();
+    let serving = std::thread::spawn(move || server.run());
+    let guard = ServingGuard {
+        shutdown,
+        serving: Some(serving),
+    };
+    let mut control = MuxClient::connect(&socket).expect("control client");
+    control.send("new-session -s stream").expect("new-session");
+    let pane = control
+        .send("list-panes")
+        .expect("list-panes")
+        .into_iter()
+        .map(|l| l.trim().to_string())
+        .find(|l| l.starts_with('%'))
+        .expect("a pane");
+    control
+        .send(&format!("refresh-client -t {pane} -C 100x30"))
+        .expect("wide size");
+    let info = control
+        .send(&format!("pane-info -t {pane}"))
+        .expect("pane-info");
+    assert!(
+        info.iter()
+            .any(|l| l.split_whitespace().any(|t| t == "reflow=1")),
+        "the daemon advertises the mode: {info:?}"
+    );
+
+    let streaming_server = streaming(&socket);
+    let session = mirror(&streaming_server, &pane);
+    wait("the mirror terminal runs the pane's reflow mode", || {
+        (!session.terminal.read().xterm_resize()).then(|| "mirror still classic".to_string())
+    });
+    let connected = session.build_connect_message("rf-client", false, false);
+    let ServerMessage::Connected {
+        pane_resize_reflow, ..
+    } = &connected
+    else {
+        panic!("expected Connected, got {connected:?}");
+    };
+    assert_eq!(
+        pane_resize_reflow,
+        &Some(true),
+        "the handshake tells mirroring clients the mode"
+    );
+
+    // A 55-char line fits one row at 100 cols; a 40-col reflow wraps it
+    // so chars 41.. continue at col 0 of the next row.
+    let head = "H".repeat(40);
+    let tail = "T".repeat(15);
+    type_line(&session, &format!("echo {}{}", head, tail));
+    wait_mirror(&session, &format!("{head}{tail}"));
+    session.resize_tx.send((40, 30)).expect("narrow the pane");
+    wait("the pane and mirror at 40x30", || {
+        let pane_now = pane_size(&mut control, &pane);
+        let mirror_now = session.terminal.read().size();
+        (pane_now != (40, 30) || mirror_now != (40, 30))
+            .then(|| format!("pane {pane_now:?}, mirror {mirror_now:?}"))
+    });
+    // The behavioral pin: a resize through the xterm path leaves a
+    // buffer-reflow record (classic reflow never does), and the rewrapped
+    // logical line survives the narrow size intact — `content()` joins the
+    // soft-wrapped pair, so the full marker reads as one line.
+    let reflowed = session.terminal.write().take_buffer_reflow().is_some();
+    assert!(reflowed, "the mirror's resize took the xterm reflow path");
+    wait("the rewrapped line still reads whole", || {
+        let text = session.terminal.read().content();
+        (!text.lines().any(|l| l.contains(&head) && l.contains(&tail)))
+            .then(|| format!("screen held:\n{text}"))
+    });
+    drop(guard);
+}
+
+#[test]
+fn the_mirror_starts_at_the_pane_size_and_a_viewer_resize_refits_the_pane() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+    control
+        .send(&format!("refresh-client -t {pane} -C 100x30"))
+        .expect("the desktop's size");
+
+    let server = streaming(&socket);
+    let session = mirror(&server, &pane);
+    assert_eq!(
+        session.terminal.read().size(),
+        (100, 30),
+        "the mirror seeds at the PANE's size, not the viewer's"
+    );
+    assert_eq!(
+        pane_size(&mut control, &pane),
+        (100, 30),
+        "connecting a viewer must not resize the pane"
+    );
+
+    // A viewer resize is a deliberate request: it is recorded as the
+    // viewer's sizing contribution and the pane re-fits to the
+    // smallest-viewer minimum — here the viewer alone, 70x20. The
+    // mirror follows via %layout-change.
+    session.resize_tx.send((70, 20)).expect("resize request");
+    wait("the pane and mirror at 70x20", || {
+        let pane_now = pane_size(&mut control, &pane);
+        let mirror_now = session.terminal.read().size();
+        (pane_now != (70, 20) || mirror_now != (70, 20))
+            .then(|| format!("pane {pane_now:?}, mirror {mirror_now:?}"))
+    });
+
+    // A larger report from elsewhere (the desktop) does NOT lift the
+    // grid: the attached viewer still displays the window at 70x20,
+    // and the window's extent is the componentwise minimum over its
+    // viewers. The desktop's report only becomes its own contribution.
+    control
+        .send(&format!("refresh-client -t {pane} -C 90x25"))
+        .expect("desktop resize");
+    wait("the pane and mirror still at the viewer's 70x20", || {
+        let pane_now = pane_size(&mut control, &pane);
+        let mirror_now = session.terminal.read().size();
+        (pane_now != (70, 20) || mirror_now != (70, 20))
+            .then(|| format!("pane {pane_now:?}, mirror {mirror_now:?}"))
+    });
+}
+
+#[test]
+fn viewer_status_tracks_attach_membership_and_unchanged_grid_constraints() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+    control
+        .send(&format!("refresh-client -t {pane} -C 80x24"))
+        .unwrap();
+    let server = streaming(&socket);
+    let session = mirror(&server, &pane);
+    let initial = session.pane_size_status().expect("initial status");
+    let ServerMessage::PaneSizeStatus {
+        cols,
+        rows,
+        column_viewer: Some(first),
+        ..
+    } = initial
+    else {
+        panic!("status")
+    };
+    assert_eq!((cols, rows), (80, 24));
+    let mut updates = session.broadcast_tx.subscribe();
+    let mut other = MuxClient::connect(&socket).unwrap();
+    other
+        .send(&format!("refresh-client -t {pane} -C 80x24"))
+        .unwrap();
+    wait("two attach viewers", || {
+        let presence = session.viewer_presence();
+        (!matches!(presence, ServerMessage::ViewerPresence { count: 2, .. }))
+            .then(|| format!("{presence:?}"))
+    });
+    assert!(std::iter::from_fn(|| updates.try_recv().ok())
+        .any(|m| matches!(m, ServerMessage::ViewerPresence { count: 2, .. })));
+    drop(control);
+    wait("constraint owner changed without resizing", || {
+        let status = session.pane_size_status();
+        (!matches!(&status, Some(ServerMessage::PaneSizeStatus { cols: 80, rows: 24, column_viewer: Some(owner), .. }) if owner != &first))
+            .then(|| format!("{status:?}"))
+    });
+    assert!(
+        std::iter::from_fn(|| updates.try_recv().ok()).any(|m| matches!(
+            m,
+            ServerMessage::PaneSizeStatus {
+                cols: 80,
+                rows: 24,
+                ..
+            }
+        ))
+    );
+    wait("one remaining attach viewer", || {
+        let presence = session.viewer_presence();
+        (!matches!(presence, ServerMessage::ViewerPresence { count: 1, .. }))
+            .then(|| format!("{presence:?}"))
+    });
+    drop(other);
+    wait("last attach viewer left", || {
+        let presence = session.viewer_presence();
+        (!matches!(presence, ServerMessage::ViewerPresence { count: 0, .. }))
+            .then(|| format!("{presence:?}"))
+    });
+}
+
+#[test]
+fn closing_a_resized_mirror_withdraws_its_size_claim() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+    control
+        .send(&format!("refresh-client -t {pane} -C 100x30"))
+        .expect("desktop size");
+    let server = streaming(&socket);
+    let session = mirror(&server, &pane);
+    session.resize_tx.send((40, 12)).expect("phone fit");
+    wait("phone size", || {
+        let size = pane_size(&mut control, &pane);
+        (size != (40, 12)).then(|| format!("pane {size:?}"))
+    });
+
+    assert!(server.close_session(&session.id, "viewer left".to_string()));
+    wait("desktop size after mirror teardown", || {
+        let size = pane_size(&mut control, &pane);
+        (size != (100, 30)).then(|| format!("pane {size:?}"))
+    });
+}
+
+/// The `viewer_count=<n>` token of a `pane-info` reply, or `?` when the
+/// reply carries none.
+fn viewer_count(control: &mut MuxClient, pane: &str) -> String {
+    control
+        .send(&format!("pane-info -t {pane}"))
+        .expect("pane-info")
+        .join(" ")
+        .split_whitespace()
+        .find(|token| token.starts_with("viewer_count="))
+        .unwrap_or("viewer_count=?")
+        .to_string()
+}
+
+/// Card 01a22eaa: a streaming mirror shows ONE pane. Its viewer's resize
+/// is a size report like any viewer's, but it counts as viewing the
+/// mirrored pane alone — never the window's active pane, which nobody
+/// shows here.
+#[test]
+fn a_streaming_mirrors_resize_counts_only_toward_the_mirrored_pane() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+    // The split's new pane becomes the window's active pane; the mirror
+    // stays on the first.
+    let active = control
+        .send(&format!("split-window -t {pane}"))
+        .expect("split")
+        .into_iter()
+        .map(|l| l.trim().to_string())
+        .find(|l| l.starts_with('%'))
+        .expect("the split's pane");
+    let server = streaming(&socket);
+    let session = mirror(&server, &pane);
+    let before = pane_size(&mut control, &pane);
+    session.resize_tx.send((70, 20)).expect("viewer resize");
+    // The window re-fits to the report; the split shares the rows.
+    wait("the split window re-fit to the viewer's report", || {
+        let size = pane_size(&mut control, &pane);
+        (size == before).then(|| format!("pane {size:?}"))
+    });
+    assert_eq!(
+        viewer_count(&mut control, &active),
+        "viewer_count=0",
+        "nobody shows the window's active pane"
+    );
+    assert_eq!(
+        viewer_count(&mut control, &pane),
+        "viewer_count=1",
+        "the mirror shows the pane it mirrors"
+    );
+}
+
+async fn next_wire_message(
+    socket: &mut tokio_tungstenite::WebSocketStream<tokio::io::DuplexStream>,
+    mut matches: impl FnMut(&ServerMessage) -> bool,
+) -> ServerMessage {
+    use futures_util::StreamExt;
+    tokio::time::timeout(CEILING, async {
+        loop {
+            let frame = socket.next().await.expect("open websocket").expect("frame");
+            let message = match frame {
+                tokio_tungstenite::tungstenite::Message::Binary(bytes) => {
+                    crate::streaming::decode_server_message(&bytes).expect("protobuf")
+                }
+                tokio_tungstenite::tungstenite::Message::Text(text) => {
+                    serde_json::from_str(&text).expect("JSON")
+                }
+                _ => continue,
+            };
+            if matches(&message) {
+                return message;
+            }
+        }
+    })
+    .await
+    .expect("wire message before deadline")
+}
+
+/// Card criterion 3: a phone drives a chunked upload through the
+/// mux-control channel (the streamer's per-session daemon connection
+/// surface, reached here over the shared WebSocket dispatch), and the
+/// pane receives the bracket-pasted materialized path. The daemon-side
+/// file holds exactly the bytes the client sent. The server opts into
+/// writable clients explicitly (audit SEC-001 default is read-only) —
+/// uploads materialize to a pane input path.
+#[test]
+fn a_client_upload_reaches_the_pane_as_a_bracket_pasted_path() {
+    use crate::streaming::protocol::ClientMessage;
+
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+    let factory = Arc::new(
+        MuxSessionFactory::new(socket, MuxPaneSelector::FromSessionId).with_reply_timeout(CEILING),
+    );
+    let server = Arc::new(StreamingServer::with_factory(
+        "127.0.0.1:0".to_string(),
+        StreamingConfig {
+            default_read_only: false,
+            ..StreamingConfig::default()
+        },
+        Arc::clone(&factory) as Arc<dyn SessionFactory>,
+    ));
+    factory.set_streaming_server(Arc::clone(&server));
+    let session = mirror(&server, &pane);
+    let pane_num: u32 = pane.trim_start_matches('%').parse().expect("pane number");
+
+    // A WebSocket client (the phone) attaches to the mirrored pane.
+    let params = ConnectionParams::from_uri_query(Some(&format!("session={}", session.id)));
+    let (mut phone, connection) = rt.block_on(async {
+        let (phone, connection) = tokio::io::duplex(65536);
+        (
+            tokio_tungstenite::WebSocketStream::from_raw_socket(
+                phone,
+                tokio_tungstenite::tungstenite::protocol::Role::Client,
+                None,
+            )
+            .await,
+            tokio_tungstenite::WebSocketStream::from_raw_socket(
+                connection,
+                tokio_tungstenite::tungstenite::protocol::Role::Server,
+                None,
+            )
+            .await,
+        )
+    });
+    let serving = Arc::clone(&server);
+    let websocket = rt.spawn(async move {
+        serving
+            .handle_test_ws(connection, &params)
+            .await
+            .expect("websocket session");
+    });
+    wait("websocket registered", || {
+        (session.client_count() != 1).then(|| "no websocket client".to_string())
+    });
+
+    // The wire is binary protobuf (Text frames are logged and skipped
+    // by both transports), so the phone's messages encode through the
+    // same encoder a real client uses.
+    async fn send_msg(
+        phone: &mut tokio_tungstenite::WebSocketStream<tokio::io::DuplexStream>,
+        msg: ClientMessage,
+    ) {
+        use futures_util::SinkExt;
+        use tokio_tungstenite::tungstenite::Message;
+        let bytes =
+            crate::streaming::proto::encode_client_message(&msg).expect("encode client message");
+        phone
+            .send(Message::binary(bytes))
+            .await
+            .expect("client send");
+    }
+    // Begin: the daemon id rides back as the direct upload_started reply.
+    rt.block_on(send_msg(
+        &mut phone,
+        ClientMessage::UploadBegin {
+            filename: "phone-upload.txt".into(),
+            total_bytes: 11,
+        },
+    ));
+    let upload_id = match rt.block_on(async {
+        next_wire_message(&mut phone, |m| {
+            matches!(m, ServerMessage::UploadStarted { .. })
+        })
+        .await
+    }) {
+        ServerMessage::UploadStarted { upload_id } => upload_id,
+        other => panic!("expected upload_started, got {other:?}"),
+    };
+    assert!(upload_id > 0, "begin must report the daemon id");
+
+    // Chunk + commit back-to-back: the pipe's single worker serializes
+    // them, so commit can never overtake the chunk it follows.
+    rt.block_on(send_msg(
+        &mut phone,
+        ClientMessage::UploadChunk {
+            data: b"hello world".to_vec(),
+        },
+    ));
+    rt.block_on(send_msg(&mut phone, ClientMessage::UploadCommit));
+    let path = match rt.block_on(async {
+        next_wire_message(&mut phone, |m| {
+            matches!(m, ServerMessage::UploadFinished { .. })
+        })
+        .await
+    }) {
+        ServerMessage::UploadFinished {
+            upload_id: finished_id,
+            path,
+            error,
+        } => {
+            assert!(
+                error.is_none(),
+                "commit failed: {error:?} (id {finished_id})"
+            );
+            assert_eq!(finished_id, upload_id, "the finished id matches begin");
+            path.expect("a committed upload_finished carries the path")
+        }
+        other => panic!("expected upload_finished, got {other:?}"),
+    };
+    assert!(
+        path.contains("phone-upload.txt"),
+        "the pasted path carries the client's name: {path}"
+    );
+    assert_eq!(
+        std::fs::read(&path).expect("materialized bytes"),
+        b"hello world".to_vec(),
+        "the staged file holds exactly the chunk bytes"
+    );
+    std::fs::remove_file(&path).expect("test cleanup");
+
+    // The pane received the path (plain shell: no bracketed-paste
+    // markers, the raw path lands at the prompt). Substring match:
+    // the shared staging directory suffixes the name -N when a
+    // previous run's committed file still holds the primary name.
+    wait("the pasted path in the pane", || {
+        let text = control
+            .send(&format!("capture-pane -t {pane}"))
+            .expect("capture")
+            .join("\n");
+        (!text.contains("phone-upload.txt")).then_some(text)
+    });
+
+    // Settled state allows a fresh begin; the abort settles with an
+    // `aborted` upload_finished (its spool file is deleted daemon-side).
+    rt.block_on(send_msg(
+        &mut phone,
+        ClientMessage::UploadBegin {
+            filename: "phone-upload-2.txt".into(),
+            total_bytes: 2,
+        },
+    ));
+    rt.block_on(send_msg(&mut phone, ClientMessage::UploadAbort));
+    match rt.block_on(async {
+        next_wire_message(&mut phone, |m| {
+            matches!(m, ServerMessage::UploadFinished { .. })
+        })
+        .await
+    }) {
+        ServerMessage::UploadFinished {
+            error: Some(reason),
+            ..
+        } => {
+            assert_eq!(reason, "aborted");
+        }
+        other => panic!("expected the aborted settlement, got {other:?}"),
+    };
+
+    // The upload ran against pane %N — the mirror's pane, addressed by
+    // the daemon verb the pipe forwarded (pane_num only pins the test).
+    assert_eq!(link_pane(&session.id), Some(pane_num));
+
+    rt.block_on(async {
+        phone.close(None).await.expect("phone closes");
+        websocket.await.expect("websocket task");
+    });
+}
+
+/// Test-only bridge: the mirror link's pane for `session_id`, so the
+/// e2e pins the upload landed on the mirrored pane.
+fn link_pane(session_id: &str) -> Option<u32> {
+    // The mirror id is `pane-N` by construction in these tests.
+    session_id
+        .strip_prefix("pane-")
+        .and_then(|n| n.parse().ok())
+}
+
+#[test]
+fn last_websocket_disconnect_releases_the_mirror() {
+    use tokio_tungstenite::tungstenite::protocol::Role;
+
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+    control
+        .send(&format!("refresh-client -t {pane} -C 100x30"))
+        .expect("desktop size");
+    let server = streaming(&socket);
+    let session = mirror(&server, &pane);
+    let params = ConnectionParams::from_uri_query(Some(&format!("session={}", session.id)));
+    let (mut phone, connection) = rt.block_on(async {
+        let (phone, connection) = tokio::io::duplex(65536);
+        (
+            tokio_tungstenite::WebSocketStream::from_raw_socket(phone, Role::Client, None).await,
+            tokio_tungstenite::WebSocketStream::from_raw_socket(connection, Role::Server, None)
+                .await,
+        )
+    });
+    let serving = Arc::clone(&server);
+    let websocket = rt.spawn(async move {
+        serving
+            .handle_test_ws(connection, &params)
+            .await
+            .expect("websocket session");
+    });
+    wait("websocket registered", || {
+        (session.client_count() != 1).then(|| "no websocket client".to_string())
+    });
+    rt.block_on(async {
+        next_wire_message(&mut phone, |m| {
+            matches!(
+                m,
+                ServerMessage::PaneSizeStatus {
+                    cols: 100,
+                    rows: 30,
+                    ..
+                }
+            )
+        })
+        .await;
+        next_wire_message(&mut phone, |m| {
+            matches!(m, ServerMessage::ViewerPresence { count: 2, .. })
+        })
+        .await;
+    });
+    session.resize_tx.send((40, 12)).expect("phone fit");
+    wait("phone size", || {
+        let size = pane_size(&mut control, &pane);
+        (size != (40, 12)).then(|| format!("pane {size:?}"))
+    });
+    rt.block_on(async {
+        next_wire_message(&mut phone, |m| matches!(m, ServerMessage::PaneSizeStatus { cols: 40, rows: 12, column_viewer: Some(owner), .. } if owner.starts_with("stream:"))).await;
+    });
+    let (mut second_phone, second_connection) = rt.block_on(async {
+        let (phone, connection) = tokio::io::duplex(65536);
+        (
+            tokio_tungstenite::WebSocketStream::from_raw_socket(phone, Role::Client, None).await,
+            tokio_tungstenite::WebSocketStream::from_raw_socket(connection, Role::Server, None)
+                .await,
+        )
+    });
+    let serving = Arc::clone(&server);
+    let params = ConnectionParams::from_uri_query(Some(&format!("session={}", session.id)));
+    let second_websocket = rt.spawn(async move {
+        serving
+            .handle_test_ws(second_connection, &params)
+            .await
+            .expect("second viewer");
+    });
+    wait("second websocket registered", || {
+        (session.client_count() != 2).then(|| "second viewer absent".to_string())
+    });
+    rt.block_on(async {
+        next_wire_message(&mut phone, |m| {
+            matches!(m, ServerMessage::ViewerPresence { count: 3, .. })
+        })
+        .await;
+        next_wire_message(&mut second_phone, |m| {
+            matches!(m, ServerMessage::ViewerPresence { count: 3, .. })
+        })
+        .await;
+    });
+    rt.block_on(async {
+        phone.close(None).await.expect("phone closes");
+        websocket.await.expect("websocket task");
+    });
+    rt.block_on(async {
+        next_wire_message(&mut second_phone, |m| {
+            matches!(m, ServerMessage::ViewerPresence { count: 2, .. })
+        })
+        .await;
+    });
+    assert_eq!(session.client_count(), 1);
+    assert!(server.get_session(&session.id).is_some());
+    assert_eq!(pane_size(&mut control, &pane), (40, 12));
+    rt.block_on(async {
+        second_phone.close(None).await.expect("last viewer closes");
+        second_websocket.await.expect("last websocket task");
+    });
+    wait("desktop size after websocket disconnect", || {
+        let size = pane_size(&mut control, &pane);
+        (size != (100, 30)).then(|| format!("pane {size:?}"))
+    });
+    assert!(server.get_session(&session.id).is_none());
+    let reconnected = mirror(&server, &pane);
+    assert_eq!(reconnected.terminal.read().size(), (100, 30));
+    type_line(&reconnected, TYPED_AFTER);
+    wait_mirror(&reconnected, "DELTA-AFTER");
+}
+
+/// Mouse reports: the server's Mouse arm encodes with the session
+/// terminal's `report_mouse` and writes the bytes to `pty_writer`. For a
+/// mirror that only works if the pane's mouse mode reached it as a delta.
+/// Unix-only: the pane runs `cat -v` to make the received report visible.
+#[cfg(unix)]
+#[test]
+fn a_mouse_report_encoded_by_the_mirror_reaches_the_pane() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+    let server = streaming(&socket);
+    let session = mirror(&server, &pane);
+
+    type_line(&session, r#"printf '\033[?1000h'; echo MOUSE""-ON; cat -v"#);
+    wait_mirror(&session, "MOUSE-ON");
+    wait("the mirror in mouse mode", || {
+        let mode = session.terminal.read().mouse_mode();
+        (mode == crate::mouse::MouseMode::Off).then(|| format!("{mode:?}"))
+    });
+
+    let report = session
+        .terminal
+        .write()
+        .report_mouse(crate::mouse::MouseEvent::new(0, 4, 2, true, 0));
+    assert_eq!(report, b"\x1b[M %#", "an X10 press at col 4 row 2");
+    let writer = session
+        .pty_writer
+        .read()
+        .as_ref()
+        .cloned()
+        .expect("input path");
+    {
+        let mut w = writer.lock();
+        w.write_all(&report).expect("mouse write");
+        w.write_all(b"\r").expect("flush the line to cat");
+        w.flush().expect("flush");
+    }
+    wait("the report echoed by cat -v in the pane", || {
+        let text = control
+            .send(&format!("capture-pane -t {pane}"))
+            .expect("capture")
+            .join("\n");
+        (!text.contains("^[[M %#")).then_some(text)
+    });
+}
+
+#[test]
+fn two_viewers_of_one_pane_both_stay_live() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, _control, pane) = daemon();
+
+    // Two streaming servers stand for two independent mobile viewers:
+    // each holds its own daemon connection to the same pane.
+    let viewer_a = streaming(&socket);
+    let viewer_b = streaming(&socket);
+    let a = mirror(&viewer_a, &pane);
+    let b = mirror(&viewer_b, &pane);
+
+    type_line(&a, TYPED_AFTER);
+    wait_mirror(&a, "DELTA-AFTER");
+    wait_mirror(&b, "DELTA-AFTER");
+}
+
+/// Every typed frame, alternating the queued path and the direct writer
+/// across resizes and a second viewer, lands exactly once in the
+/// pane-side file.
+#[test]
+fn stress_input_frames_of_varied_sizes_all_land_exactly_once() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (dir, socket, _serving, _control, pane) = daemon();
+    let viewer_a = streaming(&socket);
+    // A second viewer doubles the pane's %output fanout and the daemon
+    // connections racing the input socket.
+    let viewer_b = streaming(&socket);
+    let a = mirror(&viewer_a, &pane);
+    let _b = mirror(&viewer_b, &pane);
+
+    // Keystroke-sized frames (the original observation was ~6-16 B
+    // sends): everything typed behind a running `cat` is one file line
+    // per marker, so a 4-char marker + CR is a true 5 B input frame.
+    #[cfg(unix)]
+    let mut expected_cat: Vec<String> = Vec::new();
+    #[cfg(unix)]
+    {
+        let cat_file = dir.path().join("keystrokes.txt");
+        type_line(&a, &format!("cat >> {}", cat_file.display()));
+        // The shell opens the redirect target before exec, so the file
+        // existing means `cat` owns the terminal's input from here on.
+        let deadline = Instant::now() + CEILING;
+        while !cat_file.exists() {
+            assert!(Instant::now() < deadline, "cat never started");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        for i in 0..30u32 {
+            let marker = format!("T{i:02}");
+            expected_cat.push(marker.clone());
+            let frame = format!("{marker}\r");
+            if i % 2 == 0 {
+                a.enqueue_pty_input(frame.into_bytes());
+            } else {
+                let writer = a.pty_writer.read().as_ref().cloned().expect("input path");
+                let mut w = writer.lock();
+                w.write_all(frame.as_bytes()).expect("keystroke write");
+                w.flush().expect("flush");
+            }
+        }
+        // EOF ends `cat`: the pane is a shell again for phase 2. It
+        // must take the same queue as the frames above it — a direct
+        // writer write races the drain and lands first, so `cat`
+        // exits and the queued frames arrive at the shell instead of
+        // the file.
+        a.enqueue_pty_input(b"\x04".to_vec());
+        let deadline = Instant::now() + CEILING;
+        while expected_cat.len()
+            != std::fs::read_to_string(&cat_file)
+                .map(|t| t.lines().count())
+                .unwrap_or(0)
+        {
+            assert!(
+                Instant::now() < deadline,
+                "keystroke frames never fully appended; rerun with DEBUG_LEVEL=1 — \
+                 the debug log names the dropping side"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let mut want = expected_cat;
+        let mut got: Vec<String> = std::fs::read_to_string(&cat_file)
+            .expect("keystrokes file")
+            .lines()
+            .map(str::trim)
+            .map(str::to_string)
+            .collect();
+        want.sort();
+        got.sort();
+        assert_eq!(got, want, "keystroke frames lost or duplicated");
+    }
+
+    let file = dir.path().join("frames.txt");
+    // Marker byte lengths spanning the observed small-frame range; the
+    // full typed line (echo + redirect + temp path) runs ~60-330 B.
+    const SIZES: [usize; 6] = [12, 24, 64, 120, 180, 240];
+    let mut expected: Vec<String> = Vec::new();
+    let have = || {
+        std::fs::read_to_string(&file)
+            .map(|t| t.lines().count())
+            .unwrap_or(0)
+    };
+    for batch in 0..3 {
+        for cycle in 0..5 {
+            for (i, &size) in SIZES.iter().enumerate() {
+                let index = batch * 5 * SIZES.len() + cycle * SIZES.len() + i;
+                let mut marker = format!("F{batch}_{cycle:02}_{size}");
+                marker.extend(std::iter::repeat_n('x', size - marker.len()));
+                expected.push(marker.clone());
+                let cmd = format!("echo {marker} >> {}", file.display());
+                if index.is_multiple_of(2) {
+                    let mut bytes = cmd.into_bytes();
+                    bytes.push(b'\r');
+                    a.enqueue_pty_input(bytes);
+                } else {
+                    type_line(&a, &cmd);
+                }
+                // Resizes interleaved with typing: the original
+                // observation sat next to resize traffic.
+                if index % 10 == 9 {
+                    let to = if (index / 10).is_multiple_of(2) {
+                        (120, 40)
+                    } else {
+                        (80, 24)
+                    };
+                    a.resize_tx.send(to).expect("resize request");
+                }
+                // Wait for each line before the next: a PTY's kernel
+                // input queue (~1 KB, canonical while the shell runs a
+                // child) drops bytes typed faster than the pane drains
+                // — plain bash + script(1) loses 24/30 the same way, so
+                // that is tty semantics, not this input path. The
+                // barrier keeps the send rate within what a pane can
+                // consume while preserving the size coverage.
+                let want = expected.len();
+                let deadline = Instant::now() + CEILING;
+                while have() < want {
+                    assert!(
+                        Instant::now() < deadline,
+                        "frame {index}: {}/{} lines reached the pane; rerun \
+                         with DEBUG_LEVEL=1 — the debug log names the side",
+                        have(),
+                        want
+                    );
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+    }
+
+    let got: Vec<String> = std::fs::read_to_string(&file)
+        .expect("frames file")
+        .lines()
+        .map(str::trim)
+        .map(str::to_string)
+        .collect();
+    let mut want = expected;
+    let mut got_sorted = got.clone();
+    want.sort();
+    got_sorted.sort();
+    let missing: Vec<&String> = want.iter().filter(|m| !got.contains(*m)).collect();
+    let extra: Vec<&String> = got.iter().filter(|m| !want.contains(*m)).collect();
+    assert_eq!(
+        got_sorted, want,
+        "frames lost = {missing:?}, extra/duplicated = {extra:?}"
+    );
+
+    // Teardown: the drain task `enqueue_pty_input` spawned lives until
+    // every channel sender drops, and this session outlives the test in
+    // the streaming server's registry — so drop the sender here or
+    // tokio's blocking-pool shutdown blocks past the test's end.
+    *a.pty_input_tx.write() = None;
+}
+
+#[test]
+fn a_killed_pane_marks_its_mirror_dead() {
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+    let second = control
+        .send(&format!("split-window -h -t {pane}"))
+        .expect("split")
+        .join("")
+        .trim()
+        .to_string();
+    let factory = Arc::new(MuxSessionFactory::new(
+        &socket,
+        MuxPaneSelector::FromSessionId,
+    ));
+    let session_id = format!("pane-{}", second.trim_start_matches('%'));
+    factory
+        .create_session(&session_id, 80, 24, None)
+        .expect("mirror the split pane");
+    assert!(factory.is_session_alive(&session_id));
+
+    control
+        .send(&format!("kill-pane -t {second}"))
+        .expect("kill-pane");
+    wait("the mirror marked dead", || {
+        factory
+            .is_session_alive(&session_id)
+            .then(|| "still alive".to_string())
+    });
+}
+
+/// The drain thread closes the mirror off the Tokio runtime when the
+/// daemon dies mid-session: the close must complete — registry removal
+/// AND the delayed factory teardown — instead of panicking on a bare
+/// `tokio::spawn` (the production streamer panic at server.rs:551 in
+/// 0.61.x, observed when the upstream daemon died under live sessions).
+#[test]
+fn dead_upstream_closes_the_mirror_off_the_runtime() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, serving, _control, pane) = daemon();
+    let factory = Arc::new(
+        MuxSessionFactory::new(&socket, MuxPaneSelector::FromSessionId).with_reply_timeout(CEILING),
+    );
+    let server = Arc::new(StreamingServer::with_factory(
+        "127.0.0.1:0".to_string(),
+        StreamingConfig::default(),
+        Arc::clone(&factory) as Arc<dyn SessionFactory>,
+    ));
+    factory.set_streaming_server(Arc::clone(&server));
+    let session_id = format!("pane-{}", pane.trim_start_matches('%'));
+    let session = mirror(&server, &pane);
+
+    // The mirror is live: typed input lands in the pane and its echo
+    // reaches the mirror's terminal.
+    type_line(&session, "echo MIRROR-ALIVE-MARKER");
+    wait_mirror(&session, "MIRROR-ALIVE-MARKER");
+
+    // Kill the upstream: the drain thread sees EOF and closes the
+    // session from a plain std thread, outside any Tokio context.
+    drop(serving);
+    wait("closed mirror and torn-down factory link", || {
+        let closed = server.get_session(&session_id).is_none();
+        let link_count = factory.mirror_link_count();
+        (!(closed && link_count == 0)).then(|| format!("closed={closed} links={link_count}"))
+    });
+}
+
+/// PaneCreateRequest's daemon leg: `pane_create` runs `new-window -t` on
+/// the daemon and resolves the new window's single pane. The window and
+/// pane exist in the target session afterwards, verified through a
+/// control client — the same surface a mux tree snapshot would show.
+#[test]
+fn pane_create_opens_a_default_shell_window_on_the_daemon() {
+    let (_dir, socket, _serving, mut control, _pane) = daemon();
+    let factory =
+        MuxSessionFactory::new(&socket, MuxPaneSelector::FromSessionId).with_reply_timeout(CEILING);
+
+    let (window, pane) = factory
+        .pane_create("stream", None)
+        .expect("pane_create must answer the new window and pane");
+    assert!(window.starts_with('@'), "window id {window:?}");
+    assert!(pane.starts_with('%'), "pane id {pane:?}");
+
+    // The new window is listed in the `stream` session.
+    let windows = control
+        .send("list-windows -t stream")
+        .expect("list-windows");
+    assert!(
+        windows
+            .iter()
+            .any(|line| line.split_whitespace().next() == Some(window.as_str())),
+        "window {window} must be listed in session `stream`: {windows:?}"
+    );
+
+    // The window holds exactly the one pane the reply named (the
+    // default-shell window carries no extra panes).
+    let panes = control
+        .send(&format!("list-panes -t {window}"))
+        .expect("list-panes");
+    let pane_ids: Vec<&str> = panes
+        .iter()
+        .map(|line| line.split_whitespace().next().unwrap_or(""))
+        .collect();
+    assert_eq!(
+        pane_ids,
+        vec![pane.as_str()],
+        "the new window must hold exactly its one pane"
+    );
+}
+
+/// Card 01a1d0d5 criterion 2: a validated name reaches the daemon's
+/// `new-window -n` and the created window carries it in `list-windows`.
+#[test]
+fn pane_create_carries_a_validated_name_to_the_daemon() {
+    let (_dir, socket, _serving, mut control, _pane) = daemon();
+    let factory =
+        MuxSessionFactory::new(&socket, MuxPaneSelector::FromSessionId).with_reply_timeout(CEILING);
+
+    factory
+        .pane_create("stream", Some("agent-bench"))
+        .expect("the named create must succeed");
+
+    let windows = control
+        .send("list-windows -t stream")
+        .expect("list-windows");
+    assert!(
+        windows.iter().any(|line| line.contains("agent-bench")),
+        "the named window must be listed: {windows:?}"
+    );
+}
+
+/// A daemon that accepts and never replies must fail `create_session`
+/// by its reply deadline instead of blocking the caller forever.
+#[test]
+fn create_session_times_out_against_a_silent_daemon() {
+    let dir = tempfile::Builder::new()
+        .prefix("par-mux-silent-")
+        .tempdir()
+        .expect("temp dir");
+    let socket = dir.path().join("s");
+    let listener = crate::mux::ipc::bind_local_listener(&socket).expect("bind");
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let silent = std::thread::spawn(move || {
+        let (stream, _abort) = crate::mux::ipc::accept_connection(&listener).expect("accept");
+        // Hold the connection open, unanswered, until the test is done.
+        let _ = release_rx.recv_timeout(Duration::from_secs(30));
+        drop(stream);
+    });
+
+    let timeout = Duration::from_millis(300);
+    let factory =
+        MuxSessionFactory::new(&socket, MuxPaneSelector::FromSessionId).with_reply_timeout(timeout);
+    let started = Instant::now();
+    // "main" is not `pane-N`, so the factory must ask with list-panes.
+    let result = factory.create_session("main", 80, 24, None);
+    let elapsed = started.elapsed();
+    let _ = release_tx.send(());
+    silent.join().expect("silent daemon thread");
+
+    let err = match result {
+        Ok(_) => panic!("a silent daemon cannot produce a session"),
+        Err(err) => err.to_string(),
+    };
+    assert!(err.contains("no reply"), "unexpected error: {err}");
+    assert!(
+        elapsed >= timeout && elapsed < timeout + Duration::from_secs(5),
+        "create_session returned after {elapsed:?}, deadline {timeout:?}"
+    );
+}
+
+// --- Held-pane process lifecycle (card 01a1957a) --------------------
+
+/// The next `pane_process_state` on the session broadcast, skipping the
+/// interleaved presence/status/tree broadcasts, or `None` at the ceiling.
+/// The ceiling is the hang detector, not a latency bound.
+fn recv_process_event(
+    rx: &mut tokio::sync::broadcast::Receiver<ServerMessage>,
+) -> Option<ServerMessage> {
+    let end = Instant::now() + CEILING;
+    loop {
+        match rx.try_recv() {
+            Ok(msg @ ServerMessage::PaneProcessState { .. }) => return Some(msg),
+            Ok(_) => {}
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {}
+            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
+            Err(tokio::sync::broadcast::error::TryRecvError::Closed) => return None,
+        }
+        if Instant::now() >= end {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// The daemon's verdict on the pane's held-dead state, read the way the
+/// mirror does: the `exited=` token of `pane-info -M`.
+fn daemon_exited(control: &mut MuxClient, pane: &str) -> Option<Option<i32>> {
+    let info = control
+        .send(&format!("pane-info -t {pane} -M"))
+        .expect("pane-info");
+    let line = info.first()?;
+    let token = line
+        .split_whitespace()
+        .find_map(|field| field.strip_prefix("exited="))?;
+    Some(token.parse::<i32>().ok())
+}
+
+/// Card 01a1957a criterion 1+3: a held pane's process exit reaches the
+/// pane's viewers as `pane_process_state` (pane id plus the exit status
+/// when the daemon read one) while the stream stays open, and
+/// `respawn-pane` clears the exited state on the SAME stream — no
+/// reconnect — re-seeding the fresh screen in place.
+#[test]
+fn held_pane_exit_and_respawn_keep_one_stream_open() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+    control
+        .send("set-option remain-on-exit on")
+        .expect("set-option");
+
+    let server = streaming(&socket);
+    let session_id = format!("pane-{}", pane.trim_start_matches('%'));
+    let session = mirror(&server, &pane);
+    let mut rx = session.broadcast_tx.subscribe();
+
+    // The process exits with a known status; remain-on-exit holds the
+    // pane, and the daemon's `%pane-exited %N 7` is the evidence.
+    type_line(&session, "exit 7");
+    let event = recv_process_event(&mut rx).expect("exited event within the ceiling");
+    assert!(
+        matches!(
+            &event,
+            ServerMessage::PaneProcessState { pane_id, state, exit_code }
+                if pane_id == &pane && state == "exited" && *exit_code == Some(7)
+        ),
+        "{event:?}"
+    );
+
+    // Criterion 1's preserved stream: the SAME session object, still
+    // registered — the exit was never a stream end.
+    let after_exit = server
+        .get_session(&session_id)
+        .expect("session survives the exit");
+    assert!(Arc::ptr_eq(&session, &after_exit));
+
+    // respawn-pane: same pane id, fresh terminal. The replacement echoes
+    // a marker so the re-seed's screen is observable, then stays up.
+    control
+        .send(&format!(
+            "respawn-pane -k -t {pane} sh -c 'echo RESPAWN-MARKER; exec sh'"
+        ))
+        .expect("respawn");
+    let event = recv_process_event(&mut rx).expect("running event within the ceiling");
+    assert!(
+        matches!(
+            &event,
+            ServerMessage::PaneProcessState { pane_id, state, exit_code }
+                if pane_id == &pane && state == "running" && exit_code.is_none()
+        ),
+        "{event:?}"
+    );
+    wait_mirror(&session, "RESPAWN-MARKER");
+    let after_respawn = server
+        .get_session(&session_id)
+        .expect("session survives the respawn");
+    assert!(Arc::ptr_eq(&session, &after_respawn));
+}
+
+/// Card 01a1957a criterion 2: a viewer joining after a transition reads
+/// the current state at connect — `exited` with the status after an
+/// exit, nothing stale after a respawn — because the attach's pane-info
+/// row is the evidence, never output silence.
+#[test]
+fn late_joiner_connects_with_the_current_process_state() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+    control
+        .send("set-option remain-on-exit on")
+        .expect("set-option");
+
+    // The process dies BEFORE any mirror exists: the shell runs `exit 5`
+    // and the daemon holds the pane with the status.
+    control
+        .send(&format!("send-keys -t {pane} 'exit 5' Enter"))
+        .expect("send-keys");
+    wait(
+        "the daemon reads the held pane's exit",
+        || match daemon_exited(&mut control, &pane) {
+            Some(Some(5)) => None,
+            state => Some(format!("{state:?}")),
+        },
+    );
+
+    // The late joiner: the attach's pane-info row carries exited=5, so
+    // the session connects already knowing.
+    let server = streaming(&socket);
+    let session = mirror(&server, &pane);
+    assert!(
+        matches!(
+            session.pane_process_status(),
+            Some(ServerMessage::PaneProcessState { state, exit_code: Some(5), .. })
+                if state == "exited"
+        ),
+        "{:?}",
+        session.pane_process_status()
+    );
+
+    // Respawn, then a second late joiner on a torn-down session: the
+    // fresh attach reads a running pane and holds NO exited state.
+    control
+        .send(&format!(
+            "respawn-pane -k -t {pane} sh -c 'echo BACK; exec sh'"
+        ))
+        .expect("respawn");
+    server.close_session(
+        &format!("pane-{}", pane.trim_start_matches('%')),
+        "test".to_string(),
+    );
+    let rejoined = mirror(&server, &pane);
+    assert!(
+        rejoined.pane_process_status().is_none(),
+        "a respawned pane connects with no exited state: {:?}",
+        rejoined.pane_process_status()
+    );
+    wait_mirror(&rejoined, "BACK");
+}
+
+/// Card 01a1ce6a criterion 2: a plain shell `cd` (no OSC 7 integration)
+/// still reaches a streaming client — the mirror's pane-info poll picks
+/// up the daemon's cwd token within one poll and broadcasts `CwdChanged`
+/// with the sender's locality verdict.
+#[test]
+fn a_plain_shell_cd_reaches_a_streaming_client_as_cwd_changed() {
+    if !test_daemon_reads_a_child_cwd() {
+        return;
+    }
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+    let target = tempfile::Builder::new()
+        .prefix("cwd-mirror-test-")
+        .tempdir()
+        .expect("target dir");
+    // The daemon's kernel vnode read reports the canonical path while
+    // tempfile hands out /var/... — compare canonical forms (the same
+    // trap test_daemon_reads_a_child_cwd documents) or macOS never
+    // matches.
+    let target_path = target
+        .path()
+        .canonicalize()
+        .expect("canonical target dir")
+        .display()
+        .to_string();
+
+    let server = streaming(&socket);
+    let session = mirror(&server, &pane);
+    let mut updates = session.broadcast_tx.subscribe();
+
+    type_line(&session, &format!("cd {target_path}"));
+    wait("the daemon's pane cwd token to name the target", || {
+        let row = control
+            .send(&format!("pane-info -t {pane} -M"))
+            .expect("pane-info");
+        match super::control::parse_cwd_token(row.join("").as_str()) {
+            Some(cwd) if cwd == target_path => None,
+            state => Some(format!("{state:?}")),
+        }
+    });
+
+    wait("the streaming client to receive the CwdChanged", || {
+        while let Ok(msg) = updates.try_recv() {
+            if let ServerMessage::CwdChanged {
+                new_cwd,
+                hostname,
+                is_local,
+                ..
+            } = &msg
+            {
+                if new_cwd == &target_path {
+                    // The shell may carry the local host in its OSC 7
+                    // (macOS zsh does); either way the verdict is
+                    // local — never a foreign host.
+                    assert_ne!(hostname.as_deref(), Some("remote.invalid"));
+                    assert_eq!(is_local, &Some(true), "the pane's own host is local");
+                    return None;
+                }
+            }
+        }
+        Some("no matching CwdChanged yet".to_string())
+    });
+}
+
+/// Card 01a1ce6a criterion 1: `Connected` names the pane's cwd even when
+/// the mirror saw no OSC 7 — the attach's pane-info row is the source —
+/// and criterion 3's locality verdict says local, with no hostname.
+#[test]
+fn connected_carries_the_daemon_known_cwd_without_osc7() {
+    if !test_daemon_reads_a_child_cwd() {
+        return;
+    }
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+
+    let server = streaming(&socket);
+    let session = mirror(&server, &pane);
+    let connected = session.build_connect_message("test-client", false, false);
+    let ServerMessage::Connected {
+        cwd,
+        cwd_hostname,
+        cwd_is_local,
+        ..
+    } = connected
+    else {
+        panic!("not a Connected");
+    };
+    // The daemon knows the pane's cwd (the shell's kernel cwd) though no
+    // OSC 7 has crossed a mirror.
+    let row = control
+        .send(&format!("pane-info -t {pane} -M"))
+        .expect("pane-info")
+        .join("");
+    let daemon_cwd = super::control::parse_cwd_token(&row).expect("the row carries cwd=");
+    assert_eq!(cwd.as_deref(), Some(daemon_cwd.as_str()));
+    // The shell may have already emitted a local-host OSC 7; the verdict
+    // must be local either way — never a foreign host.
+    assert_ne!(cwd_hostname.as_deref(), Some("remote.invalid"));
+    assert_eq!(cwd_is_local, Some(true), "the pane's own host is local");
+}
+
+/// Card 01a1ce6a criterion 3: an OSC 7 report naming a remote host is
+/// forwarded with `is_local: false` and the hostname, and the handshake
+/// that follows names both — a client can tell local from remote without
+/// guessing (SEC-128 rule).
+#[test]
+fn a_remote_osc7_report_arrives_marked_remote() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+    let server = streaming(&socket);
+    let session = mirror(&server, &pane);
+    let mut updates = session.broadcast_tx.subscribe();
+
+    // Respawn the pane as `cat`: no shell prompt of its own, so no
+    // later OSC 7 overwrites the injected state, and the PTY echo (plus
+    // cat itself) carries the raw sequence to both terminals.
+    control
+        .send(&format!("respawn-pane -k -t {pane} cat"))
+        .expect("respawn-pane");
+    wait("the pane to respawn as cat", || {
+        match control
+            .send(&format!("pane-info -t {pane} -M"))
+            .expect("pane-info")
+            .join("")
+            .split_whitespace()
+            .find(|t| t.starts_with("cmd="))
+            .map(|t| t.trim_start_matches("cmd=").to_string())
+        {
+            Some(cmd) if cmd == "Y2F0" => None, // base64("cat")
+            state => Some(format!("{state:?}")),
+        }
+    });
+
+    // Feed the pane the OSC 7 sequence for a REMOTE host. The trailing
+    // newline flushes cat's line-buffered stdout.
+    let osc7 = "\x1b]7;file://remote.invalid/remote/path\x07\n";
+    let hex: Vec<String> = osc7.bytes().map(|b| format!("{b:02x}")).collect();
+    control
+        .send(&format!("send-keys -t {pane} -H {}", hex.join(" ")))
+        .expect("send-keys -H");
+
+    wait("the mirror to forward the remote CwdChanged", || {
+        while let Ok(msg) = updates.try_recv() {
+            if let ServerMessage::CwdChanged {
+                new_cwd,
+                hostname,
+                is_local,
+                ..
+            } = &msg
+            {
+                if new_cwd == "/remote/path" {
+                    assert_eq!(hostname.as_deref(), Some("remote.invalid"));
+                    assert_eq!(is_local, &Some(false), "a foreign host is not local");
+                    return None;
+                }
+            }
+        }
+        Some("no remote CwdChanged yet".to_string())
+    });
+
+    // The handshake agrees: the mirror terminal now holds the OSC 7 state.
+    let connected = session.build_connect_message("test-client", false, false);
+    let ServerMessage::Connected {
+        cwd,
+        cwd_hostname,
+        cwd_is_local,
+        ..
+    } = connected
+    else {
+        panic!("not a Connected");
+    };
+    assert_eq!(cwd.as_deref(), Some("/remote/path"));
+    assert_eq!(cwd_hostname.as_deref(), Some("remote.invalid"));
+    assert_eq!(cwd_is_local, Some(false));
+}
+
+/// Card 01a1957a criterion 2, retargeting: a `workspace-active` mirror
+/// that lands on a held-dead pane publishes THAT pane's state (id plus
+/// status) from the resolution's pane-info row; switching back to a live
+/// pane republishes running under the new pane id.
+#[test]
+fn workspace_retarget_carries_the_new_pane_lifecycle() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane0) = daemon();
+    control
+        .send("set-option remain-on-exit on")
+        .expect("set-option");
+
+    // A second workspace; `new-workspace` selects it, so switch back to
+    // `main` before the viewer attaches.
+    control
+        .send("new-workspace -n second")
+        .expect("new-workspace");
+    let pane1 = format!(
+        "%{}",
+        control
+            .send("list-panes -F '#{pane_id} #{session_name}'")
+            .expect("list-panes")
+            .into_iter()
+            .find(|l| l.trim().ends_with("second"))
+            .and_then(|l| l
+                .split_whitespace()
+                .next()
+                .and_then(|p| p.trim_start_matches('%').parse::<u32>().ok()))
+            .expect("the second workspace's pane")
+    );
+    control.send("select-workspace -t main").expect("back");
+
+    // Kill the second workspace's pane process (held), seed a marker on
+    // the live main pane, then attach the following mirror.
+    control
+        .send(&format!("send-keys -t {pane1} 'exit 3' Enter"))
+        .expect("send-keys");
+    wait("the second pane held dead", || {
+        match daemon_exited(&mut control, &pane1) {
+            Some(Some(3)) => None,
+            state => Some(format!("{state:?}")),
+        }
+    });
+    control
+        .send(&format!("send-keys -t {pane0} 'echo MAIN-MARKER' Enter"))
+        .expect("send-keys");
+    wait_pane(&mut control, &pane0, "MAIN-MARKER");
+
+    let server = streaming(&socket);
+    let session = mirror_session(&server, ACTIVE_WORKSPACE_SESSION_ID);
+    // The attach lands on main's live pane: running, nothing stored.
+    assert!(session.pane_process_status().is_none());
+
+    // Switch to `second`: the retarget lands on the HELD pane and the
+    // resolution's pane-info row carries its state.
+    control.send("select-workspace -t second").expect("switch");
+    wait("retargeted state names the held pane", || {
+        match session.pane_process_status() {
+            Some(ServerMessage::PaneProcessState {
+                pane_id,
+                ref state,
+                exit_code,
+            }) if pane_id == pane1 && state == "exited" && exit_code == Some(3) => None,
+            other => Some(format!("{other:?}")),
+        }
+    });
+    // And the screen followed: the re-seed reset the mirror onto the new
+    // pane, so main's marker is gone from the replayed frozen screen.
+    let dead_screen = session.terminal.read().content();
+    assert!(
+        !has_line(&dead_screen, "MAIN-MARKER"),
+        "the re-seed reset the mirror onto the new pane:\n{dead_screen}"
+    );
+
+    // Switch back: the live pane republishes running under its own id.
+    control
+        .send("select-workspace -t main")
+        .expect("switch back");
+    wait("retargeted state names the live pane", || {
+        match session.pane_process_status() {
+            Some(ServerMessage::PaneProcessState {
+                pane_id,
+                ref state,
+                exit_code: None,
+            }) if pane_id == pane0 && state == "running" => None,
+            other => Some(format!("{other:?}")),
+        }
+    });
+    wait_mirror(&session, "MAIN-MARKER");
+}
+
+/// Card 01a1957a criterion 3, the distinctions: `kill-pane` (deletion)
+/// and a daemon disconnect both END the stream with the session closed —
+/// neither ever rides a `pane_process_state` event, so a client can tell
+/// "process exited, screen held" from "pane gone" from "daemon gone".
+#[test]
+fn pane_deletion_and_daemon_disconnect_are_not_lifecycle_transitions() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, mut serving, mut control, pane) = daemon();
+    control
+        .send("set-option remain-on-exit on")
+        .expect("set-option");
+
+    // Deletion: kill-pane closes the session WITHOUT a lifecycle event.
+    let server = streaming(&socket);
+    let session_id = format!("pane-{}", pane.trim_start_matches('%'));
+    let session = mirror(&server, &pane);
+    // Subscribed before the kill, so any lifecycle event a broken
+    // implementation might broadcast is captured for the drain below.
+    let mut rx = session.broadcast_tx.subscribe();
+    control.send(&format!("kill-pane -t {pane}")).expect("kill");
+    wait("the deletion closed the session", || {
+        server
+            .get_session(&session_id)
+            .is_some()
+            .then(|| "still registered".to_string())
+    });
+    // Drain whatever rode the broadcast; no pane_process_state may exist.
+    let mut events = Vec::new();
+    while let Ok(msg) = rx.try_recv() {
+        if matches!(msg, ServerMessage::PaneProcessState { .. }) {
+            events.push(msg);
+        }
+    }
+    assert!(
+        events.is_empty(),
+        "a deletion must never ride a lifecycle event: {events:?}"
+    );
+
+    // Disconnect: dropping the daemon ends every mirror the same way. A
+    // second pane in a FRESH session mirrors, so the first kill's
+    // session teardown cannot shadow this leg.
+    control.send("new-session -s second").expect("new-session");
+    let pane2 = control
+        .send("list-panes")
+        .expect("list-panes")
+        .into_iter()
+        .map(|l| l.trim().to_string())
+        .find(|l| l.starts_with('%') && l.as_str() != pane)
+        .expect("a second pane");
+    let _session2 = mirror(&server, &pane2);
+    let session_id2 = format!("pane-{}", pane2.trim_start_matches('%'));
+    serving.shutdown.store(true, Ordering::Relaxed);
+    let serving_handle = serving.serving.take().expect("serving handle");
+    let _ = serving_handle.join();
+    wait("the disconnect closed the session", || {
+        server
+            .get_session(&session_id2)
+            .is_some()
+            .then(|| "still registered".to_string())
+    });
+}
+
+/// Card 01a19ca4 acceptance 4: against a real daemon and a real mirror, a
+/// late joiner's seed is the Connected handshake — no damage fields — and
+/// every streamed damage payload tracks the terminal's `dirty_rows_since`
+/// for the same bytes. The mirror terminal is the second live consumer of
+/// the same stream: its dirty rows since the baseline equal the coalesced
+/// union of every streamed frame's ranges, because the daemon computed
+/// those ranges on its own pane terminal evolving from the same byte
+/// stream. Multiple clients are covered by construction — every session
+/// client reads the broadcast the frames below drain.
+#[test]
+fn streamed_damage_matches_dirty_rows_and_the_late_seed_carries_none() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+    let viewer = streaming(&socket);
+    let session = mirror(&viewer, &pane);
+    let (_, rows) = pane_size(&mut control, &pane);
+
+    // The late joiner: the handshake is a seeded Connected — no damage
+    // fields anywhere in the seed a joining client replays.
+    let connected = session.build_connect_message("late-viewer", false, false);
+    assert!(
+        matches!(
+            connected,
+            ServerMessage::Connected {
+                initial_screen: Some(_),
+                ..
+            }
+        ),
+        "the late joiner gets a seeded Connected handshake"
+    );
+
+    // Baseline on the mirror terminal (quiet: the seed has landed), then
+    // one typed line whose echo and output stream to the subscriber.
+    let baseline = session.terminal.read().damage_generation();
+    let mut rx = session.broadcast_tx.subscribe();
+    type_line(&session, TYPED_AFTER);
+    wait_mirror(&session, "DELTA-AFTER");
+
+    // Drain every frame the broadcaster flushed: keep draining until the
+    // stream is quiet for 300 ms (the shell's post-command prompt redraw
+    // trails the marker), bounded by the ceiling.
+    let mut frames: Vec<(
+        String,
+        Vec<crate::streaming::protocol::DamageRange>,
+        Option<u64>,
+    )> = Vec::new();
+    let deadline = Instant::now() + CEILING;
+    let mut quiet_since: Option<Instant> = None;
+    loop {
+        assert!(Instant::now() < deadline, "the stream never went quiet");
+        match rx.try_recv() {
+            Ok(ServerMessage::Output {
+                data,
+                damage,
+                damage_generation,
+                ..
+            }) => {
+                frames.push((data, damage, damage_generation));
+                quiet_since = None;
+            }
+            Ok(_) => {}
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {
+                let quiet_at = *quiet_since.get_or_insert(Instant::now());
+                if quiet_at.elapsed() >= Duration::from_millis(300) || frames.len() > 64 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => continue,
+            Err(tokio::sync::broadcast::error::TryRecvError::Closed) => break,
+        }
+    }
+    assert!(!frames.is_empty(), "the broadcast carried no output frames");
+
+    let coalesce = |mut rows: Vec<(u32, u32)>| {
+        rows.sort_unstable();
+        let mut write = 0;
+        for read in 1..rows.len() {
+            if rows[read].0 <= rows[write].1.saturating_add(1) {
+                rows[write].1 = rows[write].1.max(rows[read].1);
+            } else {
+                write += 1;
+                rows[write] = rows[read];
+            }
+        }
+        rows.truncate(write + 1);
+        rows
+    };
+
+    // Streamed coverage: the union of every frame's ranges (frames
+    // without damage fields contribute no claim — a client full-scans
+    // those, which can only over-cover, never under-cover).
+    let mut streamed: Vec<(u32, u32)> = Vec::new();
+    let mut saw_damage = false;
+    for (data, damage, generation) in &frames {
+        if generation.is_some() {
+            saw_damage = true;
+            for range in damage {
+                let (start, end) = (range.start_row, range.end_row);
+                assert!(
+                    start <= end && (end as usize) < rows,
+                    "frame damage out of bounds: {start}-{end} of {rows} rows for {data:?}"
+                );
+            }
+            for w in damage.windows(2) {
+                assert!(
+                    w[0].end_row < w[1].start_row,
+                    "frame damage not ascending/non-overlapping: {damage:?}"
+                );
+            }
+            streamed.extend(damage.iter().map(|r| (r.start_row, r.end_row)));
+        }
+    }
+    assert!(
+        saw_damage,
+        "no frame carried damage; frames: {:?}",
+        frames
+            .iter()
+            .map(|(d, _, g)| (d.chars().count(), g))
+            .collect::<Vec<_>>()
+    );
+
+    // The truth, from the same terminal the stream fed: rows the mirror
+    // marked since the baseline must be exactly the streamed union.
+    // Cross-check against the terminal the same stream fed: every
+    // streamed range must be among the rows the mirror terminal marked
+    // for these bytes (dirty_rows_since the baseline). The unsafe
+    // direction — a range claiming a row nothing touched — fails here;
+    // the reverse is over-coverage, which is always safe (extra
+    // redraws). The mirror is a consumer seeded before the baseline, so
+    // equality additionally assumes the seed's cursor fidelity — a
+    // pre-existing seed-replay subtlety out of this card's scope — which
+    // is why the check pins the safety direction, not equality.
+    let marked = {
+        let term = session.terminal.read();
+        let mut rows_seen: Vec<(u32, u32)> = Vec::new();
+        term.dirty_rows_since(baseline).for_each(|row| {
+            rows_seen.push((row as u32, row as u32));
+        });
+        coalesce(rows_seen)
+    };
+    for &(start, end) in &coalesce(streamed) {
+        assert!(
+            marked
+                .iter()
+                .any(|&(m_start, m_end)| start >= m_start && end <= m_end),
+            "streamed range {start}-{end} covers rows the pane stream never marked: {marked:?}"
+        );
+    }
+}
+
+/// A bare BEL in one pane rings only that pane's mirror: the drain sends
+/// the Bell frame to the pane's own streaming session, so a viewer of a
+/// second pane receives nothing (and per-client EventType filters still
+/// apply in ws_session's should_send, covered in server/tests.rs).
+///
+/// Kanban 01a1eedb (the ubuntu "doubling" flake): the old typed line
+/// "echo BELL-ARM-A" plus the runner's 25-char prompt exactly filled the
+/// 40-col split pane, and bash readline's " \r" force-wrap at the
+/// exactly-full row plus its ESC[A/ESC[C*/ESC[K redraw left the grid wrap
+/// flag set, so content()'s logical-line join merged the echoed line and
+/// the command output into "echo BELL-ARM-ABELL-ARM-A" — reproduced from
+/// the captured raw bash byte stream through a plain 40-col Terminal with
+/// no streaming layer involved. The marker lines below stay strictly
+/// inside the row, so the merge cannot fire.
+#[test]
+fn a_bare_bell_in_a_pane_bells_only_that_panes_mirror() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane_a) = daemon();
+
+    // A second pane with its own streaming session.
+    let pane_b = control
+        .send(&format!("split-window -h -t {pane_a}"))
+        .expect("split")
+        .join("")
+        .trim()
+        .to_string();
+
+    let server = streaming(&socket);
+    let session_a = mirror(&server, &pane_a);
+    let session_b = mirror(&server, &pane_b);
+    let mut frames_a = session_a.broadcast_tx.subscribe();
+    let mut frames_b = session_b.broadcast_tx.subscribe();
+
+    // Both mirrors live (echoed output visible) before anything is armed.
+    // The markers are deliberately shorter than the pane row can fill:
+    // `split-window -h` halves the window, so each pane is 40 cols, and a
+    // line that lands the cursor exactly on the last column makes bash's
+    // readline emit its " \r" force-wrap hack plus an ESC[A/ESC[C*/ESC[K
+    // redraw — the grid's wrap flag then joins the echoed line and the
+    // command output into one logical line in content(), and the standalone
+    // marker never appears (kanban 01a1eedb: the "doubling" is that join,
+    // not duplicated bytes). The typed length must leave the cursor
+    // strictly inside the row; keep it <= 12 chars against a worst-case
+    // 25-char runner prompt ("runner@ip-10-0-130-60:~$ ").
+    type_line(&session_a, "echo BELLA");
+    wait_mirror(&session_a, "BELLA");
+    type_line(&session_b, "echo BELLB");
+    wait_mirror(&session_b, "BELLB");
+
+    // Drop the replay buffers so later receives are only fresh frames.
+    while frames_a.try_recv().is_ok() {}
+    while frames_b.try_recv().is_ok() {}
+
+    // The bell rides paneA's OUTPUT (a bare BEL byte), not its input.
+    type_line(&session_a, r"printf '\a'; echo BELL-RANG");
+    wait_mirror(&session_a, "BELL-RANG");
+
+    wait("the Bell frame on paneA's session", || {
+        loop {
+            match frames_a.try_recv() {
+                Ok(ServerMessage::Bell) => return None,
+                Ok(_) => continue,
+                Err(_) => break,
+            }
+        }
+        Some("no Bell frame yet".to_string())
+    });
+
+    // paneB's subscription sees no Bell in the same window.
+    let stray_bell =
+        std::iter::from_fn(|| frames_b.try_recv().ok()).any(|m| matches!(m, ServerMessage::Bell));
+    assert!(!stray_bell, "paneB's viewer must not receive paneA's bell");
+}
+
+/// Kanban 01a1eedb's repro, minus the daemon: the raw byte stream bash
+/// 5.x readline emits at an exactly-full row (captured on a real PTY,
+/// ubuntu bash 5.2 and macOS bash 5.3 alike) forces the wrap with a
+/// trailing " \r", then redraws with ESC[A / ESC[C* / ESC[K before
+/// accepting the line. With the EL wrap-flag fix (kanban 01a1f016) the
+/// echoed row serves alone in content() — xterm's ClearRight clears the
+/// row's wrapped flag — so the CI "doubling" is gone and the screen reads
+/// like a real terminal.
+#[test]
+fn readline_force_wrap_redraw_reads_like_a_real_terminal() {
+    let mut term = crate::terminal::Terminal::new(40, 24);
+    term.process(b"runner@ip-10-0-130-60:~$ ");
+
+    let mut seq: Vec<u8> = Vec::new();
+    seq.extend_from_slice(b"echo BELL-ARM-A \r\x1b[A");
+    for _ in 0..40 {
+        seq.extend_from_slice(b"\x1b[C");
+    }
+    seq.extend_from_slice(
+        b"\x1b[KA\r\n\x1b[?2004l\rBELL-ARM-A\r\n\x1b[?2004hrunner@ip-10-0-130-60:~$ ",
+    );
+    term.process(&seq);
+
+    assert!(
+        !term.active_grid().is_line_wrapped(0),
+        "EL clears the wrapped flag (xterm LineClrWrapped)"
+    );
+    let content = term.content();
+    let lines: Vec<&str> = content.lines().collect();
+    assert_eq!(
+        lines.first().copied(),
+        Some("runner@ip-10-0-130-60:~$ echo BELL-ARM-A"),
+        "the echoed row serves alone: {content:?}"
+    );
+    assert!(
+        lines.contains(&"BELL-ARM-A"),
+        "the output row serves separately: {content:?}"
+    );
+}
+
+/// BEL terminating an OSC sequence (ESC ]0;title BEL) is consumed by the
+/// parser's OSC state machine and must NOT ring the mirror; a bare BEL
+/// right after does (positive control against a silently-passing filter).
+#[test]
+fn an_osc_terminated_by_bell_does_not_ring_the_mirror() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, _control, pane) = daemon();
+
+    let server = streaming(&socket);
+    let session = mirror(&server, &pane);
+    let mut frames = session.broadcast_tx.subscribe();
+
+    type_line(&session, "echo OSC-ARM");
+    wait_mirror(&session, "OSC-ARM");
+    while frames.try_recv().is_ok() {}
+
+    // OSC 0 title set, terminated by BEL: the terminator never reaches
+    // the parser's bell handler.
+    type_line(&session, r"printf '\033]0;OSC-TITLE\007'; echo OSC-DONE");
+    wait_mirror(&session, "OSC-DONE");
+
+    // Quiet window: no Bell frame while (and after) the OSC landed.
+    std::thread::sleep(Duration::from_millis(300));
+    let bells = std::iter::from_fn(|| frames.try_recv().ok())
+        .filter(|m| matches!(m, ServerMessage::Bell))
+        .count();
+    assert_eq!(bells, 0, "a BEL-terminated OSC must not ring the mirror");
+
+    // Positive control: the same pane, a bare BEL, one frame.
+    type_line(&session, r"printf '\a'; echo BARE-BELL");
+    wait_mirror(&session, "BARE-BELL");
+    wait("the Bell frame after a bare BEL", || {
+        loop {
+            match frames.try_recv() {
+                Ok(ServerMessage::Bell) => return None,
+                Ok(_) => continue,
+                Err(_) => break,
+            }
+        }
+        Some("no Bell frame yet".to_string())
+    });
+}

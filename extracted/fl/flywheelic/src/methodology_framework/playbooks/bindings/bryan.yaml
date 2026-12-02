@@ -1,0 +1,10 @@
+﻿# Binding for intern Bryan's hello-world starter
+# Added 2026-06-17 as part of the intern cohort kickoff.
+
+playbook_bindings:
+  PROJECT_KEY: "BRYAN1"
+  REPO: "invoice-cloud/hello-world-greeter-bryan"
+  REQ_DOC_PATH: "docs/requirements.md"
+  CONFIG_DOC_PATH: ".flywheel/playbook-bindings.yml"
+  STORY_PATH_PATTERN: "docs/stories/**/*.md"
+  PLAYBOOK_ID: "bryan-router"

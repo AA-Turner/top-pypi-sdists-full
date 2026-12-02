@@ -58,7 +58,7 @@
       Components: {{ zabbix_repo_deb_component }}
       Architectures: {{ zabbix_repo_deb_arch }}
       Signed-By: {{ zabbix_repo_gpg_key }}
-  register: zabbix_repo_apt_file
+  register: _zabbix_repo_apt_file
   become: true
   tags:
     - install
@@ -74,9 +74,9 @@
 
 - name: "Debian | Configuring the weight for APT"
   ansible.builtin.copy:
-    dest: "/etc/apt/preferences.d/{{ zabbix_repo_package }}"
+    dest: "/etc/apt/preferences.d/{{ item }}"
     content: |
-      Package: {{ zabbix_repo_package }}
+      Package: {{ item }}
       Pin: origin repo.zabbix.com
       Pin-Priority: {{ zabbix_repo_apt_priority }}
     owner: root
@@ -84,12 +84,13 @@
   when:
     - zabbix_repo_package is defined
     - zabbix_repo_package | length > 0
+  loop: "{{ zabbix_repo_package | split }}"
   become: true
   tags:
     - install
 
-- name: "Debian | Update apt cache if repo was added"
+- name: "Debian | Update apt cache if repo was added"  # noqa: no-handler
+  when: _zabbix_repo_apt_file is changed
   ansible.builtin.apt:
     update_cache: true
-  when: zabbix_repo_apt_file.changed
   become: true

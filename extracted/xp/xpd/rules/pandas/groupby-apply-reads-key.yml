@@ -1,0 +1,19 @@
+id: groupby-apply-reads-key
+language: python
+severity: error
+message: groupby.apply no longer passes the grouping column $KEY to the function, so this lookup raises KeyError. Read the group key from $G.name instead.
+rule:
+  pattern: $DF.groupby($$$BY).apply($$$ARGS)
+  all:
+    - has:
+        field: arguments
+        has:
+          pattern: "lambda $G: $BODY"
+          has: { field: body, stopBy: end, pattern: "$G[$KEY]" }
+    - has:
+        field: function
+        has:
+          field: object
+          has: { field: arguments, stopBy: end, pattern: $KEY }
+constraints:
+  KEY: { kind: string }

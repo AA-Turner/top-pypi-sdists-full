@@ -4,15 +4,35 @@ import typing
 
 from ..core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
 from ..core.request_options import RequestOptions
+from ..types.canvas_sandbox_ref import CanvasSandboxRef
+from ..types.chat_attachment_reference import ChatAttachmentReference
+from ..types.collaborator_membership import CollaboratorMembership
+from ..types.facets_response import FacetsResponse
+from ..types.line_choice_question import LineChoiceQuestion
 from ..types.line_manifest_input import LineManifestInput
 from ..types.line_response import LineResponse
+from ..types.line_run_conversation import LineRunConversation
 from ..types.line_run_debug_response import LineRunDebugResponse
 from ..types.line_run_detail import LineRunDetail
-from ..types.line_run_summary import LineRunSummary
+from ..types.line_run_message_accepted import LineRunMessageAccepted
+from ..types.line_run_message_create_answers_value import LineRunMessageCreateAnswersValue
+from ..types.line_run_steer_request_fanout import LineRunSteerRequestFanout
 from ..types.line_schedule_response import LineScheduleResponse
+from ..types.line_steer_stage import LineSteerStage
+from ..types.line_update_status import LineUpdateStatus
 from ..types.line_version_response import LineVersionResponse
+from ..types.list_page_latest_line_run_summary import ListPageLatestLineRunSummary
+from ..types.list_page_line_event_response import ListPageLineEventResponse
+from ..types.list_page_line_response import ListPageLineResponse
+from ..types.list_page_line_run_summary import ListPageLineRunSummary
+from ..types.list_page_line_version_response import ListPageLineVersionResponse
+from ..types.mcp_entry import McpEntry
+from ..types.question_item import QuestionItem
+from ..types.surface_event_response import SurfaceEventResponse
+from ..types.surface_open_request_target import SurfaceOpenRequestTarget
+from ..types.tenant_chat_runtime import TenantChatRuntime
+from ..types.timestamp_range import TimestampRange
 from .raw_client import AsyncRawFactoryClient, RawFactoryClient
-from .types.line_update_status import LineUpdateStatus
 
 # this is used as the default value for optional parameters
 OMIT = typing.cast(typing.Any, ...)
@@ -33,130 +53,22 @@ class FactoryClient:
         """
         return self._raw_client
 
-    def validate_factory_line_manifest(
-        self, name: str, *, manifest: LineManifestInput, request_options: typing.Optional[RequestOptions] = None
-    ) -> None:
-        """
-        Parameters
-        ----------
-        name : str
-
-        manifest : LineManifestInput
-            Line manifest (authored as TOML or JSON, stored as JSON)
-
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        None
-
-        Examples
-        --------
-        from islo import (
-            IntegrationTriggerSectionInputSelector_Github,
-            Islo,
-            LineManifestInput,
-            LineManifestInputTrigger_IntegrationTrigger,
-            LineSection,
-            LineStage,
-        )
-        from islo.environment import IsloEnvironment
-
-        client = Islo(
-            api_key="YOUR_API_KEY",
-            environment=IsloEnvironment.PRODUCTION,
-        )
-        client.factory.validate_factory_line_manifest(
-            name="name",
-            manifest=LineManifestInput(
-                line=LineSection(
-                    name="name",
-                ),
-                trigger=LineManifestInputTrigger_IntegrationTrigger(
-                    provider="provider",
-                    name="name",
-                    selector=IntegrationTriggerSectionInputSelector_Github(),
-                ),
-                stages=[
-                    LineStage(
-                        id="id",
-                        job="job",
-                    )
-                ],
-            ),
-        )
-        """
-        _response = self._raw_client.validate_factory_line_manifest(
-            name, manifest=manifest, request_options=request_options
-        )
-        return _response.data
-
-    def deploy_factory_line(
-        self, name: str, *, manifest: LineManifestInput, request_options: typing.Optional[RequestOptions] = None
-    ) -> LineVersionResponse:
-        """
-        Parameters
-        ----------
-        name : str
-
-        manifest : LineManifestInput
-            Line manifest (authored as TOML or JSON, stored as JSON)
-
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        LineVersionResponse
-            Successful Response
-
-        Examples
-        --------
-        from islo import (
-            IntegrationTriggerSectionInputSelector_Github,
-            Islo,
-            LineManifestInput,
-            LineManifestInputTrigger_IntegrationTrigger,
-            LineSection,
-            LineStage,
-        )
-        from islo.environment import IsloEnvironment
-
-        client = Islo(
-            api_key="YOUR_API_KEY",
-            environment=IsloEnvironment.PRODUCTION,
-        )
-        client.factory.deploy_factory_line(
-            name="name",
-            manifest=LineManifestInput(
-                line=LineSection(
-                    name="name",
-                ),
-                trigger=LineManifestInputTrigger_IntegrationTrigger(
-                    provider="provider",
-                    name="name",
-                    selector=IntegrationTriggerSectionInputSelector_Github(),
-                ),
-                stages=[
-                    LineStage(
-                        id="id",
-                        job="job",
-                    )
-                ],
-            ),
-        )
-        """
-        _response = self._raw_client.deploy_factory_line(name, manifest=manifest, request_options=request_options)
-        return _response.data
-
-    def list_factory_lines(
+    def list_factory_line_runs(
         self,
         *,
         limit: typing.Optional[int] = None,
         offset: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        sort: typing.Optional[str] = None,
+        include: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        status: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        line_name: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        created_at: typing.Optional[TimestampRange] = None,
+        q: typing.Optional[typing.Sequence[str]] = None,
+        mine: typing.Optional[bool] = None,
+        waiting_for_answer: typing.Optional[bool] = None,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> typing.List[LineResponse]:
+    ) -> ListPageLineRunSummary:
         """
         Parameters
         ----------
@@ -164,12 +76,32 @@ class FactoryClient:
 
         offset : typing.Optional[int]
 
+        cursor : typing.Optional[str]
+
+        sort : typing.Optional[str]
+            Sort by created_at (default), completed_at, stopped_at, started_at, or asked_at. Prefix with - for descending; missing times fall back to creation time (stopped_at first falls back to completed_at).
+
+        include : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        status : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        line_name : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        created_at : typing.Optional[TimestampRange]
+            created_at range. Operators: gte, gt, lte, lt. Serialized as created_at[gte]=…&created_at[lt]=…
+
+        q : typing.Optional[typing.Sequence[str]]
+
+        mine : typing.Optional[bool]
+
+        waiting_for_answer : typing.Optional[bool]
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        typing.List[LineResponse]
+        ListPageLineRunSummary
             Successful Response
 
         Examples
@@ -178,12 +110,946 @@ class FactoryClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.factory.list_factory_line_runs()
+        """
+        _response = self._raw_client.list_factory_line_runs(
+            limit=limit,
+            offset=offset,
+            cursor=cursor,
+            sort=sort,
+            include=include,
+            status=status,
+            line_name=line_name,
+            created_at=created_at,
+            q=q,
+            mine=mine,
+            waiting_for_answer=waiting_for_answer,
+            request_options=request_options,
+        )
+        return _response.data
+
+    def list_factory_line_run_facets(
+        self,
+        *,
+        fields: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        status: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        line_name: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        created_at: typing.Optional[TimestampRange] = None,
+        q: typing.Optional[typing.Sequence[str]] = None,
+        mine: typing.Optional[bool] = None,
+        waiting_for_answer: typing.Optional[bool] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> FacetsResponse:
+        """
+        Parameters
+        ----------
+        fields : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+            Facet fields to return (e.g. line_name, status)
+
+        status : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        line_name : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        created_at : typing.Optional[TimestampRange]
+            created_at range. Operators: gte, gt, lte, lt. Serialized as created_at[gte]=…&created_at[lt]=…
+
+        q : typing.Optional[typing.Sequence[str]]
+
+        mine : typing.Optional[bool]
+
+        waiting_for_answer : typing.Optional[bool]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        FacetsResponse
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.factory.list_factory_line_run_facets(
+            fields=["fields"],
+        )
+        """
+        _response = self._raw_client.list_factory_line_run_facets(
+            fields=fields,
+            status=status,
+            line_name=line_name,
+            created_at=created_at,
+            q=q,
+            mine=mine,
+            waiting_for_answer=waiting_for_answer,
+            request_options=request_options,
+        )
+        return _response.data
+
+    def list_factory_latest_line_runs(
+        self,
+        *,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        sort: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> ListPageLatestLineRunSummary:
+        """
+        Parameters
+        ----------
+        limit : typing.Optional[int]
+
+        cursor : typing.Optional[str]
+
+        sort : typing.Optional[str]
+            Sort order. Allowed: -line_created_at, line_created_at
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        ListPageLatestLineRunSummary
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.factory.list_factory_latest_line_runs()
+        """
+        _response = self._raw_client.list_factory_latest_line_runs(
+            limit=limit, cursor=cursor, sort=sort, request_options=request_options
+        )
+        return _response.data
+
+    def get_factory_line_run(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> LineRunDetail:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        LineRunDetail
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.factory.get_factory_line_run(
+            run_id="run_id",
+        )
+        """
+        _response = self._raw_client.get_factory_line_run(run_id, request_options=request_options)
+        return _response.data
+
+    def rename_factory_line_run(
+        self, run_id: str, *, name: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> LineRunDetail:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        name : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        LineRunDetail
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.factory.rename_factory_line_run(
+            run_id="run_id",
+            name="name",
+        )
+        """
+        _response = self._raw_client.rename_factory_line_run(run_id, name=name, request_options=request_options)
+        return _response.data
+
+    def ask_factory_line_run(
+        self,
+        run_id: str,
+        *,
+        message: str,
+        origin: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> LineRunDetail:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        message : str
+            Instruction or context for the line run's manager
+
+        origin : typing.Optional[str]
+            Optional Slack thread, GitHub issue or pull request, or Linear issue URL for reply routing and activity status. GitHub review-thread anchors are preserved.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        LineRunDetail
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.factory.ask_factory_line_run(
+            run_id="run_id",
+            message="message",
+        )
+        """
+        _response = self._raw_client.ask_factory_line_run(
+            run_id, message=message, origin=origin, request_options=request_options
+        )
+        return _response.data
+
+    def get_factory_line_run_conversation(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> LineRunConversation:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        LineRunConversation
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.factory.get_factory_line_run_conversation(
+            run_id="run_id",
+        )
+        """
+        _response = self._raw_client.get_factory_line_run_conversation(run_id, request_options=request_options)
+        return _response.data
+
+    def get_factory_line_run_debug(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> LineRunDebugResponse:
+        """
+        Per-stage and per-step diagnostics for one line run, including the last failed stage attempt's first failing step, each step's exit code and output tails, and the sandbox environment each stage ran in.
+
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        LineRunDebugResponse
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.factory.get_factory_line_run_debug(
+            run_id="run_id",
+        )
+        """
+        _response = self._raw_client.get_factory_line_run_debug(run_id, request_options=request_options)
+        return _response.data
+
+    def list_factory_line_run_events(
+        self,
+        run_id: str,
+        *,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        after_sequence: typing.Optional[int] = None,
+        include: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        event_types: typing.Optional[typing.Sequence[str]] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> ListPageLineEventResponse:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        limit : typing.Optional[int]
+
+        cursor : typing.Optional[str]
+
+        after_sequence : typing.Optional[int]
+
+        include : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        event_types : typing.Optional[typing.Sequence[str]]
+            Restrict the timeline to these event types
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        ListPageLineEventResponse
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.factory.list_factory_line_run_events(
+            run_id="run_id",
+        )
+        """
+        _response = self._raw_client.list_factory_line_run_events(
+            run_id,
+            limit=limit,
+            cursor=cursor,
+            after_sequence=after_sequence,
+            include=include,
+            event_types=event_types,
+            request_options=request_options,
+        )
+        return _response.data
+
+    def get_my_tenant_line_run_membership(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> CollaboratorMembership:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        CollaboratorMembership
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.factory.get_my_tenant_line_run_membership(
+            run_id="run_id",
+        )
+        """
+        _response = self._raw_client.get_my_tenant_line_run_membership(run_id, request_options=request_options)
+        return _response.data
+
+    def join_tenant_line_run(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> CollaboratorMembership:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        CollaboratorMembership
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.factory.join_tenant_line_run(
+            run_id="run_id",
+        )
+        """
+        _response = self._raw_client.join_tenant_line_run(run_id, request_options=request_options)
+        return _response.data
+
+    def leave_tenant_line_run(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> CollaboratorMembership:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        CollaboratorMembership
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.factory.leave_tenant_line_run(
+            run_id="run_id",
+        )
+        """
+        _response = self._raw_client.leave_tenant_line_run(run_id, request_options=request_options)
+        return _response.data
+
+    def post_factory_line_run_message(
+        self,
+        run_id: str,
+        *,
+        answers: typing.Optional[typing.Dict[str, typing.Optional[LineRunMessageCreateAnswersValue]]] = OMIT,
+        attachments: typing.Optional[typing.Sequence[ChatAttachmentReference]] = OMIT,
+        idempotency_key: typing.Optional[str] = OMIT,
+        mcp: typing.Optional[typing.Sequence[McpEntry]] = OMIT,
+        other: typing.Optional[typing.Dict[str, typing.Optional[str]]] = OMIT,
+        question_id: typing.Optional[str] = OMIT,
+        reply_to_item_id: typing.Optional[str] = OMIT,
+        runtime: typing.Optional[TenantChatRuntime] = OMIT,
+        skills: typing.Optional[typing.Sequence[str]] = OMIT,
+        text: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> LineRunMessageAccepted:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        answers : typing.Optional[typing.Dict[str, typing.Optional[LineRunMessageCreateAnswersValue]]]
+
+        attachments : typing.Optional[typing.Sequence[ChatAttachmentReference]]
+
+        idempotency_key : typing.Optional[str]
+
+        mcp : typing.Optional[typing.Sequence[McpEntry]]
+
+        other : typing.Optional[typing.Dict[str, typing.Optional[str]]]
+
+        question_id : typing.Optional[str]
+
+        reply_to_item_id : typing.Optional[str]
+
+        runtime : typing.Optional[TenantChatRuntime]
+
+        skills : typing.Optional[typing.Sequence[str]]
+
+        text : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        LineRunMessageAccepted
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.factory.post_factory_line_run_message(
+            run_id="run_id",
+        )
+        """
+        _response = self._raw_client.post_factory_line_run_message(
+            run_id,
+            answers=answers,
+            attachments=attachments,
+            idempotency_key=idempotency_key,
+            mcp=mcp,
+            other=other,
+            question_id=question_id,
+            reply_to_item_id=reply_to_item_id,
+            runtime=runtime,
+            skills=skills,
+            text=text,
+            request_options=request_options,
+        )
+        return _response.data
+
+    def ask_factory_line_run_question(
+        self,
+        run_id: str,
+        *,
+        questions: typing.Sequence[LineChoiceQuestion],
+        attempted: typing.Optional[typing.Sequence[str]] = OMIT,
+        briefing: typing.Optional[str] = OMIT,
+        findings: typing.Optional[typing.Sequence[str]] = OMIT,
+        stage_name: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> QuestionItem:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        questions : typing.Sequence[LineChoiceQuestion]
+
+        attempted : typing.Optional[typing.Sequence[str]]
+
+        briefing : typing.Optional[str]
+
+        findings : typing.Optional[typing.Sequence[str]]
+
+        stage_name : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        QuestionItem
+            Successful Response
+
+        Examples
+        --------
+        from islo import (
+            Islo,
+            LineChoiceQuestion,
+            LineChoiceQuestionKind,
+            QuestionOption,
+        )
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.factory.ask_factory_line_run_question(
+            run_id="run_id",
+            questions=[
+                LineChoiceQuestion(
+                    id="id",
+                    kind=LineChoiceQuestionKind.SINGLE_CHOICE,
+                    options=[
+                        QuestionOption(
+                            id="id",
+                            label="label",
+                        )
+                    ],
+                    prompt="prompt",
+                )
+            ],
+        )
+        """
+        _response = self._raw_client.ask_factory_line_run_question(
+            run_id,
+            questions=questions,
+            attempted=attempted,
+            briefing=briefing,
+            findings=findings,
+            stage_name=stage_name,
+            request_options=request_options,
+        )
+        return _response.data
+
+    def dismiss_factory_line_run_question(
+        self, run_id: str, question_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> QuestionItem:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        question_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        QuestionItem
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.factory.dismiss_factory_line_run_question(
+            run_id="run_id",
+            question_id="question_id",
+        )
+        """
+        _response = self._raw_client.dismiss_factory_line_run_question(
+            run_id, question_id, request_options=request_options
+        )
+        return _response.data
+
+    def retry_factory_line_run(
+        self,
+        run_id: str,
+        *,
+        reset_iterations: typing.Optional[bool] = OMIT,
+        reset_usage: typing.Optional[bool] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> LineRunDetail:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        reset_iterations : typing.Optional[bool]
+
+        reset_usage : typing.Optional[bool]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        LineRunDetail
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.factory.retry_factory_line_run(
+            run_id="run_id",
+        )
+        """
+        _response = self._raw_client.retry_factory_line_run(
+            run_id, reset_iterations=reset_iterations, reset_usage=reset_usage, request_options=request_options
+        )
+        return _response.data
+
+    def steer_factory_line_run(
+        self,
+        run_id: str,
+        *,
+        fanout: typing.Optional[LineRunSteerRequestFanout] = OMIT,
+        fresh_session: typing.Optional[bool] = OMIT,
+        params: typing.Optional[typing.Dict[str, typing.Any]] = OMIT,
+        reason: typing.Optional[str] = OMIT,
+        reset_iterations: typing.Optional[bool] = OMIT,
+        reset_usage: typing.Optional[bool] = OMIT,
+        stage_name: typing.Optional[str] = OMIT,
+        stages: typing.Optional[typing.Sequence[LineSteerStage]] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> LineRunDetail:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        fanout : typing.Optional[LineRunSteerRequestFanout]
+            Agent copy count or per-copy input items for this visit
+
+        fresh_session : typing.Optional[bool]
+
+        params : typing.Optional[typing.Dict[str, typing.Any]]
+
+        reason : typing.Optional[str]
+
+        reset_iterations : typing.Optional[bool]
+
+        reset_usage : typing.Optional[bool]
+
+        stage_name : typing.Optional[str]
+
+        stages : typing.Optional[typing.Sequence[LineSteerStage]]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        LineRunDetail
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.factory.steer_factory_line_run(
+            run_id="run_id",
+        )
+        """
+        _response = self._raw_client.steer_factory_line_run(
+            run_id,
+            fanout=fanout,
+            fresh_session=fresh_session,
+            params=params,
+            reason=reason,
+            reset_iterations=reset_iterations,
+            reset_usage=reset_usage,
+            stage_name=stage_name,
+            stages=stages,
+            request_options=request_options,
+        )
+        return _response.data
+
+    def stop_factory_line_run(
+        self,
+        run_id: str,
+        *,
+        reason: typing.Optional[str] = OMIT,
+        skip_current_stage: typing.Optional[bool] = OMIT,
+        stage_name: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> LineRunDetail:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        reason : typing.Optional[str]
+
+        skip_current_stage : typing.Optional[bool]
+
+        stage_name : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        LineRunDetail
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.factory.stop_factory_line_run(
+            run_id="run_id",
+        )
+        """
+        _response = self._raw_client.stop_factory_line_run(
+            run_id,
+            reason=reason,
+            skip_current_stage=skip_current_stage,
+            stage_name=stage_name,
+            request_options=request_options,
+        )
+        return _response.data
+
+    def post_factory_line_run_surface(
+        self,
+        run_id: str,
+        *,
+        label: str,
+        sandbox: CanvasSandboxRef,
+        target: SurfaceOpenRequestTarget,
+        idempotency_key: typing.Optional[str] = OMIT,
+        stage_name: typing.Optional[str] = OMIT,
+        stage_visit_id: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> SurfaceEventResponse:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        label : str
+
+        sandbox : CanvasSandboxRef
+
+        target : SurfaceOpenRequestTarget
+
+        idempotency_key : typing.Optional[str]
+
+        stage_name : typing.Optional[str]
+
+        stage_visit_id : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        SurfaceEventResponse
+            Successful Response
+
+        Examples
+        --------
+        from islo import CanvasSandboxRef, Islo, SurfaceOpenRequestTarget_Knowledge
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.factory.post_factory_line_run_surface(
+            run_id="run_id",
+            label="label",
+            sandbox=CanvasSandboxRef(
+                name="name",
+                region="region",
+            ),
+            target=SurfaceOpenRequestTarget_Knowledge(
+                slug="slug",
+            ),
+        )
+        """
+        _response = self._raw_client.post_factory_line_run_surface(
+            run_id,
+            label=label,
+            sandbox=sandbox,
+            target=target,
+            idempotency_key=idempotency_key,
+            stage_name=stage_name,
+            stage_visit_id=stage_visit_id,
+            request_options=request_options,
+        )
+        return _response.data
+
+    def list_factory_lines(
+        self,
+        *,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> ListPageLineResponse:
+        """
+        Parameters
+        ----------
+        limit : typing.Optional[int]
+
+        cursor : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        ListPageLineResponse
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
         client.factory.list_factory_lines()
         """
-        _response = self._raw_client.list_factory_lines(limit=limit, offset=offset, request_options=request_options)
+        _response = self._raw_client.list_factory_lines(limit=limit, cursor=cursor, request_options=request_options)
         return _response.data
 
     def get_factory_line(self, name: str, *, request_options: typing.Optional[RequestOptions] = None) -> LineResponse:
@@ -206,6 +1072,7 @@ class FactoryClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -214,6 +1081,36 @@ class FactoryClient:
         )
         """
         _response = self._raw_client.get_factory_line(name, request_options=request_options)
+        return _response.data
+
+    def delete_factory_line(self, name: str, *, request_options: typing.Optional[RequestOptions] = None) -> None:
+        """
+        Parameters
+        ----------
+        name : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        None
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.factory.delete_factory_line(
+            name="name",
+        )
+        """
+        _response = self._raw_client.delete_factory_line(name, request_options=request_options)
         return _response.data
 
     def update_factory_line(
@@ -244,6 +1141,7 @@ class FactoryClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -254,47 +1152,50 @@ class FactoryClient:
         _response = self._raw_client.update_factory_line(name, status=status, request_options=request_options)
         return _response.data
 
-    def list_factory_line_versions(
-        self,
-        name: str,
-        *,
-        limit: typing.Optional[int] = None,
-        offset: typing.Optional[int] = None,
-        request_options: typing.Optional[RequestOptions] = None,
-    ) -> typing.List[LineVersionResponse]:
+    def deploy_factory_line(
+        self, name: str, *, manifest: LineManifestInput, request_options: typing.Optional[RequestOptions] = None
+    ) -> LineVersionResponse:
         """
         Parameters
         ----------
         name : str
 
-        limit : typing.Optional[int]
-
-        offset : typing.Optional[int]
+        manifest : LineManifestInput
+            Line manifest (authored as TOML or JSON, stored as JSON)
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        typing.List[LineVersionResponse]
+        LineVersionResponse
             Successful Response
 
         Examples
         --------
-        from islo import Islo
+        from islo import Islo, LineManifestInput, LineSection, LineStage
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
-        client.factory.list_factory_line_versions(
+        client.factory.deploy_factory_line(
             name="name",
+            manifest=LineManifestInput(
+                line=LineSection(
+                    name="name",
+                ),
+                stages=[
+                    LineStage(
+                        id="id",
+                    )
+                ],
+            ),
         )
         """
-        _response = self._raw_client.list_factory_line_versions(
-            name, limit=limit, offset=offset, request_options=request_options
-        )
+        _response = self._raw_client.deploy_factory_line(name, manifest=manifest, request_options=request_options)
         return _response.data
 
     def list_factory_line_runs_for_line(
@@ -302,9 +1203,9 @@ class FactoryClient:
         name: str,
         *,
         limit: typing.Optional[int] = None,
-        offset: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> typing.List[LineRunSummary]:
+    ) -> ListPageLineRunSummary:
         """
         Parameters
         ----------
@@ -312,14 +1213,14 @@ class FactoryClient:
 
         limit : typing.Optional[int]
 
-        offset : typing.Optional[int]
+        cursor : typing.Optional[str]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        typing.List[LineRunSummary]
+        ListPageLineRunSummary
             Successful Response
 
         Examples
@@ -328,6 +1229,7 @@ class FactoryClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -336,34 +1238,37 @@ class FactoryClient:
         )
         """
         _response = self._raw_client.list_factory_line_runs_for_line(
-            name, limit=limit, offset=offset, request_options=request_options
+            name, limit=limit, cursor=cursor, request_options=request_options
         )
         return _response.data
 
     def trigger_factory_line_run(
         self,
-        name: str,
+        name_: str,
         *,
-        version_id: typing.Optional[str] = OMIT,
-        region: typing.Optional[str] = OMIT,
+        name: typing.Optional[str] = OMIT,
         params: typing.Optional[typing.Dict[str, typing.Any]] = OMIT,
+        region: typing.Optional[str] = OMIT,
         trigger_payload: typing.Optional[typing.Dict[str, typing.Any]] = OMIT,
+        version_id: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> LineRunDetail:
         """
         Parameters
         ----------
-        name : str
+        name_ : str
 
-        version_id : typing.Optional[str]
-            Deployed line version to run; defaults to latest
+        name : typing.Optional[str]
+
+        params : typing.Optional[typing.Dict[str, typing.Any]]
 
         region : typing.Optional[str]
             Compute region override
 
-        params : typing.Optional[typing.Dict[str, typing.Any]]
-
         trigger_payload : typing.Optional[typing.Dict[str, typing.Any]]
+
+        version_id : typing.Optional[str]
+            Deployed line version to run; defaults to latest
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -379,133 +1284,23 @@ class FactoryClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
         client.factory.trigger_factory_line_run(
-            name="name",
+            name_="name",
         )
         """
         _response = self._raw_client.trigger_factory_line_run(
-            name,
-            version_id=version_id,
-            region=region,
+            name_,
+            name=name,
             params=params,
+            region=region,
             trigger_payload=trigger_payload,
+            version_id=version_id,
             request_options=request_options,
         )
-        return _response.data
-
-    def list_factory_line_runs(
-        self,
-        *,
-        limit: typing.Optional[int] = None,
-        offset: typing.Optional[int] = None,
-        status: typing.Optional[str] = None,
-        line_name: typing.Optional[str] = None,
-        request_options: typing.Optional[RequestOptions] = None,
-    ) -> typing.List[LineRunSummary]:
-        """
-        Parameters
-        ----------
-        limit : typing.Optional[int]
-
-        offset : typing.Optional[int]
-
-        status : typing.Optional[str]
-            Filter by run status
-
-        line_name : typing.Optional[str]
-            Filter by line name
-
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        typing.List[LineRunSummary]
-            Successful Response
-
-        Examples
-        --------
-        from islo import Islo
-        from islo.environment import IsloEnvironment
-
-        client = Islo(
-            api_key="YOUR_API_KEY",
-            environment=IsloEnvironment.PRODUCTION,
-        )
-        client.factory.list_factory_line_runs()
-        """
-        _response = self._raw_client.list_factory_line_runs(
-            limit=limit, offset=offset, status=status, line_name=line_name, request_options=request_options
-        )
-        return _response.data
-
-    def get_factory_line_run(
-        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> LineRunDetail:
-        """
-        Parameters
-        ----------
-        run_id : str
-
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        LineRunDetail
-            Successful Response
-
-        Examples
-        --------
-        from islo import Islo
-        from islo.environment import IsloEnvironment
-
-        client = Islo(
-            api_key="YOUR_API_KEY",
-            environment=IsloEnvironment.PRODUCTION,
-        )
-        client.factory.get_factory_line_run(
-            run_id="run_id",
-        )
-        """
-        _response = self._raw_client.get_factory_line_run(run_id, request_options=request_options)
-        return _response.data
-
-    def get_factory_line_run_debug(
-        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> LineRunDebugResponse:
-        """
-        Per-stage and per-step diagnostics for one line run, including the last failed stage attempt's first failing step, each step's exit code and output tails, and the sandbox environment each stage ran in.
-
-        Parameters
-        ----------
-        run_id : str
-
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        LineRunDebugResponse
-            Successful Response
-
-        Examples
-        --------
-        from islo import Islo
-        from islo.environment import IsloEnvironment
-
-        client = Islo(
-            api_key="YOUR_API_KEY",
-            environment=IsloEnvironment.PRODUCTION,
-        )
-        client.factory.get_factory_line_run_debug(
-            run_id="run_id",
-        )
-        """
-        _response = self._raw_client.get_factory_line_run_debug(run_id, request_options=request_options)
         return _response.data
 
     def get_factory_line_schedule(
@@ -530,6 +1325,7 @@ class FactoryClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -545,8 +1341,9 @@ class FactoryClient:
         name: str,
         *,
         cron: str,
-        timezone: typing.Optional[str] = OMIT,
         enabled: typing.Optional[bool] = OMIT,
+        inputs: typing.Optional[typing.Dict[str, typing.Any]] = OMIT,
+        timezone: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> LineScheduleResponse:
         """
@@ -556,9 +1353,11 @@ class FactoryClient:
 
         cron : str
 
-        timezone : typing.Optional[str]
-
         enabled : typing.Optional[bool]
+
+        inputs : typing.Optional[typing.Dict[str, typing.Any]]
+
+        timezone : typing.Optional[str]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -574,6 +1373,7 @@ class FactoryClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -583,7 +1383,7 @@ class FactoryClient:
         )
         """
         _response = self._raw_client.upsert_factory_line_schedule(
-            name, cron=cron, timezone=timezone, enabled=enabled, request_options=request_options
+            name, cron=cron, enabled=enabled, inputs=inputs, timezone=timezone, request_options=request_options
         )
         return _response.data
 
@@ -608,6 +1408,7 @@ class FactoryClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -618,23 +1419,7 @@ class FactoryClient:
         _response = self._raw_client.delete_factory_line_schedule(name, request_options=request_options)
         return _response.data
 
-
-class AsyncFactoryClient:
-    def __init__(self, *, client_wrapper: AsyncClientWrapper):
-        self._raw_client = AsyncRawFactoryClient(client_wrapper=client_wrapper)
-
-    @property
-    def with_raw_response(self) -> AsyncRawFactoryClient:
-        """
-        Retrieves a raw implementation of this client that returns raw responses.
-
-        Returns
-        -------
-        AsyncRawFactoryClient
-        """
-        return self._raw_client
-
-    async def validate_factory_line_manifest(
+    def validate_factory_line_manifest(
         self, name: str, *, manifest: LineManifestInput, request_options: typing.Optional[RequestOptions] = None
     ) -> None:
         """
@@ -654,126 +1439,109 @@ class AsyncFactoryClient:
 
         Examples
         --------
-        import asyncio
-
-        from islo import (
-            AsyncIslo,
-            IntegrationTriggerSectionInputSelector_Github,
-            LineManifestInput,
-            LineManifestInputTrigger_IntegrationTrigger,
-            LineSection,
-            LineStage,
-        )
+        from islo import Islo, LineManifestInput, LineSection, LineStage
         from islo.environment import IsloEnvironment
 
-        client = AsyncIslo(
+        client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
-
-
-        async def main() -> None:
-            await client.factory.validate_factory_line_manifest(
-                name="name",
-                manifest=LineManifestInput(
-                    line=LineSection(
-                        name="name",
-                    ),
-                    trigger=LineManifestInputTrigger_IntegrationTrigger(
-                        provider="provider",
-                        name="name",
-                        selector=IntegrationTriggerSectionInputSelector_Github(),
-                    ),
-                    stages=[
-                        LineStage(
-                            id="id",
-                            job="job",
-                        )
-                    ],
+        client.factory.validate_factory_line_manifest(
+            name="name",
+            manifest=LineManifestInput(
+                line=LineSection(
+                    name="name",
                 ),
-            )
-
-
-        asyncio.run(main())
+                stages=[
+                    LineStage(
+                        id="id",
+                    )
+                ],
+            ),
+        )
         """
-        _response = await self._raw_client.validate_factory_line_manifest(
+        _response = self._raw_client.validate_factory_line_manifest(
             name, manifest=manifest, request_options=request_options
         )
         return _response.data
 
-    async def deploy_factory_line(
-        self, name: str, *, manifest: LineManifestInput, request_options: typing.Optional[RequestOptions] = None
-    ) -> LineVersionResponse:
+    def list_factory_line_versions(
+        self,
+        name: str,
+        *,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> ListPageLineVersionResponse:
         """
         Parameters
         ----------
         name : str
 
-        manifest : LineManifestInput
-            Line manifest (authored as TOML or JSON, stored as JSON)
+        limit : typing.Optional[int]
+
+        cursor : typing.Optional[str]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        LineVersionResponse
+        ListPageLineVersionResponse
             Successful Response
 
         Examples
         --------
-        import asyncio
-
-        from islo import (
-            AsyncIslo,
-            IntegrationTriggerSectionInputSelector_Github,
-            LineManifestInput,
-            LineManifestInputTrigger_IntegrationTrigger,
-            LineSection,
-            LineStage,
-        )
+        from islo import Islo
         from islo.environment import IsloEnvironment
 
-        client = AsyncIslo(
+        client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
-
-
-        async def main() -> None:
-            await client.factory.deploy_factory_line(
-                name="name",
-                manifest=LineManifestInput(
-                    line=LineSection(
-                        name="name",
-                    ),
-                    trigger=LineManifestInputTrigger_IntegrationTrigger(
-                        provider="provider",
-                        name="name",
-                        selector=IntegrationTriggerSectionInputSelector_Github(),
-                    ),
-                    stages=[
-                        LineStage(
-                            id="id",
-                            job="job",
-                        )
-                    ],
-                ),
-            )
-
-
-        asyncio.run(main())
+        client.factory.list_factory_line_versions(
+            name="name",
+        )
         """
-        _response = await self._raw_client.deploy_factory_line(name, manifest=manifest, request_options=request_options)
+        _response = self._raw_client.list_factory_line_versions(
+            name, limit=limit, cursor=cursor, request_options=request_options
+        )
         return _response.data
 
-    async def list_factory_lines(
+
+class AsyncFactoryClient:
+    def __init__(self, *, client_wrapper: AsyncClientWrapper):
+        self._raw_client = AsyncRawFactoryClient(client_wrapper=client_wrapper)
+
+    @property
+    def with_raw_response(self) -> AsyncRawFactoryClient:
+        """
+        Retrieves a raw implementation of this client that returns raw responses.
+
+        Returns
+        -------
+        AsyncRawFactoryClient
+        """
+        return self._raw_client
+
+    async def list_factory_line_runs(
         self,
         *,
         limit: typing.Optional[int] = None,
         offset: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        sort: typing.Optional[str] = None,
+        include: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        status: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        line_name: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        created_at: typing.Optional[TimestampRange] = None,
+        q: typing.Optional[typing.Sequence[str]] = None,
+        mine: typing.Optional[bool] = None,
+        waiting_for_answer: typing.Optional[bool] = None,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> typing.List[LineResponse]:
+    ) -> ListPageLineRunSummary:
         """
         Parameters
         ----------
@@ -781,12 +1549,32 @@ class AsyncFactoryClient:
 
         offset : typing.Optional[int]
 
+        cursor : typing.Optional[str]
+
+        sort : typing.Optional[str]
+            Sort by created_at (default), completed_at, stopped_at, started_at, or asked_at. Prefix with - for descending; missing times fall back to creation time (stopped_at first falls back to completed_at).
+
+        include : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        status : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        line_name : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        created_at : typing.Optional[TimestampRange]
+            created_at range. Operators: gte, gt, lte, lt. Serialized as created_at[gte]=…&created_at[lt]=…
+
+        q : typing.Optional[typing.Sequence[str]]
+
+        mine : typing.Optional[bool]
+
+        waiting_for_answer : typing.Optional[bool]
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        typing.List[LineResponse]
+        ListPageLineRunSummary
             Successful Response
 
         Examples
@@ -797,6 +1585,1092 @@ class AsyncFactoryClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.factory.list_factory_line_runs()
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.list_factory_line_runs(
+            limit=limit,
+            offset=offset,
+            cursor=cursor,
+            sort=sort,
+            include=include,
+            status=status,
+            line_name=line_name,
+            created_at=created_at,
+            q=q,
+            mine=mine,
+            waiting_for_answer=waiting_for_answer,
+            request_options=request_options,
+        )
+        return _response.data
+
+    async def list_factory_line_run_facets(
+        self,
+        *,
+        fields: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        status: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        line_name: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        created_at: typing.Optional[TimestampRange] = None,
+        q: typing.Optional[typing.Sequence[str]] = None,
+        mine: typing.Optional[bool] = None,
+        waiting_for_answer: typing.Optional[bool] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> FacetsResponse:
+        """
+        Parameters
+        ----------
+        fields : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+            Facet fields to return (e.g. line_name, status)
+
+        status : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        line_name : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        created_at : typing.Optional[TimestampRange]
+            created_at range. Operators: gte, gt, lte, lt. Serialized as created_at[gte]=…&created_at[lt]=…
+
+        q : typing.Optional[typing.Sequence[str]]
+
+        mine : typing.Optional[bool]
+
+        waiting_for_answer : typing.Optional[bool]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        FacetsResponse
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.factory.list_factory_line_run_facets(
+                fields=["fields"],
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.list_factory_line_run_facets(
+            fields=fields,
+            status=status,
+            line_name=line_name,
+            created_at=created_at,
+            q=q,
+            mine=mine,
+            waiting_for_answer=waiting_for_answer,
+            request_options=request_options,
+        )
+        return _response.data
+
+    async def list_factory_latest_line_runs(
+        self,
+        *,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        sort: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> ListPageLatestLineRunSummary:
+        """
+        Parameters
+        ----------
+        limit : typing.Optional[int]
+
+        cursor : typing.Optional[str]
+
+        sort : typing.Optional[str]
+            Sort order. Allowed: -line_created_at, line_created_at
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        ListPageLatestLineRunSummary
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.factory.list_factory_latest_line_runs()
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.list_factory_latest_line_runs(
+            limit=limit, cursor=cursor, sort=sort, request_options=request_options
+        )
+        return _response.data
+
+    async def get_factory_line_run(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> LineRunDetail:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        LineRunDetail
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.factory.get_factory_line_run(
+                run_id="run_id",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.get_factory_line_run(run_id, request_options=request_options)
+        return _response.data
+
+    async def rename_factory_line_run(
+        self, run_id: str, *, name: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> LineRunDetail:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        name : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        LineRunDetail
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.factory.rename_factory_line_run(
+                run_id="run_id",
+                name="name",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.rename_factory_line_run(run_id, name=name, request_options=request_options)
+        return _response.data
+
+    async def ask_factory_line_run(
+        self,
+        run_id: str,
+        *,
+        message: str,
+        origin: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> LineRunDetail:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        message : str
+            Instruction or context for the line run's manager
+
+        origin : typing.Optional[str]
+            Optional Slack thread, GitHub issue or pull request, or Linear issue URL for reply routing and activity status. GitHub review-thread anchors are preserved.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        LineRunDetail
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.factory.ask_factory_line_run(
+                run_id="run_id",
+                message="message",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.ask_factory_line_run(
+            run_id, message=message, origin=origin, request_options=request_options
+        )
+        return _response.data
+
+    async def get_factory_line_run_conversation(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> LineRunConversation:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        LineRunConversation
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.factory.get_factory_line_run_conversation(
+                run_id="run_id",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.get_factory_line_run_conversation(run_id, request_options=request_options)
+        return _response.data
+
+    async def get_factory_line_run_debug(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> LineRunDebugResponse:
+        """
+        Per-stage and per-step diagnostics for one line run, including the last failed stage attempt's first failing step, each step's exit code and output tails, and the sandbox environment each stage ran in.
+
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        LineRunDebugResponse
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.factory.get_factory_line_run_debug(
+                run_id="run_id",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.get_factory_line_run_debug(run_id, request_options=request_options)
+        return _response.data
+
+    async def list_factory_line_run_events(
+        self,
+        run_id: str,
+        *,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        after_sequence: typing.Optional[int] = None,
+        include: typing.Optional[typing.Union[str, typing.Sequence[str]]] = None,
+        event_types: typing.Optional[typing.Sequence[str]] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> ListPageLineEventResponse:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        limit : typing.Optional[int]
+
+        cursor : typing.Optional[str]
+
+        after_sequence : typing.Optional[int]
+
+        include : typing.Optional[typing.Union[str, typing.Sequence[str]]]
+
+        event_types : typing.Optional[typing.Sequence[str]]
+            Restrict the timeline to these event types
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        ListPageLineEventResponse
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.factory.list_factory_line_run_events(
+                run_id="run_id",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.list_factory_line_run_events(
+            run_id,
+            limit=limit,
+            cursor=cursor,
+            after_sequence=after_sequence,
+            include=include,
+            event_types=event_types,
+            request_options=request_options,
+        )
+        return _response.data
+
+    async def get_my_tenant_line_run_membership(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> CollaboratorMembership:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        CollaboratorMembership
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.factory.get_my_tenant_line_run_membership(
+                run_id="run_id",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.get_my_tenant_line_run_membership(run_id, request_options=request_options)
+        return _response.data
+
+    async def join_tenant_line_run(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> CollaboratorMembership:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        CollaboratorMembership
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.factory.join_tenant_line_run(
+                run_id="run_id",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.join_tenant_line_run(run_id, request_options=request_options)
+        return _response.data
+
+    async def leave_tenant_line_run(
+        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> CollaboratorMembership:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        CollaboratorMembership
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.factory.leave_tenant_line_run(
+                run_id="run_id",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.leave_tenant_line_run(run_id, request_options=request_options)
+        return _response.data
+
+    async def post_factory_line_run_message(
+        self,
+        run_id: str,
+        *,
+        answers: typing.Optional[typing.Dict[str, typing.Optional[LineRunMessageCreateAnswersValue]]] = OMIT,
+        attachments: typing.Optional[typing.Sequence[ChatAttachmentReference]] = OMIT,
+        idempotency_key: typing.Optional[str] = OMIT,
+        mcp: typing.Optional[typing.Sequence[McpEntry]] = OMIT,
+        other: typing.Optional[typing.Dict[str, typing.Optional[str]]] = OMIT,
+        question_id: typing.Optional[str] = OMIT,
+        reply_to_item_id: typing.Optional[str] = OMIT,
+        runtime: typing.Optional[TenantChatRuntime] = OMIT,
+        skills: typing.Optional[typing.Sequence[str]] = OMIT,
+        text: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> LineRunMessageAccepted:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        answers : typing.Optional[typing.Dict[str, typing.Optional[LineRunMessageCreateAnswersValue]]]
+
+        attachments : typing.Optional[typing.Sequence[ChatAttachmentReference]]
+
+        idempotency_key : typing.Optional[str]
+
+        mcp : typing.Optional[typing.Sequence[McpEntry]]
+
+        other : typing.Optional[typing.Dict[str, typing.Optional[str]]]
+
+        question_id : typing.Optional[str]
+
+        reply_to_item_id : typing.Optional[str]
+
+        runtime : typing.Optional[TenantChatRuntime]
+
+        skills : typing.Optional[typing.Sequence[str]]
+
+        text : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        LineRunMessageAccepted
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.factory.post_factory_line_run_message(
+                run_id="run_id",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.post_factory_line_run_message(
+            run_id,
+            answers=answers,
+            attachments=attachments,
+            idempotency_key=idempotency_key,
+            mcp=mcp,
+            other=other,
+            question_id=question_id,
+            reply_to_item_id=reply_to_item_id,
+            runtime=runtime,
+            skills=skills,
+            text=text,
+            request_options=request_options,
+        )
+        return _response.data
+
+    async def ask_factory_line_run_question(
+        self,
+        run_id: str,
+        *,
+        questions: typing.Sequence[LineChoiceQuestion],
+        attempted: typing.Optional[typing.Sequence[str]] = OMIT,
+        briefing: typing.Optional[str] = OMIT,
+        findings: typing.Optional[typing.Sequence[str]] = OMIT,
+        stage_name: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> QuestionItem:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        questions : typing.Sequence[LineChoiceQuestion]
+
+        attempted : typing.Optional[typing.Sequence[str]]
+
+        briefing : typing.Optional[str]
+
+        findings : typing.Optional[typing.Sequence[str]]
+
+        stage_name : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        QuestionItem
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import (
+            AsyncIslo,
+            LineChoiceQuestion,
+            LineChoiceQuestionKind,
+            QuestionOption,
+        )
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.factory.ask_factory_line_run_question(
+                run_id="run_id",
+                questions=[
+                    LineChoiceQuestion(
+                        id="id",
+                        kind=LineChoiceQuestionKind.SINGLE_CHOICE,
+                        options=[
+                            QuestionOption(
+                                id="id",
+                                label="label",
+                            )
+                        ],
+                        prompt="prompt",
+                    )
+                ],
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.ask_factory_line_run_question(
+            run_id,
+            questions=questions,
+            attempted=attempted,
+            briefing=briefing,
+            findings=findings,
+            stage_name=stage_name,
+            request_options=request_options,
+        )
+        return _response.data
+
+    async def dismiss_factory_line_run_question(
+        self, run_id: str, question_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> QuestionItem:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        question_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        QuestionItem
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.factory.dismiss_factory_line_run_question(
+                run_id="run_id",
+                question_id="question_id",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.dismiss_factory_line_run_question(
+            run_id, question_id, request_options=request_options
+        )
+        return _response.data
+
+    async def retry_factory_line_run(
+        self,
+        run_id: str,
+        *,
+        reset_iterations: typing.Optional[bool] = OMIT,
+        reset_usage: typing.Optional[bool] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> LineRunDetail:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        reset_iterations : typing.Optional[bool]
+
+        reset_usage : typing.Optional[bool]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        LineRunDetail
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.factory.retry_factory_line_run(
+                run_id="run_id",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.retry_factory_line_run(
+            run_id, reset_iterations=reset_iterations, reset_usage=reset_usage, request_options=request_options
+        )
+        return _response.data
+
+    async def steer_factory_line_run(
+        self,
+        run_id: str,
+        *,
+        fanout: typing.Optional[LineRunSteerRequestFanout] = OMIT,
+        fresh_session: typing.Optional[bool] = OMIT,
+        params: typing.Optional[typing.Dict[str, typing.Any]] = OMIT,
+        reason: typing.Optional[str] = OMIT,
+        reset_iterations: typing.Optional[bool] = OMIT,
+        reset_usage: typing.Optional[bool] = OMIT,
+        stage_name: typing.Optional[str] = OMIT,
+        stages: typing.Optional[typing.Sequence[LineSteerStage]] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> LineRunDetail:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        fanout : typing.Optional[LineRunSteerRequestFanout]
+            Agent copy count or per-copy input items for this visit
+
+        fresh_session : typing.Optional[bool]
+
+        params : typing.Optional[typing.Dict[str, typing.Any]]
+
+        reason : typing.Optional[str]
+
+        reset_iterations : typing.Optional[bool]
+
+        reset_usage : typing.Optional[bool]
+
+        stage_name : typing.Optional[str]
+
+        stages : typing.Optional[typing.Sequence[LineSteerStage]]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        LineRunDetail
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.factory.steer_factory_line_run(
+                run_id="run_id",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.steer_factory_line_run(
+            run_id,
+            fanout=fanout,
+            fresh_session=fresh_session,
+            params=params,
+            reason=reason,
+            reset_iterations=reset_iterations,
+            reset_usage=reset_usage,
+            stage_name=stage_name,
+            stages=stages,
+            request_options=request_options,
+        )
+        return _response.data
+
+    async def stop_factory_line_run(
+        self,
+        run_id: str,
+        *,
+        reason: typing.Optional[str] = OMIT,
+        skip_current_stage: typing.Optional[bool] = OMIT,
+        stage_name: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> LineRunDetail:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        reason : typing.Optional[str]
+
+        skip_current_stage : typing.Optional[bool]
+
+        stage_name : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        LineRunDetail
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.factory.stop_factory_line_run(
+                run_id="run_id",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.stop_factory_line_run(
+            run_id,
+            reason=reason,
+            skip_current_stage=skip_current_stage,
+            stage_name=stage_name,
+            request_options=request_options,
+        )
+        return _response.data
+
+    async def post_factory_line_run_surface(
+        self,
+        run_id: str,
+        *,
+        label: str,
+        sandbox: CanvasSandboxRef,
+        target: SurfaceOpenRequestTarget,
+        idempotency_key: typing.Optional[str] = OMIT,
+        stage_name: typing.Optional[str] = OMIT,
+        stage_visit_id: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> SurfaceEventResponse:
+        """
+        Parameters
+        ----------
+        run_id : str
+
+        label : str
+
+        sandbox : CanvasSandboxRef
+
+        target : SurfaceOpenRequestTarget
+
+        idempotency_key : typing.Optional[str]
+
+        stage_name : typing.Optional[str]
+
+        stage_visit_id : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        SurfaceEventResponse
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo, CanvasSandboxRef, SurfaceOpenRequestTarget_Knowledge
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.factory.post_factory_line_run_surface(
+                run_id="run_id",
+                label="label",
+                sandbox=CanvasSandboxRef(
+                    name="name",
+                    region="region",
+                ),
+                target=SurfaceOpenRequestTarget_Knowledge(
+                    slug="slug",
+                ),
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.post_factory_line_run_surface(
+            run_id,
+            label=label,
+            sandbox=sandbox,
+            target=target,
+            idempotency_key=idempotency_key,
+            stage_name=stage_name,
+            stage_visit_id=stage_visit_id,
+            request_options=request_options,
+        )
+        return _response.data
+
+    async def list_factory_lines(
+        self,
+        *,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> ListPageLineResponse:
+        """
+        Parameters
+        ----------
+        limit : typing.Optional[int]
+
+        cursor : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        ListPageLineResponse
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -809,7 +2683,7 @@ class AsyncFactoryClient:
         asyncio.run(main())
         """
         _response = await self._raw_client.list_factory_lines(
-            limit=limit, offset=offset, request_options=request_options
+            limit=limit, cursor=cursor, request_options=request_options
         )
         return _response.data
 
@@ -837,6 +2711,7 @@ class AsyncFactoryClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -851,6 +2726,44 @@ class AsyncFactoryClient:
         asyncio.run(main())
         """
         _response = await self._raw_client.get_factory_line(name, request_options=request_options)
+        return _response.data
+
+    async def delete_factory_line(self, name: str, *, request_options: typing.Optional[RequestOptions] = None) -> None:
+        """
+        Parameters
+        ----------
+        name : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        None
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.factory.delete_factory_line(
+                name="name",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.delete_factory_line(name, request_options=request_options)
         return _response.data
 
     async def update_factory_line(
@@ -883,6 +2796,7 @@ class AsyncFactoryClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -899,55 +2813,58 @@ class AsyncFactoryClient:
         _response = await self._raw_client.update_factory_line(name, status=status, request_options=request_options)
         return _response.data
 
-    async def list_factory_line_versions(
-        self,
-        name: str,
-        *,
-        limit: typing.Optional[int] = None,
-        offset: typing.Optional[int] = None,
-        request_options: typing.Optional[RequestOptions] = None,
-    ) -> typing.List[LineVersionResponse]:
+    async def deploy_factory_line(
+        self, name: str, *, manifest: LineManifestInput, request_options: typing.Optional[RequestOptions] = None
+    ) -> LineVersionResponse:
         """
         Parameters
         ----------
         name : str
 
-        limit : typing.Optional[int]
-
-        offset : typing.Optional[int]
+        manifest : LineManifestInput
+            Line manifest (authored as TOML or JSON, stored as JSON)
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        typing.List[LineVersionResponse]
+        LineVersionResponse
             Successful Response
 
         Examples
         --------
         import asyncio
 
-        from islo import AsyncIslo
+        from islo import AsyncIslo, LineManifestInput, LineSection, LineStage
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
 
 
         async def main() -> None:
-            await client.factory.list_factory_line_versions(
+            await client.factory.deploy_factory_line(
                 name="name",
+                manifest=LineManifestInput(
+                    line=LineSection(
+                        name="name",
+                    ),
+                    stages=[
+                        LineStage(
+                            id="id",
+                        )
+                    ],
+                ),
             )
 
 
         asyncio.run(main())
         """
-        _response = await self._raw_client.list_factory_line_versions(
-            name, limit=limit, offset=offset, request_options=request_options
-        )
+        _response = await self._raw_client.deploy_factory_line(name, manifest=manifest, request_options=request_options)
         return _response.data
 
     async def list_factory_line_runs_for_line(
@@ -955,9 +2872,9 @@ class AsyncFactoryClient:
         name: str,
         *,
         limit: typing.Optional[int] = None,
-        offset: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
-    ) -> typing.List[LineRunSummary]:
+    ) -> ListPageLineRunSummary:
         """
         Parameters
         ----------
@@ -965,14 +2882,14 @@ class AsyncFactoryClient:
 
         limit : typing.Optional[int]
 
-        offset : typing.Optional[int]
+        cursor : typing.Optional[str]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        typing.List[LineRunSummary]
+        ListPageLineRunSummary
             Successful Response
 
         Examples
@@ -983,6 +2900,7 @@ class AsyncFactoryClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -997,34 +2915,37 @@ class AsyncFactoryClient:
         asyncio.run(main())
         """
         _response = await self._raw_client.list_factory_line_runs_for_line(
-            name, limit=limit, offset=offset, request_options=request_options
+            name, limit=limit, cursor=cursor, request_options=request_options
         )
         return _response.data
 
     async def trigger_factory_line_run(
         self,
-        name: str,
+        name_: str,
         *,
-        version_id: typing.Optional[str] = OMIT,
-        region: typing.Optional[str] = OMIT,
+        name: typing.Optional[str] = OMIT,
         params: typing.Optional[typing.Dict[str, typing.Any]] = OMIT,
+        region: typing.Optional[str] = OMIT,
         trigger_payload: typing.Optional[typing.Dict[str, typing.Any]] = OMIT,
+        version_id: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> LineRunDetail:
         """
         Parameters
         ----------
-        name : str
+        name_ : str
 
-        version_id : typing.Optional[str]
-            Deployed line version to run; defaults to latest
+        name : typing.Optional[str]
+
+        params : typing.Optional[typing.Dict[str, typing.Any]]
 
         region : typing.Optional[str]
             Compute region override
 
-        params : typing.Optional[typing.Dict[str, typing.Any]]
-
         trigger_payload : typing.Optional[typing.Dict[str, typing.Any]]
+
+        version_id : typing.Optional[str]
+            Deployed line version to run; defaults to latest
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -1042,6 +2963,7 @@ class AsyncFactoryClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -1049,156 +2971,21 @@ class AsyncFactoryClient:
 
         async def main() -> None:
             await client.factory.trigger_factory_line_run(
-                name="name",
+                name_="name",
             )
 
 
         asyncio.run(main())
         """
         _response = await self._raw_client.trigger_factory_line_run(
-            name,
-            version_id=version_id,
-            region=region,
+            name_,
+            name=name,
             params=params,
+            region=region,
             trigger_payload=trigger_payload,
+            version_id=version_id,
             request_options=request_options,
         )
-        return _response.data
-
-    async def list_factory_line_runs(
-        self,
-        *,
-        limit: typing.Optional[int] = None,
-        offset: typing.Optional[int] = None,
-        status: typing.Optional[str] = None,
-        line_name: typing.Optional[str] = None,
-        request_options: typing.Optional[RequestOptions] = None,
-    ) -> typing.List[LineRunSummary]:
-        """
-        Parameters
-        ----------
-        limit : typing.Optional[int]
-
-        offset : typing.Optional[int]
-
-        status : typing.Optional[str]
-            Filter by run status
-
-        line_name : typing.Optional[str]
-            Filter by line name
-
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        typing.List[LineRunSummary]
-            Successful Response
-
-        Examples
-        --------
-        import asyncio
-
-        from islo import AsyncIslo
-        from islo.environment import IsloEnvironment
-
-        client = AsyncIslo(
-            api_key="YOUR_API_KEY",
-            environment=IsloEnvironment.PRODUCTION,
-        )
-
-
-        async def main() -> None:
-            await client.factory.list_factory_line_runs()
-
-
-        asyncio.run(main())
-        """
-        _response = await self._raw_client.list_factory_line_runs(
-            limit=limit, offset=offset, status=status, line_name=line_name, request_options=request_options
-        )
-        return _response.data
-
-    async def get_factory_line_run(
-        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> LineRunDetail:
-        """
-        Parameters
-        ----------
-        run_id : str
-
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        LineRunDetail
-            Successful Response
-
-        Examples
-        --------
-        import asyncio
-
-        from islo import AsyncIslo
-        from islo.environment import IsloEnvironment
-
-        client = AsyncIslo(
-            api_key="YOUR_API_KEY",
-            environment=IsloEnvironment.PRODUCTION,
-        )
-
-
-        async def main() -> None:
-            await client.factory.get_factory_line_run(
-                run_id="run_id",
-            )
-
-
-        asyncio.run(main())
-        """
-        _response = await self._raw_client.get_factory_line_run(run_id, request_options=request_options)
-        return _response.data
-
-    async def get_factory_line_run_debug(
-        self, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> LineRunDebugResponse:
-        """
-        Per-stage and per-step diagnostics for one line run, including the last failed stage attempt's first failing step, each step's exit code and output tails, and the sandbox environment each stage ran in.
-
-        Parameters
-        ----------
-        run_id : str
-
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        LineRunDebugResponse
-            Successful Response
-
-        Examples
-        --------
-        import asyncio
-
-        from islo import AsyncIslo
-        from islo.environment import IsloEnvironment
-
-        client = AsyncIslo(
-            api_key="YOUR_API_KEY",
-            environment=IsloEnvironment.PRODUCTION,
-        )
-
-
-        async def main() -> None:
-            await client.factory.get_factory_line_run_debug(
-                run_id="run_id",
-            )
-
-
-        asyncio.run(main())
-        """
-        _response = await self._raw_client.get_factory_line_run_debug(run_id, request_options=request_options)
         return _response.data
 
     async def get_factory_line_schedule(
@@ -1225,6 +3012,7 @@ class AsyncFactoryClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -1246,8 +3034,9 @@ class AsyncFactoryClient:
         name: str,
         *,
         cron: str,
-        timezone: typing.Optional[str] = OMIT,
         enabled: typing.Optional[bool] = OMIT,
+        inputs: typing.Optional[typing.Dict[str, typing.Any]] = OMIT,
+        timezone: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> LineScheduleResponse:
         """
@@ -1257,9 +3046,11 @@ class AsyncFactoryClient:
 
         cron : str
 
-        timezone : typing.Optional[str]
-
         enabled : typing.Optional[bool]
+
+        inputs : typing.Optional[typing.Dict[str, typing.Any]]
+
+        timezone : typing.Optional[str]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -1277,6 +3068,7 @@ class AsyncFactoryClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -1292,7 +3084,7 @@ class AsyncFactoryClient:
         asyncio.run(main())
         """
         _response = await self._raw_client.upsert_factory_line_schedule(
-            name, cron=cron, timezone=timezone, enabled=enabled, request_options=request_options
+            name, cron=cron, enabled=enabled, inputs=inputs, timezone=timezone, request_options=request_options
         )
         return _response.data
 
@@ -1319,6 +3111,7 @@ class AsyncFactoryClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -1333,4 +3126,111 @@ class AsyncFactoryClient:
         asyncio.run(main())
         """
         _response = await self._raw_client.delete_factory_line_schedule(name, request_options=request_options)
+        return _response.data
+
+    async def validate_factory_line_manifest(
+        self, name: str, *, manifest: LineManifestInput, request_options: typing.Optional[RequestOptions] = None
+    ) -> None:
+        """
+        Parameters
+        ----------
+        name : str
+
+        manifest : LineManifestInput
+            Line manifest (authored as TOML or JSON, stored as JSON)
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        None
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo, LineManifestInput, LineSection, LineStage
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.factory.validate_factory_line_manifest(
+                name="name",
+                manifest=LineManifestInput(
+                    line=LineSection(
+                        name="name",
+                    ),
+                    stages=[
+                        LineStage(
+                            id="id",
+                        )
+                    ],
+                ),
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.validate_factory_line_manifest(
+            name, manifest=manifest, request_options=request_options
+        )
+        return _response.data
+
+    async def list_factory_line_versions(
+        self,
+        name: str,
+        *,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> ListPageLineVersionResponse:
+        """
+        Parameters
+        ----------
+        name : str
+
+        limit : typing.Optional[int]
+
+        cursor : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        ListPageLineVersionResponse
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.factory.list_factory_line_versions(
+                name="name",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.list_factory_line_versions(
+            name, limit=limit, cursor=cursor, request_options=request_options
+        )
         return _response.data

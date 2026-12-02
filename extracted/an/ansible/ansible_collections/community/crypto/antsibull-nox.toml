@@ -37,6 +37,10 @@ git_sign_commits = true
 git_sign_tags = true
 git_release_commit_message = "Release {version}."
 git_release_tag_message = "{version}"
+git_prepare_commit_message = "Prepare {version}."
+git_sign_other_commits = false
+git_post_release_bump = "next-minor"
+git_post_release_commit_message = "The next expected release will be {new-version}."
 
 [sessions]
 
@@ -209,7 +213,6 @@ ansible_core = "2.19"
 target = [ "azp/posix/1/", "azp/posix/2/" ]
 remote = [
     "rhel/10.1",
-    # "freebsd/14.2",
 ]
 
 # Ansible-core 2.20:
@@ -232,7 +235,7 @@ python_version = [ "3.10", "3.14" ]
 [[sessions.ansible_test_integration.groups.sessions]]
 ansible_core = "2.20"
 target = [ "azp/posix/1/", "azp/posix/2/" ]
-remote = [ "macos/15.3", "rhel/9.7", "freebsd/14.3" ]
+remote = [ "macos/15.3", "rhel/9.8", "freebsd/14.5" ]
 
 # Ansible-core 2.21:
 
@@ -260,10 +263,10 @@ ansible_core = "2.21"
 target = [ "azp/posix/1/", "azp/posix/2/" ]
 remote = [
     # "macos/26.3",
-    "rhel/10.1",
-    # "rhel/9.7",
-    "freebsd/15.0",
-    "freebsd/14.4",
+    "rhel/10.2",
+    # "rhel/9.8",
+    "freebsd/15.1",
+    # "freebsd/14.5",
 ]
 
 # Ansible-core 2.22:
@@ -289,22 +292,12 @@ python_version = [ "3.13", "3.15" ]
 
 [[sessions.ansible_test_integration.groups.sessions]]
 ansible_core = "2.22"
-target = [ "azp/posix/vm/" ]
-remote = [
-    # "alpine/3.24",
-    "fedora/44",
-    "ubuntu/26.04",
-    # "ubuntu/24.04",
-]
-
-[[sessions.ansible_test_integration.groups.sessions]]
-ansible_core = "2.22"
 target = [ "azp/posix/1/", "azp/posix/2/" ]
 remote = [
     "macos/26.3",
     "rhel/10.2",
     # "rhel/9.8",
-    "freebsd/15.1",
+    # "freebsd/15.1",
     # "freebsd/14.5",
 ]
 
@@ -318,7 +311,7 @@ description = "Meta session for running all ansible-test-integration-devel-* ses
 ansible_core = "devel"
 target = [ "azp/posix/1/", "azp/posix/2/" ]
 docker = [
-    "fedora44",
+    "fedora45",
     "ubuntu2604",
     "alpine324",
 ]
@@ -358,7 +351,7 @@ ansible_core = "devel"
 target = [ "azp/posix/vm/" ]
 remote = [
     "alpine/3.24",
-    "fedora/44",
+    "fedora/45",
     "ubuntu/26.04",
     "ubuntu/24.04",
 ]

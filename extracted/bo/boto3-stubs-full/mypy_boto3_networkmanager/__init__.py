@@ -26,6 +26,7 @@ Usage::
         GetNetworkRoutesPaginator,
         GetNetworkTelemetryPaginator,
         GetSitesPaginator,
+        GetSseConnectRoutesPaginator,
         GetTransitGatewayConnectPeerAssociationsPaginator,
         GetTransitGatewayRegistrationsPaginator,
         ListAttachmentNatConfigurationsPaginator,
@@ -41,6 +42,9 @@ Usage::
         ListCoreNetworkRoutingInformationPaginator,
         ListCoreNetworksPaginator,
         ListPeeringsPaginator,
+        ListSSERegionsPaginator,
+        ListSseConnectTransitGatewayAttachmentsPaginator,
+        ListSseConnectsPaginator,
         NetworkManagerClient,
     )
 
@@ -62,6 +66,7 @@ Usage::
     get_network_routes_paginator: GetNetworkRoutesPaginator = client.get_paginator("get_network_routes")
     get_network_telemetry_paginator: GetNetworkTelemetryPaginator = client.get_paginator("get_network_telemetry")
     get_sites_paginator: GetSitesPaginator = client.get_paginator("get_sites")
+    get_sse_connect_routes_paginator: GetSseConnectRoutesPaginator = client.get_paginator("get_sse_connect_routes")
     get_transit_gateway_connect_peer_associations_paginator: GetTransitGatewayConnectPeerAssociationsPaginator = client.get_paginator("get_transit_gateway_connect_peer_associations")
     get_transit_gateway_registrations_paginator: GetTransitGatewayRegistrationsPaginator = client.get_paginator("get_transit_gateway_registrations")
     list_attachment_nat_configurations_paginator: ListAttachmentNatConfigurationsPaginator = client.get_paginator("list_attachment_nat_configurations")
@@ -77,6 +82,9 @@ Usage::
     list_core_network_routing_information_paginator: ListCoreNetworkRoutingInformationPaginator = client.get_paginator("list_core_network_routing_information")
     list_core_networks_paginator: ListCoreNetworksPaginator = client.get_paginator("list_core_networks")
     list_peerings_paginator: ListPeeringsPaginator = client.get_paginator("list_peerings")
+    list_sse_regions_paginator: ListSSERegionsPaginator = client.get_paginator("list_sse_regions")
+    list_sse_connect_transit_gateway_attachments_paginator: ListSseConnectTransitGatewayAttachmentsPaginator = client.get_paginator("list_sse_connect_transit_gateway_attachments")
+    list_sse_connects_paginator: ListSseConnectsPaginator = client.get_paginator("list_sse_connects")
     ```
 """
 
@@ -97,6 +105,7 @@ from .paginator import (
     GetNetworkRoutesPaginator,
     GetNetworkTelemetryPaginator,
     GetSitesPaginator,
+    GetSseConnectRoutesPaginator,
     GetTransitGatewayConnectPeerAssociationsPaginator,
     GetTransitGatewayRegistrationsPaginator,
     ListAttachmentNatConfigurationsPaginator,
@@ -112,6 +121,9 @@ from .paginator import (
     ListCoreNetworkRoutingInformationPaginator,
     ListCoreNetworksPaginator,
     ListPeeringsPaginator,
+    ListSseConnectsPaginator,
+    ListSseConnectTransitGatewayAttachmentsPaginator,
+    ListSSERegionsPaginator,
 )
 
 Client = NetworkManagerClient
@@ -134,6 +146,7 @@ __all__ = (
     "GetNetworkRoutesPaginator",
     "GetNetworkTelemetryPaginator",
     "GetSitesPaginator",
+    "GetSseConnectRoutesPaginator",
     "GetTransitGatewayConnectPeerAssociationsPaginator",
     "GetTransitGatewayRegistrationsPaginator",
     "ListAttachmentNatConfigurationsPaginator",
@@ -149,5 +162,8 @@ __all__ = (
     "ListCoreNetworkRoutingInformationPaginator",
     "ListCoreNetworksPaginator",
     "ListPeeringsPaginator",
+    "ListSSERegionsPaginator",
+    "ListSseConnectTransitGatewayAttachmentsPaginator",
+    "ListSseConnectsPaginator",
     "NetworkManagerClient",
 )

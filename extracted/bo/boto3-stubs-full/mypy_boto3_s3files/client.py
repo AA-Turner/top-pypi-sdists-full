@@ -37,6 +37,8 @@ from .type_defs import (
     CreateAccessPointResponseTypeDef,
     CreateFileSystemRequestTypeDef,
     CreateFileSystemResponseTypeDef,
+    CreateMountSessionRequestTypeDef,
+    CreateMountSessionResponseTypeDef,
     CreateMountTargetRequestTypeDef,
     CreateMountTargetResponseTypeDef,
     DeleteAccessPointRequestTypeDef,
@@ -144,6 +146,17 @@ class S3FilesClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3files/client/create_file_system.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_s3files/client/#create_file_system)
+        """
+
+    def create_mount_session(
+        self, **kwargs: Unpack[CreateMountSessionRequestTypeDef]
+    ) -> CreateMountSessionResponseTypeDef:
+        """
+        Creates a mount session for an S3 File System and returns a set of endpoints
+        that you can use to mount the file system.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3files/client/create_mount_session.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_s3files/client/#create_mount_session)
         """
 
     def create_mount_target(

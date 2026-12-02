@@ -77,6 +77,7 @@ _CLI_FLAG_CASES: tuple[tuple[str, str, str], ...] = (
     ("metadata-policy", "prefer-wheel", "prefer-wheel"),
     ("assume-universal-deps", "True", "true"),
     ("assume-consistent-metadata", "True", "true"),
+    ("cache-built-metadata", "True", "true"),
     ("allow-zip-sdists", "True", "true"),
     ("build-policy", "never", "never"),
     ("build-requires-depth", "3", "3"),
@@ -116,6 +117,7 @@ _DOWNLOAD_PROJECT_ARGV: tuple[tuple[str, str], ...] = (
     ("--project-metadata-policy", "prefer-wheel"),
     ("--project-assume-universal-deps", "True"),
     ("--project-assume-consistent-metadata", "True"),
+    ("--project-cache-built-metadata", "True"),
     ("--project-allow-zip-sdists", "True"),
     ("--project-build-policy", "never"),
     ("--project-build-requires-depth", "3"),
@@ -307,6 +309,28 @@ class TestConfigGet:
         path = str(hermetic_roots / "pyproject.toml")
 
         assert _run_config(["get", "package-rules", "--path", path]) == "attrs\n"
+
+    def test_get_uv_packages_renders_canonical_names(
+        self, hermetic_roots: Path
+    ) -> None:
+        _project(hermetic_roots, "\n[tool.nab.uv-packages]\nMy_Package=true\n")
+        path = str(hermetic_roots / "pyproject.toml")
+
+        value = _run_config(["get", "uv-packages", "--path", path])
+
+        assert tomli.loads("packages = " + value)["packages"] == {"my-package": True}
+
+    @pytest.mark.parametrize(
+        "setting",
+        ["[]", '{"-"=false}', "{Example=true,example=false}", '{example="false"}'],
+    )
+    def test_get_uv_packages_rejects_malformed_values(
+        self, hermetic_roots: Path, setting: str
+    ) -> None:
+        _project(hermetic_roots, f"uv-packages={setting}\n")
+        path = str(hermetic_roots / "pyproject.toml")
+
+        _run_config(["get", "uv-packages", "--path", path], status=1)
 
     def test_get_reads_new_user_env_vars(
         self, hermetic_roots: Path, monkeypatch: pytest.MonkeyPatch
@@ -589,7 +613,21 @@ class TestConfigRefusalSeverity:
         assert "NAB_OFLINE" not in unnamed
 
 
-_STRUCTURED_PROJECT_TABLES = frozenset(
+def test_explain_source_shows_build_metadata_reuse(hermetic_roots: Path) -> None:
+    path = hermetic_roots / "pyproject.toml"
+    _write(
+        path,
+        '[[tool.nab.vcs-sources]]\nname="pkg"\nurl="git+https://example.com/pkg.git@main"\n'
+        "cache-built-metadata=true\n",
+    )
+
+    output = _run_config(["explain", "vcs-sources", "--path", str(path)])
+    assert (
+        "pkg@git+https://example.com/pkg.git@main cache-built-metadata=true" in output
+    )
+
+
+_PROJECT_SETTINGS_WITHOUT_FLAGS = frozenset(
     {
         "plans",
         "input-sources",
@@ -603,6 +641,8 @@ _STRUCTURED_PROJECT_TABLES = frozenset(
         "matrix",
         "package-rules",
         "packages",
+        "uv-packages",
+        "import-uv-packages",
         "vcs",
         "vcs-sources",
         "workspace",
@@ -610,8 +650,8 @@ _STRUCTURED_PROJECT_TABLES = frozenset(
 )
 
 
-def test_only_structured_tables_lack_a_project_flag() -> None:
-    """The tables carry no flag of their own, and two of them are spelled by rows.
+def test_project_settings_without_a_dedicated_flag() -> None:
+    """List project settings that have no flag of their own.
 
     The keys are listed rather than derived from ``type_label`` so that a
     new file-only option has to be added here deliberately.
@@ -621,7 +661,7 @@ def test_only_structured_tables_lack_a_project_flag() -> None:
         for spec in OPTIONS
         if spec.scope is Scope.PROJECT and spec.cli_flag is None
     }
-    assert file_only == _STRUCTURED_PROJECT_TABLES
+    assert file_only == _PROJECT_SETTINGS_WITHOUT_FLAGS
     assert set(BY_PARENT) == {"matrix", "environment"}
 
 
@@ -1339,6 +1379,24 @@ class TestProjectCliOverrides:
         assert inputs.build_policy is BuildPolicy.BUILD_LOCAL
         assert inputs.trust_unverified_sdist_deps is False
 
+    @pytest.mark.parametrize(
+        ("flag", "enabled"),
+        [
+            ("--project-cache-built-metadata", True),
+            ("--no-project-cache-built-metadata", False),
+        ],
+    )
+    def test_cache_built_metadata_flag_reaches_lock(
+        self, hermetic_roots: Path, flag: str, enabled: bool
+    ) -> None:
+        proj = _project(
+            hermetic_roots, f"cache-built-metadata = {str(not enabled).lower()}\n"
+        )
+
+        inputs = self._lock_inputs(proj, hermetic_roots / "pylock.toml", [flag])
+
+        assert inputs.cache_built_metadata is enabled
+
     def test_project_dist_policy_override_replaces_trust(
         self, hermetic_roots: Path
     ) -> None:
@@ -1662,6 +1720,7 @@ class TestDownloadCliOverrides:
         assert inputs.dist_policy is DistPolicy.SDIST_ONLY
         assert inputs.build_policy is BuildPolicy.NEVER
         assert inputs.allow_zip_sdists is True
+        assert inputs.cache_built_metadata is True
         assert inputs.build_requires_depth == 3
         assert inputs.assume_universal_deps is True
 

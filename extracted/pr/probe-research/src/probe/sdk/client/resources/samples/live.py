@@ -1,5 +1,6 @@
-"""LiveSamplesMixin, Client's methods: which samples run now, one watched sample's turns, and the asks on one sample
-(cancel, retry, watch), each a dict as the route answers it (twin: app/runs/samples)."""
+"""LiveSamplesMixin, Client's methods: which rollouts run now, one watched rollout's turns, and the asks on one rollout
+(cancel, retry, watch), each a dict as the route answers it (twin: app/runs/samples). Old `*sample*` names: one
+release (`client/renamed.py`)."""
 
 from __future__ import annotations
 
@@ -8,6 +9,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .....generated.records import CommandKind
+from ...renamed import make_renamed
 
 
 def _quote(value: Any) -> str:
@@ -17,7 +19,7 @@ def _quote(value: Any) -> str:
 class LiveSamplesMixin:
     """Part of Client: its methods run with `self` the Client; compose() folds them into Client."""
 
-    def list_live_samples(
+    def list_live_rollouts(
         self,
         run_id: str,
         *,
@@ -26,7 +28,7 @@ class LiveSamplesMixin:
         window: str | None = None,
         limit: int | None = None,
     ) -> dict:
-        """`GET /v1/runs/{id}/samples/live`: which samples run now, which are slow, hung or abandoned, and what is
+        """`GET /v1/runs/{id}/samples/live`: which rollouts run now, which are slow, hung or abandoned, and what is
         failing (`LiveSampleList`). ``states``: running, hung, abandoned, superseded, ended (default the first
         three); ``hung_after`` / ``window``: `10m`."""
         query: dict[str, Any] = {"state": [str(state) for state in states or ()]}
@@ -37,35 +39,42 @@ class LiveSamplesMixin:
 
     def list_live_turns(self, run_id: str, attempt_id: str, *, after: int | None = None,
                         limit: int | None = None) -> dict:  # fmt: skip
-        """`GET /v1/runs/{id}/samples/live/{attempt}/turns`: a watched sample's turns by seq, after ``after``
+        """`GET /v1/runs/{id}/samples/live/{attempt}/turns`: a watched rollout's turns by seq, after ``after``
         (`LiveTurnList`; pass back its `next_after`)."""
         query = {name: value for name, value in (("after", after), ("limit", limit)) if value is not None}
         return self.transport.get(f"/v1/runs/{_quote(run_id)}/samples/live/{_quote(attempt_id)}/turns",
                                   params=query or None)  # fmt: skip
 
-    def ask_sample_command(self, run_id: str, attempt_id: str, kind: CommandKind, *, note: str | None = None) -> dict:
-        """Ask a live sample's producer to cancel, retry or watch it: the command as written, `open` for its
-        producer, or `refused` at once with `reason` (its producer cannot do it, or holds the sample no more)."""
-        asks = {CommandKind.CANCEL: self.cancel_live_sample, CommandKind.RETRY: self.retry_live_sample,
-                CommandKind.WATCH: self.watch_live_sample}  # fmt: skip
+    def ask_rollout_command(self, run_id: str, attempt_id: str, kind: CommandKind, *, note: str | None = None) -> dict:
+        """Ask a live rollout's producer to cancel, retry or watch it: the command as written, `open` for its
+        producer, or `refused` at once with `reason` (its producer cannot do it, or holds the rollout no more)."""
+        asks = {CommandKind.CANCEL: self.cancel_live_rollout, CommandKind.RETRY: self.retry_live_rollout,
+                CommandKind.WATCH: self.watch_live_rollout}  # fmt: skip
         if kind not in asks:
-            raise ValueError(f"a sample is asked to cancel, retry or watch, not {kind!r}")
+            raise ValueError(f"a rollout is asked to cancel, retry or watch, not {kind!r}")
         return asks[CommandKind(kind)](run_id, attempt_id, note=note)
 
-    def cancel_live_sample(self, run_id: str, attempt_id: str, *, note: str | None = None) -> dict:
+    def cancel_live_rollout(self, run_id: str, attempt_id: str, *, note: str | None = None) -> dict:
         """`POST /v1/runs/{id}/samples/live/{attempt}/cancel`: stop it by its framework's safe path."""
         return self.transport.post(f"/v1/runs/{_quote(run_id)}/samples/live/{_quote(attempt_id)}/cancel",
                                    _build_ask(note))  # fmt: skip
 
-    def retry_live_sample(self, run_id: str, attempt_id: str, *, note: str | None = None) -> dict:
+    def retry_live_rollout(self, run_id: str, attempt_id: str, *, note: str | None = None) -> dict:
         """`POST /v1/runs/{id}/samples/live/{attempt}/retry`: a fresh attempt in its slot; the answer names it."""
         return self.transport.post(f"/v1/runs/{_quote(run_id)}/samples/live/{_quote(attempt_id)}/retry",
                                    _build_ask(note))  # fmt: skip
 
-    def watch_live_sample(self, run_id: str, attempt_id: str, *, note: str | None = None) -> dict:
+    def watch_live_rollout(self, run_id: str, attempt_id: str, *, note: str | None = None) -> dict:
         """`POST /v1/runs/{id}/samples/live/{attempt}/watch`: its live turns for 10 min (ask again to renew)."""
         return self.transport.post(f"/v1/runs/{_quote(run_id)}/samples/live/{_quote(attempt_id)}/watch",
                                    _build_ask(note))  # fmt: skip
+
+    # The old names, one release (RL agent reads PR1): each warns.
+    list_live_samples = make_renamed(list_live_rollouts, "list_live_samples")
+    ask_sample_command = make_renamed(ask_rollout_command, "ask_sample_command")
+    cancel_live_sample = make_renamed(cancel_live_rollout, "cancel_live_sample")
+    retry_live_sample = make_renamed(retry_live_rollout, "retry_live_sample")
+    watch_live_sample = make_renamed(watch_live_rollout, "watch_live_sample")
 
 
 def _build_ask(note: str | None) -> dict:

@@ -1,0 +1,59 @@
+Metadata-Version: 2.1
+Name: cdktn
+Version: 0.25.2
+Summary: Cloud Development Kit for Terraform
+Home-page: https://github.com/open-constructs/cdk-terrain
+Author: OpenConstructs
+License: MPL-2.0
+Project-URL: Source, https://github.com/open-constructs/cdk-terrain.git
+Classifier: Intended Audience :: Developers
+Classifier: Operating System :: OS Independent
+Classifier: Programming Language :: JavaScript
+Classifier: Programming Language :: Python :: 3 :: Only
+Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Typing :: Typed
+Classifier: Development Status :: 4 - Beta
+Classifier: License :: OSI Approved
+Requires-Python: >=3.10
+Description-Content-Type: text/markdown
+License-File: LICENSE
+Requires-Dist: constructs<11.0.0,>=10.6.0
+Requires-Dist: jsii<2.0.0,>=1.140.0
+Requires-Dist: publication>=0.0.3
+
+# cdktn
+
+cdktn is a framework for defining cloud infrastructure using Terraform providers and modules. It allows for
+users to define infrastructure resources using higher-level programming languages.
+
+CDK Terrain (CDKTN) is the community-maintained successor to CDK for Terraform (CDKTF). Migrating from CDKTF? Follow the [migration guide](https://cdktn.io/docs/release/upgrade-guide-v0-22).
+
+## Use with AI agents
+
+The CDKTN docs are served to AI coding agents by a hosted [MCP server](https://cdktn.io/docs/ai-agents) at `https://cdktn.io/docs/mcp` (streamable HTTP, no auth). Point your agent at it rather than relying on prior CDKTF knowledge:
+
+```bash
+claude mcp add --transport http cdktn https://cdktn.io/docs/mcp
+```
+
+An [agent skill](https://cdktn.io/docs/skill.md) and an [llms.txt index](https://cdktn.io/llms.txt) are also available.
+
+## Build
+
+Install dependencies
+
+```bash
+pnpm install
+```
+
+Build the package
+
+```bash
+pnpm build
+```
+
+[Learn More](https://cdktn.io/docs)

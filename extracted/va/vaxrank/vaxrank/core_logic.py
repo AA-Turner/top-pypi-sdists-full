@@ -1,0 +1,767 @@
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#       http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+import logging
+from dataclasses import replace
+from typing import Optional
+
+from typing import Union
+
+from numpy import isclose
+
+from isovar import IsovarResult
+from mhctools.base_predictor import BasePredictor
+from topiary import TopiaryPredictor
+
+from .epitope_config import EpitopeConfig
+from .vaccine_config import VaccineConfig
+from .manufacturability_config import ManufacturabilityConfig
+from .progress import progress, redirect_logging_for_progress
+from .epitope_logic import slice_epitopes, predict_epitopes
+from .mutant_protein_fragment import (
+    MutantProteinFragment,
+    effect_needs_germline_reannotation,
+    resolve_germline_context,
+)
+from .reference_proteome import GermlineProteomeOverlay
+from .ranking import rank_constructs, SOURCE_AGNOSTIC_RANKING_RULES as SOURCE_AGNOSTIC_RANKING_RULES
+from .vaccine_antigen import VaccineAntigen
+from .vaccine_peptide import VaccinePeptide
+from .vaxrank_results import VaxrankResults
+
+logger = logging.getLogger(__name__)
+
+def run_vaxrank(
+    isovar_results: list[IsovarResult],
+    mhc_predictor: Union[BasePredictor, TopiaryPredictor],
+    vaccine_peptide_length: int = 25,
+    max_vaccine_peptides_per_variant: int = 1,
+    num_target_epitopes_to_keep: int = 1000,
+    epitope_config: Optional[EpitopeConfig] = None,
+    vaccine_config: Optional[VaccineConfig] = None,
+    manufacturability_config: Optional[ManufacturabilityConfig] = None,
+    allow_dna_only_fallback: bool = False,
+    proxy_expression_lookup=None,
+    epitope_dataset=None,
+    policy_evaluations=None,
+    defer_window_selection=True,
+    patient_background=None,
+    annotate=None,
+    germline_variants=None,
+):
+    """
+    Parameters
+    ----------
+    isovar_results
+        Each IsovarResult corresponds to one somatic variant and its collection
+         of protein sequences determined from RNA.
+
+    mhc_predictor
+        Object with predict_peptides method, used for making pMHC binding
+        predictions
+
+    vaccine_peptide_length
+        Length of vaccine SLP to construct
+
+    max_vaccine_peptides_per_variant
+        Number of vaccine peptides to generate for each variant.
+
+    num_target_epitopes_to_keep
+        Number of top-ranking epitopes for each vaccine peptide to include in
+        computation.
+
+    epitope_config
+        Configuration options for epitope scoring, using defaults if not provided
+
+    vaccine_config
+        Configuration options for vaccine peptide selection, using defaults if not provided
+
+    epitope_dataset
+        Optional shared evidence collector. Captures predicted occurrences and
+        mutation fragments. Selection is deferred unless defer_window_selection
+        is False, which captures evidence while retaining ordinary selection.
+
+    patient_background : PatientBackgroundPairs or mapping or path, optional
+        Exact Isovar comparison export for the selected RNA hypotheses. Requires
+        ``epitope_config.comparison_reference='patient_background'`` and the same
+        baseline policy. No source is inferred by sequence similarity. Missing
+        contexts remain unavailable, including for DNA-only fallback fragments.
+
+    annotate
+        Optional callback enriching each prediction frame before epitope
+        filtering and scoring. The caller owns persistence of captured evidence.
+
+    defer_window_selection
+        When False, collect evidence and also return selected vaccine peptides.
+
+    allow_dna_only_fallback
+        When True, variants without RNA support will attempt to construct
+        vaccine peptides from DNA annotation using varcode's MutantTranscript.
+
+    The returned results retain every constructed fragment before peptide
+    selection, including DNA fallback windows that produce no MHC binder.
+    """
+    retained_protein_fragments = []
+    comparison_contexts = None
+    if patient_background is not None:
+        from .patient_background import PatientBackgroundPairs
+        if (epitope_config or EpitopeConfig()).comparison_reference != 'patient_background':
+            raise ValueError('Patient-background evidence requires comparison_reference=patient_background')
+        if not isinstance(patient_background, PatientBackgroundPairs):
+            patient_background = PatientBackgroundPairs(patient_background)
+        if patient_background.export['baseline_policy'] != epitope_config.patient_background_baseline:
+            raise ValueError('Patient-background evidence and configured baseline disagree')
+        isovar_results = list(isovar_results)
+        comparison_contexts = patient_background.contexts_for_results(isovar_results)
+        if epitope_dataset is not None:
+            epitope_dataset.selection.setdefault('source_evidence', {}).update(patient_background.source_evidence)
+    variant_to_vaccine_peptides_dict = create_vaccine_peptides_dict(
+        isovar_results=isovar_results,
+        mhc_predictor=mhc_predictor,
+        vaccine_peptide_length=vaccine_peptide_length,
+        max_vaccine_peptides_per_variant=max_vaccine_peptides_per_variant,
+        num_target_epitopes_to_keep=num_target_epitopes_to_keep,
+        epitope_config=epitope_config,
+        vaccine_config=vaccine_config,
+        manufacturability_config=manufacturability_config,
+        allow_dna_only_fallback=allow_dna_only_fallback,
+        proxy_expression_lookup=proxy_expression_lookup,
+        epitope_dataset=epitope_dataset,
+        policy_evaluations=policy_evaluations,
+        defer_window_selection=defer_window_selection,
+        retained_protein_fragments=retained_protein_fragments,
+        patient_background_contexts=comparison_contexts,
+        annotate=annotate,
+        germline_variants=germline_variants,
+    )
+    ranked_list = ranked_vaccine_peptides(variant_to_vaccine_peptides_dict)
+
+    return VaxrankResults(
+        isovar_results=isovar_results,
+        variant_to_vaccine_peptides_dict=variant_to_vaccine_peptides_dict,
+        ranked_vaccine_peptides=ranked_list,
+        retained_protein_fragments=retained_protein_fragments,
+        patient_background_pairs=patient_background.export if patient_background is not None else None,
+    )
+
+
+def create_vaccine_peptides_dict(
+    isovar_results: list[IsovarResult],
+    mhc_predictor: Union[BasePredictor, TopiaryPredictor],
+    vaccine_peptide_length: int = 25,
+    max_vaccine_peptides_per_variant: int = 1,
+    num_target_epitopes_to_keep: int = 1000,
+    epitope_config: Optional[EpitopeConfig] = None,
+    vaccine_config: Optional[VaccineConfig] = None,
+    manufacturability_config: Optional[ManufacturabilityConfig] = None,
+    allow_dna_only_fallback: bool = False,
+    proxy_expression_lookup=None,
+    epitope_dataset=None,
+    policy_evaluations=None,
+    defer_window_selection=True,
+    retained_protein_fragments=None,
+    patient_background_contexts=None,
+    annotate=None,
+    germline_variants=None,
+):
+    """
+    Parameters
+    ----------
+    isovar_results
+        List with one object per variant optionally containing protein sequences
+
+    mhc_predictor
+        Object with predict_peptides method, used for making pMHC binding
+        predictions
+
+    vaccine_peptide_length
+        Length of vaccine SLP to construct
+
+    max_vaccine_peptides_per_variant
+        Number of vaccine peptides to generate for each variant.
+
+    num_target_epitopes_to_keep
+        Number of top-ranking epitopes for each vaccine peptide to include in
+        computation.
+
+    epitope_config
+        Configuration options for epitope scoring, using defaults if not provided
+
+    vaccine_config
+        Configuration options for vaccine peptide selection, using defaults if not provided
+
+    Returns
+    -------
+    Returns a dictionary of varcode.Variant objects to a list of
+    VaccinePeptides.
+
+    ``retained_protein_fragments`` may collect the exact candidate windows
+    before MHC or vaccine selection, independently of this dictionary.
+    """
+    germline_context = resolve_germline_context(germline_variants)
+    germline_overlay = GermlineProteomeOverlay.from_variants(germline_context)
+    require_target_epitopes = (
+        vaccine_config.require_target_epitopes_in_variant
+        if vaccine_config is not None else True
+    )
+    vaccine_peptides_dict = {}
+    with redirect_logging_for_progress():
+        for isovar_result in progress(isovar_results, "Selecting vaccine peptides", "variant"):
+            variant = isovar_result.variant
+            vaccine_peptides = vaccine_peptides_for_variant(
+                isovar_result=isovar_result,
+                mhc_predictor=mhc_predictor,
+                vaccine_peptide_length=vaccine_peptide_length,
+                max_vaccine_peptides_per_variant=max_vaccine_peptides_per_variant,
+                num_target_epitopes_to_keep=num_target_epitopes_to_keep,
+                epitope_config=epitope_config,
+                vaccine_config=vaccine_config,
+                manufacturability_config=manufacturability_config,
+                allow_dna_only_fallback=allow_dna_only_fallback,
+                proxy_expression_lookup=proxy_expression_lookup,
+                epitope_dataset=epitope_dataset,
+                policy_evaluations=policy_evaluations,
+                defer_window_selection=defer_window_selection,
+                retained_protein_fragments=retained_protein_fragments,
+                **({"annotate": annotate} if annotate is not None else {}),
+                **({'patient_background': patient_background_contexts.get(id(isovar_result))}
+                   if patient_background_contexts is not None else {}),
+                **({'germline_variants': germline_context}
+                   if germline_context is not None else {}),
+                **({'germline_proteome_overlay': germline_overlay}
+                   if germline_overlay is not None else {}),
+            )
+
+            if not vaccine_peptides:
+                continue
+            if require_target_epitopes and not any(
+                    x.contains_target_epitopes() for x in vaccine_peptides):
+                continue
+            vaccine_peptides_dict[variant] = vaccine_peptides
+
+    return vaccine_peptides_dict
+
+
+def vaccine_peptides_for_variant(
+    isovar_result: IsovarResult,
+    mhc_predictor: Union[BasePredictor, TopiaryPredictor],
+    vaccine_peptide_length: int = 25,
+    max_vaccine_peptides_per_variant: int = 1,
+    num_target_epitopes_to_keep: int = 1000,
+    epitope_config: Optional[EpitopeConfig] = None,
+    vaccine_config: Optional[VaccineConfig] = None,
+    manufacturability_config: Optional[ManufacturabilityConfig] = None,
+    allow_dna_only_fallback: bool = False,
+    proxy_expression_lookup=None,
+    epitope_dataset=None,
+    policy_evaluations=None,
+    defer_window_selection=True,
+    retained_protein_fragments=None,
+    patient_background=None,
+    annotate=None,
+    germline_variants=None,
+    germline_proteome_overlay=None,
+):
+    """
+    Parameters
+    ----------
+    isovar_result
+
+    mhc_predictor
+        Object with predict_peptides method, used for making pMHC binding
+        predictions
+
+    vaccine_peptide_length
+        Length of vaccine SLP to construct
+
+    max_vaccine_peptides_per_variant
+        Number of vaccine peptides to generate for each variant.
+
+    num_target_epitopes_to_keep
+        Number of top-ranking epitopes for each vaccine peptide to include in
+        computation.
+
+    epitope_config
+        Configuration options for epitope scoring, using defaults if not provided
+
+    vaccine_config
+        Configuration options for vaccine peptide selection, using defaults if not provided
+
+    Returns
+    -------
+    Sorted list of VaccinePeptide objects. If there are no suitable vaccine
+    peptides (no strong MHC binder subsequences), returns an empty list.
+    """
+    variant = isovar_result.variant
+
+    if isovar_result.passes_all_filters:
+        long_protein_fragment = MutantProteinFragment.from_isovar_result(isovar_result)
+        if long_protein_fragment is None:
+            logger.info(
+                "RNA assembly produced no protein fragment for %s",
+                variant.short_description)
+            return []
+    elif allow_dna_only_fallback:
+        # Derive protein sequence length from vaccine config
+        vc = vaccine_config or VaccineConfig(
+            preferred_peptide_length=vaccine_peptide_length)
+        protein_sequence_length = (
+            vc.preferred_peptide_length + 2 * vc.padding_around_mutation)
+        germline_context = resolve_germline_context(germline_variants)
+        supplied_effect = isovar_result.predicted_effect
+        if effect_needs_germline_reannotation(variant, supplied_effect, germline_context):
+            dna_effects = None
+        elif supplied_effect is not None:
+            dna_effects = [supplied_effect]
+        else:
+            dna_effects = None
+        long_protein_fragment = MutantProteinFragment.from_variant_dna(
+            variant, protein_sequence_length,
+            effects=dna_effects,
+            germline=germline_context)
+        if long_protein_fragment is None:
+            logger.info(
+                "DNA-only fallback produced no protein fragment for %s",
+                variant.short_description)
+            return []
+        if proxy_expression_lookup is not None:
+            from .proxy_expression import resolve_proxy_expression_gene
+
+            gene_id, proxy_gene_name, is_upstream_complex = resolve_proxy_expression_gene(
+                long_protein_fragment
+            )
+            proxy_gene_name = proxy_gene_name or long_protein_fragment.gene_name
+            proxy = proxy_expression_lookup.lookup(
+                gene_id=gene_id,
+                gene_name=proxy_gene_name,
+            )
+            role_note = (
+                f" (5' upstream gene {proxy_gene_name})"
+                if is_upstream_complex and proxy_gene_name
+                else ""
+            )
+            if proxy is not None:
+                long_protein_fragment = replace(
+                    long_protein_fragment,
+                    proxy_expression_tpm=proxy.tpm,
+                    proxy_expression_q1_tpm=proxy.q1_tpm,
+                    proxy_expression_q3_tpm=proxy.q3_tpm,
+                    proxy_expression_cancer_code=proxy.cancer_code,
+                    proxy_expression_source=proxy_expression_lookup.source_label + role_note,
+                    proxy_expression_gene_name=proxy_gene_name or "",
+                )
+                logger.info(
+                    "Using DNA-only fallback for %s (no patient RNA; OncoRef %s proxy %.2f TPM%s)",
+                    variant.short_description,
+                    proxy.cancer_code,
+                    proxy.tpm,
+                    role_note,
+                )
+            else:
+                long_protein_fragment = replace(
+                    long_protein_fragment,
+                    proxy_expression_tpm=0.0,
+                    proxy_expression_cancer_code=proxy_expression_lookup.cancer_code,
+                    proxy_expression_source=(
+                        proxy_expression_lookup.source_label + role_note
+                        + " (gene absent from cohort panel)"
+                    ),
+                    proxy_expression_gene_name=proxy_gene_name or "",
+                )
+                logger.info(
+                    "Using DNA-only fallback for %s (no patient RNA; gene %s absent from OncoRef %s panel, proxy=0.0 TPM)",
+                    variant.short_description,
+                    proxy_gene_name,
+                    proxy_expression_lookup.cancer_code,
+                )
+        else:
+            logger.info(
+                "Using DNA-only fallback for %s (no RNA support)",
+                variant.short_description)
+    else:
+        return []
+
+    amino_acids = getattr(long_protein_fragment, "amino_acids", None)
+    if (
+        isinstance(amino_acids, str)
+        and hasattr(long_protein_fragment, "gene_name")
+        and isinstance(getattr(long_protein_fragment, "n_alt_reads", None), int)
+        and isinstance(getattr(long_protein_fragment, "n_ref_reads", None), int)
+    ):
+        logger.info(
+            "Mutant protein fragment for %s: gene=%s len=%d alt_reads=%d ref_reads=%d source=%s",
+            getattr(variant, "short_description", variant),
+            long_protein_fragment.gene_name,
+            len(amino_acids),
+            long_protein_fragment.n_alt_reads,
+            long_protein_fragment.n_ref_reads,
+            getattr(long_protein_fragment, "sequence_source", ""),
+        )
+    else:
+        logger.info("Mutant protein fragment for %s: %s", variant, long_protein_fragment)
+    logger.debug("Mutant protein fragment details for %s: %r", variant, long_protein_fragment)
+    if retained_protein_fragments is not None:
+        retained_protein_fragments.append(long_protein_fragment)
+
+    self_germline = (
+        germline_proteome_overlay
+        if germline_proteome_overlay is not None
+        else GermlineProteomeOverlay.from_variants(germline_variants)
+    )
+    epitopes = predict_epitopes(
+        mhc_predictor=mhc_predictor,
+        protein_fragment=long_protein_fragment,
+        epitope_config=epitope_config,
+        genome=variant.genome,
+        **({"annotate": annotate} if annotate is not None else {}),
+        **({"policy_evaluations": policy_evaluations} if policy_evaluations is not None else {}),
+        **({'patient_background': patient_background} if patient_background is not None else {}),
+        **({'germline_variants': self_germline} if self_germline is not None else {}),
+    )
+    if epitope_dataset is not None:
+        epitopes = epitope_dataset.add_mutation(long_protein_fragment, epitopes)
+        if defer_window_selection:
+            return []  # The common workflow selects windows after scoring all inputs.
+    return vaccine_peptides_from_epitopes(
+        variant=variant,
+        long_protein_fragment=long_protein_fragment,
+        epitopes=epitopes,
+        vaccine_peptide_length=vaccine_peptide_length,
+        max_vaccine_peptides_per_variant=max_vaccine_peptides_per_variant,
+        num_target_epitopes_to_keep=num_target_epitopes_to_keep,
+        epitope_config=epitope_config,
+        vaccine_config=vaccine_config,
+        manufacturability_config=manufacturability_config,
+    )
+
+
+def vaccine_peptides_for_antigen(
+    antigen: VaccineAntigen,
+    mhc_predictor: Union[BasePredictor, TopiaryPredictor],
+    genome=None,
+    vaccine_peptide_length: int = 25,
+    max_vaccine_peptides: int = 1,
+    num_target_epitopes_to_keep: int = 1000,
+    epitope_config: Optional[EpitopeConfig] = None,
+    manufacturability_config: Optional[ManufacturabilityConfig] = None,
+    require_target_epitopes: bool = True,
+    max_windows_per_antigen_source: Optional[int] = 3,
+):
+    """Predict and rank windows from an explicit assembled antigen.
+
+    This path is intended for compound/phased mutation products and other
+    antigens whose translated sequence and targetable intervals are known but
+    which do not have one position-aligned ``MutantProteinFragment``. Its score
+    and ranking rules are consequently source-agnostic; RNA support remains
+    attached to ``antigen.source_metadata`` rather than being fabricated as a
+    single-variant read count.
+
+    Pass a full reference ``genome`` to evaluate exact-self peptide matches.
+    With ``genome=None``, reference provenance is explicitly incomplete and
+    the output should be treated as an exploratory binding rank.
+    """
+    if not antigen.tumor_specificity.admits_construct:
+        return []
+    if vaccine_peptide_length <= 0:
+        raise ValueError("Vaccine peptide length must be positive")
+    if max_vaccine_peptides <= 0:
+        raise ValueError("Maximum vaccine peptide count must be positive")
+    epitopes = predict_epitopes(
+        mhc_predictor=mhc_predictor,
+        epitope_config=epitope_config,
+        genome=genome,
+        antigen=antigen,
+    )
+    if not epitopes:
+        return []
+    sequence_length = len(antigen.amino_acids)
+    window_length = min(vaccine_peptide_length, sequence_length)
+    candidates = []
+    mfg = manufacturability_config or ManufacturabilityConfig()
+    for start in range(sequence_length - window_length + 1):
+        end = start + window_length
+        if not antigen.interval_is_targetable(start, end):
+            continue
+        candidate_antigen = antigen.sliced(start, end)
+        candidate_epitopes = slice_epitopes(epitopes, start, end)
+        if not candidate_epitopes:
+            continue
+        candidate = VaccinePeptide(
+            antigen=candidate_antigen,
+            epitopes=candidate_epitopes,
+            num_target_epitopes_to_keep=num_target_epitopes_to_keep,
+            manufacturability_thresholds=mfg.thresholds_dict(),
+            manufacturability_rules=mfg.rules,
+            window_selection_audit={'parent_window': dict(sequence=antigen.amino_acids, start=start, end=end)},
+        )
+        if require_target_epitopes and not candidate.contains_target_epitopes():
+            continue
+        candidates.append(candidate)
+    if not candidates:
+        return []
+    if max_windows_per_antigen_source is not None:
+        from .window_selection import select_source_windows
+        return select_source_windows(candidates, limit=max_windows_per_antigen_source,
+                                     preferred_length=vaccine_peptide_length)
+    all_candidates = list(candidates)
+    max_score = max(candidate.combined_score for candidate in candidates)
+    if not isclose(max_score, 0.0):
+        candidates = [
+            candidate for candidate in candidates
+            if candidate.combined_score / max_score >= 0.99
+        ]
+    candidates.sort(key=VaccinePeptide.lexicographic_sort_key)
+    selected = candidates[:max_vaccine_peptides]
+    from .window_selection import record_ranked_window_decisions
+    record_ranked_window_decisions(all_candidates, candidates, selected,
+                                  score_fraction=.99, fraction_applied=not isclose(max_score, 0.0),
+                                  limit=max_vaccine_peptides)
+    return selected
+
+
+def vaccine_peptides_from_epitopes(
+    variant,
+    long_protein_fragment: MutantProteinFragment,
+    epitopes: list,
+    vaccine_peptide_length: int = 25,
+    max_vaccine_peptides_per_variant: int = 1,
+    num_target_epitopes_to_keep: int = 1000,
+    epitope_config: Optional[EpitopeConfig] = None,
+    vaccine_config: Optional[VaccineConfig] = None,
+    manufacturability_config: Optional[ManufacturabilityConfig] = None,
+    antigen: Optional[VaccineAntigen] = None,
+):
+    """
+    Generate vaccine peptide candidates from epitopes.
+
+    Parameters
+    ----------
+    variant
+        The variant being processed
+
+    long_protein_fragment
+        The protein fragment containing the mutation
+
+    epitopes
+        List of CandidateEpitope objects
+
+    vaccine_peptide_length
+        Length of vaccine SLP to construct
+
+    max_vaccine_peptides_per_variant
+        Number of vaccine peptides to generate for each variant
+
+    num_target_epitopes_to_keep
+        Number of top-ranking epitopes for each vaccine peptide to include
+
+    epitope_config
+        Configuration options for epitope scoring, using defaults if not provided
+
+    antigen
+        Retained source annotation when replaying or ranking an imported
+        fragment. Preserve its annotation while the retained mutation fragment
+        supplies the window coordinates.
+
+    Returns
+    -------
+    Sorted list of VaccinePeptide objects
+    """
+    if epitope_config is None:
+        epitope_config = EpitopeConfig()
+
+    if vaccine_config is None:
+        vaccine_config = VaccineConfig(
+            preferred_peptide_length=vaccine_peptide_length,
+            min_peptide_length=vaccine_peptide_length,
+            max_peptide_length=vaccine_peptide_length,
+            max_vaccine_peptides_per_variant=max_vaccine_peptides_per_variant,
+            num_target_epitopes_to_keep=num_target_epitopes_to_keep,
+        )
+    else:
+        _defaults = VaccineConfig()
+        for param_name, explicit_val, config_val, default_val in [
+            ("preferred_peptide_length", vaccine_peptide_length,
+             vaccine_config.preferred_peptide_length, _defaults.preferred_peptide_length),
+            ("max_vaccine_peptides_per_variant", max_vaccine_peptides_per_variant,
+             vaccine_config.max_vaccine_peptides_per_variant, _defaults.max_vaccine_peptides_per_variant),
+            ("num_target_epitopes_to_keep", num_target_epitopes_to_keep,
+             vaccine_config.num_target_epitopes_to_keep, _defaults.num_target_epitopes_to_keep),
+        ]:
+            if explicit_val != default_val and explicit_val != config_val:
+                logger.warning(
+                    "vaccine_config.%s=%s overrides explicit %s=%s",
+                    param_name, config_val, param_name, explicit_val,
+                )
+    if antigen is not None:
+        if antigen.amino_acids != long_protein_fragment.amino_acids:
+            raise ValueError('Retained antigen and mutation fragment sequences disagree')
+        if antigen.targetable_mask != VaccineAntigen.from_mutant_protein_fragment(long_protein_fragment).targetable_mask:
+            raise ValueError('Retained antigen and mutation fragment target intervals disagree')
+    candidate_vaccine_peptides = []
+    n_fragments_without_epitopes = 0
+
+    lengths = [vaccine_config.preferred_peptide_length]
+    if vaccine_config.window_selection is not None:
+        from .window_selection import WindowSelection
+        if WindowSelection.resolve(vaccine_config.window_selection).enumerate_lengths:
+            lengths = range(vaccine_config.min_peptide_length,
+                            vaccine_config.max_peptide_length + 1)
+    windows = (pair for length in lengths for pair in
+               long_protein_fragment.sorted_subsequences(subsequence_length=length))
+    for offset, candidate_fragment in windows:
+        if vaccine_config.window_selection is not None and not (
+                (antigen or VaccineAntigen.from_mutant_protein_fragment(long_protein_fragment))
+                .interval_is_targetable(offset, offset + len(candidate_fragment))):
+            continue
+        # Isovar can legitimately return a shorter protein when no full
+        # context meets its support/coverage requirements. Window generation
+        # retains such fragments, but they are not eligible vaccine peptides
+        # unless the caller explicitly permits that length.
+        if len(candidate_fragment) < vaccine_config.min_peptide_length:
+            logger.info(
+                "Skipping %d-aa RNA/antigen fragment below minimum peptide length %d for %s",
+                len(candidate_fragment), vaccine_config.min_peptide_length,
+                variant.short_description)
+            continue
+
+        subsequence_epitopes = slice_epitopes(
+            epitopes,
+            start_offset=offset,
+            end_offset=offset + len(candidate_fragment),
+        )
+        # filter out peptides that have no epitopes
+        if not subsequence_epitopes:
+            n_fragments_without_epitopes += 1
+            logger.debug(
+                "No epitopes for mutant protein fragment %s",
+                candidate_fragment,
+            )
+            continue
+
+        assert all(
+            e.source_sequence == candidate_fragment.amino_acids
+            for e in subsequence_epitopes
+        )
+
+        # Manufacturability config is peptide-only (post-2.20). When
+        # peptide isn't an active modality the caller passes None and
+        # we fall back to ``ManufacturabilityConfig()`` defaults; the
+        # ``manufacturability`` sentinel inside ``ranking_rules`` is
+        # then a tie-break against those defaults rather than against
+        # user-overridden thresholds.
+        mfg = manufacturability_config or ManufacturabilityConfig()
+        candidate_antigen = None
+        if antigen is not None:
+            from dataclasses import replace
+            window = VaccineAntigen.from_mutant_protein_fragment(candidate_fragment)
+            candidate_antigen = replace(antigen, amino_acids=window.amino_acids,
+                targetable_mask=window.targetable_mask, rna_support=window.rna_support,
+                source_protein_offset=antigen.source_protein_offset + offset)
+        candidate_vaccine_peptide = VaccinePeptide(
+            mutant_protein_fragment=candidate_fragment,
+            **({'antigen': candidate_antigen} if candidate_antigen is not None else {}),
+            epitopes=subsequence_epitopes,
+            num_target_epitopes_to_keep=vaccine_config.num_target_epitopes_to_keep,
+            manufacturability_thresholds=mfg.thresholds_dict(),
+            manufacturability_rules=mfg.rules,
+            combined_score_expr=vaccine_config.combined_score_expr,
+            ranking_rules=vaccine_config.ranking_rules,
+            window_selection_audit={'parent_window': dict(
+                sequence=long_protein_fragment.amino_acids, start=offset, end=offset + len(candidate_fragment))},
+        )
+
+        logger.debug(
+            "%s, combined score: %0.4f",
+            candidate_vaccine_peptide,
+            candidate_vaccine_peptide.combined_score,
+        )
+        candidate_vaccine_peptides.append(candidate_vaccine_peptide)
+
+    n_total_candidates = len(candidate_vaccine_peptides)
+    if vaccine_config.max_windows_per_antigen_source is not None:
+        from .window_selection import select_source_windows
+        return select_source_windows([p for p in candidate_vaccine_peptides
+            if not vaccine_config.require_target_epitopes_in_variant or p.contains_target_epitopes()],
+            limit=vaccine_config.max_windows_per_antigen_source,
+            score_fraction=vaccine_config.score_fraction_of_best,
+            preferred_length=vaccine_config.preferred_peptide_length,
+            policy=vaccine_config.window_selection)
+    if vaccine_config.window_selection is not None:
+        from .window_selection import select_windows
+        return select_windows(candidate_vaccine_peptides, vaccine_config.window_selection,
+                              preferred_length=vaccine_config.preferred_peptide_length,
+                              limit=vaccine_config.max_vaccine_peptides_per_variant)
+    if n_total_candidates == 0:
+        logger.info("No candidate peptides for variant %s", variant.short_description)
+        return []
+
+    all_candidates = list(candidate_vaccine_peptides)
+    max_score = max(vp.combined_score for vp in candidate_vaccine_peptides)
+    if isclose(max_score, 0.0):
+        filtered_candidate_vaccine_peptides = candidate_vaccine_peptides
+    else:
+        # only keep candidate vaccines that are within 1% of the maximum
+        # combined score
+        filtered_candidate_vaccine_peptides = [
+            vp
+            for vp in candidate_vaccine_peptides
+            if vp.combined_score / max_score >= vaccine_config.score_fraction_of_best
+        ]
+    n_filtered = len(filtered_candidate_vaccine_peptides)
+    logger.info(
+        "Keeping %d/%d vaccine peptides for %s%s", n_filtered, n_total_candidates, variant,
+        " (%d candidate fragment(s) had no epitopes; --verbose lists them)"
+        % n_fragments_without_epitopes if n_fragments_without_epitopes else "",
+    )
+
+    if n_filtered == 0:
+        return []
+
+    filtered_candidate_vaccine_peptides.sort(key=VaccinePeptide.lexicographic_sort_key)
+
+    logger.debug("Top vaccine peptides for %s:", variant)
+    for i, vaccine_peptide in enumerate(filtered_candidate_vaccine_peptides):
+        logger.debug(
+            "%d) %s (combined score = %0.4f)",
+            i + 1,
+            vaccine_peptide,
+            vaccine_peptide.combined_score,
+        )
+
+    selected = filtered_candidate_vaccine_peptides[:vaccine_config.max_vaccine_peptides_per_variant]
+    from .window_selection import record_ranked_window_decisions
+    record_ranked_window_decisions(all_candidates, filtered_candidate_vaccine_peptides, selected,
+                                  score_fraction=vaccine_config.score_fraction_of_best,
+                                  fraction_applied=not isclose(max_score, 0.0),
+                                  limit=vaccine_config.max_vaccine_peptides_per_variant)
+    return selected
+
+
+def ranked_vaccine_peptides(variant_to_vaccine_peptides_dict):
+    """
+    This function returns a sorted list whose first element is a Variant and whose second
+    element is a list of VaccinePeptide objects.
+
+    Delegate final ordering to the same policy as external inputs:
+    combined score, comparable RNA support, then target-epitope score.
+    See :func:`vaxrank.ranking.rank_constructs` for tie and missing-evidence
+    semantics. Window selection within each variant remains separate.
+
+    Parameters
+    ----------
+    variant_to_vaccine_peptides_dict : dict
+        Dictionary from varcode.Variant to list of VaccinePeptide
+
+    Returns list of (varcode.Variant, VaccinePeptide list) tuples
+    """
+    return rank_constructs(variant_to_vaccine_peptides_dict.items())

@@ -1,4 +1,4 @@
-"""ProxySidecar: `probe samples proxy`, the rollout proxy as a process of its own, for a harness that cannot host it
+"""ProxySidecar: `probe episodes proxy`, the rollout proxy as a process of its own, for a harness that cannot host it
 (another language, a launcher script). It joins the run as a producer and owns the samples started through its
 control routes from start to end, so each sample still has one owner."""
 

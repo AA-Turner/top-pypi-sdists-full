@@ -328,7 +328,7 @@ async fn synchronous_membership_lookup_uses_the_sdk_runtime() {
             },
             None,
             true,
-            true,
+            crate::networking::ReadKind::File,
             0,
         )
         .await

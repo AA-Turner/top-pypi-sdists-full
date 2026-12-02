@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: onepassword-sdk
-Version: 0.4.2
+Version: 0.5.0
 Summary: The 1Password Python SDK offers programmatic read access to your secrets in 1Password in an interface native to Python.
 Home-page: https://github.com/1Password/onepassword-sdk-python
 Author: 1Password
@@ -81,25 +81,26 @@ import asyncio
 import os
 from onepassword.client import Client, DesktopAuth
 
+
 async def main():
     # Connects to 1Password. Fill in your own integration name and version.
     client = await Client.authenticate(
-    auth=DesktopAuth(
-        # TODO: Set to your 1Password account name.
-        account_name="your-account-name"
-    ),
-    # TODO: Set to your own integration name and version.
-    integration_name="My 1Password Integration",
-    integration_version="v1.0.0",
-)
+        auth=DesktopAuth(
+            # TODO: Set to your 1Password account name.
+            account_name="your-account-name"
+        ),
+        # TODO: Set to your own integration name and version.
+        integration_name="My 1Password Integration",
+        integration_version="v1.0.0",
+    )
 
     # Retrieves a secret from 1Password. Takes a secret reference as input and returns the secret to which it points.
     value = await client.secrets.resolve("op://vault/item/field")
     # use value here
 
-if __name__ == '__main__':
-    asyncio.run(main())
 
+if __name__ == "__main__":
+    asyncio.run(main())
 ```
 
 Make sure to use [secret reference URIs](https://developer.1password.com/docs/cli/secret-reference-syntax/) with the syntax `op://vault/item/field` to securely load secrets from 1Password into your code.
@@ -136,20 +137,25 @@ import asyncio
 import os
 from onepassword.client import Client
 
+
 async def main():
     # Gets your service account token from the OP_SERVICE_ACCOUNT_TOKEN environment variable.
     token = os.getenv("OP_SERVICE_ACCOUNT_TOKEN")
 
     # Connects to 1Password. Fill in your own integration name and version.
-    client = await Client.authenticate(auth=token, integration_name="My 1Password Integration", integration_version="v1.0.0")
+    client = await Client.authenticate(
+        auth=token,
+        integration_name="My 1Password Integration",
+        integration_version="v1.0.0",
+    )
 
     # Retrieves a secret from 1Password. Takes a secret reference as input and returns the secret to which it points.
     value = await client.secrets.resolve("op://vault/item/field")
     # use value here
 
-if __name__ == '__main__':
-    asyncio.run(main())
 
+if __name__ == "__main__":
+    asyncio.run(main())
 ```
 
 Make sure to use [secret reference URIs](https://developer.1password.com/docs/cli/secret-reference-syntax/) with the syntax `op://vault/item/field` to securely load secrets from 1Password into your code.
@@ -218,7 +224,7 @@ Make sure to use [secret reference URIs](https://developer.1password.com/docs/cl
 
 ## Environments management
 
-- [x] [Read 1Password Environments](https://developer.1password.com/docs/sdks/environments) (beta)
+- [x] [Manage 1Password Environments](https://developer.1password.com/docs/sdks/environments)
 
 ### Compliance & reporting
 
@@ -235,7 +241,7 @@ Make sure to use [secret reference URIs](https://developer.1password.com/docs/cl
 ## 📖 Learn more
 
 - [Load secrets](https://developer.1password.com/docs/sdks/load-secrets)
-- [Read 1Password Environments (beta)](https://developer.1password.com/docs/sdks/environments)
+- [Manage 1Password Environments](https://developer.1password.com/docs/sdks/environments)
 - [Manage items](https://developer.1password.com/docs/sdks/manage-items)
 - [Manage files](https://developer.1password.com/docs/sdks/files)
 - [Share items](https://developer.1password.com/docs/sdks/share-items)

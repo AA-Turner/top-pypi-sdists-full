@@ -1,0 +1,47 @@
+id: nan-into-pipeline
+language: python
+severity: warning
+message: $KW makes $C code an unseen or missing category as NaN, and the next step of the pipeline gets it. LogisticRegression raised "ValueError, Input X contains NaN" at predict. Use "value", or put an imputer after the encoder.
+rule:
+  kind: call
+  pattern: $C($$$ARGS)
+  all:
+    - has: { field: function, regex: 'Encoder$' }
+    - has: { field: arguments, has: { kind: keyword_argument, pattern: $KW, regex: '^handle_(unknown|missing)\s*=\s*["'']return_nan["'']$' } }
+    - inside:
+        stopBy: end
+        kind: call
+        all:
+          - has: { field: function, regex: '(^|\.)(Pipeline|make_pipeline)$' }
+          - not: { regex: 'Imputer|HistGradientBoosting|XGB|LGBM|CatBoost(Classifier|Regressor)|fillna' }
+---
+id: nan-into-pipeline
+language: python
+severity: warning
+message: handle_unknown=None makes CountEncoder code an unseen category as NaN, and the next step of the pipeline gets it. LogisticRegression raised "ValueError, Input X contains NaN" at predict. Use "value", the default, which codes it as 0.
+rule:
+  kind: call
+  pattern: $C($$$ARGS)
+  all:
+    - has: { field: function, regex: '(^|\.)CountEncoder$' }
+    - has: { field: arguments, has: { kind: keyword_argument, regex: '^handle_unknown\s*=\s*None$' } }
+    - inside:
+        stopBy: end
+        kind: call
+        all:
+          - has: { field: function, regex: '(^|\.)(Pipeline|make_pipeline)$' }
+          - not: { regex: 'Imputer|HistGradientBoosting|XGB|LGBM|CatBoost(Classifier|Regressor)|fillna' }
+rewriters:
+  - id: value
+    rule: { kind: keyword_argument, regex: '^handle_unknown\s*=\s*None$' }
+    fix: 'handle_unknown="value", '
+  - id: keep
+    rule: { pattern: $ARG, not: { any: [{ kind: comment }, { kind: line_continuation }] } }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [value, keep], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: $C($REST)
+metadata: { fix: unsafe }

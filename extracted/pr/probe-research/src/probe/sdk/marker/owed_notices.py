@@ -478,7 +478,7 @@ def _load_live_value(scope: str, config: dict) -> "str | None":
     """`scope`'s setting as it is now (a stored state, `runs`/`full`, `signed_out`/`signed_in`);
     None when it cannot be read (no config, an unreadable settings.json): never a guess."""
     if scope == SCOPE_DEFAULT:
-        return (_stored_state(config.get(DEFAULTS_KEY)) or DEFAULT_STATE) if config else None
+        return (_stored_state(config.get(DEFAULTS_KEY)) or get_shipped_state(config)) if config else None
     if scope == SCOPE_PROFILE:
         value = _load_setting_value(SCOPE_PROFILE)
         return value if isinstance(value, str) else None

@@ -1,0 +1,80 @@
+id: legacy-testing-helper
+language: python
+severity: info
+message: assert_ is the legacy form of the assert statement, which pytest rewrites to show the compared values. Write assert $X.
+rule:
+  kind: expression_statement
+  has: { pattern: $F($X) }
+  not: { has: { kind: call, has: { field: arguments, has: { kind: keyword_argument } } } }
+constraints:
+  F: { regex: '^((np\.testing|numpy\.testing|npt|nt|testing)\.)?assert_$' }
+  X: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }, { regex: '\n' }] } }
+fix: assert $X
+metadata: { fix: unsafe }
+---
+id: legacy-testing-helper
+language: python
+severity: info
+message: assert_ is the legacy form of the assert statement, which pytest rewrites to show the compared values. Write assert $X, $MSG.
+rule:
+  kind: expression_statement
+  has: { pattern: "$F($X, $MSG)" }
+constraints:
+  F: { regex: '^((np\.testing|numpy\.testing|npt|nt|testing)\.)?assert_$' }
+  X: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }, { regex: '\n' }] } }
+  MSG: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }, { regex: '\n' }] } }
+fix: assert $X, $MSG
+metadata: { fix: unsafe }
+---
+id: legacy-testing-helper
+language: python
+severity: info
+message: assert_ is the legacy form of the assert statement, which pytest rewrites to show the compared values. Write assert ($X), with the parentheses, because the condition is on more than one line.
+rule:
+  kind: expression_statement
+  has: { pattern: $F($X) }
+  not: { has: { kind: call, has: { field: arguments, has: { kind: keyword_argument } } } }
+constraints:
+  F: { regex: '^((np\.testing|numpy\.testing|npt|nt|testing)\.)?assert_$' }
+  X: { regex: '\n', not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+fix: assert ($X)
+metadata: { fix: unsafe }
+---
+id: legacy-testing-helper
+language: python
+severity: info
+message: assert_ is the legacy form of the assert statement, which pytest rewrites to show the compared values. Write assert ($X), ($MSG), with the parentheses, because the call is on more than one line.
+rule:
+  kind: expression_statement
+  has: { pattern: "$F($X, $MSG)" }
+  any:
+    - has: { has: { field: arguments, has: { nthChild: 1, regex: '\n' } } }
+    - has: { has: { field: arguments, has: { nthChild: 2, regex: '\n' } } }
+constraints:
+  F: { regex: '^((np\.testing|numpy\.testing|npt|nt|testing)\.)?assert_$' }
+  X: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+  MSG: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+fix: assert ($X), ($MSG)
+metadata: { fix: unsafe }
+---
+id: legacy-testing-helper
+language: python
+severity: info
+message: NumPy's testing guidelines prefer pytest.raises to $F. Write with pytest.raises(Error, match=...) around the call, and use match to pin the message.
+rule:
+  pattern: $F($$$ARGS)
+  any:
+    - has: { field: function, kind: attribute }
+    - inside:
+        stopBy: end
+        kind: module
+        has:
+          kind: import_from_statement
+          all:
+            - has: { field: module_name, regex: ^numpy\.testing$ }
+            - any:
+                - has: { kind: dotted_name, regex: ^(assert_raises|assert_raises_regex)$ }
+                - has: { kind: aliased_import, has: { field: name, regex: ^(assert_raises|assert_raises_regex)$ } }
+                - has: { kind: wildcard_import }
+constraints:
+  F: { regex: '^((np\.testing|numpy\.testing|npt|nt|testing)\.)?(assert_raises|assert_raises_regex)$' }

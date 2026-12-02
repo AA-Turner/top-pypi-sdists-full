@@ -33,6 +33,8 @@ from .literals import (
     ApplicationTypeType,
     ArtifactStatusType,
     AttachmentScopeType,
+    AutoEvaluationParticipantSelectionModeType,
+    AutoEvaluationParticipantTypeType,
     AutoEvaluationStatusType,
     AvailableFilterTypeType,
     BehaviorType,
@@ -71,6 +73,7 @@ from .literals import (
     EvaluationEnablementStatusType,
     EvaluationFormAiMetricsFieldType,
     EvaluationFormAIVersionStatusType,
+    EvaluationFormAutomatedParticipantRoleType,
     EvaluationFormContactFieldType,
     EvaluationFormItemEnablementActionType,
     EvaluationFormItemEnablementOperatorType,
@@ -142,6 +145,10 @@ from .literals import (
     ParticipantTimerTypeType,
     ParticipantTypeType,
     PerformanceCategoryNameType,
+    PersonaCommunicationStyleType,
+    PersonaCooperativenessType,
+    PersonaEmotionalStateType,
+    PersonaVoiceEngineType,
     PhoneNumberCountryCodeType,
     PhoneNumberTypeType,
     PhoneNumberWorkflowStatusType,
@@ -161,6 +168,7 @@ from .literals import (
     RealTimeContactAnalysisStatusType,
     RealTimeContactAnalysisSupportedChannelType,
     RecordingStatusType,
+    RecordTypeType,
     RecurrenceFrequencyType,
     ReferenceStatusType,
     ReferenceTypeType,
@@ -297,6 +305,9 @@ __all__ = (
     "AutoAcceptConfigTypeDef",
     "AutoEvaluationConfigurationTypeDef",
     "AutoEvaluationDetailsTypeDef",
+    "AutoEvaluationParticipantSelectionOutputTypeDef",
+    "AutoEvaluationParticipantSelectionTypeDef",
+    "AutoEvaluationParticipantSelectionUnionTypeDef",
     "AutomaticFailConfigurationTypeDef",
     "AvailableFilterTypeDef",
     "AvailableNumberSummaryTypeDef",
@@ -1345,6 +1356,8 @@ __all__ = (
     "RulesSearchCriteriaTypeDef",
     "RulesSearchFilterTypeDef",
     "S3ConfigTypeDef",
+    "ScenarioKnownInputTypeDef",
+    "ScenarioStopConditionsTypeDef",
     "SearchAgentStatusesRequestPaginateTypeDef",
     "SearchAgentStatusesRequestTypeDef",
     "SearchAgentStatusesResponseTypeDef",
@@ -1512,13 +1525,21 @@ __all__ = (
     "StopTestCaseExecutionRequestTypeDef",
     "StringConditionTypeDef",
     "StringReferenceTypeDef",
+    "SubmitAutoEvaluationActionDefinitionOutputTypeDef",
     "SubmitAutoEvaluationActionDefinitionTypeDef",
+    "SubmitAutoEvaluationActionDefinitionUnionTypeDef",
     "SubmitContactEvaluationRequestTypeDef",
     "SubmitContactEvaluationResponseTypeDef",
     "SuccessfulBatchAssociationSummaryTypeDef",
     "SuccessfulRequestTypeDef",
     "SummaryConfigurationTypeDef",
     "SuspendContactRecordingRequestTypeDef",
+    "SyntheticCustomerConfigurationOutputTypeDef",
+    "SyntheticCustomerConfigurationTypeDef",
+    "SyntheticCustomerConfigurationUnionTypeDef",
+    "SyntheticCustomerPersonaTypeDef",
+    "SyntheticCustomerScenarioOutputTypeDef",
+    "SyntheticCustomerScenarioTypeDef",
     "TagConditionTypeDef",
     "TagContactRequestTypeDef",
     "TagResourceRequestTypeDef",
@@ -1547,7 +1568,9 @@ __all__ = (
     "TelephonyConfigUnionTypeDef",
     "TemplateAttributesTypeDef",
     "TemplatedMessageConfigTypeDef",
+    "TestCaseEntryPointOutputTypeDef",
     "TestCaseEntryPointTypeDef",
+    "TestCaseEntryPointUnionTypeDef",
     "TestCaseExecutionTypeDef",
     "TestCaseSearchCriteriaPaginatorTypeDef",
     "TestCaseSearchCriteriaTypeDef",
@@ -1693,6 +1716,7 @@ __all__ = (
     "ViewVersionSummaryTypeDef",
     "VocabularySummaryTypeDef",
     "VocabularyTypeDef",
+    "VoiceCallEntryPointParametersOutputTypeDef",
     "VoiceCallEntryPointParametersTypeDef",
     "VoiceEnhancementConfigTypeDef",
     "VoiceRecordingConfigurationTypeDef",
@@ -2089,6 +2113,16 @@ class AutoEvaluationConfigurationTypeDef(TypedDict):
 class AutoEvaluationDetailsTypeDef(TypedDict):
     AutoEvaluationEnabled: bool
     AutoEvaluationStatus: NotRequired[AutoEvaluationStatusType]
+
+class AutoEvaluationParticipantSelectionOutputTypeDef(TypedDict):
+    ParticipantType: AutoEvaluationParticipantTypeType
+    SelectionMode: AutoEvaluationParticipantSelectionModeType
+    ParticipantIdentifiers: NotRequired[list[str]]
+
+class AutoEvaluationParticipantSelectionTypeDef(TypedDict):
+    ParticipantType: AutoEvaluationParticipantTypeType
+    SelectionMode: AutoEvaluationParticipantSelectionModeType
+    ParticipantIdentifiers: NotRequired[Sequence[str]]
 
 class AutomaticFailConfigurationTypeDef(TypedDict):
     TargetSection: NotRequired[str]
@@ -2570,6 +2604,7 @@ class EvaluationFormLanguageConfigurationTypeDef(TypedDict):
 
 class EvaluationFormTargetConfigurationTypeDef(TypedDict):
     ContactInteractionType: ContactInteractionTypeType
+    AutomatedParticipantRole: NotRequired[EvaluationFormAutomatedParticipantRoleType]
 
 class ExtractionDefinitionDisplayTypeDef(TypedDict):
     Label: NotRequired[str]
@@ -3378,6 +3413,7 @@ class EvaluationFormSearchSummaryTypeDef(TypedDict):
     AutoEvaluationEnabled: NotRequired[bool]
     EvaluationFormLanguage: NotRequired[EvaluationFormLanguageCodeType]
     ContactInteractionType: NotRequired[ContactInteractionTypeType]
+    AutomatedParticipantRole: NotRequired[EvaluationFormAutomatedParticipantRoleType]
     Tags: NotRequired[dict[str, str]]
     AIVersion: NotRequired[str]
 
@@ -3472,6 +3508,7 @@ class ExecutionRecordTypeDef(TypedDict):
     Status: NotRequired[ExecutionRecordStatusType]
     Timestamp: NotRequired[datetime]
     Record: NotRequired[str]
+    RecordType: NotRequired[RecordTypeType]
 
 class ExpiryTypeDef(TypedDict):
     DurationInSeconds: NotRequired[int]
@@ -4610,8 +4647,12 @@ class ResumeContactRequestTypeDef(TypedDict):
 class RoutingCriteriaInputStepExpiryTypeDef(TypedDict):
     DurationInSeconds: NotRequired[int]
 
-class SubmitAutoEvaluationActionDefinitionTypeDef(TypedDict):
-    EvaluationFormId: str
+class ScenarioKnownInputTypeDef(TypedDict):
+    InputName: str
+    InputValue: str
+
+class ScenarioStopConditionsTypeDef(TypedDict):
+    MaxTurns: NotRequired[int]
 
 class SearchAvailablePhoneNumbersRequestTypeDef(TypedDict):
     PhoneNumberCountryCode: PhoneNumberCountryCodeType
@@ -4782,6 +4823,16 @@ class SuspendContactRecordingRequestTypeDef(TypedDict):
     InitialContactId: str
     ContactRecordingType: NotRequired[ContactRecordingTypeType]
 
+class SyntheticCustomerPersonaTypeDef(TypedDict):
+    Name: NotRequired[str]
+    CommunicationStyle: NotRequired[PersonaCommunicationStyleType]
+    Language: NotRequired[str]
+    Voice: NotRequired[str]
+    VoiceEngine: NotRequired[PersonaVoiceEngineType]
+    DomainKnowledge: NotRequired[str]
+    EmotionalState: NotRequired[PersonaEmotionalStateType]
+    Cooperativeness: NotRequired[PersonaCooperativenessType]
+
 class TagContactRequestTypeDef(TypedDict):
     ContactId: str
     InstanceId: str
@@ -4795,10 +4846,17 @@ class TemplateAttributesTypeDef(TypedDict):
     CustomAttributes: NotRequired[Mapping[str, str]]
     CustomerProfileAttributes: NotRequired[str]
 
+class VoiceCallEntryPointParametersOutputTypeDef(TypedDict):
+    SourcePhoneNumber: NotRequired[str]
+    DestinationPhoneNumber: NotRequired[str]
+    FlowId: NotRequired[str]
+    TranscriptionLanguageCodes: NotRequired[list[str]]
+
 class VoiceCallEntryPointParametersTypeDef(TypedDict):
     SourcePhoneNumber: NotRequired[str]
     DestinationPhoneNumber: NotRequired[str]
     FlowId: NotRequired[str]
+    TranscriptionLanguageCodes: NotRequired[Sequence[str]]
 
 class TranscriptCriteriaTypeDef(TypedDict):
     ParticipantRole: ParticipantRoleType
@@ -5965,13 +6023,13 @@ class DescribeAuthenticationProfileResponseTypeDef(TypedDict):
     AuthenticationProfile: AuthenticationProfileTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
-class StartContactEvaluationRequestTypeDef(TypedDict):
-    InstanceId: str
-    ContactId: str
+class SubmitAutoEvaluationActionDefinitionOutputTypeDef(TypedDict):
     EvaluationFormId: str
-    AutoEvaluationConfiguration: NotRequired[AutoEvaluationConfigurationTypeDef]
-    ClientToken: NotRequired[str]
-    Tags: NotRequired[Mapping[str, str]]
+    ParticipantSelection: NotRequired[AutoEvaluationParticipantSelectionOutputTypeDef]
+
+AutoEvaluationParticipantSelectionUnionTypeDef = Union[
+    AutoEvaluationParticipantSelectionTypeDef, AutoEvaluationParticipantSelectionOutputTypeDef
+]
 
 class SearchAvailablePhoneNumbersResponseTypeDef(TypedDict):
     AvailableNumbersList: list[AvailableNumberSummaryTypeDef]
@@ -6628,6 +6686,15 @@ class S3ConfigTypeDef(TypedDict):
 EvaluationAnswerDataUnionTypeDef = Union[
     EvaluationAnswerDataTypeDef, EvaluationAnswerDataOutputTypeDef
 ]
+
+class StartContactEvaluationRequestTypeDef(TypedDict):
+    InstanceId: str
+    ContactId: str
+    EvaluationFormId: str
+    ContactParticipant: NotRequired[EvaluationContactParticipantTypeDef]
+    AutoEvaluationConfiguration: NotRequired[AutoEvaluationConfigurationTypeDef]
+    ClientToken: NotRequired[str]
+    Tags: NotRequired[Mapping[str, str]]
 
 class EvaluationFormAIVersionSummaryTypeDef(TypedDict):
     AIVersionName: str
@@ -7631,6 +7698,22 @@ class ReplicationConfigurationTypeDef(TypedDict):
 class ResourceTagsSearchCriteriaTypeDef(TypedDict):
     TagSearchCondition: NotRequired[TagSearchConditionTypeDef]
 
+class SyntheticCustomerScenarioOutputTypeDef(TypedDict):
+    Name: NotRequired[str]
+    Goal: NotRequired[str]
+    ExpectedOutcome: NotRequired[str]
+    InitialQuery: NotRequired[str]
+    StopConditions: NotRequired[ScenarioStopConditionsTypeDef]
+    KnownInputs: NotRequired[list[ScenarioKnownInputTypeDef]]
+
+class SyntheticCustomerScenarioTypeDef(TypedDict):
+    Name: NotRequired[str]
+    Goal: NotRequired[str]
+    ExpectedOutcome: NotRequired[str]
+    InitialQuery: NotRequired[str]
+    StopConditions: NotRequired[ScenarioStopConditionsTypeDef]
+    KnownInputs: NotRequired[Sequence[ScenarioKnownInputTypeDef]]
+
 class SearchResourceTagsResponseTypeDef(TypedDict):
     Tags: list[TagSetTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -7713,6 +7796,14 @@ class TemplatedMessageConfigTypeDef(TypedDict):
     MessageTemplateId: str
     TemplateAttributes: TemplateAttributesTypeDef
 
+TestCaseEntryPointOutputTypeDef = TypedDict(
+    "TestCaseEntryPointOutputTypeDef",
+    {
+        "Type": NotRequired[TestCaseEntryPointTypeType],
+        "VoiceCallEntryPointParameters": NotRequired[VoiceCallEntryPointParametersOutputTypeDef],
+        "ChatEntryPointParameters": NotRequired[ChatEntryPointParametersTypeDef],
+    },
+)
 TestCaseEntryPointTypeDef = TypedDict(
     "TestCaseEntryPointTypeDef",
     {
@@ -7998,6 +8089,10 @@ class MeetingTypeDef(TypedDict):
     MediaPlacement: NotRequired[MediaPlacementTypeDef]
     MeetingFeatures: NotRequired[MeetingFeaturesConfigurationTypeDef]
     MeetingId: NotRequired[str]
+
+class SubmitAutoEvaluationActionDefinitionTypeDef(TypedDict):
+    EvaluationFormId: str
+    ParticipantSelection: NotRequired[AutoEvaluationParticipantSelectionUnionTypeDef]
 
 class EvaluateDataTableValuesResponseTypeDef(TypedDict):
     Values: list[DataTableEvaluatedValueTypeDef]
@@ -8639,6 +8734,16 @@ class SearchResourceTagsRequestTypeDef(TypedDict):
     MaxResults: NotRequired[int]
     SearchCriteria: NotRequired[ResourceTagsSearchCriteriaTypeDef]
 
+class SyntheticCustomerConfigurationOutputTypeDef(TypedDict):
+    Enabled: bool
+    Persona: NotRequired[SyntheticCustomerPersonaTypeDef]
+    Scenario: NotRequired[SyntheticCustomerScenarioOutputTypeDef]
+
+class SyntheticCustomerConfigurationTypeDef(TypedDict):
+    Enabled: bool
+    Persona: NotRequired[SyntheticCustomerPersonaTypeDef]
+    Scenario: NotRequired[SyntheticCustomerScenarioTypeDef]
+
 class SearchableRoutingCriteriaTypeDef(TypedDict):
     Steps: NotRequired[Sequence[SearchableRoutingCriteriaStepTypeDef]]
 
@@ -8764,44 +8869,7 @@ class StartOutboundChatContactRequestTypeDef(TypedDict):
     SupportedMessagingContentTypes: NotRequired[Sequence[str]]
     ClientToken: NotRequired[str]
 
-class CreateTestCaseRequestTypeDef(TypedDict):
-    InstanceId: str
-    Name: str
-    Content: str
-    Description: NotRequired[str]
-    EntryPoint: NotRequired[TestCaseEntryPointTypeDef]
-    InitializationData: NotRequired[str]
-    Status: NotRequired[TestCaseStatusType]
-    TestCaseId: NotRequired[str]
-    Tags: NotRequired[Mapping[str, str]]
-    LastModifiedTime: NotRequired[TimestampTypeDef]
-    LastModifiedRegion: NotRequired[str]
-
-class TestCaseTypeDef(TypedDict):
-    Arn: NotRequired[str]
-    Id: NotRequired[str]
-    Name: NotRequired[str]
-    Content: NotRequired[str]
-    EntryPoint: NotRequired[TestCaseEntryPointTypeDef]
-    InitializationData: NotRequired[str]
-    Description: NotRequired[str]
-    Status: NotRequired[TestCaseStatusType]
-    LastModifiedTime: NotRequired[datetime]
-    LastModifiedRegion: NotRequired[str]
-    Tags: NotRequired[dict[str, str]]
-    TestCaseSha256: NotRequired[str]
-
-class UpdateTestCaseRequestTypeDef(TypedDict):
-    InstanceId: str
-    TestCaseId: str
-    Content: NotRequired[str]
-    EntryPoint: NotRequired[TestCaseEntryPointTypeDef]
-    InitializationData: NotRequired[str]
-    Name: NotRequired[str]
-    Description: NotRequired[str]
-    Status: NotRequired[TestCaseStatusType]
-    LastModifiedTime: NotRequired[TimestampTypeDef]
-    LastModifiedRegion: NotRequired[str]
+TestCaseEntryPointUnionTypeDef = Union[TestCaseEntryPointTypeDef, TestCaseEntryPointOutputTypeDef]
 
 class ContactAnalysisTypeDef(TypedDict):
     Transcript: NotRequired[TranscriptTypeDef]
@@ -9063,6 +9131,10 @@ class ConnectionDataTypeDef(TypedDict):
     Attendee: NotRequired[AttendeeTypeDef]
     Meeting: NotRequired[MeetingTypeDef]
 
+SubmitAutoEvaluationActionDefinitionUnionTypeDef = Union[
+    SubmitAutoEvaluationActionDefinitionTypeDef, SubmitAutoEvaluationActionDefinitionOutputTypeDef
+]
+
 class RuleActionOutputTypeDef(TypedDict):
     ActionType: ActionTypeType
     TaskAction: NotRequired[TaskActionDefinitionOutputTypeDef]
@@ -9074,7 +9146,7 @@ class RuleActionOutputTypeDef(TypedDict):
     AssignSlaAction: NotRequired[AssignSlaActionDefinitionOutputTypeDef]
     EndAssociatedTasksAction: NotRequired[dict[str, Any]]
     EndAssociatedEmailsAction: NotRequired[dict[str, Any]]
-    SubmitAutoEvaluationAction: NotRequired[SubmitAutoEvaluationActionDefinitionTypeDef]
+    SubmitAutoEvaluationAction: NotRequired[SubmitAutoEvaluationActionDefinitionOutputTypeDef]
     ExtractInformationAction: NotRequired[ExtractInformationActionDefinitionOutputTypeDef]
     SendInAppNotificationAction: NotRequired[SendInAppNotificationActionDefinitionOutputTypeDef]
 
@@ -9413,6 +9485,25 @@ class UpdateHoursOfOperationOverrideRequestTypeDef(TypedDict):
     RecurrenceConfig: NotRequired[RecurrenceConfigUnionTypeDef]
     OverrideType: NotRequired[OverrideTypeType]
 
+class TestCaseTypeDef(TypedDict):
+    Arn: NotRequired[str]
+    Id: NotRequired[str]
+    Name: NotRequired[str]
+    Content: NotRequired[str]
+    EntryPoint: NotRequired[TestCaseEntryPointOutputTypeDef]
+    InitializationData: NotRequired[str]
+    SyntheticCustomerConfiguration: NotRequired[SyntheticCustomerConfigurationOutputTypeDef]
+    Description: NotRequired[str]
+    Status: NotRequired[TestCaseStatusType]
+    LastModifiedTime: NotRequired[datetime]
+    LastModifiedRegion: NotRequired[str]
+    Tags: NotRequired[dict[str, str]]
+    TestCaseSha256: NotRequired[str]
+
+SyntheticCustomerConfigurationUnionTypeDef = Union[
+    SyntheticCustomerConfigurationTypeDef, SyntheticCustomerConfigurationOutputTypeDef
+]
+
 class UpdateTrafficDistributionRequestTypeDef(TypedDict):
     Id: str
     TelephonyConfig: NotRequired[TelephonyConfigUnionTypeDef]
@@ -9437,16 +9528,6 @@ class StartOutboundEmailContactRequestTypeDef(TypedDict):
     FromEmailAddress: NotRequired[EmailAddressInfoTypeDef]
     AdditionalRecipients: NotRequired[OutboundAdditionalRecipientsTypeDef]
     ClientToken: NotRequired[str]
-
-class DescribeTestCaseResponseTypeDef(TypedDict):
-    TestCase: TestCaseTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-class SearchTestCasesResponseTypeDef(TypedDict):
-    TestCases: list[TestCaseTypeDef]
-    ApproximateTotalCount: int
-    ResponseMetadata: ResponseMetadataTypeDef
-    NextToken: NotRequired[str]
 
 class DescribeDataTableAttributeResponseTypeDef(TypedDict):
     Attribute: DataTableAttributeTypeDef
@@ -9885,6 +9966,43 @@ GranularAccessControlConfigurationUnionTypeDef = Union[
 class RealTimeContactAnalysisSegmentCategoriesTypeDef(TypedDict):
     MatchedDetails: dict[str, RealTimeContactAnalysisCategoryDetailsTypeDef]
 
+class DescribeTestCaseResponseTypeDef(TypedDict):
+    TestCase: TestCaseTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class SearchTestCasesResponseTypeDef(TypedDict):
+    TestCases: list[TestCaseTypeDef]
+    ApproximateTotalCount: int
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+class CreateTestCaseRequestTypeDef(TypedDict):
+    InstanceId: str
+    Name: str
+    Content: str
+    Description: NotRequired[str]
+    EntryPoint: NotRequired[TestCaseEntryPointUnionTypeDef]
+    InitializationData: NotRequired[str]
+    SyntheticCustomerConfiguration: NotRequired[SyntheticCustomerConfigurationUnionTypeDef]
+    Status: NotRequired[TestCaseStatusType]
+    TestCaseId: NotRequired[str]
+    Tags: NotRequired[Mapping[str, str]]
+    LastModifiedTime: NotRequired[TimestampTypeDef]
+    LastModifiedRegion: NotRequired[str]
+
+class UpdateTestCaseRequestTypeDef(TypedDict):
+    InstanceId: str
+    TestCaseId: str
+    Content: NotRequired[str]
+    EntryPoint: NotRequired[TestCaseEntryPointUnionTypeDef]
+    InitializationData: NotRequired[str]
+    SyntheticCustomerConfiguration: NotRequired[SyntheticCustomerConfigurationUnionTypeDef]
+    Name: NotRequired[str]
+    Description: NotRequired[str]
+    Status: NotRequired[TestCaseStatusType]
+    LastModifiedTime: NotRequired[TimestampTypeDef]
+    LastModifiedRegion: NotRequired[str]
+
 class RoutingCriteriaTypeDef(TypedDict):
     Steps: NotRequired[list[StepTypeDef]]
     ActivationTimestamp: NotRequired[datetime]
@@ -10165,7 +10283,7 @@ class RuleActionTypeDef(TypedDict):
     AssignSlaAction: NotRequired[AssignSlaActionDefinitionUnionTypeDef]
     EndAssociatedTasksAction: NotRequired[Mapping[str, Any]]
     EndAssociatedEmailsAction: NotRequired[Mapping[str, Any]]
-    SubmitAutoEvaluationAction: NotRequired[SubmitAutoEvaluationActionDefinitionTypeDef]
+    SubmitAutoEvaluationAction: NotRequired[SubmitAutoEvaluationActionDefinitionUnionTypeDef]
     ExtractInformationAction: NotRequired[ExtractInformationActionDefinitionUnionTypeDef]
     SendInAppNotificationAction: NotRequired[SendInAppNotificationActionDefinitionUnionTypeDef]
 

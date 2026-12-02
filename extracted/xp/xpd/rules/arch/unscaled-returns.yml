@@ -1,0 +1,64 @@
+id: unscaled-returns
+language: python
+severity: warning
+message: $C gets returns as decimals here, straight from pct_change or a log difference, with no rescale. On daily S&P 500 returns arch 9.0.0 then warned DataScaleWarning, the optimizer stopped with code 4, and mu came back as 4.02 where the same returns in percent gave 0.056. Multiply the returns by 100, or pass rescale=True and read the scale from the result.
+rule:
+  kind: call
+  all:
+    - has: { field: function, pattern: $C, regex: '(^|\.)(arch_model|ConstantMean|ZeroMean|ARX|HARX|LS|MAMean|ARCHInMean)$' }
+    - not: { has: { field: arguments, has: { any: [{ kind: keyword_argument, has: { field: name, regex: '^rescale$' } }, { kind: dictionary_splat }, { kind: list_splat }] } } }
+    - has:
+        field: arguments
+        has:
+          any:
+            - all: [{ nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } } }, { matches: unscaled }]
+            - kind: keyword_argument
+              all:
+                - has: { field: name, regex: '^y$' }
+                - has: { field: value, matches: unscaled }
+utils:
+  returns-core:
+    any:
+      - { kind: call, has: { field: function, kind: attribute, has: { field: attribute, regex: '^pct_change$' } } }
+      - kind: call
+        has:
+          field: function
+          kind: attribute
+          all:
+            - has: { field: attribute, regex: '^diff$' }
+            - has: { field: object, kind: call, any: [{ has: { field: function, regex: '(^|\.)log$' } }, { regex: '\.(apply|transform|pipe)\((np|numpy|math)\.log\)$' }] }
+      - kind: call
+        all:
+          - has: { field: function, regex: '(^|\.)log$' }
+          - has: { field: arguments, has: { kind: binary_operator, all: [{ has: { field: operator, regex: '^/$' } }, { has: { field: right, regex: '\.shift\(' } }] } }
+      - kind: binary_operator
+        all:
+          - has: { field: operator, regex: '^-$' }
+          - has: { field: left, kind: call, regex: '^[\w.]*log\(' }
+          - has: { field: right, kind: call, all: [{ regex: '^[\w.]*log\(' }, { regex: '\.shift\(' }] }
+  decimal-returns:
+    any:
+      - matches: returns-core
+      - any: [{ kind: call }, { kind: subscript }, { kind: parenthesized_expression }]
+        all:
+          - not: { kind: call, has: { field: function, not: { kind: attribute } } }
+          - not: { kind: call, has: { field: function, kind: attribute, has: { field: attribute, not: { regex: '^(dropna|fillna|copy|squeeze|to_numpy|iloc|loc|values)$' } } } }
+          - has: { stopBy: { kind: argument_list }, matches: returns-core }
+          - not: { has: { stopBy: { kind: argument_list }, kind: attribute, all: [{ has: { field: attribute, not: { regex: '^(dropna|fillna|copy|squeeze|to_numpy|iloc|loc|values)$' } } }, { has: { stopBy: { kind: argument_list }, matches: returns-core } }] } }
+          - not: { has: { stopBy: { kind: argument_list }, not: { any: [{ kind: call }, { kind: attribute }, { kind: subscript }, { kind: parenthesized_expression }, { matches: returns-core }] }, has: { stopBy: { kind: argument_list }, matches: returns-core } } }
+  returns-name:
+    any: [{ kind: identifier }, { kind: subscript }]
+    pattern: $R
+    all:
+      - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $R } }, { has: { field: right, matches: decimal-returns } }] } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $R } }, { not: { has: { field: right, matches: decimal-returns } } }] } } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $R } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $R } }, { kind: named_expression, has: { field: name, pattern: $R } }] } } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: augmented_assignment, has: { field: left, pattern: $R } } } }
+  unscaled:
+    any:
+      - matches: decimal-returns
+      - matches: returns-name
+      - kind: call
+        all:
+          - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(dropna|fillna|copy|squeeze|to_numpy)$' } }, { has: { field: object, matches: returns-name } }] }
+          - not: { regex: '\*' }

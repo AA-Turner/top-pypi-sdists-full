@@ -21,6 +21,7 @@ from pivot.types import (
     ParamChange,
     Recovery,
     UnavailableReads,
+    identity_key,
 )
 
 # A lock's code manifest carries one of these prefixes, followed by module names, when its run
@@ -46,10 +47,22 @@ def _is_rerun_mark(key: str) -> bool:
 def rerun_mark_reason(manifest: dict[str, str]) -> str | None:
     """The rerun reason for a lock written by a run that executed code its fingerprint does not
     describe (a rerun mark), or None."""
+    return _mark_reason(manifest, tuple(_RERUN_MARK_REASONS))
+
+
+def unseen_code_mark_reason(manifest: dict[str, str]) -> str | None:
+    """The rerun reason for a mark that records code no fingerprint describes: a module the run
+    imported that the fingerprint does not cover, or one whose source pivot cannot read; or None.
+    An `edited-source:` mark is not one: it says only that the run's modules changed after pivot
+    loaded them, and a run in a new pivot process records the same fingerprint without it."""
+    return _mark_reason(manifest, (UNCOVERED_IMPORT_KEY_PREFIX, UNREADABLE_SOURCE_KEY_PREFIX))
+
+
+def _mark_reason(manifest: dict[str, str], prefixes: tuple[str, ...]) -> str | None:
     for key in manifest:
-        for prefix, reason in _RERUN_MARK_REASONS.items():
+        for prefix in prefixes:
             if key.startswith(prefix):
-                return f"{reason}: {key.removeprefix(prefix)}"
+                return f"{_RERUN_MARK_REASONS[prefix]}: {key.removeprefix(prefix)}"
     return None
 
 
@@ -62,10 +75,6 @@ def carry_rerun_marks(previous: dict[str, str] | None, manifest: dict[str, str])
     """The code manifest `pivot commit` records: `manifest` (the fingerprint, or a lock's manifest
     with its own marks), plus `previous`'s rerun marks when the static code is the same on both
     sides.
-
-    A mark records that the run which produced these outputs executed code its fingerprint does
-    not describe. Committing those same outputs keeps the record, so the stage still reruns; a
-    code edit since then drops it, because the next run decides afresh.
     """
     if previous is None:
         return manifest
@@ -284,7 +293,7 @@ def diff_dep_hashes(
     old: dict[ArtifactIdentity, HashInfo], new: dict[ArtifactIdentity, HashInfo]
 ) -> list[DepChange]:
     changes = list[DepChange]()
-    all_keys = sorted(set(old.keys()) | set(new.keys()))
+    all_keys = sorted(set(old.keys()) | set(new.keys()), key=identity_key)
     for key in all_keys:
         in_old = key in old
         in_new = key in new

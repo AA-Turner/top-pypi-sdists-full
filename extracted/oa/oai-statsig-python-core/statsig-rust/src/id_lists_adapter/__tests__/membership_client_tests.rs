@@ -178,7 +178,14 @@ async fn echoed_ids_are_redacted_from_membership_errors() {
         ..RequestArgs::new()
     };
     let membership = network
-        .request_once_with_redacted_response(HttpMethod::POST, request, MAX_RESPONSE_BYTES)
+        .request_once(
+            HttpMethod::POST,
+            request,
+            Some(MAX_RESPONSE_BYTES),
+            true,
+            ReadKind::Membership,
+            0,
+        )
         .await;
     assert!(
         matches!(membership, Err(NetworkError::RequestNotRetryable(_, Some(400), message)) if message.is_empty())
@@ -193,11 +200,53 @@ async fn echoed_ids_are_redacted_from_membership_errors() {
             },
             None,
             false,
-            true,
+            ReadKind::Manifest,
             0,
         )
         .await;
     assert!(
         matches!(manifest, Err(NetworkError::RequestNotRetryable(_, Some(400), message)) if message.contains(private_id))
     );
+}
+
+#[tokio::test]
+async fn membership_defers_later_lookups_without_blocking_manifest_reads() {
+    let proxy = MockServer::start().await;
+    let options = StatsigOptions {
+        experimental_flags: Some(["state_read_429_retry".into()].into()),
+        id_lists_url: Some(proxy.uri()),
+        ..Default::default()
+    };
+    let client = NetworkClient::with_sdk_headers(SDK_KEY, &options);
+    let endpoint = membership_url(SDK_KEY, options.id_lists_url.as_deref()).unwrap();
+    Mock::given(path(endpoint.path()))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "60"))
+        .expect(1)
+        .mount(&proxy)
+        .await;
+    for _ in 0..2 {
+        assert_eq!(
+            lookup_membership(&client, endpoint.as_str(), "l", "id", "a").await,
+            Err(MembershipLookupError::Unavailable)
+        );
+    }
+    Mock::given(path("/manifest"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&proxy)
+        .await;
+    let request = RequestArgs {
+        url: format!("{}/manifest", proxy.uri()),
+        ..RequestArgs::new()
+    };
+    client
+        .request_once(
+            HttpMethod::POST,
+            request,
+            None,
+            false,
+            ReadKind::Manifest,
+            0,
+        )
+        .await
+        .unwrap();
 }

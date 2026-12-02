@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pr-agent
-Version: 0.50.0
+Version: 0.51.0
 Summary: PR-Agent aims to help efficiently review and handle pull requests, by providing AI feedback and suggestions.
 Author-email: QodoAI <ofir.f@qodo.ai>
 Maintainer-email: Naor Peled <me@naor.dev>, Ofir Friedman <ofir.f@qodo.ai>
@@ -44,8 +44,9 @@ Requires-Dist: fastapi<1,>=0.141.1
 Requires-Dist: GitPython<4,>=3.1.62
 Requires-Dist: starlette<2,>=1.6.0
 Requires-Dist: Jinja2==3.1.6
-Requires-Dist: litellm==1.105.1
-Requires-Dist: loguru==0.7.3
+Requires-Dist: litellm==1.110.1
+Requires-Dist: filelock<5,>=4.2.1
+Requires-Dist: loguru==0.8.0
 Requires-Dist: openai>=1.55.3
 Requires-Dist: PyJWT<3,>=2.15.1
 Requires-Dist: PyYAML==6.0.3
@@ -59,13 +60,14 @@ Requires-Dist: uvicorn-worker==0.4.0
 Requires-Dist: tenacity==8.2.3
 Requires-Dist: langfuse==4.18.0
 Requires-Dist: gunicorn==26.2.0
-Requires-Dist: pydantic==2.14.2
+Requires-Dist: pydantic==2.14.3
 Requires-Dist: pydantic-settings==2.16.2
 Requires-Dist: html2text==2025.4.15
-Requires-Dist: opentelemetry-api==1.45.1
-Requires-Dist: opentelemetry-sdk==1.45.1
-Requires-Dist: opentelemetry-exporter-otlp-proto-http==1.45.1
+Requires-Dist: opentelemetry-api==1.45.2
+Requires-Dist: opentelemetry-sdk==1.45.2
+Requires-Dist: opentelemetry-exporter-otlp-proto-http==1.45.2
 Requires-Dist: prometheus-client==0.26.0
+Requires-Dist: regex==2026.11.7
 Provides-Extra: github
 Requires-Dist: PyGithub<3,>=2.10; extra == "github"
 Provides-Extra: gitlab
@@ -77,14 +79,14 @@ Requires-Dist: azure-devops==7.1.0b4; extra == "azure"
 Requires-Dist: azure-identity==1.27.0; extra == "azure"
 Requires-Dist: msrest==0.7.1; extra == "azure"
 Provides-Extra: codecommit
-Requires-Dist: boto3==1.43.123; extra == "codecommit"
+Requires-Dist: boto3==1.43.126; extra == "codecommit"
 Provides-Extra: gitea
 Requires-Dist: giteapy==1.0.8; extra == "gitea"
 Provides-Extra: google
 Requires-Dist: google-cloud-aiplatform==2.7.0; extra == "google"
 Requires-Dist: google-cloud-storage==2.10.0; python_version < "3.13" and extra == "google"
 Requires-Dist: google-cloud-storage==3.12.0; python_version >= "3.13" and extra == "google"
-Requires-Dist: protobuf==6.33.6; extra == "google"
+Requires-Dist: protobuf==7.36.2; extra == "google"
 Provides-Extra: mosaico
 Requires-Dist: a2a-sdk[http-server]==1.3.0; extra == "mosaico"
 Provides-Extra: all
@@ -92,7 +94,7 @@ Requires-Dist: pr-agent[azure,bitbucket,codecommit,gitea,github,gitlab,google,mo
 Provides-Extra: lambda
 Requires-Dist: mangum==0.22.0; extra == "lambda"
 Provides-Extra: otel-grpc
-Requires-Dist: opentelemetry-exporter-otlp-proto-grpc==1.45.1; extra == "otel-grpc"
+Requires-Dist: opentelemetry-exporter-otlp-proto-grpc==1.45.2; extra == "otel-grpc"
 Provides-Extra: langchain
 Requires-Dist: langchain; extra == "langchain"
 Requires-Dist: langchain-core; extra == "langchain"
@@ -194,10 +196,16 @@ Add automated PR reviews to your repository with a simple workflow file:
 name: PR Agent
 on:
   pull_request:
+    # PR-Agent skips synchronize by default. Include it in github_action_config.pr_actions
+    # for auto commands, or enable github_action_config.handle_push_trigger for push_commands (takes precedence).
     types: [opened, synchronize]
 jobs:
   pr_agent_job:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
     steps:
     - name: PR Agent action step
       uses: the-pr-agent/pr-agent@main
@@ -213,7 +221,8 @@ Run PR-Agent locally on your repository:
 
 ```bash
 pip install "pr-agent[github]"
-export OPENAI_KEY=your_key_here
+export OPENAI__KEY=your_openai_key
+export GITHUB__USER_TOKEN=your_github_token
 pr-agent --pr_url https://github.com/owner/repo/pull/123 review
 ```
 Git provider SDKs are optional extras: install the one for your provider ([list](https://docs.pr-agent.ai/installation/locally/#using-pip-package)), or `pr-agent[all]` for every integration.
@@ -234,7 +243,7 @@ Full notes for every release are on the [Releases page](https://github.com/the-p
 
 ### 🎯 Built for Real Development Teams
 
-**Fast & Affordable**: Each tool (`/review`, `/improve`, `/ask`) uses a single LLM call (~30 seconds, low cost)
+**Fast & Affordable**: Simple `/review` and `/ask` requests can use one LLM call; retries, fallbacks, and larger reviews may need more.
 
 **Handles Any PR Size**: Our [PR Compression strategy](https://docs.pr-agent.ai/core-abilities/compression_strategy/) effectively processes both small and large PRs
 
@@ -283,26 +292,18 @@ ___
 </div>
 <hr>
 
-<h4><a href="https://github.com/the-pr-agent/pr-agent/pull/732#issuecomment-1975099159">/improve</a></h4>
-<div align="center">
-<p float="center">
-<kbd>
-<img src="https://raw.githubusercontent.com/The-PR-Agent/pr-agent/main/docs/static/img/improve_new_short_main.png" width="512">
-</kbd>
-</p>
-</div>
+After v0.50.0, `/improve` was folded into `/review` rather than generating standalone code suggestions. See [fixes and committable suggestions](https://docs.pr-agent.ai/commands/review/#fixes-and-committable-suggestions) for the new behavior, or the [v0.50.0 documentation](https://github.com/The-PR-Agent/pr-agent/blob/v0.50.0/docs/docs/tools/improve.mdx) for the previous behavior.
 
 <hr>
 
 ### Usage Examples
 
-PR-Agent tools run as a comment on a PR or from the CLI. A few common ones:
+PR-Agent commands run as a comment on a PR or from the CLI. A few common ones:
 
 ```bash
 # Comment on a PR (GitHub/GitLab/Bitbucket/…):
 /describe
 /review
-/improve
 /ask "What does this PR change?" # free-text Q&A about the PR
 
 # Issue-scoped commands run on an issue instead of a PR:
@@ -313,15 +314,15 @@ pr-agent --pr_url <PR_URL> review
 pr-agent --issue_url <ISSUE_URL> similar_issue
 ```
 
-See the [Tools docs](https://docs.pr-agent.ai/tools/#usage-examples) for the full list of tools with example commands, and each tool's page for screenshots and options.
+See the [Commands docs](https://docs.pr-agent.ai/commands/#usage-examples) for the full list of commands with example commands, and each command's page for screenshots and options.
 
 <hr>
 
 ## How It Works
 
-The following diagram illustrates PR-Agent tools and their flow:
+The following diagram illustrates PR-Agent commands and their flow:
 
-![PR-Agent Tools](https://raw.githubusercontent.com/The-PR-Agent/pr-agent/main/docs/static/img/diagram-v0.9.png)
+![PR-Agent Commands](https://raw.githubusercontent.com/The-PR-Agent/pr-agent/main/docs/static/img/diagram-v0.9.png)
 
 ## Data Privacy
 

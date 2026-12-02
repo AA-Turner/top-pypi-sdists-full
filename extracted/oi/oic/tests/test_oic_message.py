@@ -1,8 +1,7 @@
 import json
 import os
 import sys
-from urllib.parse import parse_qs
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode
 
 import pytest
 from freezegun import freeze_time
@@ -11,39 +10,37 @@ from jwkest.jwk import SYMKey
 from jwkest.jws import left_hash
 
 from oic import rndstr
-from oic.exception import MessageException
-from oic.exception import NotForMe
-from oic.oauth2.message import MissingRequiredAttribute
-from oic.oauth2.message import MissingRequiredValue
-from oic.oauth2.message import WrongSigningAlgorithm
-from oic.oic.message import BACK_CHANNEL_LOGOUT_EVENT
-from oic.oic.message import AccessTokenResponse
-from oic.oic.message import AddressClaim
-from oic.oic.message import AtHashError
-from oic.oic.message import AuthorizationRequest
-from oic.oic.message import AuthorizationResponse
-from oic.oic.message import BackChannelLogoutRequest
-from oic.oic.message import CHashError
-from oic.oic.message import Claims
-from oic.oic.message import EXPError
-from oic.oic.message import FrontChannelLogoutRequest
-from oic.oic.message import IATError
-from oic.oic.message import IdToken
-from oic.oic.message import LogoutToken
-from oic.oic.message import OpenIDSchema
-from oic.oic.message import ProviderConfigurationResponse
-from oic.oic.message import RegistrationRequest
-from oic.oic.message import RegistrationResponse
-from oic.oic.message import VerificationError
-from oic.oic.message import address_deser
-from oic.oic.message import claims_deser
-from oic.oic.message import claims_ser
-from oic.oic.message import msg_ser
-from oic.oic.message import verify_id_token
+from oic.exception import MessageException, NotForMe
+from oic.oauth2.message import MissingRequiredAttribute, MissingRequiredValue, WrongSigningAlgorithm
+from oic.oic.message import (
+    BACK_CHANNEL_LOGOUT_EVENT,
+    AccessTokenResponse,
+    AddressClaim,
+    AtHashError,
+    AuthorizationRequest,
+    AuthorizationResponse,
+    BackChannelLogoutRequest,
+    CHashError,
+    Claims,
+    EXPError,
+    FrontChannelLogoutRequest,
+    IATError,
+    IdToken,
+    LogoutToken,
+    OpenIDSchema,
+    ProviderConfigurationResponse,
+    RegistrationRequest,
+    RegistrationResponse,
+    VerificationError,
+    address_deser,
+    claims_deser,
+    claims_ser,
+    msg_ser,
+    verify_id_token,
+)
 from oic.utils import time_util
 from oic.utils.jwt import JWT
-from oic.utils.keyio import KeyBundle
-from oic.utils.keyio import KeyJar
+from oic.utils.keyio import KeyBundle, KeyJar
 from oic.utils.time_util import utc_time_sans_frac
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
@@ -98,9 +95,8 @@ def test_openidschema_from_json(json_param):
     [
         '{"email_verified":false, "email":"foo@example.com", "sub":"abc"}',
         '{"email_verified":true, "email":"foo@example.com", "sub":"abc"}',
-        '{"phone_number_verified":false, "phone_number":"+1 555 200000", '
-        '"sub":"abc"}',
-        '{"phone_number_verified":true, "phone_number":"+1 555 20000", ' '"sub":"abc"}',
+        '{"phone_number_verified":false, "phone_number":"+1 555 200000", "sub":"abc"}',
+        '{"phone_number_verified":true, "phone_number":"+1 555 20000", "sub":"abc"}',
     ],
 )
 def test_claim_booleans(json_param):
@@ -112,10 +108,8 @@ def test_claim_booleans(json_param):
     [
         '{"email_verified":"Not", "email":"foo@example.com", "sub":"abc"}',
         '{"email_verified":"Sure", "email":"foo@example.com", "sub":"abc"}',
-        '{"phone_number_verified":"Not", "phone_number":"+1 555 200000", '
-        '"sub":"abc"}',
-        '{"phone_number_verified":"Sure", "phone_number":"+1 555 20000", '
-        '"sub":"abc"}',
+        '{"phone_number_verified":"Not", "phone_number":"+1 555 200000", "sub":"abc"}',
+        '{"phone_number_verified":"Sure", "phone_number":"+1 555 20000", "sub":"abc"}',
     ],
 )
 def test_claim_not_booleans(json_param):
@@ -153,14 +147,10 @@ def test_claims_deser_dict():
     )
 
     claims = claims_deser(pre.to_json(), sformat="json")
-    assert _eq(
-        claims.keys(), ["name", "nickname", "email", "email_verified", "picture"]
-    )
+    assert _eq(claims.keys(), ["name", "nickname", "email", "email_verified", "picture"])
 
     claims = claims_deser(pre.to_dict(), sformat="dict")
-    assert _eq(
-        claims.keys(), ["name", "nickname", "email", "email_verified", "picture"]
-    )
+    assert _eq(claims.keys(), ["name", "nickname", "email", "email_verified", "picture"])
 
 
 def test_address_deser():
@@ -218,12 +208,10 @@ def test_claims_ser_json():
         picture=None,
     )
     claims = claims_deser(claims_ser(claims, "json"), sformat="json")
-    assert _eq(
-        claims.keys(), ["name", "nickname", "email", "email_verified", "picture"]
-    )
+    assert _eq(claims.keys(), ["name", "nickname", "email", "email_verified", "picture"])
 
 
-class TestProviderConfigurationResponse(object):
+class TestProviderConfigurationResponse:
     def test_deserialize(self):
         resp = {
             "authorization_endpoint": "https://server.example.com/connect/authorize",
@@ -269,9 +257,7 @@ class TestProviderConfigurationResponse(object):
         pcr = ProviderConfigurationResponse().deserialize(json.dumps(resp), "json")
 
         assert _eq(pcr["user_id_types_supported"], ["public", "pairwise"])
-        assert _eq(
-            pcr["acrs_supported"], ["1", "2", "http://id.incommon.org/assurance/bronze"]
-        )
+        assert _eq(pcr["acrs_supported"], ["1", "2", "http://id.incommon.org/assurance/bronze"])
 
     def test_example_response(self):
         resp = {
@@ -414,7 +400,7 @@ class TestProviderConfigurationResponse(object):
             ProviderConfigurationResponse(**provider_config).verify()
 
 
-class TestRegistrationRequest(object):
+class TestRegistrationRequest:
     def test_deserialize(self):
         msg = {
             "application_type": "web",
@@ -432,10 +418,7 @@ class TestRegistrationRequest(object):
             "userinfo_encrypted_response_alg": "RSA1_5",
             "userinfo_encrypted_response_enc": "A128CBC+HS256",
             "contacts": ["ve7jtb@example.org", "mary@example.org"],
-            "request_uris": [
-                "https://client.example.org/rf.txt"
-                "#qpXaRLh_n93TTR9F252ValdatUQvQiJi5BDub2BeznA"
-            ],
+            "request_uris": ["https://client.example.org/rf.txt#qpXaRLh_n93TTR9F252ValdatUQvQiJi5BDub2BeznA"],
         }
 
         reg = RegistrationRequest().deserialize(json.dumps(msg), "json")
@@ -463,9 +446,7 @@ class TestRegistrationRequest(object):
         }
         assert js_obj == expected_js_obj
 
-        flattened_list_dict = {
-            k: v[0] if isinstance(v, list) else v for k, v in expected_js_obj.items()
-        }
+        flattened_list_dict = {k: v[0] if isinstance(v, list) else v for k, v in expected_js_obj.items()}
         assert query_string_compare(req.to_urlencoded(), urlencode(flattened_list_dict))
 
     @pytest.mark.parametrize(
@@ -486,15 +467,14 @@ class TestRegistrationRequest(object):
             registration_req.verify()
 
 
-class TestRegistrationResponse(object):
+class TestRegistrationResponse:
     def test_deserialize(self):
         msg = {
             "client_id": "s6BhdRkqt3",
             "client_secret": "ZJYCqe3GGRvdrudKyZS0XhGv_Z45DuKhCUk0gBR1vZk",
             "client_secret_expires_at": 1577858400,
             "registration_access_token": "this.is.an.access.token.value.ffx83",
-            "registration_client_uri": "https://server.example.com/connect/register?client_id"
-            "=s6BhdRkqt3",
+            "registration_client_uri": "https://server.example.com/connect/register?client_id=s6BhdRkqt3",
             "token_endpoint_auth_method": "client_secret_basic",
             "application_type": "web",
             "redirect_uris": [
@@ -510,17 +490,14 @@ class TestRegistrationResponse(object):
             "userinfo_encrypted_response_alg": "RSA1_5",
             "userinfo_encrypted_response_enc": "A128CBC+HS256",
             "contacts": ["ve7jtb@example.org", "mary@example.org"],
-            "request_uris": [
-                "https://client.example.org/rf.txt"
-                "#qpXaRLh_n93TTR9F252ValdatUQvQiJi5BDub2BeznA"
-            ],
+            "request_uris": ["https://client.example.org/rf.txt#qpXaRLh_n93TTR9F252ValdatUQvQiJi5BDub2BeznA"],
         }
 
         resp = RegistrationResponse().deserialize(json.dumps(msg), "json")
         assert _eq(msg.keys(), resp.keys())
 
 
-class TestAuthorizationRequest(object):
+class TestAuthorizationRequest:
     def test_deserialize(self):
         query = (
             "response_type=token%20id_token&client_id=0acf77d4-b486-4c99"
@@ -550,7 +527,7 @@ class TestAuthorizationRequest(object):
             ar.verify()
 
 
-class TestAuthorizationResponse(object):
+class TestAuthorizationResponse:
     def test_verify_token_type(self):
         args = {"access_token": "foobar", "token_type": "bearer"}
         ar = AuthorizationResponse(**args)
@@ -562,7 +539,7 @@ class TestAuthorizationResponse(object):
             ar.verify()
 
 
-class TestAccessTokenResponse(object):
+class TestAccessTokenResponse:
     def test_faulty_idtoken(self):
         _now = time_util.utc_time_sans_frac()
         idval = {
@@ -626,7 +603,7 @@ class TestAccessTokenResponse(object):
             at.verify()
 
 
-class TestIdToken(object):
+class TestIdToken:
     """Unittests for IdToken class."""
 
     @freeze_time("2020-01-01 11:00:00")
@@ -1294,21 +1271,33 @@ class TestLogoutToken:
             lt.verify()
 
     def test_extra_event(self):
-        # more the one event
+        # Other members are allowed next to the back-channel logout event
         lt = LogoutToken(
             iss="https://example.com",
             aud=["https://rp.example.org"],
             events={
-                BACK_CHANNEL_LOGOUT_EVENT: {},
                 "http://schemas.openid.net/event/other}": {},
+                BACK_CHANNEL_LOGOUT_EVENT: {},
             },
             jti=rndstr(16),
             iat=utc_time_sans_frac(),
             sub="https://example.com/sub",
         )
 
-        with pytest.raises(ValueError):
-            lt.verify()
+        assert lt.verify()
+
+    def test_extra_event_member_from_keycloak(self):
+        # Keycloak adds "revoke_offline_access" when revoking offline sessions
+        lt = LogoutToken(
+            iss="https://example.com",
+            aud=["https://rp.example.org"],
+            events={BACK_CHANNEL_LOGOUT_EVENT: {}, "revoke_offline_access": True},
+            jti=rndstr(16),
+            iat=utc_time_sans_frac(),
+            sub="https://example.com/sub",
+        )
+
+        assert lt.verify()
 
     def test_wrong_event(self):
         lt = LogoutToken(
@@ -1377,7 +1366,7 @@ class TestLogoutToken:
             lt.verify()
 
 
-class TestBackchannelLogout(object):
+class TestBackchannelLogout:
     @pytest.fixture(autouse=True)
     def setup(self):
         self.kj = KeyJar()
@@ -1424,7 +1413,7 @@ class TestBackchannelLogout(object):
             bclr.verify(key=self.key)
 
 
-class TestFrontchannelLogout(object):
+class TestFrontchannelLogout:
     def test_verify_request(self):
         # May be completely empty
         fclr = FrontChannelLogoutRequest()

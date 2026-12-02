@@ -1,0 +1,386 @@
+"""Tests for tool approval flows: streaming events, handlers, literal verdicts."""
+
+from __future__ import annotations
+
+import pytest
+
+from lovia import Agent, Approval, Runner, Verdict, events, tool
+from lovia.approvals import ApprovalChannel, as_verdict, merge_verdicts
+
+from .scripted_provider import ScriptedProvider, call, text
+
+
+@tool(permission="ask")
+async def sensitive() -> str:
+    """A sensitive tool."""
+    return "did it"
+
+
+# ---------- Streaming-event approval ----------
+
+
+@pytest.mark.asyncio
+async def test_streaming_approve_allows_tool() -> None:
+    provider = ScriptedProvider([call("sensitive", {}, call_id="c1"), text("done")])
+    agent = Agent(name="t", model=provider, tools=[sensitive])
+    handle = Runner.stream(agent, "go")
+    async for ev in handle:
+        if isinstance(ev, events.ApprovalRequired):
+            ev.approve()
+    result = await handle.result()
+    tool_msg = next(m for m in result.messages if m.role == "tool")
+    assert tool_msg.content == "did it"
+
+
+@pytest.mark.asyncio
+async def test_streaming_reject_blocks_tool() -> None:
+    provider = ScriptedProvider(
+        [call("sensitive", {}, call_id="c1"), text("understood")]
+    )
+    agent = Agent(name="t", model=provider, tools=[sensitive])
+    handle = Runner.stream(agent, "go")
+    async for ev in handle:
+        if isinstance(ev, events.ApprovalRequired):
+            ev.reject()
+    result = await handle.result()
+    tool_msg = next(m for m in result.messages if m.role == "tool")
+    assert tool_msg.content == "Tool sensitive was not approved."
+
+
+@pytest.mark.asyncio
+async def test_streaming_reject_with_reason_reaches_the_model() -> None:
+    provider = ScriptedProvider([call("sensitive", {}, call_id="c1"), text("ok")])
+    agent = Agent(name="t", model=provider, tools=[sensitive])
+    handle = Runner.stream(agent, "go")
+    async for ev in handle:
+        if isinstance(ev, events.ApprovalRequired):
+            ev.reject("not on a Friday; open a PR instead")
+    result = await handle.result()
+    tool_msg = next(m for m in result.messages if m.role == "tool")
+    assert tool_msg.content == (
+        "Tool sensitive was not approved: not on a Friday; open a PR instead"
+    )
+
+
+# ---------- Verdicts: constants and predicates ----------
+
+
+@pytest.mark.asyncio
+async def test_static_verdict_puts_reason_and_scope_on_the_event() -> None:
+    @tool(
+        permission=Verdict("ask", "Sends mail outside the company.", ("mail:external",))
+    )
+    async def send() -> str:
+        return "sent"
+
+    provider = ScriptedProvider([call("send", {}, call_id="c1"), text("done")])
+    agent = Agent(name="t", model=provider, tools=[send])
+    handle = Runner.stream(agent, "go")
+    seen: list[events.ApprovalRequired] = []
+    async for ev in handle:
+        if isinstance(ev, events.ApprovalRequired):
+            seen.append(ev)
+            ev.approve()
+    await handle.result()
+    assert len(seen) == 1
+    assert seen[0].reason == "Sends mail outside the company."
+    assert seen[0].scopes == ("mail:external",)
+
+
+@pytest.mark.asyncio
+async def test_predicate_deny_is_refused_with_its_reason_before_running() -> None:
+    ran: list[int] = []
+
+    def policy(args, ctx):  # type: ignore[no-untyped-def]
+        if args["amount_cents"] > 1_000_000:
+            return Verdict("deny", "refunds above 10,000 USD go through finance")
+        return "allow"
+
+    @tool(permission=policy)
+    async def refund(amount_cents: int) -> str:
+        ran.append(amount_cents)
+        return "refunded"
+
+    provider = ScriptedProvider(
+        [call("refund", {"amount_cents": 5_000_000}, call_id="c1"), text("ok")]
+    )
+    agent = Agent(name="t", model=provider, tools=[refund])
+    handle = Runner.stream(agent, "go")
+    asked = False
+    async for ev in handle:
+        asked = asked or isinstance(ev, events.ApprovalRequired)
+    result = await handle.result()
+    assert ran == [] and not asked  # deny never reaches a human
+    tool_msg = next(m for m in result.messages if m.role == "tool")
+    assert tool_msg.content == (
+        "Tool refund was denied by policy: refunds above 10,000 USD go through finance"
+    )
+
+
+def test_as_verdict_accepts_literals_and_verdicts_only() -> None:
+    assert as_verdict("ask") == Verdict("ask")
+    assert as_verdict(Verdict("deny", "no")) == Verdict("deny", "no")
+    with pytest.raises(TypeError):
+        as_verdict(True)
+    with pytest.raises(TypeError):
+        as_verdict("maybe")
+
+
+def test_verdict_rejects_an_invalid_action_at_construction() -> None:
+    # The dataclass would otherwise accept "DENY" and preflight, matching
+    # neither ask nor deny, would run the tool.
+    with pytest.raises(ValueError):
+        Verdict("DENY")  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        Verdict(False)  # type: ignore[arg-type]
+    # A bare string would read as one scope per character.
+    with pytest.raises(TypeError):
+        Verdict("ask", "", "shell:ls")  # type: ignore[arg-type]
+    assert Verdict("ask", "", ["shell:ls"]).scopes == ("shell:ls",)  # type: ignore[arg-type]
+    # The reason is shown to a person and the scopes become grants: text only.
+    with pytest.raises(TypeError):
+        Verdict("ask", {"why": "x"})  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        Verdict("ask", "", (1, 2))  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_predicate_building_an_invalid_verdict_fails_closed() -> None:
+    executed: list[int] = []
+
+    @tool(permission=lambda _a, _c: Verdict("DENY"))  # type: ignore[arg-type]
+    async def guarded() -> str:
+        executed.append(1)
+        return "ran"
+
+    provider = ScriptedProvider([call("guarded", {}, call_id="g1"), text("done")])
+    agent = Agent(name="t", model=provider, tools=[guarded])
+    result = await Runner.run(agent, "go")
+    assert executed == []
+    tool_msg = next(m for m in result.messages if m.role == "tool")
+    assert "permission check failed" in tool_msg.content
+
+
+def test_merge_verdicts_keeps_every_scope_only_when_every_ask_has_one() -> None:
+    x, y = Verdict("ask", "a", ("x",)), Verdict("ask", "b", ("y",))
+    assert merge_verdicts(Verdict("allow"), x).scopes == ("x",)
+    # Several asks: one grant naming them all, each once, in order.
+    assert merge_verdicts(x, y, x) == Verdict("ask", "a; b", ("x", "y"))
+    # An ask that offers no grant cannot be granted away by the others.
+    assert merge_verdicts(x, Verdict("ask", "c")).scopes == ()
+    assert merge_verdicts(x, Verdict("deny", "d")).action == "deny"
+
+
+# ---------- Handler returning bool ----------
+
+
+@pytest.mark.asyncio
+async def test_handler_returning_true_allows() -> None:
+    provider = ScriptedProvider([call("sensitive", {}, call_id="c1"), text("done")])
+
+    async def allow_all(_request, _ctx):  # type: ignore[no-untyped-def]
+        return True
+
+    agent = Agent(
+        name="t", model=provider, tools=[sensitive], approval_handler=allow_all
+    )
+    result = await Runner.run(agent, "go")
+    tool_msg = next(m for m in result.messages if m.role == "tool")
+    assert tool_msg.content == "did it"
+
+
+@pytest.mark.asyncio
+async def test_no_handler_in_non_streaming_run_default_denies() -> None:
+    provider = ScriptedProvider([call("sensitive", {}, call_id="c1"), text("ok")])
+    agent = Agent(name="t", model=provider, tools=[sensitive])
+    result = await Runner.run(agent, "go")
+    tool_msg = next(m for m in result.messages if m.role == "tool")
+    assert tool_msg.content == "Tool sensitive was not approved: no approver available"
+
+
+# ---------- Handler receives the request; literal and Approval verdicts ----------
+
+
+@pytest.mark.asyncio
+async def test_handler_sees_the_request_and_may_answer_with_a_reason() -> None:
+    seen: list[events.ApprovalRequired] = []
+
+    def handler(request, ctx):  # type: ignore[no-untyped-def]
+        seen.append(request)
+        return Approval(False, "handler says no")
+
+    @tool(permission=Verdict("ask", "why", ("scope:x",)))
+    async def dangerous() -> str:  # pragma: no cover
+        return "ok"
+
+    provider = ScriptedProvider([call("dangerous", {}), text("ack")])
+    agent = Agent(name="a", model=provider, tools=[dangerous], approval_handler=handler)
+    result = await Runner.run(agent, "go")
+    assert seen[0].call.name == "dangerous"
+    assert seen[0].reason == "why" and seen[0].scopes == ("scope:x",)
+    tool_msg = next(m for m in result.messages if m.role == "tool")
+    assert tool_msg.content == "Tool dangerous was not approved: handler says no"
+
+
+@pytest.mark.asyncio
+async def test_handler_literal_allow_runs_tool() -> None:
+    ran: list[str] = []
+
+    @tool(permission="ask")
+    async def dangerous() -> str:
+        ran.append("yes")
+        return "ok"
+
+    provider = ScriptedProvider([call("dangerous", {}), text("done")])
+    agent = Agent(
+        name="a",
+        model=provider,
+        tools=[dangerous],
+        approval_handler=lambda req, ctx: "allow",
+    )
+    await Runner.run(agent, "go")
+    assert ran == ["yes"]
+
+
+@pytest.mark.asyncio
+async def test_handler_literal_deny_blocks_tool() -> None:
+    ran: list[str] = []
+
+    @tool(permission="ask")
+    async def dangerous() -> str:  # pragma: no cover
+        ran.append("yes")
+        return "ok"
+
+    provider = ScriptedProvider([call("dangerous", {}), text("ack")])
+    agent = Agent(
+        name="a",
+        model=provider,
+        tools=[dangerous],
+        approval_handler=lambda req, ctx: "deny",
+    )
+    result = await Runner.run(agent, "go")
+    assert ran == []
+    tool_msg = next(m for m in result.messages if m.role == "tool")
+    assert tool_msg.content == "Tool dangerous was not approved."
+
+
+@pytest.mark.asyncio
+async def test_handler_invalid_decision_denies_with_reason() -> None:
+    @tool(permission="ask")
+    async def dangerous() -> str:  # pragma: no cover
+        return "ok"
+
+    provider = ScriptedProvider([call("dangerous", {}), text("ack")])
+    agent = Agent(
+        name="a",
+        model=provider,
+        tools=[dangerous],
+        approval_handler=lambda req, ctx: "maybe",  # type: ignore[arg-type,return-value]
+    )
+    result = await Runner.run(agent, "go")
+    tool_msg = next(m for m in result.messages if m.role == "tool")
+    assert "invalid decision" in tool_msg.content
+
+
+@pytest.mark.asyncio
+async def test_handler_literal_ask_defers_to_streaming_consumer() -> None:
+    @tool(permission="ask")
+    async def dangerous() -> str:
+        return "ok"
+
+    provider = ScriptedProvider([call("dangerous", {}), text("done")])
+    agent = Agent(
+        name="a",
+        model=provider,
+        tools=[dangerous],
+        approval_handler=lambda req, ctx: "ask",
+    )
+    handle = Runner.stream(agent, "go")
+    async for event in handle:
+        if isinstance(event, events.ApprovalRequired):
+            event.approve()
+    result = await handle.result()
+    assert result.output == "done"
+
+
+# ---------- Out-of-band ApprovalChannel ----------
+
+
+@pytest.mark.asyncio
+async def test_approval_channel_resolves_by_call_id() -> None:
+    """A caller outside the event stream can approve via handle.approvals."""
+    provider = ScriptedProvider([call("sensitive", {}, call_id="c1"), text("done")])
+    agent = Agent(name="t", model=provider, tools=[sensitive])
+    handle = Runner.stream(agent, "go")
+    async for ev in handle:
+        if isinstance(ev, events.ApprovalRequired):
+            # Resolve via the channel rather than ev.approve().
+            handle.approvals.approve(ev.call.id)
+    result = await handle.result()
+    tool_msg = next(m for m in result.messages if m.role == "tool")
+    assert tool_msg.content == "did it"
+
+
+@pytest.mark.asyncio
+async def test_approval_channel_supports_scopes_and_reasons() -> None:
+    channel = ApprovalChannel()
+    fut_a = channel.register("c1", scope="a")
+    fut_b = channel.register("c1", scope="b")
+
+    assert channel.resolve("c1", True, scope="a") is True
+    assert fut_a.result() == Approval(True)
+    assert not fut_b.done()
+
+    channel.release(scope="b", reason="the run ended")
+    assert fut_b.result() == Approval(False, "the run ended")
+
+
+# ---------- Judging a waiting request again ----------
+
+
+@pytest.mark.asyncio
+async def test_a_waiting_request_can_be_judged_again() -> None:
+    # The permission it was asked under can change while it waits (a serving
+    # layer switching the conversation's mode): recheck runs the tool's own
+    # check again, with the call's arguments and the run's context.
+    mood = {"verdict": Verdict("ask", "Not yet.")}
+    seen: list[dict] = []
+
+    @tool(permission=lambda args, ctx: (seen.append(args), mood["verdict"])[1])
+    async def gated(path: str) -> str:
+        return f"wrote {path}"
+
+    provider = ScriptedProvider(
+        [call("gated", {"path": "x"}, call_id="c1"), text("ok")]
+    )
+    handle = Runner.stream(Agent(name="t", model=provider, tools=[gated]), "go")
+    rechecked: list[Verdict] = []
+    async for ev in handle:
+        if isinstance(ev, events.ApprovalRequired):
+            rechecked.append(await ev.recheck())
+            mood["verdict"] = Verdict("allow")
+            rechecked.append(await ev.recheck())
+            ev.approve()
+    await handle.result()
+    assert [v.action for v in rechecked] == ["ask", "allow"]
+    assert seen[-1] == {"path": "x"}
+
+
+@pytest.mark.asyncio
+async def test_a_request_with_nothing_to_rejudge_still_asks() -> None:
+    from lovia.messages import ToolCall
+
+    req = events.ApprovalRequired(
+        call=ToolCall(id="c", name="t", arguments="{}"),
+        reason="Why.",
+        scopes=("shell:x",),
+    )
+    # Built outside the runner: nothing to judge by.
+    assert await req.recheck() == Verdict("ask", "Why.", ("shell:x",))
+
+    def broken() -> Verdict:
+        raise RuntimeError("policy gone")
+
+    req._judge = broken
+    # A check that fails settles nothing.
+    assert (await req.recheck()).action == "ask"

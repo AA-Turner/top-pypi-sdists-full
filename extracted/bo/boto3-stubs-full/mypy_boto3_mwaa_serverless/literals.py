@@ -24,11 +24,13 @@ else:
 
 __all__ = (
     "EncryptionTypeType",
+    "IdentityContextStatusValueType",
     "ListTaskInstancesPaginatorName",
     "ListWorkflowRunsPaginatorName",
     "ListWorkflowVersionsPaginatorName",
     "ListWorkflowsPaginatorName",
     "MWAAServerlessServiceName",
+    "OnBehalfOfIdentityType",
     "PaginatorName",
     "ResourceServiceName",
     "RunTypeType",
@@ -40,10 +42,12 @@ __all__ = (
 
 
 EncryptionTypeType = Literal["AWS_MANAGED_KEY", "CUSTOMER_MANAGED_KEY"]
+IdentityContextStatusValueType = Literal["ACTIVE", "EXPIRED"]
 ListTaskInstancesPaginatorName = Literal["list_task_instances"]
 ListWorkflowRunsPaginatorName = Literal["list_workflow_runs"]
 ListWorkflowVersionsPaginatorName = Literal["list_workflow_versions"]
 ListWorkflowsPaginatorName = Literal["list_workflows"]
+OnBehalfOfIdentityType = Literal["EXECUTION_ROLE", "ORIGIN_IDENTITY"]
 RunTypeType = Literal["ON_DEMAND", "SCHEDULED"]
 TaskInstanceStatusType = Literal[
     "CANCELLED",
@@ -81,12 +85,14 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
     "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -96,6 +102,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -108,6 +115,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -140,6 +148,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -183,6 +192,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",

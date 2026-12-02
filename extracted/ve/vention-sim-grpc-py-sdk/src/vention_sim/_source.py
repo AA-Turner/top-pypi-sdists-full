@@ -1,6 +1,0 @@
-"""Build metadata for this generated client."""
-
-SIMULATION_SHA = "ec97ef72826efa7890420662a39a545233f32393"
-VENTION_PROTOS_SHA = "16d06cd708676bb5c912518830bf80695629cef4"
-VENTION_GRPC_PY_SDK_VERSION = "0.0.102"
-__version__ = "0.1.43"

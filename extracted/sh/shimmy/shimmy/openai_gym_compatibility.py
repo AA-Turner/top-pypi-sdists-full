@@ -152,7 +152,7 @@ class LegacyV21Env(Protocol):
         """Close the environment."""
         ...
 
-    def seed(self, seed: int | None = None):
+    def seed(self, seed: int | None = None) -> list[int] | None:
         """Set the seed for this env's random number generator(s)."""
         ...
 
@@ -223,6 +223,9 @@ class GymV21CompatibilityV0(gymnasium.Env[ObsType, ActType]):
         Returns:
             (observation, info)
         """
+        # Initialise Gymnasium's RNG (check_env / seeding API expect `_np_random`).
+        super().reset(seed=seed)
+
         if seed is not None:
             self.gym_env.seed(seed)
 
@@ -305,7 +308,7 @@ def _convert_space(space: gym.Space) -> gymnasium.Space:
         The converted space
     """
     if isinstance(space, gym.spaces.Discrete):
-        return Discrete(n=space.n)
+        return Discrete(n=space.n, start=getattr(space, "start", 0))
     elif isinstance(space, gym.spaces.Box):
         return Box(low=space.low, high=space.high, shape=space.shape, dtype=space.dtype)
     elif isinstance(space, gym.spaces.MultiDiscrete):
@@ -319,9 +322,14 @@ def _convert_space(space: gym.Space) -> gymnasium.Space:
     elif isinstance(space, gym.spaces.Sequence):
         return Sequence(space=_convert_space(space.feature_space))
     elif isinstance(space, gym.spaces.Graph):
+        # Both gym and gymnasium allow `edge_space=None` for graphs without edge features.
         return Graph(
             node_space=_convert_space(space.node_space),  # type: ignore
-            edge_space=_convert_space(space.edge_space),  # type: ignore
+            edge_space=(
+                None
+                if space.edge_space is None
+                else _convert_space(space.edge_space)  # type: ignore
+            ),
         )
     elif isinstance(space, gym.spaces.Text):
         return Text(

@@ -1,0 +1,38 @@
+use crate::harness::registry;
+
+pub fn normalize_harness_name(name: &str) -> Option<String> {
+    mars_schema::harness::normalize_name(name)
+}
+
+pub fn harness_candidates_for_provider(provider: &str) -> Vec<String> {
+    registry::provider_candidate_order(provider)
+        .into_iter()
+        .map(|id| id.as_str().to_string())
+        .collect()
+}
+
+pub struct ParsedHarnessOrder {
+    pub valid_candidates: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+pub fn parse_settings_harness_order(order: &[String]) -> ParsedHarnessOrder {
+    let mut valid_candidates = Vec::new();
+    let mut warnings = Vec::new();
+    for candidate in order {
+        let Some(normalized) = normalize_harness_name(candidate) else {
+            warnings.push(format!(
+                "settings.harness_order contains unrecognized harness `{candidate}`; skipping (valid: {})",
+                mars_schema::harness::names()
+            ));
+            continue;
+        };
+
+        valid_candidates.push(normalized);
+    }
+
+    ParsedHarnessOrder {
+        valid_candidates,
+        warnings,
+    }
+}

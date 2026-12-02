@@ -1,0 +1,998 @@
+id: removed-in-pandas-3
+language: python
+severity: error
+message: DataFrame.applymap was removed in pandas 3. Use map, which takes the same arguments.
+rule: { pattern: $X.applymap($$$A) }
+fix: $X.map($$$A)
+metadata: { fix: safe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: fillna(method=) was removed in pandas 3. Call ffill() instead.
+rule:
+  pattern: $X.fillna($$$ARGS)
+  has:
+    field: arguments
+    has:
+      kind: keyword_argument
+      all:
+        - has: { field: name, regex: ^method$ }
+        - has: { field: value, regex: '^["''](ffill|pad)["'']$' }
+  not: { has: { field: arguments, has: { not: { matches: movable } } } }
+utils:
+  movable:
+    any:
+      - regex: ^[(),]$
+      - kind: comment
+      - kind: keyword_argument
+        has: { field: name, regex: ^(method|limit|axis|inplace)$ }
+rewriters:
+  - id: drop-method
+    rule: { kind: keyword_argument, has: { field: name, regex: ^method$ } }
+    fix: ""
+  - id: keep-argument
+    rule:
+      pattern: $ARG
+      not:
+        any:
+          - kind: comment
+          - kind: keyword_argument
+            has: { field: name, regex: ^method$ }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [drop-method, keep-argument], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: $X.ffill($REST)
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: fillna(method=) was removed in pandas 3. Call bfill() instead.
+rule:
+  pattern: $X.fillna($$$ARGS)
+  has:
+    field: arguments
+    has:
+      kind: keyword_argument
+      all:
+        - has: { field: name, regex: ^method$ }
+        - has: { field: value, regex: '^["''](bfill|backfill)["'']$' }
+  not: { has: { field: arguments, has: { not: { matches: movable } } } }
+utils:
+  movable:
+    any:
+      - regex: ^[(),]$
+      - kind: comment
+      - kind: keyword_argument
+        has: { field: name, regex: ^(method|limit|axis|inplace)$ }
+rewriters:
+  - id: drop-method
+    rule: { kind: keyword_argument, has: { field: name, regex: ^method$ } }
+    fix: ""
+  - id: keep-argument
+    rule:
+      pattern: $ARG
+      not:
+        any:
+          - kind: comment
+          - kind: keyword_argument
+            has: { field: name, regex: ^method$ }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [drop-method, keep-argument], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: $X.bfill($REST)
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: fillna(method=) was removed in pandas 3. Call ffill() or bfill() instead.
+rule:
+  pattern: $X.fillna($$$ARGS)
+  has:
+    field: arguments
+    has: { kind: keyword_argument, has: { field: name, regex: ^method$ } }
+  not:
+    all:
+      - has:
+          field: arguments
+          has:
+            kind: keyword_argument
+            all:
+              - has: { field: name, regex: ^method$ }
+              - has: { field: value, regex: '^["''](ffill|pad|bfill|backfill)["'']$' }
+      - not: { has: { field: arguments, has: { not: { matches: movable } } } }
+utils:
+  movable:
+    any:
+      - regex: ^[(),]$
+      - kind: comment
+      - kind: keyword_argument
+        has: { field: name, regex: ^(method|limit|axis|inplace)$ }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: The frequency $S was removed in pandas 3. Write $NEW.
+rule:
+  pattern: $S
+  kind: string
+  matches: old-alias
+  any:
+    - matches: datetime-argument
+    - all:
+        - matches: either-argument
+        - not: { matches: period-alias }
+        - not: { matches: year-alias }
+utils:
+  old-alias:
+    regex: '^["''](\d*)(C?B?[MQY]|SM|B?AS?|C?B?H|[TSLUN])(-[A-Z]{3})?["'']$'
+  period-alias:
+    regex: '^["'']\d*[MQY](-[A-Z]{3})?["'']$'
+  year-alias:
+    regex: '^["'']\d*A(-[A-Z]{3})?["'']$'
+  datetime-argument:
+    any:
+      - nthChild: 1
+        inside:
+          kind: argument_list
+          not: { has: { kind: keyword_argument, has: { field: name, regex: ^is_period$ } } }
+          inside: { kind: call, has: { field: function, regex: '(\.(floor|ceil|round|rolling|snap)|(^|\.)to_offset)$' } }
+      - inside:
+          kind: keyword_argument
+          has: { field: name, regex: ^(freq|window)$ }
+          inside:
+            kind: argument_list
+            inside:
+              kind: call
+              has: { field: function, regex: '(^|\.)(date_range|bdate_range|timedelta_range|interval_range|DatetimeIndex|TimedeltaIndex|Grouper|floor|ceil|round|rolling|snap)$' }
+  either-argument:
+    any:
+      - nthChild: 1
+        inside:
+          kind: argument_list
+          inside: { kind: call, has: { field: function, regex: '\.(resample|asfreq)$' } }
+      - nthChild: 2
+        inside:
+          kind: argument_list
+          inside: { kind: call, has: { field: function, regex: '\.shift$' } }
+      - inside:
+          kind: keyword_argument
+          has: { field: name, regex: ^(freq|rule)$ }
+          inside:
+            kind: argument_list
+            inside: { kind: call, has: { field: function, regex: '\.(resample|asfreq|shift|pct_change)$' } }
+transform:
+  YEAR: { replace: { source: $S, replace: '^(.\d*B?)A(S?.*)$', by: '${1}Y${2}' } }
+  END: { replace: { source: $YEAR, replace: '^(.\d*)(C?B?[MQY]|SM)(-[A-Z]{3})?(.)$', by: '${1}${2}E${3}${4}' } }
+  HOUR: { replace: { source: $END, replace: '^(.\d*)H(.)$', by: '${1}h${2}' } }
+  BHOUR: { replace: { source: $HOUR, replace: '^(.\d*)BH(.)$', by: '${1}bh${2}' } }
+  CBHOUR: { replace: { source: $BHOUR, replace: '^(.\d*)CBH(.)$', by: '${1}cbh${2}' } }
+  MINUTE: { replace: { source: $CBHOUR, replace: '^(.\d*)T(.)$', by: '${1}min${2}' } }
+  SECOND: { replace: { source: $MINUTE, replace: '^(.\d*)S(.)$', by: '${1}s${2}' } }
+  MILLI: { replace: { source: $SECOND, replace: '^(.\d*)L(.)$', by: '${1}ms${2}' } }
+  MICRO: { replace: { source: $MILLI, replace: '^(.\d*)U(.)$', by: '${1}us${2}' } }
+  NEW: { replace: { source: $MICRO, replace: '^(.\d*)N(.)$', by: '${1}ns${2}' } }
+fix: $NEW
+metadata: { fix: safe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: The frequency $S was removed in pandas 3 for datetimes, and it remains valid for periods. Write $NEW if the index holds datetimes.
+rule:
+  pattern: $S
+  kind: string
+  regex: '^["'']\d*[MQY](-[A-Z]{3})?["'']$'
+  any:
+    - nthChild: 1
+      inside:
+        kind: argument_list
+        inside: { kind: call, has: { field: function, regex: '\.resample$' } }
+    - nthChild: 2
+      inside:
+        kind: argument_list
+        inside: { kind: call, has: { field: function, regex: '\.shift$' } }
+    - inside:
+        kind: keyword_argument
+        has: { field: name, regex: ^(freq|rule)$ }
+        inside:
+          kind: argument_list
+          inside: { kind: call, has: { field: function, regex: '\.(resample|shift|pct_change)$' } }
+transform:
+  NEW: { replace: { source: $S, replace: '^(.\d*[MQY])(-[A-Z]{3})?(.)$', by: '${1}E${2}${3}' } }
+fix: $NEW
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: The frequency $S was removed in pandas 3. Write "YE" for datetimes or "Y" for periods, with the same number and month.
+rule:
+  pattern: $S
+  kind: string
+  regex: '^["'']\d*A(-[A-Z]{3})?["'']$'
+  any:
+    - nthChild: 1
+      inside:
+        kind: argument_list
+        inside: { kind: call, has: { field: function, regex: '\.(resample|asfreq)$' } }
+    - nthChild: 2
+      inside:
+        kind: argument_list
+        inside: { kind: call, has: { field: function, regex: '\.shift$' } }
+    - inside:
+        kind: keyword_argument
+        has: { field: name, regex: ^(freq|rule)$ }
+        inside:
+          kind: argument_list
+          inside: { kind: call, has: { field: function, regex: '\.(resample|asfreq|shift|pct_change)$' } }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: The frequency $S was removed in pandas 3. Write $NEW.
+rule:
+  pattern: $S
+  kind: string
+  regex: '^["''](\d*)([HTSLUN]|A(-[A-Z]{3})?)["'']$'
+  any:
+    - nthChild: 1
+      inside:
+        kind: argument_list
+        inside: { kind: call, has: { field: function, regex: '\.to_period$' } }
+    - nthChild: 2
+      inside:
+        kind: argument_list
+        inside: { kind: call, has: { field: function, regex: '^(pd|pandas)\.Period$' } }
+    - inside:
+        kind: keyword_argument
+        has: { field: name, regex: ^freq$ }
+        inside:
+          kind: argument_list
+          inside: { kind: call, has: { field: function, regex: '(\.to_period|^(pd|pandas)\.(period_range|Period|PeriodIndex))$' } }
+transform:
+  YEAR: { replace: { source: $S, replace: '^(.\d*)A(.*)$', by: '${1}Y${2}' } }
+  HOUR: { replace: { source: $YEAR, replace: '^(.\d*)H(.)$', by: '${1}h${2}' } }
+  MINUTE: { replace: { source: $HOUR, replace: '^(.\d*)T(.)$', by: '${1}min${2}' } }
+  SECOND: { replace: { source: $MINUTE, replace: '^(.\d*)S(.)$', by: '${1}s${2}' } }
+  MILLI: { replace: { source: $SECOND, replace: '^(.\d*)L(.)$', by: '${1}ms${2}' } }
+  MICRO: { replace: { source: $MILLI, replace: '^(.\d*)U(.)$', by: '${1}us${2}' } }
+  NEW: { replace: { source: $MICRO, replace: '^(.\d*)N(.)$', by: '${1}ns${2}' } }
+fix: $NEW
+metadata: { fix: safe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: pandas returns the new alias here, so this comparison with $S is never equal. Write $NEW.
+rule:
+  pattern: $S
+  kind: string
+  any:
+    - all:
+        - regex: '^["'']\d*[HTSM]["'']$'
+        - any:
+            - inside: { pattern: $F($$$A) == $S }
+            - inside: { pattern: $F($$$A) != $S }
+    - all:
+        - regex: '^["'']\d*[HTS]["'']$'
+        - any:
+            - inside: { pattern: $X.freqstr == $S }
+            - inside: { pattern: $X.freqstr != $S }
+constraints:
+  F: { regex: '^((pd|pandas)\.(tseries\.frequencies\.)?)?infer_freq$' }
+transform:
+  END: { replace: { source: $S, replace: '^(.\d*)M(.)$', by: '${1}ME${2}' } }
+  HOUR: { replace: { source: $END, replace: '^(.\d*)H(.)$', by: '${1}h${2}' } }
+  MINUTE: { replace: { source: $HOUR, replace: '^(.\d*)T(.)$', by: '${1}min${2}' } }
+  NEW: { replace: { source: $MINUTE, replace: '^(.\d*)S(.)$', by: '${1}s${2}' } }
+fix: $NEW
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: The delim_whitespace argument was removed in pandas 3. Write sep=r"\s+" instead.
+rule:
+  pattern: $KW
+  kind: keyword_argument
+  all:
+    - has: { field: name, regex: ^delim_whitespace$ }
+    - has: { field: value, regex: ^True$ }
+  inside:
+    kind: argument_list
+    inside: { kind: call, has: { field: function, regex: '(^|\.)(read_csv|read_table)$' } }
+    not:
+      has: { kind: keyword_argument, has: { field: name, regex: ^(sep|delimiter)$ } }
+fix: sep=r"\s+"
+metadata: { fix: safe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: The delim_whitespace argument was removed in pandas 3, and False was its default. Drop delim_whitespace=False.
+rule:
+  kind: keyword_argument
+  regex: '^delim_whitespace\s*=\s*False$'
+  follows: { regex: '^,$' }
+  inside:
+    kind: argument_list
+    inside: { kind: call, has: { field: function, regex: '(^|\.)(read_csv|read_table)$' } }
+fix:
+  template: ''
+  expandStart: { regex: ',' }
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: The delim_whitespace argument was removed in pandas 3. Pass sep=r"\s+" and drop delim_whitespace.
+rule:
+  kind: keyword_argument
+  has: { field: name, regex: ^delim_whitespace$ }
+  inside:
+    kind: argument_list
+    inside: { kind: call, has: { field: function, regex: '(^|\.)(read_csv|read_table)$' } }
+  not:
+    any:
+      - all:
+          - has: { field: value, regex: ^True$ }
+          - inside:
+              kind: argument_list
+              not:
+                has: { kind: keyword_argument, has: { field: name, regex: ^(sep|delimiter)$ } }
+      - all:
+          - regex: '^delim_whitespace\s*=\s*False$'
+          - follows: { regex: '^,$' }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: Series.dt.week was removed in pandas 3. Use dt.isocalendar().week.
+rule: { pattern: $X.dt.$W }
+constraints:
+  W: { regex: ^(week|weekofyear)$ }
+fix: $X.dt.isocalendar().week
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: read_csv no longer takes this argument and raises TypeError on pandas 3. Drop it.
+rule:
+  kind: keyword_argument
+  has: { field: name, regex: '^(verbose|infer_datetime_format|mangle_dupe_cols)$' }
+  follows: { regex: '^,$' }
+  inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '^(pd|pandas)\.read_(csv|table)$' } } }
+fix:
+  template: ''
+  expandStart: { regex: ',' }
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: read_csv no longer takes this argument and raises TypeError on pandas 3. Drop it.
+rule:
+  kind: keyword_argument
+  has: { field: name, regex: '^(verbose|infer_datetime_format|mangle_dupe_cols)$' }
+  not: { follows: { regex: '^,$' } }
+  inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '^(pd|pandas)\.read_(csv|table)$' } } }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: read_csv no longer takes this argument and raises TypeError on pandas 3. For bad lines, pass on_bad_lines="skip".
+rule:
+  kind: keyword_argument
+  has: { field: name, regex: '^(error_bad_lines|warn_bad_lines|keep_date_col|prefix)$' }
+  inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '^(pd|pandas)\.read_(csv|table)$' } } }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: $PD.$R no longer takes squeeze and raises TypeError on pandas 3. Write $PD.$R($REST).squeeze("columns").
+rule:
+  pattern: $PD.$R($$$ARGS)
+  regex: '^[^\n]*$'
+  has: { field: arguments, has: { kind: keyword_argument, regex: '^squeeze\s*=\s*True$' } }
+  not: { has: { field: arguments, has: { kind: dictionary_splat } } }
+constraints:
+  PD: { regex: '^(pd|pandas)$' }
+  R: { regex: '^read_(csv|table|excel)$' }
+rewriters:
+  - id: drop-squeeze
+    rule: { kind: keyword_argument, has: { field: name, regex: ^squeeze$ } }
+    fix: ""
+  - id: keep-argument
+    rule:
+      pattern: $ARG
+      not:
+        any:
+          - kind: comment
+          - kind: line_continuation
+          - kind: keyword_argument
+            has: { field: name, regex: ^squeeze$ }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [drop-squeeze, keep-argument], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: $PD.$R($REST).squeeze("columns")
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: read_csv and read_excel no longer take squeeze, and False was its default. Drop squeeze=False.
+rule:
+  kind: keyword_argument
+  regex: '^squeeze\s*=\s*False$'
+  follows: { regex: '^,$' }
+  inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '^(pd|pandas)\.read_(csv|table|excel)$' } } }
+fix:
+  template: ''
+  expandStart: { regex: ',' }
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: read_csv and read_excel no longer take squeeze and raise TypeError on pandas 3. Call .squeeze("columns") on the result.
+rule:
+  kind: keyword_argument
+  has: { field: name, regex: '^squeeze$' }
+  inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '^(pd|pandas)\.read_(csv|table|excel)$' } } }
+  not:
+    any:
+      - all:
+          - regex: '^squeeze\s*=\s*True$'
+          - inside:
+              kind: argument_list
+              inside:
+                kind: call
+                regex: '^[^\n]*$'
+                not: { has: { field: arguments, has: { kind: dictionary_splat } } }
+      - all:
+          - regex: '^squeeze\s*=\s*False$'
+          - follows: { regex: '^,$' }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: line_terminator was renamed and raises TypeError on pandas 3. Write lineterminator.
+rule:
+  kind: keyword_argument
+  all:
+    - has: { field: name, regex: '^line_terminator$' }
+    - has: { field: value, pattern: $V }
+  inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '\.to_csv$' } } }
+fix: lineterminator=$V
+metadata: { fix: safe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: to_excel no longer takes encoding and raises TypeError on pandas 3. Drop the argument.
+rule:
+  kind: keyword_argument
+  has: { field: name, regex: '^encoding$' }
+  follows: { regex: '^,$' }
+  inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '\.to_excel$' } } }
+fix:
+  template: ''
+  expandStart: { regex: ',' }
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: to_excel no longer takes encoding and raises TypeError on pandas 3. Drop the argument.
+rule:
+  kind: keyword_argument
+  has: { field: name, regex: '^encoding$' }
+  not: { follows: { regex: '^,$' } }
+  inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '\.to_excel$' } } }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: The separator is keyword-only and a second positional argument raises TypeError on pandas 3. Write sep=$SEP.
+rule:
+  pattern: $PD.$R($P, $SEP)
+constraints:
+  PD: { regex: '^(pd|pandas)$' }
+  R: { regex: '^read_(csv|table)$' }
+  SEP: { kind: string }
+fix: $PD.$R($P, sep=$SEP)
+metadata: { fix: safe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: to_csv takes only the path by position and a second positional argument raises TypeError on pandas 3. Write sep=$SEP.
+rule:
+  pattern: $DF.to_csv($P, $SEP)
+constraints:
+  SEP: { kind: string }
+fix: $DF.to_csv($P, sep=$SEP)
+metadata: { fix: safe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: ExcelWriter.save was removed and raises AttributeError on pandas 3. Call close, or open the writer in a with block.
+rule:
+  pattern: $W.save()
+constraints:
+  W: { regex: '(?i)writer' }
+fix: $W.close()
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: pd.value_counts was removed and raises AttributeError on pandas 3. Call value_counts on a Series.
+rule:
+  pattern: $PD.value_counts($X)
+constraints:
+  PD: { regex: '^(pd|pandas)$' }
+fix: $PD.Series($X).value_counts()
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: is_monotonic was removed and raises AttributeError on pandas 3. Write is_monotonic_increasing.
+rule:
+  pattern: $X.is_monotonic
+  not: { inside: { kind: call, field: function } }
+fix: $X.is_monotonic_increasing
+metadata: { fix: safe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: mad was removed and raises AttributeError on pandas 3. Write ($X - $X.mean()).abs().mean().
+rule: { pattern: $X.mad() }
+fix: ($X - $X.mean()).abs().mean()
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: as_matrix was removed and raises AttributeError on pandas 3. Write $X.to_numpy().
+rule: { pattern: $X.as_matrix() }
+fix: $X.to_numpy()
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: as_matrix was removed and raises AttributeError on pandas 3. Select the columns and write to_numpy().
+rule:
+  pattern: $X.as_matrix($$$A)
+  not: { pattern: $X.as_matrix() }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: ix was removed and raises AttributeError on pandas 3. Write .loc for labels, or .iloc for positions.
+rule:
+  pattern: $X.ix[$$$A]
+fix: $X.loc[$$$A]
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: pd.np was removed and raises AttributeError on pandas 3. Import numpy and write np.$A.
+rule:
+  pattern: $PD.np.$A
+constraints:
+  PD: { regex: '^(pd|pandas)$' }
+fix: np.$A
+metadata: { fix: safe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: $PD.$C was removed and raises AttributeError on pandas 3. Write $PD.Index($DATA, dtype="$LOWER").
+rule:
+  pattern: $PD.$C($DATA)
+constraints:
+  PD: { regex: '^(pd|pandas)$' }
+  C: { regex: '^(Int64Index|UInt64Index|Float64Index)$' }
+  DATA: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+transform:
+  DTYPE:
+    replace: { source: $C, replace: '^(\w+)64Index$', by: '${1}64' }
+  LOWER:
+    convert: { source: $DTYPE, toCase: lowerCase }
+fix: $PD.Index($DATA, dtype="$LOWER")
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: This name was removed and raises AttributeError on pandas 3.
+rule:
+  any:
+    - pattern: $PD.datetime
+    - pattern: $PD.Int64Index
+    - pattern: $PD.UInt64Index
+    - pattern: $PD.Float64Index
+    - pattern: $PD.errors.SettingWithCopyWarning
+    - pattern: $PD.core.common.SettingWithCopyWarning
+  not:
+    all:
+      - regex: 'Index$'
+      - inside:
+          kind: call
+          field: function
+          all:
+            - has: { field: arguments, has: { nthChild: 1, not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } } }
+            - not: { has: { field: arguments, has: { nthChild: 2 } } }
+constraints:
+  PD: { regex: '^(pd|pandas)$' }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: pd.io.json.json_normalize was removed and raises AttributeError on pandas 3. Write pd.json_normalize.
+rule:
+  pattern: $PD.io.json.json_normalize
+constraints:
+  PD: { regex: '^(pd|pandas)$' }
+fix: $PD.json_normalize
+metadata: { fix: safe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: pandas.io.json no longer has json_normalize, so this import raises ImportError on pandas 3. Write from pandas import json_normalize.
+rule:
+  kind: import_from_statement
+  regex: '^from\s+pandas\.io\.json\s+import\s+json_normalize$'
+fix: from pandas import json_normalize
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: This import raises on pandas 3, where the name no longer exists.
+rule:
+  any:
+    - kind: import_from_statement
+      regex: '^from\s+pandas(\.errors|\.core\.common)\s+import\b[^#]*\bSettingWithCopyWarning\b'
+    - kind: import_from_statement
+      regex: '^from\s+pandas\.io\.json\s+import\b[^#]*\bjson_normalize\b'
+      not: { regex: '^from\s+pandas\.io\.json\s+import\s+json_normalize$' }
+    - kind: import_from_statement
+      regex: '^from\s+pandas\.util(\.testing)?\s+import\b[^#]*\btesting\b|^from\s+pandas\.util\.testing\s+import'
+    - kind: import_statement
+      regex: '^import\s+pandas\.util\.testing\b'
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: The option mode.use_inf_as_na was removed and raises OptionError on pandas 3. Replace the infinities, as in df.replace([np.inf, -np.inf], np.nan).
+rule:
+  any:
+    - pattern: $PD.set_option($OPT, $$$V)
+    - pattern: $PD.option_context($OPT, $$$V)
+    - pattern: $PD.options.mode.use_inf_as_na = $VALUE
+constraints:
+  PD: { regex: '^(pd|pandas)$' }
+  OPT: { regex: 'use_inf_as_na' }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: errors="ignore" was removed from to_numeric and raises ValueError on pandas 3. Pass errors="coerce", or catch the error yourself.
+rule:
+  pattern: $PD.to_numeric($$$A)
+  has: { field: arguments, has: { kind: keyword_argument, regex: '^errors\s*=\s*["'']ignore["'']$' } }
+constraints:
+  PD: { regex: '^(pd|pandas)$' }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: iteritems was removed and raises AttributeError on pandas 3. Write $X.items().
+rule: { pattern: $X.iteritems() }
+fix: $X.items()
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: pad was removed and raises AttributeError on pandas 3. Write $X.ffill().
+rule: { pattern: $X.pad() }
+constraints:
+  X: { not: { regex: '(^(np|numpy)$|\.str$)' } }
+fix: $X.ffill()
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: is_lexsorted was removed and raises AttributeError on pandas 3. Write $X.is_monotonic_increasing.
+rule: { pattern: $X.is_lexsorted() }
+fix: $X.is_monotonic_increasing
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: This method was removed and raises AttributeError on pandas 3. Write shift(freq=...) for tshift, and a .loc slice for first and last with an offset.
+rule:
+  any:
+    - pattern: $X.tshift($$$A)
+    - pattern: $X.lexsort_depth
+    - pattern: $X.first($OFFSET)
+    - pattern: $X.last($OFFSET)
+constraints:
+  OFFSET: { kind: string }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: resample no longer takes this argument and raises TypeError on pandas 3.
+rule:
+  kind: keyword_argument
+  has: { field: name, regex: '^(loffset|base|kind)$' }
+  inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '\.resample$' } } }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: This argument was removed and raises on pandas 3. Drop it.
+rule:
+  follows: { regex: '^,$' }
+  matches: dropped-argument
+utils:
+  dropped-argument:
+    any:
+      - kind: keyword_argument
+        has: { field: name, regex: '^infer_datetime_format$' }
+        inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '(^|\.)to_datetime$' } } }
+      - kind: keyword_argument
+        has: { field: name, regex: '^freq$' }
+        inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '^(pd|pandas)\.Timestamp$' } } }
+fix:
+  template: ''
+  expandStart: { regex: ',' }
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: closed was removed from $F and raises TypeError on pandas 3. Write inclusive=$V.
+rule:
+  kind: keyword_argument
+  all:
+    - has: { field: name, regex: '^closed$' }
+    - has: { field: value, pattern: $V, regex: '^["''](left|right)["'']$' }
+  inside: { kind: argument_list, inside: { kind: call, has: { field: function, pattern: $F, regex: '(^|\.)(date_range|bdate_range)$' } } }
+fix: inclusive=$V
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: This argument was removed and raises on pandas 3.
+rule:
+  any:
+    - kind: keyword_argument
+      has: { field: name, regex: '^closed$' }
+      not: { has: { field: value, regex: '^["''](left|right)["'']$' } }
+      inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '(^|\.)(date_range|bdate_range)$' } } }
+    - all:
+        - not: { follows: { regex: '^,$' } }
+        - matches: dropped-argument
+    - kind: keyword_argument
+      regex: '^errors\s*=\s*["'']ignore["'']$'
+      inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '(^|\.)to_datetime$' } } }
+    - kind: keyword_argument
+      has: { field: name, regex: '^include_(start|end)$' }
+      inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '\.between_time$' } } }
+    - kind: keyword_argument
+      has: { field: name, regex: '^date_parser$' }
+      inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '(^|\.)read_(csv|table|excel)$' } } }
+    - kind: keyword_argument
+      regex: '^fill_method\s*=\s*["''](pad|ffill|bfill|backfill)["'']$'
+      inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '\.pct_change$' } } }
+utils:
+  dropped-argument:
+    any:
+      - kind: keyword_argument
+        has: { field: name, regex: '^infer_datetime_format$' }
+        inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '(^|\.)to_datetime$' } } }
+      - kind: keyword_argument
+        has: { field: name, regex: '^freq$' }
+        inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '^(pd|pandas)\.Timestamp$' } } }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: The unit in $S was removed from Timedelta text and raises ValueError on pandas 3. Write $NEW.
+rule:
+  pattern: $S
+  kind: string
+  regex: '^["'']\s*\d+\s*[TLUN]["'']$'
+  any:
+    - nthChild: 1
+      inside:
+        kind: argument_list
+        inside: { kind: call, has: { field: function, regex: '^(pd|pandas)\.(Timedelta|to_timedelta)$' } }
+    - inside:
+        kind: keyword_argument
+        has: { field: name, regex: ^offset$ }
+        inside:
+          kind: argument_list
+          inside: { kind: call, has: { field: function, regex: '(\.resample|(^|\.)Grouper)$' } }
+transform:
+  MINUTE: { replace: { source: $S, replace: 'T(.)$', by: 'min${1}' } }
+  MILLI: { replace: { source: $MINUTE, replace: 'L(.)$', by: 'ms${1}' } }
+  MICRO: { replace: { source: $MILLI, replace: 'U(.)$', by: 'us${1}' } }
+  NEW: { replace: { source: $MICRO, replace: 'N(.)$', by: 'ns${1}' } }
+fix: $NEW
+metadata: { fix: safe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: The unit $S was removed and raises ValueError on pandas 3. Write $NEW.
+rule:
+  pattern: $S
+  kind: string
+  regex: '^["''][TLUN]["'']$'
+  any:
+    - nthChild: 2
+      inside:
+        kind: argument_list
+        inside: { kind: call, has: { field: function, regex: '^(pd|pandas)\.(Timedelta|to_timedelta)$' } }
+    - inside:
+        kind: keyword_argument
+        has: { field: name, regex: ^unit$ }
+        inside:
+          kind: argument_list
+          inside: { kind: call, has: { field: function, regex: '^(pd|pandas)\.(Timedelta|to_timedelta)$' } }
+transform:
+  MINUTE: { replace: { source: $S, replace: 'T(.)$', by: 'min${1}' } }
+  MILLI: { replace: { source: $MINUTE, replace: 'L(.)$', by: 'ms${1}' } }
+  MICRO: { replace: { source: $MILLI, replace: 'U(.)$', by: 'us${1}' } }
+  NEW: { replace: { source: $MICRO, replace: 'N(.)$', by: 'ns${1}' } }
+fix: $NEW
+metadata: { fix: safe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: pandas 3 raises ValueError for an ambiguous or nonexistent time, and no longer the pytz error, so this handler does not catch it. Write ($E, ValueError).
+rule:
+  pattern: $E
+  all: [{ matches: pytz-error }, { matches: pandas-handler }]
+utils:
+  pytz-error:
+    any:
+      - kind: attribute
+        regex: '^pytz\.(exceptions\.)?(AmbiguousTimeError|NonExistentTimeError|InvalidTimeError)$'
+      - kind: identifier
+        regex: '^(AmbiguousTimeError|NonExistentTimeError|InvalidTimeError)$'
+        not: { inside: { kind: attribute } }
+  pandas-handler:
+    any:
+      - inside: { kind: except_clause, matches: pandas-try }
+      - inside: { kind: as_pattern, inside: { kind: except_clause, matches: pandas-try } }
+  pandas-try:
+    not: { regex: '^except[^:]*\b(ValueError|Exception|BaseException)\b' }
+    inside:
+      kind: try_statement
+      has: { field: body, regex: 'tz_localize|tz_convert|\b(pd|pandas)\.|\.dt\.|\.(floor|ceil|round|shift|resample|normalize)\(' }
+      not: { has: { field: body, regex: '\.localize\(' } }
+fix: ($E, ValueError)
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: pandas 3 raises ValueError for an ambiguous or nonexistent time, and no longer the pytz error, so this handler does not catch it. Write $E, ValueError.
+rule:
+  pattern: $E
+  matches: pytz-error
+  nthChild: { position: 1, reverse: true }
+  inside: { kind: tuple, matches: pandas-handler }
+utils:
+  pytz-error:
+    any:
+      - kind: attribute
+        regex: '^pytz\.(exceptions\.)?(AmbiguousTimeError|NonExistentTimeError|InvalidTimeError)$'
+      - kind: identifier
+        regex: '^(AmbiguousTimeError|NonExistentTimeError|InvalidTimeError)$'
+        not: { inside: { kind: attribute } }
+  pandas-handler:
+    any:
+      - inside: { kind: except_clause, matches: pandas-try }
+      - inside: { kind: as_pattern, inside: { kind: except_clause, matches: pandas-try } }
+  pandas-try:
+    not: { regex: '^except[^:]*\b(ValueError|Exception|BaseException)\b' }
+    inside:
+      kind: try_statement
+      has: { field: body, regex: 'tz_localize|tz_convert|\b(pd|pandas)\.|\.dt\.|\.(floor|ceil|round|shift|resample|normalize)\(' }
+      not: { has: { field: body, regex: '\.localize\(' } }
+fix: $E, ValueError
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: pandas 3 raises ValueError for an ambiguous or nonexistent time, and no longer the pytz error, so this handler does not catch it. Catch ValueError as well.
+rule:
+  matches: pytz-error
+  inside: { kind: except_clause, stopBy: { kind: block }, matches: pandas-try }
+  not:
+    any:
+      - matches: pandas-handler
+      - all:
+          - nthChild: { position: 1, reverse: true }
+          - inside: { kind: tuple, matches: pandas-handler }
+utils:
+  pytz-error:
+    any:
+      - kind: attribute
+        regex: '^pytz\.(exceptions\.)?(AmbiguousTimeError|NonExistentTimeError|InvalidTimeError)$'
+      - kind: identifier
+        regex: '^(AmbiguousTimeError|NonExistentTimeError|InvalidTimeError)$'
+        not: { inside: { kind: attribute } }
+  pandas-handler:
+    any:
+      - inside: { kind: except_clause, matches: pandas-try }
+      - inside: { kind: as_pattern, inside: { kind: except_clause, matches: pandas-try } }
+  pandas-try:
+    not: { regex: '^except[^:]*\b(ValueError|Exception|BaseException)\b' }
+    inside:
+      kind: try_statement
+      has: { field: body, regex: 'tz_localize|tz_convert|\b(pd|pandas)\.|\.dt\.|\.(floor|ceil|round|shift|resample|normalize)\(' }
+      not: { has: { field: body, regex: '\.localize\(' } }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: A cast to a day unit raises ValueError on pandas 3. Write $X.dt.days on a timedelta column.
+rule:
+  pattern: $X.astype($T)
+constraints:
+  T: { regex: '^["'']timedelta64\[D\]["'']$' }
+fix: $X.dt.days
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: A cast to a day unit raises TypeError on pandas 3. Write $X.dt.normalize() on a datetime column.
+rule:
+  pattern: $X.astype($T)
+constraints:
+  T: { regex: '^["'']datetime64\[D\]["'']$' }
+fix: $X.dt.normalize()
+metadata: { fix: unsafe }
+---
+id: removed-in-pandas-3
+language: python
+severity: error
+message: groupby no longer takes axis and raises TypeError on pandas 3. Transpose first, as in df.T.groupby(level=0).sum().T.
+rule:
+  kind: keyword_argument
+  regex: '^axis\s*=\s*(1|["'']columns["''])$'
+  inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '\.groupby$' } } }

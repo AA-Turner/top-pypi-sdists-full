@@ -7,7 +7,7 @@ import json
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, FiniteFloat
+from pydantic import BaseModel, Field, FiniteFloat, SerializerFunctionWrapHandler, model_serializer
 
 from ...compat import StrEnum
 
@@ -74,6 +74,16 @@ class Message(BaseModel):
     #: A tool result's or observation's own tokens, from the template marker that opens it to the next message's,
     #: where the token ids fix them exactly (decoded turns); None: unknown, never a guess.
     result_tokens: int | None = Field(default=None, ge=0)
+    #: Set only by a read that cut this message's text (`?text=N`): its whole length in characters (content, reasoning
+    #: and tool-call arguments together). Omitted when uncut, so an uncut read keeps its bytes.
+    text_chars: int | None = Field(default=None, ge=0)
+
+    @model_serializer(mode="wrap")
+    def _omit_uncut(self, handler: SerializerFunctionWrapHandler):
+        body = handler(self)
+        if self.text_chars is None:
+            body.pop("text_chars", None)
+        return body
 
 
 class TurnToolCall(BaseModel):

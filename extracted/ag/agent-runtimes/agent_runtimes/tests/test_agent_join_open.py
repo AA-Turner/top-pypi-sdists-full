@@ -32,19 +32,19 @@ from agent_runtimes.agent.picker import why_not
 def _open(**fields: Any) -> Paused:
     given: dict[str, Any] = {
         "uid": "01M78A",
-        "kind": "application",
+        "kind": "agent",
         "agent": "steward-aws",
         "title": "Cost check",
         "where": ON_DATALAYER,
         "store": "record",
         "started_at": "2026-11-12T15:30:13Z",
-        "app_uid": "01M785Z6PVBDHXQ53EZ8QPAJX6",
-        "app_name": "Cost check",
+        "agentspec_uid": "01M785Z6PVBDHXQ53EZ8QPAJX6",
+        "agentspec_name": "Cost check",
         "deployment_uid": "dep-1",
         "state": "open",
         "runs_on": "runtime",
         "runs_on_id": "pool-runtime-7",
-        "address": "https://datalayer.ai/apps/cost-check?thread=01M78A",
+        "address": "https://datalayer.ai/agents/cost-check?thread=01M78A",
     }
     given.update(fields)
     return Paused(**given)
@@ -77,7 +77,7 @@ def test_a_run_in_agentcore_and_a_running_team_run_are_said_in_a_sentence() -> N
         )
     assert str(agentcore.value) == (
         "Session 01M78A is running now in AgentCore, where a terminal cannot join a run: "
-        "open it at https://datalayer.ai/apps/cost-check?thread=01M78A. "
+        "open it at https://datalayer.ai/agents/cost-check?thread=01M78A. "
         "Once its run ends it is paused, and resumed from here."
     )
     with pytest.raises(RunsElsewhere) as seat:
@@ -98,7 +98,7 @@ def test_the_record_says_where_it_runs() -> None:
             {
                 "uid": "s-1",
                 "state": "open",
-                "app_uid": "agent:chat-agent",
+                "agentspec_uid": "agent:chat-agent",
                 "agent": "chat-agent",
                 "runs_on": {"kind": "agentcore", "arn": "arn:aws:x"},
             }
@@ -118,9 +118,9 @@ def test_somebody_elses_open_session_is_refused_in_a_sentence() -> None:
             {
                 "uid": "s-2",
                 "state": "open",
-                "app_uid": "app-9",
+                "agentspec_uid": "app-9",
                 "deployment_uid": "dep-of-somebody-else",
-                "agent": "cog-crawler",
+                "agent": "crawler",
                 "runs_on": {"kind": "runtime", "uid": "theirs"},
             }
         ],
@@ -182,18 +182,18 @@ def test_an_applications_open_session_is_joined_with_no_launch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from agent_runtimes.chat import tux
-    from agent_runtimes.commands import apps
+    from agent_runtimes.commands import agentspecs as apps
 
     joined = _joined()
     monkeypatch.setattr(
         apps,
         "resumed_application",
-        lambda app_uid: (
+        lambda agentspec_uid: (
             {
                 "id": "decide",
                 "name": "Decide",
                 "kind": "chat",
-                "agent": "chat-agent",
+                "extends": "chat-agent",
             },
             "",
         ),
@@ -220,7 +220,7 @@ def test_an_applications_open_session_is_joined_with_no_launch(
 
     monkeypatch.setattr(tux, "run_tux", run_tux)
     monkeypatch.setattr(launch, "interactive", lambda: True)
-    apps.resume_application_session(
+    apps.resume_agent_session(
         "decide", "01M78A", cloud=True, runtime="pool-runtime-7"
     )
     assert ran and ran[0][2:] == ("01M78A", "pool-runtime-7")

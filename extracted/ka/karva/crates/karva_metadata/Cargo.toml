@@ -1,0 +1,46 @@
+[package]
+name = "karva_metadata"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "Project configuration and config file parsing for Karva."
+homepage.workspace = true
+documentation.workspace = true
+repository.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[package.metadata.cargo-shear]
+ignored = ["ruff_options_metadata"]
+
+[features]
+schemars = ["dep:schemars", "karva_logging/schemars"]
+
+[dependencies]
+karva_combine = { workspace = true }
+karva_logging = { workspace = true }
+karva_macros = { workspace = true }
+karva_version = { workspace = true }
+
+camino = { workspace = true }
+fs-err = { workspace = true }
+globset = { workspace = true }
+regex = { workspace = true }
+ruff_options_metadata = { workspace = true }
+ruff_python_ast = { workspace = true }
+ruff_python_stdlib = { workspace = true }
+schemars = { workspace = true, optional = true }
+semver = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+toml = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+indoc = { workspace = true }
+insta = { workspace = true }
+rstest = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

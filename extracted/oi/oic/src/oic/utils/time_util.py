@@ -12,18 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Implement some usefull functions when dealing with validity of different types of information."""
+
 import calendar
 import re
 import sys
 import time
-from datetime import datetime
-from datetime import timedelta
-from typing import Dict
+from datetime import datetime, timedelta, timezone
 
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
-TIME_FORMAT_WITH_FRAGMENT = re.compile(
-    r"^(\d{4,4}-\d{2,2}-\d{2,2}T\d{2,2}:\d{2,2}:\d{2,2})\.\d*Z$"
-)
+TIME_FORMAT_WITH_FRAGMENT = re.compile(r"^(\d{4,4}-\d{2,2}-\d{2,2}T\d{2,2}:\d{2,2}:\d{2,2})\.\d*Z$")
 
 
 class TimeUtilError(Exception):
@@ -80,7 +77,7 @@ def parse_duration(duration):
     assert duration[index] == "P"  # nosec
     index += 1
 
-    dic: Dict[str, float] = dict([(typ, 0) for (code, typ) in D_FORMAT])
+    dic: dict[str, float] = {typ: 0 for (code, typ) in D_FORMAT}
 
     for code, typ in D_FORMAT:
         if duration[index] == "-":
@@ -97,16 +94,14 @@ def parse_duration(duration):
                 mod = duration[index:].index(code)
                 try:
                     dic[typ] = int(duration[index : index + mod])
-                except ValueError:
+                except ValueError as err:
                     if code == "S":
                         try:
                             dic[typ] = float(duration[index : index + mod])
-                        except ValueError:
-                            raise TimeUtilError("Not a float")
+                        except ValueError as err2:
+                            raise TimeUtilError("Not a float") from err2
                     else:
-                        raise TimeUtilError(
-                            "Fractions not allow on anything byt seconds"
-                        )
+                        raise TimeUtilError("Fractions not allow on anything byt seconds") from err
                 index = mod + index + 1
             except ValueError:
                 dic[typ] = 0
@@ -159,9 +154,7 @@ def add_duration(tid, duration):
             month = modulo(temp, 1, 13)
             year += f_quotient(temp, 1, 13)
 
-        return time.localtime(
-            time.mktime((year, month, days, hour, minutes, secs, 0, 0, -1))
-        )
+        return time.localtime(time.mktime((year, month, days, hour, minutes, secs, 0, 0, -1)))
     else:
         pass
 
@@ -169,11 +162,8 @@ def add_duration(tid, duration):
 # ---------------------------------------------------------------------------
 
 
-def time_in_a_while(
-    days=0, seconds=0, microseconds=0, milliseconds=0, minutes=0, hours=0, weeks=0
-):
-    """
-    Return time in a future.
+def time_in_a_while(days=0, seconds=0, microseconds=0, milliseconds=0, minutes=0, hours=0, weeks=0):
+    """Return time in a future.
 
     format of timedelta::
         timedelta([days[, seconds[, microseconds[, milliseconds[,
@@ -182,14 +172,11 @@ def time_in_a_while(
     :return: UTC time
     """
     delta = timedelta(days, seconds, microseconds, milliseconds, minutes, hours, weeks)
-    return datetime.utcnow() + delta
+    return datetime.now(timezone.utc) + delta
 
 
-def time_a_while_ago(
-    days=0, seconds=0, microseconds=0, milliseconds=0, minutes=0, hours=0, weeks=0
-):
-    """
-    Return time in past.
+def time_a_while_ago(days=0, seconds=0, microseconds=0, milliseconds=0, minutes=0, hours=0, weeks=0):
+    """Return time in past.
 
     format of timedelta::
         timedelta([days[, seconds[, microseconds[, milliseconds[,
@@ -205,7 +192,7 @@ def time_a_while_ago(
     :return: datetime instance
     """
     delta = timedelta(days, seconds, microseconds, milliseconds, minutes, hours, weeks)
-    return datetime.utcnow() - delta
+    return datetime.now(timezone.utc) - delta
 
 
 def in_a_while(
@@ -218,8 +205,7 @@ def in_a_while(
     weeks=0,
     time_format=TIME_FORMAT,
 ):
-    """
-    Return time in a future.
+    """Return time in a future.
 
     :param days:
     :param seconds:
@@ -234,9 +220,7 @@ def in_a_while(
     if not time_format:
         time_format = TIME_FORMAT
 
-    return time_in_a_while(
-        days, seconds, microseconds, milliseconds, minutes, hours, weeks
-    ).strftime(time_format)
+    return time_in_a_while(days, seconds, microseconds, milliseconds, minutes, hours, weeks).strftime(time_format)
 
 
 def a_while_ago(
@@ -249,8 +233,7 @@ def a_while_ago(
     weeks=0,
     time_format=TIME_FORMAT,
 ):
-    """
-    Return time in past.
+    """Return time in past.
 
     :param days:
     :param seconds:
@@ -262,17 +245,14 @@ def a_while_ago(
     :param time_format:
     :return: Formatet string
     """
-    return time_a_while_ago(
-        days, seconds, microseconds, milliseconds, minutes, hours, weeks
-    ).strftime(time_format)
+    return time_a_while_ago(days, seconds, microseconds, milliseconds, minutes, hours, weeks).strftime(time_format)
 
 
 # ---------------------------------------------------------------------------
 
 
 def shift_time(dtime, shift):
-    """
-    Add/delete an integer amount of seconds from a datetime specification.
+    """Add/delete an integer amount of seconds from a datetime specification.
 
     :param dtime: The datatime specification
     :param shift: The wanted time shift (+/-)
@@ -285,8 +265,7 @@ def shift_time(dtime, shift):
 
 
 def str_to_time(timestr, time_format=TIME_FORMAT):
-    """
-    Convert string to time according to TIME_FORMAT.
+    """Convert string to time according to TIME_FORMAT.
 
     :param timestr:
     :param time_format:
@@ -296,14 +275,14 @@ def str_to_time(timestr, time_format=TIME_FORMAT):
         return 0
     try:
         then = time.strptime(timestr, time_format)
-    except ValueError:  # assume it's a format problem
+    except ValueError as err:  # assume it's a format problem
         try:
             elem = TIME_FORMAT_WITH_FRAGMENT.match(timestr)
         except Exception as exc:
-            print("Exception: %s on %s" % (exc, timestr), file=sys.stderr)
+            print("Exception: {} on {}".format(exc, timestr), file=sys.stderr)
             raise
         if elem is None:
-            raise TimeUtilError("Error parsing time")
+            raise TimeUtilError("Error parsing time") from err
         then = time.strptime(elem.groups()[0] + "Z", TIME_FORMAT)
 
     return time.gmtime(calendar.timegm(then))
@@ -363,18 +342,15 @@ def later_than(after, before):
 
 
 def utc_time_sans_frac():
-    return int((datetime.utcnow() - datetime(1970, 1, 1)).total_seconds())
+    return int(datetime.now(timezone.utc).timestamp())
 
 
 def time_sans_frac():
-    return int("%d" % time.time())
+    return int(time.time())
 
 
-def epoch_in_a_while(
-    days=0, seconds=0, microseconds=0, milliseconds=0, minutes=0, hours=0, weeks=0
-):
-    """
-    Return the number of seconds since epoch a while from now.
+def epoch_in_a_while(days=0, seconds=0, microseconds=0, milliseconds=0, minutes=0, hours=0, weeks=0):
+    """Return the number of seconds since epoch a while from now.
 
     :param days:
     :param seconds:
@@ -385,7 +361,5 @@ def epoch_in_a_while(
     :param weeks:
     :return: Seconds since epoch (1970-01-01)
     """
-    dt = time_in_a_while(
-        days, seconds, microseconds, milliseconds, minutes, hours, weeks
-    )
-    return int((dt - datetime(1970, 1, 1)).total_seconds())
+    dt = time_in_a_while(days, seconds, microseconds, milliseconds, minutes, hours, weeks)
+    return int(dt.timestamp())

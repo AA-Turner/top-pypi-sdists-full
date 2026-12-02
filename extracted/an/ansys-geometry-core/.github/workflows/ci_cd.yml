@@ -1,0 +1,1083 @@
+name: GitHub CI
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    tags:
+      - "*"
+    branches:
+      - main
+
+env:
+  MAIN_PYTHON_VERSION: '3.14'
+  PACKAGE_NAME: 'ansys-geometry-core'
+  DOCUMENTATION_CNAME: 'geometry.docs.pyansys.com'
+  ANSRV_GEO_IMAGE: 'ghcr.io/ansys/geometry'
+  ANSRV_GEO_IMAGE_DOCS_TAG: ghcr.io/ansys/geometry:core-linux-latest
+  ANSRV_GEO_PORT: 700
+  ANSRV_GEO_LICENSE_SERVER: ${{ secrets.LICENSE_SERVER }}
+  GEO_CONT_NAME: ans_geo
+  RESET_IMAGE_CACHE: 2
+  IS_WORKFLOW_RUNNING: True
+  ARTIFACTORY_VERSION: v272
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: read # Needs access to the Geometry docker image
+
+jobs:
+  update-changelog:
+    name: "Update CHANGELOG (on release)"
+    if: github.event_name == 'push' && contains(github.ref, 'refs/tags')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Required to create the changelog on the release branch
+      pull-requests: write # Required to create on main the associated PR with the changelog
+    steps:
+      - uses: ansys/actions/doc-deploy-changelog@f5e1481b9c128197a30d1dc1dfc52b8cd6865555 # v11.1.5
+        with:
+          token: ${{ secrets.PYANSYS_CI_BOT_TOKEN }}
+          bot-user: ${{ secrets.PYANSYS_CI_BOT_USERNAME }}
+          bot-email: ${{ secrets.PYANSYS_CI_BOT_EMAIL }}
+
+  vulnerabilities:
+    name: Vulnerabilities
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ansys/actions/check-vulnerabilities@f5e1481b9c128197a30d1dc1dfc52b8cd6865555 # v11.1.5
+        with:
+          python-version: ${{ env.MAIN_PYTHON_VERSION }}
+          python-package-name: ${{ env.PACKAGE_NAME }}
+          token: ${{ secrets.PYANSYS_CI_BOT_TOKEN }}
+          dev-mode: ${{ github.ref != 'refs/heads/main' }}
+
+  actions-security:
+    name: Actions Security
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ansys/actions/check-actions-security@f5e1481b9c128197a30d1dc1dfc52b8cd6865555 # v11.1.5
+        with:
+          generate-summary: true
+          token: ${{ secrets.GITHUB_TOKEN }}
+          auditing-level: 'high'
+
+  pr-name:
+    if: github.event_name == 'pull_request'
+    name: Check the name of the PR
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check commit name
+        uses: ansys/actions/check-pr-title@f5e1481b9c128197a30d1dc1dfc52b8cd6865555 # v11.1.5
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  docs-style:
+    name: Documentation Style Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: PyAnsys documentation style checks
+        uses: ansys/actions/doc-style@f5e1481b9c128197a30d1dc1dfc52b8cd6865555 # v11.1.5
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  smoke-tests:
+    name: Build and Smoke tests
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ['3.12', '3.13', '3.14']
+        target: ['', 'all']
+        should-release:
+          - ${{ github.event_name == 'push' && contains(github.ref, 'refs/tags') }}
+        exclude:
+          - should-release: false
+            os: macos-latest
+    steps:
+      - name: Build wheelhouse and perform smoke test
+        uses: ansys/actions/build-wheelhouse@f5e1481b9c128197a30d1dc1dfc52b8cd6865555 # v11.1.5
+        with:
+          library-name: ${{ env.PACKAGE_NAME }}
+          operating-system: ${{ matrix.os }}
+          python-version: ${{ matrix.python-version }}
+          target: ${{ matrix.target }}
+
+  docker-style:
+    name: Docker Style Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: PyAnsys documentation style checks
+        uses: ansys/actions/docker-style@f5e1481b9c128197a30d1dc1dfc52b8cd6865555 # v11.1.5
+        with:
+          directory: docker
+          recursive: true
+
+  manifests:
+    name: Check Docker manifests
+    runs-on: ubuntu-latest
+    outputs:
+      skip_core_windows: ${{ steps.services.outputs.skip_core_windows }}
+      skip_core_linux: ${{ steps.services.outputs.skip_core_linux }}
+    strategy:
+      matrix:
+        include:
+          - container-stable: "core-windows-latest"
+            container-unstable: "core-windows-latest-unstable"
+            service: "core_windows"
+            service-name: "Windows Core Service"
+          - container-stable: "core-linux-latest"
+            container-unstable: "core-linux-latest-unstable"
+            service: "core_linux"
+            service-name: "Linux Core Service"
+    steps:
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check ${{ matrix.service-name }} manifest
+        env:
+          CONTAINER_STABLE: ${{ matrix.container-stable }}
+          CONTAINER_UNSTABLE: ${{ matrix.container-unstable }}
+          SERVICE: ${{ matrix.service }}
+          SERVICE_NAME: ${{ matrix.service-name }}
+        id: services
+        run: |
+          docker manifest inspect ghcr.io/ansys/geometry:${CONTAINER_STABLE} > ${CONTAINER_STABLE}.json
+          docker manifest inspect ghcr.io/ansys/geometry:${CONTAINER_UNSTABLE} > ${CONTAINER_UNSTABLE}.json || true
+
+          # Verify that the unstable manifest exists - otherwise create an empty file
+          if [ ! -f ${CONTAINER_UNSTABLE}.json ]; then
+            touch ${CONTAINER_UNSTABLE}.json
+          fi
+
+          # Check if the manifests are the same (and if so, create an output that will skip the next job)
+          if diff ${CONTAINER_STABLE}.json ${CONTAINER_UNSTABLE}.json; then
+            echo "${SERVICE_NAME} container manifests are the same... skipping"
+            echo "skip_${SERVICE}=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "${SERVICE_NAME} container manifests are different"
+            echo "skip_${SERVICE}=0" >> "$GITHUB_OUTPUT"
+          fi
+
+  testing-windows:
+    name: Testing and coverage (Windows) (${{ matrix.tracker-label }}, ${{ matrix.docker-image }})
+    needs: [smoke-tests, manifests]
+    runs-on: windows-latest
+    continue-on-error: ${{ matrix.experimental }}
+    env:
+      SKIP_UNSTABLE: false
+    strategy:
+      fail-fast: false
+      matrix:
+        use-tracker: ["no", "yes"]
+        docker-image: ["core-windows-latest", "core-windows-latest-unstable"]
+        include:
+          # Add tracker-label based on use-tracker
+          # Add experimental flag based on docker-image
+          - use-tracker: "no"
+            tracker-label: "Without tracker"
+          - use-tracker: "yes"
+            tracker-label: "With tracker"
+          - docker-image: "core-windows-latest"
+            experimental: false
+          - docker-image: "core-windows-latest-unstable"
+            experimental: true
+
+    steps:
+      - name: Calculate SKIP_UNSTABLE
+        if: matrix.experimental
+        env:
+          VARS_SKIP_UNSTABLE_CONTAINERS_TEMPORARILY: ${{ vars.SKIP_UNSTABLE_CONTAINERS_TEMPORARILY }}
+          SKIP_CORE_WINDOWS: ${{ needs.manifests.outputs.skip_core_windows }}
+          DOCKER_IMAGE: ${{ matrix.docker-image }}
+        run: |
+          # Choose the manifests output to consider based on the matrix value
+          if ("$env:DOCKER_IMAGE" -eq "core-windows-latest-unstable") {
+            $ImagesAreEqual = $env:SKIP_CORE_WINDOWS
+          } else {
+            Write-Output "Unknown docker image"
+            exit 1
+          }
+
+          $A = $env:VARS_SKIP_UNSTABLE_CONTAINERS_TEMPORARILY -eq 1
+          $B = $ImagesAreEqual -eq 1
+
+          # Calculate the logical expression
+          $Result = ($A -or $B).ToString().ToLower()
+
+          # Export it as an environment variable with true/false value
+          Write-Output "SKIP_UNSTABLE=$Result" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Output "SKIP_UNSTABLE will be: $Result"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.SKIP_UNSTABLE == 'false'
+        with:
+          persist-credentials: false
+
+      - name: Setup UV
+        if: env.SKIP_UNSTABLE == 'false'
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: ${{ env.MAIN_PYTHON_VERSION }}
+          activate-environment: true
+          # Cache poisoning prevention is already active - zizmor is not capturing it properly
+          enable-cache: ${{ !startsWith(github.ref, 'refs/tags/') }} # zizmor: ignore[cache-poisoning]
+
+      - name: Set up headless display
+        if: env.SKIP_UNSTABLE == 'false'
+        uses: pyvista/setup-headless-display-action@10e6efb97af3cd1523828f0e22c39f0e4567f3e4 # v5.2.0
+
+      - name: Install packages for testing
+        if: env.SKIP_UNSTABLE == 'false'
+        run: uv sync --group tests
+
+      - name: Ensure Docker service is running
+        if: env.SKIP_UNSTABLE == 'false'
+        run: |
+          $maxRetries = 6
+          for ($i = 1; $i -le $maxRetries; $i++) {
+            Start-Service docker -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 10
+            if ((docker info 2>&1 | Out-String) -notmatch 'error') { break }
+            if ($i -eq $maxRetries) { Write-Error "Docker failed to start after $maxRetries attempts"; exit 1 }
+            Write-Host "Docker not ready yet (attempt $i/$maxRetries), retrying..."
+          }
+          Write-Host "Docker is ready"
+
+      - name: Login to GitHub Container Registry
+        if: env.SKIP_UNSTABLE == 'false'
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download Geometry service container (if needed)
+        if: env.SKIP_UNSTABLE == 'false'
+        env:
+          FULL_IMAGE_NAME: "${{ env.ANSRV_GEO_IMAGE }}:${{ matrix.docker-image }}"
+        run: |
+          Write-Host "Pulling Docker image: $env:FULL_IMAGE_NAME"
+          docker pull $env:FULL_IMAGE_NAME
+
+      - name: Start Geometry service and verify start
+        if: env.SKIP_UNSTABLE == 'false'
+        env:
+          FULL_IMAGE_NAME: "${{ env.ANSRV_GEO_IMAGE }}:${{ matrix.docker-image }}"
+          PORT_MAPPING: "${{ env.ANSRV_GEO_PORT }}:50051"
+          TRANSPORT_MODE_SELECTION: ${{ secrets.TRANSPORT_MODE_SELECTION }}
+        run: |
+          # Write command to file launch.txt for sanitizing purposes
+          echo "docker run --detach --name $env:GEO_CONT_NAME -e LICENSE_SERVER=$env:ANSRV_GEO_LICENSE_SERVER -p $env:PORT_MAPPING -v $env:GITHUB_WORKSPACE\tests\integration\files:C:\test-files $env:FULL_IMAGE_NAME $env:TRANSPORT_MODE_SELECTION" | Out-File -FilePath launch.txt
+          # Read the file and execute the command
+          $command = Get-Content -Path launch.txt | Select-String -Pattern "docker run"
+          Invoke-Expression $command.Line
+          # Make the container-internal path available to the Python test process
+          "ANSYS_GEOMETRY_TEST_FILES=C:/test-files" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Start-Sleep -Seconds 10
+          uv run python -c "from ansys.geometry.core.connection.validate import validate; validate()"
+
+      - name: Restore images cache
+        if: env.SKIP_UNSTABLE == 'false'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .\tests\integration\image_cache
+          key: pyvista-image-cache-${{ runner.os }}-v-${{ env.RESET_IMAGE_CACHE }}-${{ hashFiles('pyproject.toml') }}
+          restore-keys: pyvista-image-cache-${{ runner.os }}-v-${{ env.RESET_IMAGE_CACHE }}
+          lookup-only: false # zizmor: ignore[cache-poisoning]
+
+      - name: Testing
+        if: env.SKIP_UNSTABLE == 'false'
+        env:
+          USE_TRACKER: ${{ matrix.use-tracker }}
+        run: uv run pytest -v --use-tracker=$env:USE_TRACKER
+
+      - name: Upload integration test logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: integration-test-logs-${{ matrix.docker-image }}-${{ matrix.use-tracker }}
+          path: tests/integration/logs/integration_tests_logs.txt
+          retention-days: 7
+
+      - name: Upload PyVista generated images (cache and results)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pytest-pyvista-images-${{ matrix.docker-image }}-${{ matrix.use-tracker }}
+          path: tests/integration/image_cache
+          retention-days: 7
+
+      - name: Upload Coverage Results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          include-hidden-files: true
+          name: coverage-html-${{ matrix.docker-image }}-${{ matrix.use-tracker }}
+          path: .cov/html
+          retention-days: 7
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.docker-image == 'core-windows-latest'
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+        with:
+          files: .cov/xml
+
+      - name: Stop the Geometry service
+        if: always()
+        run: |
+          if ( "$env:SKIP_UNSTABLE" -match 'false')
+          {
+            docker stop $env:GEO_CONT_NAME
+            docker logs $env:GEO_CONT_NAME
+            docker rm $env:GEO_CONT_NAME
+          }
+
+  docs:
+    name: Documentation
+    needs: [docs-style]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up headless display
+        uses: pyvista/setup-headless-display-action@10e6efb97af3cd1523828f0e22c39f0e4567f3e4 # v5.2.0
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull and launch geometry service
+        env:
+          TRANSPORT_MODE_SELECTION: ${{ secrets.TRANSPORT_MODE_SELECTION }}
+        run: |
+          docker pull ${ANSRV_GEO_IMAGE_DOCS_TAG}
+          docker run --detach --name ${GEO_CONT_NAME} -e LICENSE_SERVER=${ANSRV_GEO_LICENSE_SERVER} -p ${ANSRV_GEO_PORT}:50051 ${ANSRV_GEO_IMAGE_DOCS_TAG} ${TRANSPORT_MODE_SELECTION}
+
+      - name: Run Ansys documentation building action
+        uses: ansys/actions/doc-build@f5e1481b9c128197a30d1dc1dfc52b8cd6865555 # v11.1.5
+        with:
+          python-version: ${{ env.MAIN_PYTHON_VERSION }}
+          add-pdf-html-docs-as-assets: false
+          needs-quarto: false
+          dependencies: 'pandoc texlive-xetex texlive-fonts-recommended texlive-fonts-extra texlive-latex-extra texlive-science
+            texlive-luatex lmodern latexmk'
+          sphinxopts: '-j 1 -W --color'
+          group-dependencies-name: "doc"
+
+      - name: Stop the Geometry service
+        if: always()
+        run: |
+          docker stop ${GEO_CONT_NAME}
+          docker logs ${GEO_CONT_NAME}
+          docker rm ${GEO_CONT_NAME}
+
+  doc-deploy-pr:
+    name: Deploy PR documentation
+    if: contains(github.event.pull_request.labels.*.name, 'deploy-pr-doc')
+    needs: [docs]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Needed to update files on the gh-pages branch
+      pull-requests: write # Needed to create deployment comments on PRs
+    steps:
+      - uses: ansys/actions/doc-deploy-pr@f5e1481b9c128197a30d1dc1dfc52b8cd6865555 # v11.1.5
+        with:
+          bot-user: ${{ secrets.PYANSYS_CI_BOT_USERNAME }}
+          bot-email: ${{ secrets.PYANSYS_CI_BOT_EMAIL }}
+          cname: ${{ env.DOCUMENTATION_CNAME }}
+          maximum-pr-doc-deployments: 5
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  testing-linux:
+    name: Testing and coverage (Linux) (${{ matrix.tracker-label }}, ${{ matrix.docker-image }})
+    needs: [smoke-tests, manifests]
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.experimental }}
+    env:
+      SKIP_UNSTABLE: false
+    strategy:
+      fail-fast: false
+      matrix:
+        use-tracker: ["no", "yes"]
+        docker-image: ["core-linux-latest", "core-linux-latest-unstable"]
+        include:
+          # Add tracker-label based on use-tracker
+          # Add experimental flag based on docker-image
+          - use-tracker: "no"
+            tracker-label: "Without tracker"
+          - use-tracker: "yes"
+            tracker-label: "With tracker"
+          - docker-image: "core-linux-latest"
+            experimental: false
+          - docker-image: "core-linux-latest-unstable"
+            experimental: true
+
+    steps:
+      - name: Calculate SKIP_UNSTABLE
+        if: matrix.experimental
+        env:
+          DOCKER_IMAGE: ${{ matrix.docker-image }}
+          SKIP_CORE_LINUX: ${{ needs.manifests.outputs.skip_core_linux }}
+          VARS_SKIP_UNSTABLE_CONTAINERS_TEMPORARILY: ${{ vars.SKIP_UNSTABLE_CONTAINERS_TEMPORARILY}}
+        run: |
+          # Choose the manifests output to consider (for Core service)
+          # based on the matrix value
+          if [[ "${DOCKER_IMAGE}" == "core-linux-latest-unstable" ]]; then
+            ImagesAreEqual=${SKIP_CORE_LINUX}
+          else
+            echo "Unknown docker image"
+            exit 1
+          fi
+
+          A=$([[ "${VARS_SKIP_UNSTABLE_CONTAINERS_TEMPORARILY}" == "1" ]] && echo true || echo false)
+          B=$([[ "$ImagesAreEqual" == "1" ]] && echo true || echo false)
+
+          # Calculate the logical expression
+          Result=$([[ "$A" == true || "$B" == true ]] && echo true || echo false)
+
+          # Export it as an environment variable with true/false value
+          echo "SKIP_UNSTABLE=$Result" >> $GITHUB_ENV
+          echo "SKIP_UNSTABLE will be: $Result"
+
+      - name: Set up headless display
+        if: env.SKIP_UNSTABLE == 'false'
+        uses: pyvista/setup-headless-display-action@10e6efb97af3cd1523828f0e22c39f0e4567f3e4 # v5.2.0
+
+      - name: Login in Github Container registry
+        if: env.SKIP_UNSTABLE == 'false'
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull and launch geometry service
+        if: env.SKIP_UNSTABLE == 'false'
+        env:
+          FULL_IMAGE_NAME: "${{ env.ANSRV_GEO_IMAGE }}:${{ matrix.docker-image }}"
+          TRANSPORT_MODE_SELECTION: ${{ secrets.TRANSPORT_MODE_SELECTION }}
+        run: |
+          echo "Pulling Docker image: ${FULL_IMAGE_NAME}"
+          docker pull ${FULL_IMAGE_NAME}
+          docker run --detach --name ${GEO_CONT_NAME} -e LICENSE_SERVER=${ANSRV_GEO_LICENSE_SERVER} -p ${ANSRV_GEO_PORT}:50051 ${FULL_IMAGE_NAME} ${TRANSPORT_MODE_SELECTION}
+
+      - name: Checkout repository
+        if: env.SKIP_UNSTABLE == 'false'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Copy test files into geometry service container
+        if: env.SKIP_UNSTABLE == 'false'
+        run: |
+          docker cp tests/integration/files/. ${GEO_CONT_NAME}:/test-files
+          echo "ANSYS_GEOMETRY_TEST_FILES=/test-files" >> $GITHUB_ENV
+
+      - name: Restore images cache
+        if: env.SKIP_UNSTABLE == 'false'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tests/integration/image_cache
+          key: pyvista-image-cache-${{ runner.os }}-v-${{ env.RESET_IMAGE_CACHE }}-${{ hashFiles('pyproject.toml') }}
+          restore-keys: pyvista-image-cache-${{ runner.os }}-v-${{ env.RESET_IMAGE_CACHE }}
+          lookup-only: false # zizmor: ignore[cache-poisoning]
+
+      - name: Run pytest
+        if: env.SKIP_UNSTABLE == 'false'
+        uses: ansys/actions/tests-pytest@f5e1481b9c128197a30d1dc1dfc52b8cd6865555 # v11.1.5
+        env:
+          ALLOW_PLOTTING: true
+        with:
+          python-version: ${{ env.MAIN_PYTHON_VERSION }}
+          pytest-extra-args: "--use-tracker=${{ matrix.use-tracker }}"
+          checkout: false
+          randomize: true
+          group-dependencies-name: "tests"
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.docker-image == 'core-linux-latest'
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+        with:
+          files: .cov/xml
+
+      - name: Upload integration test logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: integration-test-logs-${{ matrix.docker-image }}-${{ matrix.use-tracker }}
+          path: tests/integration/logs/integration_tests_logs.txt
+          retention-days: 7
+
+      - name: Upload PyVista generated images (cache and results)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pytest-pyvista-images-${{ matrix.docker-image }}-${{ matrix.use-tracker }}
+          path: tests/integration/image_cache
+          retention-days: 7
+
+      - name: Stop the Geometry service
+        if: always()
+        run: |
+          if [[ ${SKIP_UNSTABLE} == 'false' ]];
+          then
+            docker stop ${GEO_CONT_NAME}
+            docker logs ${GEO_CONT_NAME}
+            docker rm ${GEO_CONT_NAME}
+          fi
+
+  testing-min-reqs:
+    name: Testing with minimum requirements
+    needs: [smoke-tests]
+    runs-on: ubuntu-latest
+    env:
+      ANSRV_GEO_IMAGE_MINREQS: 'ghcr.io/ansys/geometry:core-linux-latest'
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.12', '3.13', '3.14']
+    steps:
+      - name: Set up headless display
+        uses: pyvista/setup-headless-display-action@10e6efb97af3cd1523828f0e22c39f0e4567f3e4 # v5.2.0
+
+      - name: Login in Github Container registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup UV
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: ${{ matrix.python-version }}
+          activate-environment: true
+          # Cache poisoning prevention is already active - zizmor is not capturing it properly
+          enable-cache: ${{ !startsWith(github.ref, 'refs/tags/') }} # zizmor: ignore[cache-poisoning]
+
+      - name: Install minimum requirements
+        run: uv sync --extra all --group tests-minimal
+
+      - name: Start Geometry service and verify start
+        env:
+          TRANSPORT_MODE_SELECTION: ${{ secrets.TRANSPORT_MODE_SELECTION }}
+        run: |
+          docker pull ${ANSRV_GEO_IMAGE_MINREQS}
+          docker run --detach --name ${GEO_CONT_NAME} -e LICENSE_SERVER=${ANSRV_GEO_LICENSE_SERVER} -p ${ANSRV_GEO_PORT}:50051 ${ANSRV_GEO_IMAGE_MINREQS} ${TRANSPORT_MODE_SELECTION}
+          python -c "from ansys.geometry.core.connection.validate import validate; validate()"
+
+      - name: Copy test files into geometry service container
+        run: |
+          docker cp tests/integration/files/. ${GEO_CONT_NAME}:/test-files
+          echo "ANSYS_GEOMETRY_TEST_FILES=/test-files" >> $GITHUB_ENV
+
+      - name: Run pytest
+        run: uv run pytest -v
+
+      - name: Stop the Geometry service
+        if: always()
+        run: |
+          docker stop ${GEO_CONT_NAME}
+          docker logs ${GEO_CONT_NAME}
+          docker rm ${GEO_CONT_NAME}
+
+  testing-no-graphics:
+    name: Testing with minimum requirements (no graphics)
+    needs: [smoke-tests]
+    runs-on: ubuntu-latest
+    env:
+      ANSRV_GEO_IMAGE_MINREQS: 'ghcr.io/ansys/geometry:core-linux-latest'
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.12', '3.14']
+    steps:
+      - name: Login in Github Container registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python ${{ matrix.python-version }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install minimum requirements
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e . --group tests-minimal
+          # Uninstall pytest-pyvista (not needed for these tests)
+          pip uninstall -y pytest-pyvista
+          # Installing docker (needed for the tests)
+          pip install docker
+
+      - name: Start Geometry service and verify start
+        env:
+          TRANSPORT_MODE_SELECTION: ${{ secrets.TRANSPORT_MODE_SELECTION }}
+        run: |
+          docker pull ${ANSRV_GEO_IMAGE_MINREQS}
+          docker run --detach --name ${GEO_CONT_NAME} -e LICENSE_SERVER=${ANSRV_GEO_LICENSE_SERVER} -p ${ANSRV_GEO_PORT}:50051 ${ANSRV_GEO_IMAGE_MINREQS} ${TRANSPORT_MODE_SELECTION}
+          python -c "from ansys.geometry.core.connection.validate import validate; validate()"
+
+      - name: Copy test files into geometry service container
+        run: |
+          docker cp tests/integration/files/. ${GEO_CONT_NAME}:/test-files
+          echo "ANSYS_GEOMETRY_TEST_FILES=/test-files" >> $GITHUB_ENV
+
+      - name: Run pytest
+        run: pytest -v -c pytest-nographics.ini
+
+      - name: Stop the Geometry service
+        if: always()
+        run: |
+          docker stop ${GEO_CONT_NAME}
+          docker logs ${GEO_CONT_NAME}
+          docker rm ${GEO_CONT_NAME}
+
+  package:
+    name: Package library
+    needs: [testing-windows, testing-linux, testing-min-reqs, testing-no-graphics, docs]
+    runs-on: ubuntu-latest
+    permissions:
+      attestations: write # Required to upload provenance attestations
+      contents: read
+      id-token: write # Required for OIDC authentication to upload provenance attestations
+    steps:
+      - name: Build library source and wheel artifacts
+        uses: ansys/actions/build-library@f5e1481b9c128197a30d1dc1dfc52b8cd6865555 # v11.1.5
+        with:
+          library-name: ${{ env.PACKAGE_NAME }}
+          python-version: ${{ env.MAIN_PYTHON_VERSION }}
+          attest-provenance: true
+
+  # =================================================================================================
+  # vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv    RUNNING ON SELF-HOSTED RUNNER    vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
+  # =================================================================================================
+
+  fetch-release-artifacts:
+    name: Fetch release artifacts
+    needs: [testing-windows, testing-linux, docs]
+    if: github.event_name == 'push' && contains(github.ref, 'refs/tags')
+    runs-on:
+      group: ansys-network
+      labels: [Windows, pygeometry]
+    env:
+      REUSE_LAST_ARTIFACTS: ${{ vars.REUSE_LAST_ARTIFACTS == 1 }}
+
+    steps:
+      - name: Check out repository pyansys-geometry-binaries
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 'ansys/pyansys-geometry-binaries'
+          token: ${{ secrets.BINARIES_TOKEN }}
+          persist-credentials: true
+
+      - name: Download binaries (if conditions met)
+        if: env.REUSE_LAST_ARTIFACTS == 'false'
+        env:
+          ARTIFACTORY_URL: ${{ secrets.ARTIFACTORY_URL }}
+          ARTIFACTORY_KEY: ${{ secrets.ARTIFACTORY_KEY }}
+        run: |
+          curl.exe -X GET -H "X-JFrog-Art-Api: $env:ARTIFACTORY_KEY" $env:ARTIFACTORY_URL/$env:ARTIFACTORY_VERSION/DockerCoreWindows.zip --output windows-core-binaries.zip
+          curl.exe -X GET -H "X-JFrog-Art-Api: $env:ARTIFACTORY_KEY" $env:ARTIFACTORY_URL/$env:ARTIFACTORY_VERSION/DockerCoreLinux.zip --output linux-core-binaries.zip
+
+      - name: Reuse last binaries (if conditions met)
+        if: env.REUSE_LAST_ARTIFACTS == 'true'
+        env:
+          VERSION_WITH_PREFIX: ${{ github.ref_name }}
+        run: |
+          # We are on a Windows machine. We need to copy the binaries from the previous tag,
+          # based on the current tag. We will also remove the trailing "v" from the tag. This will give
+          # us the folder from where we need to copy the binaries.
+          $env:VERSION=$env:VERSION_WITH_PREFIX.substring(1)
+          $env:PREVIOUS_VERSION=$env:VERSION.substring(0, $env:VERSION.Length - 1)
+          $env:PREVIOUS_PATCH_VERSION_NUMBER=$env:VERSION.substring($env:VERSION.Length - 1)
+          $env:PREVIOUS_PATCH_VERSION_NUMBER=[int]$env:PREVIOUS_PATCH_VERSION_NUMBER - 1
+          $env:PREVIOUS_VERSION=$env:PREVIOUS_VERSION + $env:PREVIOUS_PATCH_VERSION_NUMBER
+          # Fetch the LFS files from the previous version
+          git lfs fetch origin --include="$env:PREVIOUS_VERSION/*"
+          git lfs checkout $env:PREVIOUS_VERSION
+          # Copy the binaries from the previous version
+          cp ./$env:PREVIOUS_VERSION/windows-core-binaries.zip windows-core-binaries.zip
+          cp ./$env:PREVIOUS_VERSION/linux-core-binaries.zip linux-core-binaries.zip
+
+      - name: Upload Linux Core service binaries as workflow artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-core-binaries.zip
+          path: linux-core-binaries.zip
+          retention-days: 1
+
+      - name: Upload Windows Core service binaries as workflow artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-core-binaries.zip
+          path: windows-core-binaries.zip
+          retention-days: 1
+
+      - name: Publish the binaries to private repo
+        env:
+          VERSION_WITH_PREFIX: ${{ github.ref_name }}
+          BINARIES_EMAIL: ${{ secrets.BINARIES_EMAIL }}
+          BINARIES_USERNAME: ${{ secrets.BINARIES_USERNAME }}
+        run: |
+          $env:VERSION=$env:VERSION_WITH_PREFIX.substring(1)
+          mkdir $env:VERSION -ErrorAction SilentlyContinue
+          Remove-Item -Recurse -Force .\$env:VERSION\*
+          mv windows-core-binaries.zip .\$env:VERSION\
+          mv linux-core-binaries.zip .\$env:VERSION\
+          git config user.email $env:BINARIES_EMAIL
+          git config user.name $env:BINARIES_USERNAME
+          git add *
+          git commit -m "adding binaries for $env:VERSION_WITH_PREFIX"
+          git push origin main
+
+  build-windows-container:
+    name: Building Geometry Service - Windows
+    runs-on: [self-hosted, Windows, pygeometry]
+    needs: [fetch-release-artifacts]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: "coreservice"
+            docker-file: "windows-core-dockerfile.zip"
+            zip-file: "windows-core-binaries.zip"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up headless display
+        uses: pyvista/setup-headless-display-action@10e6efb97af3cd1523828f0e22c39f0e4567f3e4 # v5.2.0
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.MAIN_PYTHON_VERSION }}
+
+      - name: Download Windows binaries for ${{ matrix.mode }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.zip-file }}
+          path: docker/${{ matrix.zip-file }}
+
+      - name: Build Docker image
+        working-directory: docker
+        env:
+          BUILD_MODE: ${{ matrix.mode }}
+        run: |
+          docker build -f windows/$env:BUILD_MODE/Dockerfile.net10 -t ghcr.io/ansys/geometry:windows-tmp .
+
+      - name: Check location of self-hosted runner and define license server accordingly
+        if: runner.name == 'pygeometry-ci-2'
+        env:
+          LICENSE_SERVER_INTERNAL: ${{ secrets.LICENSE_SERVER_INTERNAL }}
+        run: |
+          echo "ANSRV_GEO_LICENSE_SERVER=$env:LICENSE_SERVER_INTERNAL" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Validate connection using PyAnsys Geometry
+        run: |
+          python -m venv .venv
+          .\.venv\Scripts\Activate.ps1
+          python -m pip install --upgrade pip
+          pip install -e . --group tests
+
+      - name: Restore images cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .\tests\integration\image_cache
+          key: pyvista-image-cache-${{ runner.os }}-v-${{ env.RESET_IMAGE_CACHE }}-${{ hashFiles('pyproject.toml') }}
+          restore-keys: pyvista-image-cache-${{ runner.os }}-v-${{ env.RESET_IMAGE_CACHE }}
+          lookup-only: false # zizmor: ignore[cache-poisoning]
+
+      - name: Start Geometry service and verify start
+        env:
+          TRANSPORT_MODE_SELECTION: ${{ secrets.TRANSPORT_MODE_SELECTION }}
+          PORT_MAPPING: "${{ env.ANSRV_GEO_PORT }}:50051"
+        run: |
+          .\.venv\Scripts\Activate.ps1
+          # Write command to file launch.txt for sanitizing purposes
+          echo "docker run --detach --name $env:GEO_CONT_NAME -e LICENSE_SERVER=$env:ANSRV_GEO_LICENSE_SERVER -p $env:PORT_MAPPING -v $env:GITHUB_WORKSPACE\tests\integration\files:C:\test-files ghcr.io/ansys/geometry:windows-tmp $env:TRANSPORT_MODE_SELECTION" | Out-File -FilePath launch.txt
+          # Read the file and execute the command
+          $command = Get-Content -Path launch.txt | Select-String -Pattern "docker run"
+          Invoke-Expression $command.Line
+          # Make the container-internal path available to the Python test process
+          "ANSYS_GEOMETRY_TEST_FILES=C:/test-files" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Start-Sleep -Seconds 10
+          python -c "from ansys.geometry.core.connection.validate import validate; validate()"
+
+      - name: Testing
+        id: pytest
+        timeout-minutes: 20 # On Windows self-hosted runners, sometimes hangs on cleanup after all tests pass
+        continue-on-error: true
+        run: |
+          .\.venv\Scripts\Activate.ps1
+          pytest -v --use-existing-service=yes --junit-xml=test-results.xml
+
+      - name: Check test results
+        if: steps.pytest.outcome == 'failure'
+        run: |
+          if (-not (Test-Path test-results.xml)) {
+            Write-Error "No test results found - pytest was killed before writing results"
+            exit 1
+          }
+          $failures = (Select-Xml -Path test-results.xml -XPath '//testsuite/@failures' | ForEach-Object { [int]$_.Node.Value } | Measure-Object -Sum).Sum
+          $errors = (Select-Xml -Path test-results.xml -XPath '//testsuite/@errors' | ForEach-Object { [int]$_.Node.Value } | Measure-Object -Sum).Sum
+          if (($failures + $errors) -gt 0) {
+            Write-Error "$failures failures and $errors errors found"
+            exit 1
+          }
+          Write-Output "No test failures found - step likely timed out during cleanup"
+
+      - name: "Compressing Windows Dockerfile"
+        uses: vimtor/action-zip@5407800dfb2b1b37d48df912330cb22f4ab6f422 # v1.3
+        with:
+          files: docker/windows/${{ matrix.mode }}/Dockerfile.net10
+          dest: ${{ matrix.docker-file }}
+
+      - name: Upload Windows Dockerfile
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.docker-file }}
+          path: ${{ matrix.docker-file }}
+          retention-days: 7
+
+      - name: Stop the Geometry service
+        if: always()
+        run: |
+          docker stop $env:GEO_CONT_NAME
+          docker logs $env:GEO_CONT_NAME
+          docker rm $env:GEO_CONT_NAME
+
+      - name: Stop any remaining containers
+        if: always()
+        run: |
+          $dockerContainers = docker ps -a -q
+          if (-not [string]::IsNullOrEmpty($dockerContainers)) {
+              docker stop $dockerContainers
+              docker rm $dockerContainers
+          }
+
+      - name: Delete the Docker images (and untagged ones)
+        if: always()
+        run: |
+          docker image rm ghcr.io/ansys/geometry:windows-tmp
+          docker system prune -f
+
+  # =================================================================================================
+  # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^    RUNNING ON SELF-HOSTED RUNNER    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  # =================================================================================================
+
+  build-linux-container:
+    name: Building Geometry Service - Linux
+    runs-on: ubuntu-latest
+    needs: [fetch-release-artifacts]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup UV
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: ${{ env.MAIN_PYTHON_VERSION }}
+          activate-environment: true
+          # Cache poisoning prevention is already active - zizmor is not capturing it properly
+          enable-cache: ${{ !startsWith(github.ref, 'refs/tags/') }} # zizmor: ignore[cache-poisoning]
+
+      - name: Set up headless display
+        uses: pyvista/setup-headless-display-action@10e6efb97af3cd1523828f0e22c39f0e4567f3e4 # v5.2.0
+
+      - name: Download Linux binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-core-binaries.zip
+          path: docker/linux-core-binaries.zip
+
+      - name: Build Docker image
+        working-directory: docker
+        run: |
+          docker build -f linux/coreservice/Dockerfile.net10 -t ghcr.io/ansys/geometry:linux-tmp .
+
+      - name: Install test dependencies
+        run: uv sync --group tests
+
+      - name: Start Geometry service and verify start
+        env:
+          TRANSPORT_MODE_SELECTION: ${{ secrets.TRANSPORT_MODE_SELECTION }}
+        run: |
+          docker run --detach --name ${GEO_CONT_NAME} -e LICENSE_SERVER=${ANSRV_GEO_LICENSE_SERVER} -p ${ANSRV_GEO_PORT}:50051 ghcr.io/ansys/geometry:linux-tmp ${TRANSPORT_MODE_SELECTION}
+          uv run python -c "from ansys.geometry.core.connection.validate import validate; validate()"
+
+      - name: Copy test files into geometry service container
+        run: |
+          docker cp tests/integration/files/. ${GEO_CONT_NAME}:/test-files
+          echo "ANSYS_GEOMETRY_TEST_FILES=/test-files" >> $GITHUB_ENV
+
+      - name: Restore images cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .\tests\integration\image_cache
+          key: pyvista-image-cache-${{ runner.os }}-v-${{ env.RESET_IMAGE_CACHE }}-${{ hashFiles('pyproject.toml') }}
+          restore-keys: pyvista-image-cache-${{ runner.os }}-v-${{ env.RESET_IMAGE_CACHE }}
+          lookup-only: false # zizmor: ignore[cache-poisoning]
+
+      - name: Run pytest
+        uses: ansys/actions/tests-pytest@f5e1481b9c128197a30d1dc1dfc52b8cd6865555 # v11.1.5
+        env:
+          ALLOW_PLOTTING: true
+        with:
+          python-version: ${{ env.MAIN_PYTHON_VERSION }}
+          pytest-extra-args: "--use-existing-service=yes"
+          checkout: false
+          randomize: true
+          group-dependencies-name: "tests"
+          skip-install: true
+
+      - name: "Compressing Linux Dockerfile"
+        uses: vimtor/action-zip@5407800dfb2b1b37d48df912330cb22f4ab6f422 # v1.3
+        with:
+          files: docker/linux/coreservice/Dockerfile.net10
+          dest: linux-core-dockerfile.zip
+
+      - name: Upload Linux Dockerfile
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-core-dockerfile.zip
+          path: linux-core-dockerfile.zip
+          retention-days: 7
+
+      - name: Stop the Geometry service
+        if: always()
+        run: |
+          docker stop ${GEO_CONT_NAME}
+          docker logs ${GEO_CONT_NAME}
+          docker rm ${GEO_CONT_NAME}
+
+  release:
+    name: Release project to GitHub
+    if: github.event_name == 'push' && contains(github.ref, 'refs/tags')
+    needs: [package, build-windows-container, build-linux-container, update-changelog]
+    runs-on: ubuntu-latest
+    # Specifying a GitHub environment is optional, but strongly encouraged
+    environment: release
+    permissions:
+      id-token: write # Required for GitHub release
+      contents: write # Required for GitHub release
+    steps:
+      - name: Release to GitHub
+        uses: ansys/actions/release-github@f5e1481b9c128197a30d1dc1dfc52b8cd6865555 # v11.1.5
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          library-name: ${{ env.PACKAGE_NAME }}
+          additional-artifacts: windows-core-dockerfile.zip linux-core-dockerfile.zip
+          add-artifact-attestation-notes: true
+          changelog-release-notes: true
+
+  release-pypi:
+    name: Release project to PyPI
+    if: github.event_name == 'push' && contains(github.ref, 'refs/tags')
+    needs: [package, build-windows-container, build-linux-container, update-changelog]
+    runs-on: ubuntu-latest
+    # Specifying a GitHub environment is optional, but strongly encouraged
+    environment: release
+    permissions:
+      id-token: write # Required for OIDC authentication with PyPI
+      contents: write # Required for OIDC authentication with PyPI
+    steps:
+      - name: "Download the library artifacts from build-library step"
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ env.PACKAGE_NAME }}-artifacts
+          path: ${{ env.PACKAGE_NAME }}-artifacts
+
+      - name: "Upload artifacts to PyPI using trusted publisher"
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: "https://upload.pypi.org/legacy/"
+          print-hash: true
+          packages-dir: ${{ env.PACKAGE_NAME }}-artifacts
+          skip-existing: false
+
+  upload_dev_docs:
+    name: Upload dev documentation
+    if: github.ref == 'refs/heads/main'
+    needs: [package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Required to push to the documentation branch (gh-pages)
+    steps:
+      - name: Deploy the latest documentation
+        uses: ansys/actions/doc-deploy-dev@f5e1481b9c128197a30d1dc1dfc52b8cd6865555 # v11.1.5
+        with:
+          cname: ${{ env.DOCUMENTATION_CNAME }}
+          token: ${{ secrets.PYANSYS_CI_BOT_TOKEN }}
+          bot-user: ${{ secrets.PYANSYS_CI_BOT_USERNAME }}
+          bot-email: ${{ secrets.PYANSYS_CI_BOT_EMAIL }}
+
+  upload_docs_release:
+    name: Upload release documentation
+    if: github.event_name == 'push' && contains(github.ref, 'refs/tags')
+    needs: [release, release-pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Required to push to the documentation branch (gh-pages)
+    steps:
+      - name: Deploy the stable documentation
+        uses: ansys/actions/doc-deploy-stable@f5e1481b9c128197a30d1dc1dfc52b8cd6865555 # v11.1.5
+        with:
+          cname: ${{ env.DOCUMENTATION_CNAME }}
+          token: ${{ secrets.PYANSYS_CI_BOT_TOKEN }}
+          bot-user: ${{ secrets.PYANSYS_CI_BOT_USERNAME }}
+          bot-email: ${{ secrets.PYANSYS_CI_BOT_EMAIL }}
+
+  automerge-prs:
+    name: Automerge PRs (dependabot and pre-commit.ci only)
+    runs-on: ubuntu-latest
+    needs: [package]
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: write # Required to allow automerge
+      pull-requests: write # Required to allow automerge
+    steps:
+      - name: Automerge PRs
+        uses: ansys/actions/hk-automerge-prs@f5e1481b9c128197a30d1dc1dfc52b8cd6865555 # v11.1.5
+        with:
+          approver: ${{ secrets.PYANSYS_CI_BOT_USERNAME }}
+          approver-token: ${{ secrets.PYANSYS_CI_BOT_TOKEN }}
+
+      - name: If pre-commit PR, add assignee
+        if: startsWith(github.head_ref, 'pre-commit-ci-update-config')
+        run: gh pr edit --add-assignee pyansys-ci-bot "$PR_URL"
+        env:
+          PR_URL: ${{github.event.pull_request.html_url}}
+          GH_TOKEN: ${{ secrets.PYANSYS_CI_BOT_TOKEN }}

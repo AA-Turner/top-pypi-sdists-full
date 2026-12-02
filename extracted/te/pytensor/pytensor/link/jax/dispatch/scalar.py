@@ -34,11 +34,12 @@ from pytensor.scalar.math import (
     Log1mexp,
     NdtriExp,
     Psi,
+    Sigmoid,
     TriGamma,
 )
 
 
-def try_import_tfp_jax_op(op: ScalarOp, jax_op_name: str | None = None) -> Callable:
+def try_import_tfp_jax_op(op: ScalarOp, jax_op_name: str) -> Callable:
     try:
         import tensorflow_probability.substrates.jax.math as tfp_jax_math
     except ModuleNotFoundError:
@@ -47,8 +48,6 @@ def try_import_tfp_jax_op(op: ScalarOp, jax_op_name: str | None = None) -> Calla
             "Implementation is available if tfp-nightly is installed"
         )
 
-    if jax_op_name is None:
-        jax_op_name = op.name
     return typing.cast(Callable, getattr(tfp_jax_math, jax_op_name))
 
 
@@ -264,7 +263,7 @@ def jax_funcify_Erfinv(op, **kwargs):
 
 @jax_funcify.register(BetaIncInv)
 def jax_funcify_from_tfp(op, **kwargs):
-    tfp_jax_op = try_import_tfp_jax_op(op)
+    tfp_jax_op = try_import_tfp_jax_op(op, jax_op_name="betaincinv")
 
     return tfp_jax_op
 
@@ -274,7 +273,7 @@ def jax_funcify_Erfcx(op, **kwargs):
     if hasattr(jax.scipy.special, "erfcx"):
         return jax.scipy.special.erfcx
     # jax < 0.11 has no native erfcx
-    return try_import_tfp_jax_op(op)
+    return try_import_tfp_jax_op(op, jax_op_name="erfcx")
 
 
 @jax_funcify.register(Erfcinv)
@@ -332,21 +331,27 @@ def jax_funcify_TriGamma(op, node, **kwargs):
     return tri_gamma
 
 
+@jax_funcify.register(Sigmoid)
+def jax_funcify_Sigmoid(op, node, **kwargs):
+    out_dtype = node.outputs[0].dtype
+
+    def sigmoid(x):
+        x = jnp.asarray(x, dtype=out_dtype)
+        # exp(-|x|) is shared with Softplus, so XLA can reuse it when both are fused
+        e = jnp.exp(-jnp.abs(x))
+        return jnp.where(x >= 0, 1, e) / (1 + e)
+
+    return sigmoid
+
+
 @jax_funcify.register(Softplus)
-def jax_funcify_Softplus(op, **kwargs):
+def jax_funcify_Softplus(op, node, **kwargs):
+    out_dtype = node.outputs[0].dtype
+
     def softplus(x):
-        return jnp.where(
-            x < -37.0,
-            jnp.exp(x),
-            jnp.where(
-                x < 18.0,
-                jnp.log1p(jnp.exp(x)),
-                jnp.where(
-                    x < 33.3,
-                    x + jnp.exp(-x),
-                    x,
-                ),
-            ),
-        )
+        x = jnp.asarray(x, dtype=out_dtype)
+        # Branch-free, and exp(-|x|) is shared with Sigmoid. `where` rather than `maximum`,
+        # whose JAX gradient splits the tie at 0 and would cancel the log1p term's.
+        return jnp.where(x >= 0, x, 0) + jnp.log1p(jnp.exp(-jnp.abs(x)))
 
     return softplus

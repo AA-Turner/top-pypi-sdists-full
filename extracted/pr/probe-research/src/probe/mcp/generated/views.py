@@ -17,7 +17,6 @@ class ViewKind(StrEnum):
     EXPERIMENT = "experiment"
     RUN = "run"
     SUB_NOTE = "sub_note"
-    TRIAL = "trial"
     ARTIFACT = "artifact"
     PAPER = "paper"
     GROUP = "group"
@@ -43,7 +42,6 @@ class View(StrEnum):
     ARTIFACTS = "artifacts"
     NOTES = "notes"
     GROUPS = "groups"
-    TRIALS = "trials"
     VERSIONS = "versions"
     TRANSCRIPT = "transcript"
     README = "readme"
@@ -136,7 +134,6 @@ VIEW_MATRIX: dict[ViewKind, frozenset[View]] = {
             View.REPRODUCE,
             View.SESSIONS,
             View.TRAJECTORY,
-            View.TRIALS,
             View.VIEWS,
         }
     ),
@@ -144,7 +141,6 @@ VIEW_MATRIX: dict[ViewKind, frozenset[View]] = {
     ViewKind.SOURCE: frozenset({View.CARD, View.LINEAGE, View.RECORD}),
     ViewKind.SUB_NOTE: frozenset({View.CARD}),
     ViewKind.TEAM_NOTE: frozenset({View.CARD, View.RECORD}),
-    ViewKind.TRIAL: frozenset({View.CARD, View.RECORD, View.TRAJECTORY}),
 }
 
 
@@ -165,7 +161,7 @@ VIEW_PURPOSE: dict[View, str] = {
     View.HANDOFF: "what a new session needs to continue the work",
     View.INHERITED: "what a fork reads live from its source: its files, or its runs with runs=true",
     View.LINEAGE: "what it came from: parents, files read, and who wrote them",
-    View.METRICS: "series summaries; view_options.key drills to raw points",
+    View.METRICS: "series summaries; the first page adds `key_metrics` (the run page's pinned top cards, [] = none) and `reward_curves` (an RL trainer's reward key and the look-alikes it logged, with what each means); view_options.key drills to raw points",
     View.NOTES: "hidden operational notes: decisions, caveats, handoffs",
     View.OVERVIEW: "the same Summary page as saved HTML, with its chart data",
     View.PANES: "the visuals an agent wrote on its page: slug, title, place, what each reads; no HTML",
@@ -178,9 +174,14 @@ VIEW_PURPOSE: dict[View, str] = {
     View.SESSIONS: "the captured agent sessions that touched this entity",
     View.SUMMARY: "the dashboard's Summary tab as text (Markdown; charts as placeholders)",
     View.SUMMARY_HISTORY: "the summary's versions, newest first; view_options.version=N reads one's markdown",
-    View.TRAJECTORY: "the spans themselves -- ask a TRIAL for one rollout's subtree",
+    View.TRAJECTORY: "the spans themselves",
     View.TRANSCRIPT: "a captured session's text; view_options.grep or view_options.start_line",
-    View.TRIALS: "the run's authored trials, newest step first",
     View.VERSIONS: "an artifact's or dataset's versions (a checkpoint: its run's saves); the reuse check",
     View.VIEWS: "saved metric views on this entity",
+}
+
+
+#: A tool renamed outright -> the call its refusal names (`server/retired.py`).
+RENAMED_TOOL_CALLS: dict[str, str] = {
+    "samples": 'episodes(view="branches"|"branch"|"live_turns"|"task_branches", branch=..., rollout=...)',
 }

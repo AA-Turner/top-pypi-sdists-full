@@ -1,0 +1,126 @@
+id: unknown-cov-type
+language: python
+severity: error
+message: In linearmodels, PanelOLS, PooledOLS, RandomEffects and FirstDifferenceOLS take "unadjusted", "robust", "clustered", "kernel" and "ac", so cov_type=$C raises an error at fit. The statsmodels names, such as "HC1", "HAC", "cluster" and "nonrobust", are not among them.
+rule:
+  kind: call
+  all:
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^cov_type$' } }, { has: { field: value, kind: string, pattern: $C, all: [{ not: { has: { kind: interpolation } } }, { not: { regex: '^[a-zA-Z]*["'']+(?i:ac|autocorrelated|clustered|conventional|dk|driscoll-kraay|heteroskedastic|homoskedastic|kernel|robust|unadjusted)["'']+$' } }] } }] } }
+    - not: { matches: expected-to-raise }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(PanelOLS|PooledOLS|RandomEffects|FirstDifferenceOLS)$' }] }
+---
+id: unknown-cov-type
+language: python
+severity: error
+message: In linearmodels, BetweenOLS takes "unadjusted", "robust" and "clustered", and has no kernel covariance, since its rows are the entities, so cov_type=$C raises an error at fit. The statsmodels names, such as "HC1", "HAC", "cluster" and "nonrobust", are not among them.
+rule:
+  kind: call
+  all:
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^cov_type$' } }, { has: { field: value, kind: string, pattern: $C, all: [{ not: { has: { kind: interpolation } } }, { not: { regex: '^[a-zA-Z]*["'']+(?i:clustered|conventional|heteroskedastic|homoskedastic|robust|unadjusted)["'']+$' } }] } }] } }
+    - not: { matches: expected-to-raise }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(BetweenOLS)$' }] }
+---
+id: unknown-cov-type
+language: python
+severity: error
+message: In linearmodels, FamaMacBeth takes "unadjusted", "robust" and "kernel", and has no clustered covariance, so cov_type=$C raises an error at fit. The statsmodels names, such as "HC1", "HAC", "cluster" and "nonrobust", are not among them.
+rule:
+  kind: call
+  all:
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^cov_type$' } }, { has: { field: value, kind: string, pattern: $C, all: [{ not: { has: { kind: interpolation } } }, { not: { regex: '^[a-zA-Z]*["'']+(?i:heteroskedastic|homoskedastic|kernel|robust|unadjusted)["'']+$' } }] } }] } }
+    - not: { matches: expected-to-raise }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(FamaMacBeth)$' }] }
+---
+id: unknown-cov-type
+language: python
+severity: error
+message: In linearmodels, OLS, IV2SLS, IVLIML and AbsorbingLS take "unadjusted", "robust", "kernel" and "clustered", so cov_type=$C raises an error at fit. For the statsmodels names, "HC0" is "robust", "HC1" is "robust" with debiased=True, "nonrobust" is "unadjusted" with debiased=True, "cluster" is "clustered" with clusters= and debiased=True, and "kernel" uses a HAC estimator with different bandwidth defaults.
+rule:
+  kind: call
+  all:
+    - pattern: $CALL
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^cov_type$' } }, { has: { field: value, kind: string, pattern: $C, all: [{ not: { has: { kind: interpolation } } }, { not: { regex: '^[a-zA-Z]*["'']+(?i:HeteroskedasticCovariance|HomoskedasticCovariance|KernelCovariance|OneWayClusteredCovariance|clustered|hccm|heteroskedastic|homo|homoskedastic|kernel|one-way|robust|unadjusted)["'']+$' } }] } }] } }
+    - { has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^cov_type$' } }, { has: { field: value, kind: string, regex: '^[a-zA-Z]*["'']+(?i:HC0|HC1|nonrobust)["'']+$' } }] } } }
+    - not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^debiased$' } } } }
+    - not: { matches: expected-to-raise }
+transform:
+  T1: { replace: { source: $CALL, replace: '(cov_type\s*=\s*)[a-zA-Z]*["'']+(?i:HC0)["'']+', by: '${1}"robust"' } }
+  T2: { replace: { source: $T1, replace: '(cov_type\s*=\s*)[a-zA-Z]*["'']+(?i:HC1)["'']+', by: '${1}"robust", debiased=True' } }
+  NEW: { replace: { source: $T2, replace: '(cov_type\s*=\s*)[a-zA-Z]*["'']+(?i:nonrobust)["'']+', by: '${1}"unadjusted", debiased=True' } }
+fix: $NEW
+metadata: { fix: unsafe }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(IVLIML|AbsorbingLS)$' }, { all: [{ regex: '(^|\.)(OLS|IV2SLS)$' }, { matches: from-linearmodels }] }] }
+---
+id: unknown-cov-type
+language: python
+severity: error
+message: In linearmodels, OLS, IV2SLS, IVLIML and AbsorbingLS take "unadjusted", "robust", "kernel" and "clustered", so cov_type=$C raises an error at fit. For the statsmodels names, "HC0" is "robust", "HC1" is "robust" with debiased=True, "nonrobust" is "unadjusted" with debiased=True, "cluster" is "clustered" with clusters= and debiased=True, and "kernel" uses a HAC estimator with different bandwidth defaults.
+rule:
+  kind: call
+  all:
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^cov_type$' } }, { has: { field: value, kind: string, pattern: $C, all: [{ not: { has: { kind: interpolation } } }, { not: { regex: '^[a-zA-Z]*["'']+(?i:HeteroskedasticCovariance|HomoskedasticCovariance|KernelCovariance|OneWayClusteredCovariance|clustered|hccm|heteroskedastic|homo|homoskedastic|kernel|one-way|robust|unadjusted)["'']+$' } }] } }] } }
+    - not: { all: [{ has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^cov_type$' } }, { has: { field: value, kind: string, regex: '^[a-zA-Z]*["'']+(?i:HC0|HC1|nonrobust)["'']+$' } }] } } }, { not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^debiased$' } } } } }] }
+    - not: { matches: expected-to-raise }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(IVLIML|AbsorbingLS)$' }, { all: [{ regex: '(^|\.)(OLS|IV2SLS)$' }, { matches: from-linearmodels }] }] }
+---
+id: unknown-cov-type
+language: python
+severity: error
+message: In linearmodels, IVGMM, IVGMMCUE and IVJIVE take "unadjusted", "robust", "kernel" and "clustered", so cov_type=$C raises an error at fit. The statsmodels names, such as "HC1", "HAC", "cluster" and "nonrobust", are not among them.
+rule:
+  kind: call
+  all:
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^cov_type$' } }, { has: { field: value, kind: string, pattern: $C, all: [{ not: { has: { kind: interpolation } } }, { not: { regex: '^[a-zA-Z]*["'']+(?i:clustered|heteroskedastic|homoskedastic|kernel|robust|unadjusted)["'']+$' } }] } }] } }
+    - not: { matches: expected-to-raise }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(IVGMMCUE|IVJIVE)$' }, { all: [{ regex: '(^|\.)(IVGMM)$' }, { matches: from-linearmodels }] }] }
+---
+id: unknown-cov-type
+language: python
+severity: error
+message: In linearmodels, SUR and IV3SLS take "unadjusted", "robust", "kernel" and "clustered", so cov_type=$C raises an error at fit. The statsmodels names, such as "HC1", "cluster" and "nonrobust", are not among them.
+rule:
+  kind: call
+  all:
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^cov_type$' } }, { has: { field: value, kind: string, pattern: $C, all: [{ not: { has: { kind: interpolation } } }, { not: { regex: '^[a-zA-Z]*["'']+(?i:clustered|hac|heteroskedastic|homoskedastic|kernel|robust|unadjusted)["'']+$' } }] } }] } }
+    - not: { matches: expected-to-raise }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(IV3SLS)$' }, { all: [{ regex: '(^|\.)(SUR)$' }, { matches: from-linearmodels }] }] }
+---
+id: unknown-cov-type
+language: python
+severity: error
+message: In linearmodels, IVSystemGMM takes "unadjusted", "robust" and "kernel", and has no clustered covariance, so cov_type=$C raises an error at fit. The statsmodels names, such as "HC1", "cluster" and "nonrobust", are not among them.
+rule:
+  kind: call
+  all:
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^cov_type$' } }, { has: { field: value, kind: string, pattern: $C, all: [{ not: { has: { kind: interpolation } } }, { not: { regex: '^[a-zA-Z]*["'']+(?i:hac|heteroskedastic|homoskedastic|kernel|robust|unadjusted)["'']+$' } }] } }] } }
+    - not: { matches: expected-to-raise }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(IVSystemGMM)$' }] }
+---
+id: unknown-cov-type
+language: python
+severity: error
+message: The linearmodels factor models take "robust" and "kernel", and have no unadjusted and no clustered covariance, so cov_type=$C raises an error at fit. The statsmodels names, such as "HC1", "HAC", "cluster" and "nonrobust", are not among them.
+rule:
+  kind: call
+  all:
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^cov_type$' } }, { has: { field: value, kind: string, pattern: $C, all: [{ not: { has: { kind: interpolation } } }, { not: { regex: '^[a-zA-Z]*["'']+(?i:heteroskedastic|kernel|robust)["'']+$' } }] } }] } }
+    - not: { matches: expected-to-raise }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(TradedFactorModel|LinearFactorModel|LinearFactorModelGMM)$' }] }

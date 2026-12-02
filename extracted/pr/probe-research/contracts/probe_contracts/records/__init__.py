@@ -45,6 +45,7 @@ from .edit import (
     RunEdit,
     ScaleArgs,
     SetConfigArgs,
+    SetPassMarkArgs,
     ShiftStepArgs,
     ShiftTimeArgs,
 )
@@ -116,6 +117,7 @@ __all__ = [
     "RunType",
     "ScaleArgs",
     "SetConfigArgs",
+    "SetPassMarkArgs",
     "ShiftStepArgs",
     "ShiftTimeArgs",
     "Span",

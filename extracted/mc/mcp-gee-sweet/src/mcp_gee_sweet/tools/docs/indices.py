@@ -1,0 +1,117 @@
+"""Google Docs character-index helpers."""
+
+from collections.abc import Iterator
+from typing import Any
+
+
+def utf16_len(text: str) -> int:
+    """Return the number of UTF-16 code units in ``text``."""
+    return sum(2 if ord(char) > 0xFFFF else 1 for char in text)
+
+
+def decode_code_run_text(content: str, text_style: dict[str, Any]) -> str:
+    """Reverse emitter.py's write-side "\\n" -> "\\v" substitution for a
+    multi-line fenced code block's *internal* line breaks (issue #719).
+
+    get_doc_structure and find_in_doc read a textRun's own content straight
+    off the raw Docs API response and would otherwise leak a literal "\\v"
+    (U+000B) with nothing indicating why (issue #731). Scoped to a
+    Courier-New-styled run specifically, the only place the substitution is
+    ever written, so these raw-text views keep an unrelated genuine soft
+    break from insert_softbreak_paragraph as written. doc_to_ast.py doesn't
+    use this: Markdown export turns every soft break into a line break
+    (#1057)."""
+    if text_style.get("weightedFontFamily", {}).get("fontFamily") == "Courier New":
+        return content.replace("\v", "\n")
+    return content
+
+
+def isolated_bullet_run_wrap_requests(
+    run_start: int, run_end: int, preset: str, *, barrier: bool = False
+) -> list[dict]:
+    """Build the insert/createParagraphBullets/delete triple that lets an
+    "isolated" bullet run — every paragraph at nesting depth > 0, with no
+    depth-0 member for createParagraphBullets to anchor its relative-depth
+    inference on — land at its true nesting level instead of collapsing to 0
+    (issue #439, generalized to #713's live-document variant; shared between
+    emitter.py's fresh-document build and style.py's create_paragraph_bullets
+    per issue #727, which previously hand-rolled this mechanic twice).
+
+    A throwaway 0-tab anchor paragraph is inserted at `run_start`, bulleted
+    alongside the real range, then deleted — the insert (+1) and delete (-1)
+    cancel, so every position outside [run_start, run_end] is left exactly
+    where it would be without this wrapping.
+
+    `run_end` must already reflect every tab character the caller has
+    inserted (or will insert) ahead of this call: emitter.py's run_end
+    already includes tabs baked into its freshly-built full_text; style.py's
+    caller adds its own total_tabs before calling this.
+
+    `barrier=True` also inserts an unbulleted paragraph ahead of the anchor, and
+    deletes it with the anchor. createParagraphBullets joins its range to the list
+    of the paragraph just before it when that list has the same preset, whatever
+    the levels (confirmed live, #1241); the barrier keeps the run a list of its own
+    when the paragraph before `run_start` is already listed.
+    """
+    extra = 1 if barrier else 0
+    return [
+        {"insertText": {"location": {"index": run_start}, "text": "\n" * (1 + extra)}},
+        {
+            "createParagraphBullets": {
+                "range": {"startIndex": run_start + extra, "endIndex": run_end + 1 + extra},
+                "bulletPreset": preset,
+            }
+        },
+        {
+            "deleteContentRange": {
+                "range": {"startIndex": run_start, "endIndex": run_start + 1 + extra}
+            }
+        },
+    ]
+
+
+def _collect_doc_paragraphs(content: list[dict[str, Any]]) -> Iterator[tuple[str, list[int]]]:
+    """Walk document body content, recursing into table cells, yielding each
+    paragraph's text paired with a parallel list of document character indices
+    (one per Python character in the text, in UTF-16 code units) — lets a
+    match's in-paragraph span be translated back into document offsets usable
+    with style_doc_range.
+
+    A generator so a caller (e.g. find_in_doc bounding results by max_results)
+    can stop pulling early without walking the rest of a large document.
+
+    Each ParagraphElement carries its own startIndex, but the Docs API doesn't
+    always populate it (observed on a document's very first element). When
+    present it's trusted directly, resyncing the running offset; when absent,
+    the offset just carries forward from the paragraph's own startIndex plus
+    whatever's been consumed so far, so one missing field doesn't silently
+    drop that element's text the way an unconditional skip would."""
+    for elem in content:
+        if "paragraph" in elem:
+            # Google Docs body content is never index 0 — a missing startIndex
+            # here only happens on the document's very first element, which
+            # implicitly starts at 1 (same convention as tables.py/emitter.py).
+            offset = elem.get("startIndex", 1)
+            text_parts: list[str] = []
+            indices: list[int] = []
+            for pe in elem["paragraph"].get("elements", []):
+                start = pe.get("startIndex")
+                if start is not None:
+                    offset = start
+                tr = pe.get("textRun")
+                if tr and tr.get("content"):
+                    run_text = decode_code_run_text(tr["content"], tr.get("textStyle", {}))
+                    text_parts.append(run_text)
+                    for ch in run_text:
+                        indices.append(offset)
+                        offset += utf16_len(ch)
+                else:
+                    end = pe.get("endIndex")
+                    if end is not None:
+                        offset = end
+            if text_parts:
+                yield "".join(text_parts), indices
+        elif "table" in elem:
+            for row in elem["table"].get("tableRows", []):
+                for cell in row.get("tableCells", []):
+                    yield from _collect_doc_paragraphs(cell.get("content", []))

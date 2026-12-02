@@ -1,5 +1,5 @@
 """Contracts: the registry of every shared record, the vocabularies their fields use, the
-product-analytics event and surface catalogs, the client-message vocabulary and the pin kinds."""
+product-analytics event and surface catalogs, the client-message vocabulary, the pin kinds and the trainer keys."""
 
 from __future__ import annotations
 
@@ -55,12 +55,14 @@ from .records import (
     RunType,
     ScaleArgs,
     SetConfigArgs,
+    SetPassMarkArgs,
     ShiftStepArgs,
     ShiftTimeArgs,
     Span,
     WatchArgs,
 )
 from .settings import SetBy, SettingKey
+from .trainer_metrics import TrainerMetrics
 from .transcript_switch import SwitchedBy, TranscriptState
 
 
@@ -89,6 +91,8 @@ class Contracts:
     pane_api: PaneApi | None = None
     #: What a project's Pinned area can hold (pins/).
     pins: Pins | None = None
+    #: Which curve is each RL trainer's reward, and its look-alikes (trainer_metrics/).
+    trainer_metrics: TrainerMetrics | None = None
 
 
 CONTRACTS = Contracts(
@@ -106,6 +110,7 @@ CONTRACTS = Contracts(
         RenameArgs,
         MoveSeriesArgs,
         SetConfigArgs,
+        SetPassMarkArgs,
         RevertArgs,
         WatchArgs,
         CommandAsk,
@@ -136,4 +141,5 @@ CONTRACTS = Contracts(
     settings=(SettingKey, SetBy),
     pane_api=PaneApi.load(),
     pins=Pins.load(),
+    trainer_metrics=TrainerMetrics.load(),
 )

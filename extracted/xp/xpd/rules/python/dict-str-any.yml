@@ -1,0 +1,15 @@
+id: dict-str-any
+language: python
+severity: warning
+message: $TYPE in a signature hides which keys and values the function works with. Name the fields in a NamedTuple, or in a TypedDict when the value has to stay a dict, and pass that.
+rule:
+  kind: generic_type
+  pattern: $TYPE
+  regex: ^(typing\.|t\.)?(dict|Dict|Mapping|MutableMapping)\[\s*str,\s*(typing\.|t\.)?Any\s*\]$
+  inside:
+    stopBy: end
+    kind: type
+    any:
+      - inside: { kind: typed_parameter }
+      - inside: { kind: typed_default_parameter }
+      - inside: { kind: function_definition, field: return_type }

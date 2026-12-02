@@ -1,0 +1,25 @@
+id: debug-pipeline-default-log
+language: python
+severity: info
+message: log_callback="default" logs at level INFO, which Python hides until logging is set up, so the pipeline printed 0 characters. Call logging.basicConfig(level=logging.INFO) first, or pass a callback that prints.
+rule:
+  kind: keyword_argument
+  regex: '^log_callback\s*=\s*["'']default["'']$'
+  all:
+    - inside:
+        kind: argument_list
+        inside:
+          kind: call
+          has: { field: function, regex: '(^|\.)(DebugPipeline|make_debug_pipeline)$' }
+    - not:
+        inside:
+          stopBy: end
+          kind: module
+          has:
+            stopBy: end
+            any:
+              - { kind: import_statement, regex: '\blogging\b' }
+              - { kind: import_from_statement, regex: '^from\s+logging\b' }
+              - { kind: identifier, regex: '^caplog$' }
+fix: 'log_callback=lambda output, execution_time, **_: print(f"{type(output[1]).__name__}: {execution_time:.3f}s")'
+metadata: { fix: unsafe }

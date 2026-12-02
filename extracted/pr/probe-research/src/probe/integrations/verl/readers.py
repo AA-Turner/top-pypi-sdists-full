@@ -22,6 +22,8 @@ OPTIONAL_FIELDS = (*ARRAY_FIELDS, "extra_info", "data_source", "reward_model", "
                    "agent_name")
 #: A TransferQueue key is `{uid}_{session_id}_{index}` (`v1/agent_loop_tq.py:182-198`).
 KEY_PARTS = 3
+#: The reward extra verl's math scorers set to whether the answer was right (`utils/reward_score/math_dapo.py`).
+VERDICT_FIELD = "acc"
 
 
 @dataclass
@@ -75,13 +77,15 @@ def read_dataproto_rows(batch: Any) -> list[VerlRow]:
         prompt_ids = [token for token, bit in zip(prompts[row], mask[:width]) if bit] if width else []
         length = int(sum(mask[width:])) if mask else len(response)
         uid = str(_pick(uids, row, row))
+        extras = {name: _pick(_get_column(columns, name), row) for name in reward_names}
         rows.append(VerlRow(
             uid=uid,
             index=str(seen[uid]),
             prompt_ids=[int(token) for token in prompt_ids],
             response_ids=[int(token) for token in response[:length]],
             score=_get_total(scores[row]) if row < len(scores) else None,
-            reward_parts=_get_reward_parts({name: _pick(_get_column(columns, name), row) for name in reward_names}),
+            reward_parts=_get_reward_parts(extras),
+            passed=get_verdict(extras),
             extra_info=_as_mapping(_pick(_get_column(columns, "extra_info"), row)),
             data_source=_as_text(_pick(_get_column(columns, "data_source"), row)),
             ground_truth=_get_ground_truth(_pick(_get_column(columns, "reward_model"), row)),
@@ -157,13 +161,15 @@ def read_transfer_queue_rows(keys: Sequence[str], tags: Sequence[Mapping[str, An
         tag = tags[row] if row < len(tags) and isinstance(tags[row], Mapping) else {}
         extra_fields = _as_mapping(_pick(columns["extra_fields"], row)) or {}
         reward_info = extra_fields.get("reward_extra_info")
+        reward_info = reward_info if isinstance(reward_info, Mapping) else {}
         rows.append(VerlRow(
             uid=uid,
             index=f"{session}" if totals[(uid, session)] == 1 else f"{session}.{index}",
             prompt_ids=[int(token) for token in _pick(columns["prompts"], row, [])],
             response_ids=[int(token) for token in _pick(columns["responses"], row, [])],
             score=_get_total(_pick(columns["rm_scores"], row)),
-            reward_parts=_get_reward_parts(reward_info if isinstance(reward_info, Mapping) else {}),
+            reward_parts=_get_reward_parts(reward_info),
+            passed=get_verdict(reward_info),
             extra_info=_as_mapping(_pick(columns["extra_info"], row)),
             data_source=_as_text(_pick(columns["data_source"], row)),
             ground_truth=_get_ground_truth(_pick(columns["reward_model"], row)),
@@ -260,13 +266,15 @@ def build_validation_rows(validation: ValidationPass, prompts: Mapping[str, Prom
     for row in range(count):
         uid = str(validation.uids[row])
         facts = prompts.get(uid) or PromptFacts()
+        row_extras = {name: values[row] for name, values in extras.items()}
         rows.append(VerlRow(
             uid=uid,
             index=str(seen[uid]),
             prompt_text=str(validation.inputs[row]),
             response_text=str(validation.outputs[row]),
             score=_as_number(_pick(validation.scores, row)),
-            reward_parts=_get_reward_parts({name: values[row] for name, values in extras.items()}),
+            reward_parts=_get_reward_parts(row_extras),
+            passed=get_verdict(row_extras),
             extra_info=facts.extra_info,
             data_source=_as_text(_pick(sources, row)),
             ground_truth=facts.ground_truth,
@@ -278,6 +286,19 @@ def build_validation_rows(validation: ValidationPass, prompts: Mapping[str, Prom
         ))
         seen[uid] += 1
     return rows
+
+
+def get_verdict(extras: Mapping[str, Any]) -> bool | None:
+    """The reward function's own check: `acc` when it is a bool (a numpy bool too); a number, 1.0 included, is a
+    score, not a check (D9: reading a score as one is a guess). None without one."""
+    value = extras.get(VERDICT_FIELD)
+    item = getattr(value, "item", None)
+    if callable(item) and not isinstance(value, (bool, int, float)):
+        try:
+            value = item()
+        except Exception:  # noqa: BLE001 -- not a scalar
+            return None
+    return value if isinstance(value, bool) else None
 
 
 def to_rows(value: Any) -> list:

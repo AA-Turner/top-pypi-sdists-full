@@ -1,0 +1,331 @@
+"""
+Control-system element binding and runtime device interfaces.
+
+The classes in this module resolve configured device references, attach
+accelerator elements to a control-system backend, and construct the scalar,
+array, and aggregator interfaces used to access those elements at runtime.
+"""
+
+from abc import ABCMeta, abstractmethod
+
+from pydantic import BaseModel
+
+from pyaml.diagnostics.bpm import BPM
+
+from ..common.abstract import RWMapper
+from ..common.abstract_aggregator import ScalarAggregator
+from ..common.exception import PyAMLException
+from ..common.holders.element_holder import ElementHolder
+from ..configuration.unbound_element import UnboundElement
+from ..control.abstract_impl import (
+    CSScalarAggregator,
+    CSSparseScalarAggregator,
+    CSStrengthScalarAggregator,
+    RBetatronTuneArray,
+    RBpmArray,
+    RWBpmOffsetArray,
+    RWBpmTiltScalar,
+    RWHardwareArray,
+    RWHardwareScalar,
+    RWRFFrequencyScalar,
+    RWRFPhaseScalar,
+    RWRFVoltageScalar,
+    RWSerializedStrengthScalar,
+    RWStrengthArray,
+    RWStrengthScalar,
+)
+from ..diagnostics.atune_monitor import ABetatronTuneMonitor
+from ..diagnostics.tune_monitor import BetatronTuneMonitor
+from ..magnet.cfm_magnet import CombinedFunctionMagnet
+from ..magnet.magnet import Magnet
+from ..magnet.serialized_magnet import SerializedMagnets
+from ..rf.rf_plant import RFPlant, RWTotalVoltage
+from ..rf.rf_transmitter import RFTransmitter
+from ..tuning_tools.measurement_tool import MeasurementTool
+from ..tuning_tools.tuning_tool import TuningTool
+from .deviceaccess import DeviceAccess
+from .deviceaccesslist import DeviceAccessList
+
+
+class ControlSystem(ElementHolder, metaclass=ABCMeta):
+    """
+    Define the interface for binding accelerator elements to a backend.
+
+    A control system resolves PyAML element names to control-system devices and
+    wraps them in read/write accessors, so tools written against
+    :class:`~pyaml.common.holders.element_holder.ElementHolder` drive a live
+    machine unchanged. Concrete backends live in separate packages and are
+    selected from the configuration.
+
+    Methods
+    -------
+    name()
+        Return the backend control-system name.
+    get_aggregator()
+        Return an empty device aggregator, or ``None`` for direct access.
+    get_device_access(ref)
+        Return a device reference for this control system. YAML element configuration passes opaque strings. Public
+        Python APIs may also pass backend ConfigModel instances. Concrete backends own all lookup, parsing and
+        DeviceAccess construction.
+    get_devices_access(refs)
+        Resolve a list of backend references into device access objects.
+    create_magnet_strength_aggregator(magnets)
+        Create an aggregator that exposes magnet strengths.
+    create_magnet_hardware_aggregator(magnets)
+        Create an aggregator for magnet hardware values.
+    create_bpm_aggregators(bpms)
+        Create aggregate BPM position channels.
+    fill_device(elements)
+        Fill device of this control system with Element coming from the configuration file
+    """
+
+    def __init__(self):
+        """
+        Initialize the ControlSystem.
+        """
+        ElementHolder.__init__(self)
+
+    @abstractmethod
+    def name(self) -> str:
+        """Return the backend control-system name."""
+        pass
+
+    @abstractmethod
+    def get_aggregator(self) -> DeviceAccessList | None:
+        """Return an empty device aggregator, or ``None`` for direct access."""
+        pass
+
+    @abstractmethod
+    def get_device_access(self, ref: str | BaseModel | None) -> DeviceAccess:
+        """
+        Return a device reference for this control system.
+        YAML element configuration passes opaque strings. Public Python APIs may
+        also pass backend ConfigModel instances. Concrete backends own all
+        lookup, parsing and DeviceAccess construction.
+        """
+        pass
+
+    def get_devices_access(self, refs: list[str | BaseModel | None]) -> list[DeviceAccess]:
+        """
+        Resolve a list of backend references into device access objects.
+
+        Parameters
+        ----------
+        refs : list of str or BaseModel or None
+            Backend-specific device references from the configuration.
+
+        Returns
+        -------
+        list of DeviceAccess
+            Device access objects in the same order as ``refs``.
+
+        Raises
+        ------
+        PyAMLException
+            If ``refs`` is not a list.
+        """
+        if not isinstance(refs, list):
+            raise PyAMLException(f"get_devices() expect a list as input arguments but got {str(type(refs))}")
+        return [self.get_device_access(ref) for ref in refs]
+
+    def _create_scalar_aggregator(self) -> ScalarAggregator | None:
+        """Create an empty scalar aggregator for this control-system backend."""
+        agg = self.get_aggregator()
+        if agg is None:
+            return None
+        return CSScalarAggregator(agg)
+
+    def create_magnet_strength_aggregator(self, magnets: list[Magnet]) -> ScalarAggregator | None:
+        """
+        Create an aggregator that exposes magnet strengths.
+
+        Parameters
+        ----------
+        magnets : list[Magnet]
+            Magnets whose strength channels should be aggregated.
+
+        Returns
+        -------
+        ScalarAggregator | None
+            Strength aggregator, or ``None`` when the backend does not use
+            aggregators.
+        """
+        agg = self._create_scalar_aggregator()
+        if agg is None:
+            return None
+        magg = CSStrengthScalarAggregator(agg)
+        for m in magnets:
+            devs = self.get_devices_access(m.model.get_device_names())
+            magg.add_magnet(m, devs)
+        return magg
+
+    def create_magnet_hardware_aggregator(self, magnets: list[Magnet]) -> ScalarAggregator | None:
+        """
+        Create an aggregator for magnet hardware values.
+
+        One power-supply device is selected for each magnet strength exposed
+        in hardware space.  ``None`` is returned if a magnet lacks hardware
+        support or the backend does not provide aggregators.
+
+        Parameters
+        ----------
+        magnets : list[Magnet]
+            Magnets whose hardware channels should be grouped.
+
+        Returns
+        -------
+        ScalarAggregator | None
+            Grouped accessor, or ``None`` when a magnet exposes no hardware device.
+        """
+        agg = self._create_scalar_aggregator()
+        if agg is None:
+            return None
+        for m in magnets:
+            if not m.model.has_hardware():
+                return None
+            psIndex = m.hardware.index() if isinstance(m.hardware, RWMapper) else 0
+            agg.add_devices(self.get_devices_access([m.model.get_device_names()[psIndex]])[0])
+        return agg
+
+    def create_bpm_aggregators(self, bpms: list[BPM]) -> list[ScalarAggregator | None]:
+        """
+        Create aggregate BPM position channels.
+
+        Parameters
+        ----------
+        bpms : list[BPM]
+            BPM elements whose position devices should be aggregated.
+
+        Returns
+        -------
+        list[ScalarAggregator | None]
+            Aggregators for combined, horizontal, and vertical positions.
+            A plane without device (e.g. the horizontal plane of a
+            vertical-only XBPM) reads NaN, the other devices are still read
+            in one grouped call.
+        """
+        aggs = [self.get_aggregator() for _ in range(3)]
+        if any(a is None for a in aggs):
+            return [None, None, None]
+        agg, aggh, aggv = (CSSparseScalarAggregator(a) for a in aggs)
+        for b in bpms:
+            devs = self.get_devices_access(b.get_pos_devices())
+            agg.add_devices(devs)
+            aggh.add_devices(devs[0])
+            aggv.add_devices(devs[1])
+        return [agg, aggh, aggv]
+
+    def _fill_magnet(self, magnet: Magnet) -> None:
+        device = self.get_device_access(magnet.model.get_device_names()[0])
+        current = RWHardwareScalar(magnet.model, device) if magnet.model.has_hardware() else None
+        strength = RWStrengthScalar(magnet.model, device) if magnet.model.has_physics() else None
+        self.magnet.add(magnet.attach(self, strength, current))
+
+    def _fill_combined_function_magnet(self, magnet: CombinedFunctionMagnet) -> None:
+        devices = self.get_devices_access(magnet.model.get_device_names())
+        currents = RWHardwareArray(magnet.model, devices)
+        strengths = RWStrengthArray(magnet.model, devices)
+        attached_magnets = magnet.attach(self, strengths, currents)
+        self.combined_function_magnet.add(attached_magnets[0])
+        for virtual_magnet in attached_magnets[1:]:
+            self.magnet.add(virtual_magnet)
+
+    def _fill_serialized_magnets(self, magnets: SerializedMagnets) -> None:
+        # All magnets of the group share the same power supply
+        device = self.get_device_access(magnets.model.get_device_names()[0])
+        currents = []
+        strengths = []
+        for index in range(magnets.get_nb_magnets()):
+            sub_model = magnets.model.get_sub_model(index)
+            currents.append(RWHardwareScalar(sub_model, device) if magnets.model.has_hardware() else None)
+            strengths.append(RWSerializedStrengthScalar(sub_model, device, index) if magnets.model.has_physics() else None)
+        attached_magnets = magnets.attach(self, strengths, currents)
+        self.serialized_magnet.add(attached_magnets[0])
+        for magnet in attached_magnets[1:]:
+            self.magnet.add(magnet)
+
+    def _fill_bpm(self, bpm: BPM) -> None:
+        position_devices = self.get_devices_access(bpm.get_pos_devices())
+        tilt_devices = self.get_devices_access([bpm.get_tilt_device()])
+        offset_devices = self.get_devices_access(bpm.get_offset_devices())
+        positions = RBpmArray(position_devices[0], position_devices[1])
+        tilt = RWBpmTiltScalar(tilt_devices[0])
+        offsets = RWBpmOffsetArray(offset_devices[0], offset_devices[1])
+        self.diagnostic.bpm.add(bpm.attach(self, positions, offsets, tilt))
+
+    def _fill_rf_plant(self, rf_plant: RFPlant) -> None:
+        attached_transmitters: list[RFTransmitter] = []
+        if rf_plant.transmitters:
+            for transmitter in rf_plant.transmitters:
+                voltage_device = self.get_device_access(transmitter.voltage_name)
+                phase_device = self.get_device_access(transmitter.phase_name)
+                voltage = RWRFVoltageScalar(transmitter, voltage_device)
+                phase = RWRFPhaseScalar(transmitter, phase_device)
+                attached_transmitter = transmitter.attach(self, voltage, phase)
+                self.rf.transmitter.add(attached_transmitter)
+                attached_transmitters.append(attached_transmitter)
+        frequency_device = self.get_device_access(rf_plant.masterclock)
+        frequency = RWRFFrequencyScalar(rf_plant, frequency_device)
+        voltage = RWTotalVoltage(attached_transmitters) if rf_plant.transmitters else None
+        self.rf.add(rf_plant.attach(self, frequency, voltage))
+
+    def _fill_betatron_tune_monitor(self, monitor: BetatronTuneMonitor) -> None:
+        devices = self.get_devices_access([monitor.tune_h, monitor.tune_v])
+        self.add_betatron_tune_monitor(monitor.attach(self, RBetatronTuneArray(monitor, devices)))
+
+    def _fill_tool(self, tool: TuningTool | MeasurementTool) -> None:
+        self.add_tool(tool.attach(self))
+
+    def _fill_unbound_element(self, element: UnboundElement) -> None:
+        if self.name() not in element._control_modes:
+            return
+        attached_element = element.instantiate(self)
+        if isinstance(attached_element, ABetatronTuneMonitor):
+            self.add_betatron_tune_monitor(attached_element)
+        else:
+            self.add_element(attached_element)
+
+
+class ControlSystemAdapter(ControlSystem):
+    """
+    Provide a no-op adapter for serialized or backend-independent access.
+
+    Methods
+    -------
+    name()
+        Return the adapter's control-system name.
+    get_aggregator()
+        Return ``None`` because the adapter has no device aggregator.
+    get_device_access(ref)
+        Return the device access object for a backend reference.
+    """
+
+    def __init__(self):
+        """
+        Initialize the ControlSystemAdapter.
+        """
+        ControlSystem.__init__(self)
+
+    def name(self) -> str:
+        """Return the adapter's control-system name."""
+        pass
+
+    def get_aggregator(self) -> DeviceAccessList | None:
+        """Return ``None`` because the adapter has no device aggregator."""
+        return None
+
+    def get_device_access(self, ref: str | BaseModel | None) -> DeviceAccess | None:
+        """
+        Return the device access object for a backend reference.
+
+        Parameters
+        ----------
+        ref : str | BaseModel | None
+            Backend-specific device reference.
+
+        Returns
+        -------
+        DeviceAccess | None
+            Resolved device access object, or ``None`` when unsupported.
+        """
+        pass

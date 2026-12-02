@@ -51,7 +51,7 @@ use crate::{
     },
 };
 
-use super::mmap_data_v2::ArchivedMmapEvaluatorValue;
+use super::mmap_data_v2::{ArchivedMmapEvaluatorValue, MmapDataV2};
 
 mod mmap_artifact;
 mod mmap_manifest;
@@ -63,7 +63,6 @@ pub use mmap_reader::MmapReaderMemorySnapshot;
 
 #[cfg(all(test, any(unix, windows)))]
 pub(crate) use mmap_manifest::open_committed_mmap_v2_for_test;
-use mmap_manifest::open_committed_mmap_v2_with_remote_values;
 #[cfg(test)]
 pub(crate) use mmap_manifest::write_mmap_manifest_for_test;
 use mmap_reader::{
@@ -93,7 +92,7 @@ pub struct MmapPreloadOptions {
 #[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MmapPreloadReport {
-    /// Format version shared by the validated and installed artifacts.
+    /// Oldest format version installed, or the current format if none were installed.
     pub format_version: u32,
     /// Number of artifacts installed.
     pub loaded: usize,
@@ -603,7 +602,7 @@ impl InternedStore {
         }
 
         let mut report = MmapPreloadReport {
-            format_version: super::mmap_data_v2::MmapDataV2::FORMAT_VERSION,
+            format_version: MmapDataV2::FORMAT_VERSION,
             loaded: required_sdk_keys.len(),
             skipped_optional: Vec::new(),
         };
@@ -619,6 +618,7 @@ impl InternedStore {
         }
 
         if report.loaded > 0 {
+            report.format_version = builder.format_version();
             builder.install(options)?;
         }
         Ok(report)
@@ -644,13 +644,15 @@ fn add_committed_mmap_project(
     // TODO: Bind proofless artifacts to the full SDK-key digest too. These paths
     // use a 32-bit hash, so colliding keys can overwrite each other's artifact.
     let (manifest, current) = committed_mmap_paths(sdk_key, directory);
-    let (file, proofs) = open_committed_mmap_v2_with_remote_values(&manifest, &current, id)?
-        .ok_or_else(|| {
+    let (publication, proofs, version) =
+        mmap_manifest::select_publication(&manifest, &current, sdk_key, Some(id))?;
+    let (file, session_update_modes) =
+        mmap_manifest::committed_file(publication)?.ok_or_else(|| {
             StatsigErr::InvalidOperation(
                 "No committed interned mmap V2 artifact was found".to_owned(),
             )
         })?;
-    builder.add_file_with_remote_values(id, file, proofs)
+    builder.add_file_with_remote_values(id, file, proofs, version, session_update_modes)
 }
 
 fn committed_mmap_paths(sdk_key: &str, directory: Option<&Path>) -> (PathBuf, PathBuf) {
@@ -660,10 +662,7 @@ fn committed_mmap_paths(sdk_key: &str, directory: Option<&Path>) -> (PathBuf, Pa
             let artifact_id = hashing::djb2(sdk_key);
             (
                 root.join(format!("{artifact_id}_interned_store_manifest.json")),
-                root.join(format!(
-                    "{artifact_id}_v{}_interned_store.mmap",
-                    super::mmap_data_v2::MmapDataV2::FORMAT_VERSION
-                )),
+                root.join(mmap_file_name(&artifact_id, MmapDataV2::FORMAT_VERSION)),
             )
         }
         None => (
@@ -671,6 +670,16 @@ fn committed_mmap_paths(sdk_key: &str, directory: Option<&Path>) -> (PathBuf, Pa
             mmap_v2_path_for_sdk_key(sdk_key),
         ),
     }
+}
+
+fn mmap_file_name(artifact_id: &str, version: u32) -> String {
+    format!("{artifact_id}_v{version}_interned_store.mmap")
+}
+
+fn previous_mmap_path(sdk_key: &str, current: &Path) -> Option<(u32, PathBuf)> {
+    let version = super::mmap_data_v2::PREVIOUS?;
+    let path = current.with_file_name(mmap_file_name(&hashing::djb2(sdk_key), version));
+    Some((version, path))
 }
 
 #[cfg(test)]
@@ -736,11 +745,12 @@ pub(crate) fn validate_mmap_v2_for_test(path: &Path) -> Result<(), StatsigErr> {
 }
 
 pub(crate) fn mmap_v2_path_for_sdk_key(sdk_key: &str) -> PathBuf {
-    let version = super::mmap_data_v2::MmapDataV2::FORMAT_VERSION;
-    std::env::temp_dir().join(MMAP_DIRECTORY).join(format!(
-        "{}_v{version}_interned_store.mmap",
-        hashing::djb2(sdk_key),
-    ))
+    std::env::temp_dir()
+        .join(MMAP_DIRECTORY)
+        .join(mmap_file_name(
+            &hashing::djb2(sdk_key),
+            MmapDataV2::FORMAT_VERSION,
+        ))
 }
 
 pub(crate) fn mmap_manifest_path_for_sdk_key(sdk_key: &str) -> PathBuf {
@@ -958,7 +968,7 @@ impl InternedStore {
         .into_iter()
         .find_map(|kind| {
             let spec = get_mmap_spec(kind, name.hash)?;
-            (get_string_from_mmap(spec.entity.to_native()) == Some(entity))
+            (get_string_from_mmap(spec.entity().to_native()) == Some(entity))
                 .then(|| SpecPointer::from_mmap(spec))
         })
     }

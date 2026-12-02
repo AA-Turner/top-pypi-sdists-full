@@ -195,6 +195,43 @@ class AuthorizeLocalTests(unittest.TestCase):
         self.register_authorize(json.dumps({"key": "abc123", "remember": False}))
         self.assertFalse(self.zot.authorize_local("Pyzotero test")["remember"])
 
+    def test_single_use_key_refuses_upload_before_sending(self):
+        """An upload needs several write requests; one key permits one"""
+        self.register_authorize(json.dumps({"key": "abc123", "remember": False}))
+        self.zot.authorize_local("Pyzotero test")
+        sent = len(self.mock.requests)
+        with self.assertRaises(ze.LocalAPIKeyRequiredError) as caught:
+            self.zot.upload_attachments([{"filename": __file__}])
+        self.assertIn("Always Allow", str(caught.exception))
+        self.assertEqual(len(self.mock.requests), sent)
+
+    def test_single_use_key_refuses_multi_chunk_update(self):
+        self.register_authorize(json.dumps({"key": "abc123", "remember": False}))
+        self.zot.authorize_local("Pyzotero test")
+        sent = len(self.mock.requests)
+        payload = [{"key": f"KEY{i}", "version": 1} for i in range(51)]
+        with self.assertRaises(ze.LocalAPIKeyRequiredError):
+            self.zot.update_items(payload)
+        self.assertEqual(len(self.mock.requests), sent)
+
+    def test_single_use_key_permits_single_request_update(self):
+        self.register_authorize(json.dumps({"key": "abc123", "remember": False}))
+        self.mock.register("GET", f"{LOCAL}/itemFields", body="[]")
+        self.mock.register("POST", f"{LOCAL}/users/0/items", body="{}")
+        self.zot.authorize_local("Pyzotero test")
+        self.assertTrue(self.zot.update_items([{"key": "KEY", "version": 1}]))
+
+    def test_persistent_key_permits_upload(self):
+        self.register_authorize(json.dumps({"key": "abc123", "remember": True}))
+        self.zot.authorize_local("Pyzotero test")
+        self.zot._require_reusable_key("An attachment upload")
+
+    def test_replacing_a_single_use_key_lifts_the_check(self):
+        self.register_authorize(json.dumps({"key": "abc123", "remember": False}))
+        self.zot.authorize_local("Pyzotero test")
+        self.zot.local_api_key = "stored-persistent-key"
+        self.zot._require_reusable_key("An attachment upload")
+
     def test_denial_raises(self):
         self.register_authorize(json.dumps({"denied": True}), status=403)
         with self.assertRaises(ze.LocalAPIDeniedError):
@@ -346,6 +383,39 @@ class UploadTests(unittest.TestCase):
         # mimetypes finds no charset; send it empty, as before
         self.assertEqual(fields["charset"], [""])
 
+    def test_new_attachment_sends_link_mode_before_filename(self):
+        """The local API rejects a filename that occurs before linkMode (#409)"""
+        mock = MockClient()
+        mock.register(
+            "POST",
+            f"{LOCAL}/users/0/items",
+            json.dumps({"success": {"0": "ITEMKEY"}, "failed": {}}),
+        )
+        zot = local_zotero(mock, server_id=SERVER_ID, local_api_key="abc123")
+        payload = [
+            {
+                "title": "test",
+                "filename": __file__,
+                "contentType": "text/x-python",
+                "linkMode": "imported_file",
+            }
+        ]
+        z.Zupload(zot, payload)._create_prelim()
+        sent = json.loads(mock.last_request().body)[0]
+        self.assertEqual(list(sent)[:2], ["itemType", "linkMode"])
+        self.assertEqual(sent["itemType"], "attachment")
+        self.assertEqual(sent["filename"], Path(__file__).name)
+
+    def test_outgoing_keeps_given_item_type(self):
+        sent = z.Zupload._outgoing({"filename": "a.pdf", "itemType": "attachment"})
+        self.assertEqual(list(sent), ["itemType", "filename"])
+        self.assertEqual(sent["itemType"], "attachment")
+
+    def test_outgoing_does_not_change_the_callers_dict(self):
+        item = {"filename": "docs/a.pdf", "linkMode": "imported_file"}
+        z.Zupload._outgoing(item)
+        self.assertEqual(item, {"filename": "docs/a.pdf", "linkMode": "imported_file"})
+
     def test_upload_step_two_stays_bare_for_web(self):
         mock = MockClient()
         zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
@@ -487,6 +557,45 @@ class ItemTemplateTests(unittest.TestCase):
         zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
         with self.assertRaises(ze.ResourceNotFoundError):
             zot.item_template("book")
+
+    def test_local_attachment_simple_needs_no_template_endpoint(self):
+        """attachment_simple() builds its template locally (#409)"""
+        mock = MockClient()
+        mock.register(
+            "POST",
+            f"{LOCAL}/users/0/items",
+            json.dumps({"success": {"0": "ITEMKEY"}, "failed": {}}),
+        )
+        zot = local_zotero(mock, server_id=SERVER_ID, local_api_key="abc123")
+        with (
+            patch.object(
+                z.Zupload,
+                "_get_auth",
+                return_value={
+                    "url": f"{LOCAL}/local/uploads/UPLOADKEY",
+                    "params": {},
+                    "uploadKey": "UPLOADKEY",
+                },
+            ),
+            patch.object(z.Zupload, "_upload_file", return_value=None),
+        ):
+            result = zot.attachment_simple([__file__], parentid="PARENT")
+        self.assertEqual(len(result["success"]), 1)
+        self.assertEqual(
+            [(r.method, r.url) for r in mock.latest_requests()],
+            [("POST", f"{LOCAL}/users/0/items")],
+        )
+        sent = json.loads(mock.last_request().body)[0]
+        self.assertEqual(list(sent)[:2], ["itemType", "linkMode"])
+        self.assertEqual(sent["linkMode"], "imported_file")
+        self.assertEqual(sent["title"], Path(__file__).name)
+        self.assertEqual(sent["parentItem"], "PARENT")
+
+    def test_local_attachment_templates_are_independent(self):
+        zot = local_zotero(MockClient())
+        first = zot._attachment_template("imported_file")
+        first["tags"].append({"tag": "x"})
+        self.assertEqual(zot._attachment_template("imported_file")["tags"], [])
 
 
 class HelperTests(unittest.TestCase):

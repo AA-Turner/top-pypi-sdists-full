@@ -1,0 +1,49 @@
+Metadata-Version: 2.5
+Name: opensandbox-server
+Version: 1.3.0
+Summary: FastAPI control plane for OpenSandbox that manages sandbox lifecycle on Docker (ready) and Kubernetes (planned) runtimes.
+Project-URL: Homepage, https://github.com/opensandbox-group/OpenSandbox
+Project-URL: Repository, https://github.com/opensandbox-group/OpenSandbox
+Project-URL: Issues, https://github.com/opensandbox-group/OpenSandbox/issues
+Author-email: OpenSandbox Team <pangjiping.pjp@alibaba-inc.com>
+License: Apache-2.0
+License-File: LICENSE
+Keywords: control-plane,fastapi,opensandbox,sandbox,server
+Classifier: Development Status :: 3 - Alpha
+Classifier: Intended Audience :: Developers
+Classifier: License :: OSI Approved :: Apache Software License
+Classifier: Operating System :: OS Independent
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3 :: Only
+Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Topic :: Software Development :: Libraries
+Classifier: Typing :: Typed
+Requires-Python: >=3.10
+Requires-Dist: docker
+Requires-Dist: fastapi>=0.137.0
+Requires-Dist: grpcio>=1.83.0
+Requires-Dist: httpx[socks]
+Requires-Dist: kubernetes
+Requires-Dist: opentelemetry-api
+Requires-Dist: opentelemetry-exporter-otlp-proto-http
+Requires-Dist: opentelemetry-sdk
+Requires-Dist: protobuf>=7.35.1
+Requires-Dist: psycopg[binary,pool]<4,>=3.2
+Requires-Dist: pydantic
+Requires-Dist: pydantic-settings>=2.14.2
+Requires-Dist: python-multipart>=0.0.31
+Requires-Dist: pyyaml
+Requires-Dist: redis>=5
+Requires-Dist: starlette>=1.3.1
+Requires-Dist: tomli; python_version < '3.11'
+Requires-Dist: uvicorn[standard]
+Requires-Dist: websockets>=14.0
+Description-Content-Type: text/markdown
+
+# OpenSandbox Server
+
+Documentation: [docs/architecture/control-plane/server.md](../docs/architecture/control-plane/server.md)
+

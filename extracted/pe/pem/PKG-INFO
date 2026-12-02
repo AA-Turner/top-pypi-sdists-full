@@ -1,45 +1,24 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.5
 Name: pem
-Version: 23.1.0
+Version: 26.1.0
 Summary: PEM file parsing in Python.
 Project-URL: Documentation, https://pem.readthedocs.io/
 Project-URL: Changelog, https://pem.readthedocs.io/en/stable/changelog.html
-Project-URL: Source Code, https://github.com/hynek/pem
+Project-URL: GitHub, https://github.com/hynek/pem
 Project-URL: Funding, https://github.com/sponsors/hynek
-Project-URL: Tidelift, https://tidelift.com/?utm_source=lifter&utm_medium=referral&utm_campaign=hynek
 Author-email: Hynek Schlawack <hs@ox.cx>
 License-Expression: MIT
 License-File: LICENSE
 Keywords: cryptography,pem,pyopenssl,ssl,tls,twisted
 Classifier: Development Status :: 5 - Production/Stable
-Classifier: License :: OSI Approved :: MIT License
-Classifier: Operating System :: OS Independent
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
-Classifier: Topic :: Software Development :: Libraries :: Python Modules
-Requires-Python: >=3.8
-Provides-Extra: dev
-Requires-Dist: pem[tests,types]; extra == 'dev'
-Requires-Dist: twisted[tls]; extra == 'dev'
-Provides-Extra: docs
-Requires-Dist: furo; extra == 'docs'
-Requires-Dist: myst-parser; extra == 'docs'
-Requires-Dist: sphinx; extra == 'docs'
-Requires-Dist: sphinx-notfound-page; extra == 'docs'
-Requires-Dist: twisted[tls]; extra == 'docs'
-Provides-Extra: tests
-Requires-Dist: certifi; extra == 'tests'
-Requires-Dist: coverage[toml]>=5.0.2; extra == 'tests'
-Requires-Dist: pretend; extra == 'tests'
-Requires-Dist: pyopenssl; extra == 'tests'
-Requires-Dist: pytest; extra == 'tests'
-Provides-Extra: types
-Requires-Dist: mypy; extra == 'types'
-Requires-Dist: twisted; extra == 'types'
-Requires-Dist: types-pyopenssl; extra == 'types'
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
+Classifier: Typing :: Typed
+Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 
 # pem: PEM file parsing for Python
@@ -67,7 +46,6 @@ Additionally to the vanilla parsing code, *pem* also contains helpers for [Twist
 
 ## Project Information
 
-- **License**: [MIT](https://github.com/hynek/pem/blob/main/LICENSE)
 - [**PyPI**](https://pypi.org/project/pem/)
 - [**Source Code**](https://github.com/hynek/pem)
 - [**Documentation**](https://pem.readthedocs.io/)
@@ -81,35 +59,33 @@ Additionally to the vanilla parsing code, *pem* also contains helpers for [Twist
 The development is kindly supported by my employer [Variomedia AG](https://www.variomedia.de/) and all my amazing [GitHub Sponsors](https://github.com/sponsors/hynek).
 
 
-### *pem* for Enterprise
-
-Available as part of the Tidelift Subscription.
-
-The maintainers of *pem* and thousands of other packages are working with Tidelift to deliver commercial support and maintenance for the open source packages you use to build your applications.
-Save time, reduce risk, and improve code health, while paying the maintainers of the exact packages you use.
-[Learn more.](https://tidelift.com/?utm_source=lifter&utm_medium=referral&utm_campaign=hynek)
-
-
 ## Release Information
 
 
 ### Removed
 
-- Support for Python 2.7, 3.5, and 3.6 has been dropped.
+- Support for Python 3.8 and 3.9 has been dropped.
+  [#140](https://github.com/hynek/pem/issues/140)
 
 
 ### Added
 
-- Support for RFC 4880 OpenPGP private & public keys: `pem.OpenPGPPublicKey` and `pem.OpenPGPPrivateKey`.
-  [#72](https://github.com/hynek/pem/issues/72)
-- Support for intra-payload headers like the ones used in OpenPGP keys using the `meta_headers` property.
-  [#75](https://github.com/hynek/pem/pull/75)
-- `pem.parse_file()` now accepts also [`pathlib.Path`](https://docs.python.org/3/library/pathlib.html#pathlib.Path) objects.
-- `pem.parse()` now also accepts `str`.
-- Added `text_payload`, `bytes_payload` and `decoded_payload` properties to all PEM objects that allow to directly access the payload without the envelope and possible headers.
-  [#74](https://github.com/hynek/pem/pull/74)
+- Support for Python 3.15.
+  Use in default, too.
+  [#140](https://github.com/hynek/pem/issues/140)
+  [#141](https://github.com/hynek/pem/issues/141)
+
+
+### Changed
+
+- `pem.parse()` doesn't use a single regular expression to match whole PEM objects anymore.
+  That makes parsing time linear with the input size without needing extra memory for large objects.
+
+  The prefixes `-----BEGIN` and `---- BEGIN`, each followed by a space, must not appear inside a PEM body or header value.
+  If `pem.parse()` finds either prefix there, it drops the current object.
+  [#145](https://github.com/hynek/pem/issues/145)
 
 
 ---
 
-[→ Full Changelog](https://pem.readthedocs.io/en/stable/changelog.html)
+[Full Changelog →](https://pem.readthedocs.io/en/stable/changelog.html)

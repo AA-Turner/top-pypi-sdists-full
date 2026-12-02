@@ -76,8 +76,10 @@ FIELD_OWNERS: dict[str, tuple[PartRole, ...]] = {
     **dict.fromkeys(_CONTENT, (_GENERATOR,)),
     **dict.fromkeys(_TURNS, (_GENERATOR, _HARBOR, _REREAD)),
     **dict.fromkeys(_CONSUMPTION, (_TRAINER,)),
-    #: `failure_reason` is read from the part whose reward is shown (`store/failure_reason/`), not field by field.
-    **dict.fromkeys(("reward", "normalized_reward", "scored_by", "reward_parts", "failure_reason"), (_SCORER, _GENERATOR)),
+    #: `failure_reason` is read from the part whose reward is shown (`store/failure_reason/`), not field by field; the
+    #: verdict `passed` from the part holding the grade (`store/result/`).
+    **dict.fromkeys(("reward", "normalized_reward", "scored_by", "reward_parts", "failure_reason", "passed"),
+                    (_SCORER, _GENERATOR)),
     **dict.fromkeys(("error_reason", "error_message", "log_tail", "log"), (_GENERATOR, _HARBOR, _ATTEMPT)),
     "drop_reason": (_TRAINER, _GENERATOR),
     "supersedes_key": (_GENERATOR, _HARBOR),
@@ -164,10 +166,11 @@ class SamplePartIn(_SAMPLE_PART):
 
     @property
     def is_final(self) -> bool:
-        """Counts toward its seal: a generator part with content, a reward, an error or a drop; a trainer part
-        that consumed or dropped the sample. Attempt beats, scorer, harbor and reread parts never do."""
+        """Counts toward its seal: a generator part with content, a grade (reward or verdict), an error or a drop; a
+        trainer part that consumed or dropped the sample. Attempt beats, scorer, harbor and reread parts never do."""
         has_drop = self.drop_reason is not None
         if self.role is PartRole.GENERATOR:
             has_content = bool(self.response or self.response_blob or self.turns or self.turns_blob)
-            return has_content or self.reward is not None or self.error_reason is not None or has_drop
+            has_grade = self.reward is not None or self.passed is not None
+            return has_content or has_grade or self.error_reason is not None or has_drop
         return self.role is PartRole.TRAINER and (self.consumed_step is not None or has_drop)

@@ -1,6 +1,6 @@
 [project]
 name = "nab"
-version = "0.0.31"
+version = "0.0.32"
 description = "PubGrub-based dependency resolver for Python packages"
 readme = "README.md"
 license = "MIT"
@@ -22,18 +22,18 @@ classifiers = [
 ]
 dependencies = [
     "packaging>=26.4",
-    "nab-resolver==0.0.31",
-    "nab-markersets==0.0.31",
-    "nab-provider==0.0.31",
-    "nab-project==0.0.31",
-    "nab-index==0.0.31",
+    "nab-resolver==0.0.32",
+    "nab-markersets==0.0.32",
+    "nab-provider==0.0.32",
+    "nab-project==0.0.32",
+    "nab-index==0.0.32",
     "tomli>=2.2",
     "typing_extensions>=4.6",
 ]
 
 [project.optional-dependencies]
-httpx = ["nab-index[httpx]==0.0.31"]
-httpx2 = ["nab-index[httpx2]==0.0.31"]
+httpx = ["nab-index[httpx]==0.0.32"]
+httpx2 = ["nab-index[httpx2]==0.0.32"]
 
 [project.urls]
 Homepage = "https://github.com/notatallshaw/nab"
@@ -144,7 +144,7 @@ ty = [
 ]
 pyrefly = [
     {include-group = "type-common"},
-    "pyrefly>=1.4.0",
+    "pyrefly>=1.5.0",
 ]
 zuban = [
     {include-group = "type-common"},
@@ -198,6 +198,11 @@ dists = [
     "build>=1.6.1",
 ]
 
+# Each native lockfile reader is installed in its own test environment.
+pdm-consumer = ["pdm"]
+poetry-consumer = ["poetry"]
+uv-consumer = ["uv"]
+
 # `nab lock` config: universal mode resolves the full matrix in one
 # pass, P7D matches the 7-day Dependabot cooldown.
 [tool.nab.workspace]
@@ -230,6 +235,37 @@ platforms = [
 [[tool.nab.matrix.include]]
 python = ">=3.13,<3.16"
 free-threaded = true
+
+# These plans match the Ubuntu CPython 3.14 integration job.
+[tool.nab.plans.pdm]
+dependencies = false
+groups = ["pdm-consumer"]
+format = "pylock"
+output = ".github/requirements/native-locks/pylock.pdm.toml"
+settings.mode = "specific"
+settings.environment = { python = "3.14", platform = "linux_x86_64" }
+settings.requires-python = "==3.14.*"
+settings.dist-policy = "wheel-only"
+
+[tool.nab.plans.poetry]
+dependencies = false
+groups = ["poetry-consumer"]
+format = "pylock"
+output = ".github/requirements/native-locks/pylock.poetry.toml"
+settings.mode = "specific"
+settings.environment = { python = "3.14", platform = "linux_x86_64" }
+settings.requires-python = "==3.14.*"
+settings.dist-policy = "wheel-only"
+
+[tool.nab.plans.uv]
+dependencies = false
+groups = ["uv-consumer"]
+format = "pylock"
+output = ".github/requirements/native-locks/pylock.uv.toml"
+settings.mode = "specific"
+settings.environment = { python = "3.14", platform = "linux_x86_64" }
+settings.requires-python = "==3.14.*"
+settings.dist-policy = "wheel-only"
 
 # Workspace packages skip the cooldown; bumps land immediately.
 [[tool.nab.package-rules]]
@@ -604,6 +640,7 @@ project-includes = [
 [tool.pyrefly.errors]
 # Dynamic generic APIs explicitly use Any; side effects need no discard assignment.
 explicit-any = "ignore"
+explicit-any-use = "ignore"
 no-any-return-explicit = "ignore"
 no-any-return-implicit = "ignore"
 unused-call-result = "ignore"
@@ -611,6 +648,9 @@ unused-call-result = "ignore"
 implicit-bool = "ignore"
 unknown-argument-type = "ignore"
 unknown-variable-type = "ignore"
+partially-unknown-type = "ignore"
+# Ruff checks private member access and owns the exceptions at each use.
+protected-access = "ignore"
 # Existing TypedDict inputs do not promise PEP 728 closed dictionaries on Python 3.10.
 open-unpacking = "ignore"
 # Internal signal exceptions retain their context without an unused super call.

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import copy
 import dataclasses
 import functools
 import itertools
@@ -43,6 +44,7 @@ from orbax.checkpoint._src.multihost import colocated_transport
 from orbax.checkpoint._src.multihost import dispatchers
 from orbax.checkpoint._src.multihost import multihost
 from orbax.checkpoint._src.multihost import multislice
+from orbax.checkpoint._src.multihost import pathways as pathways_multihost
 from orbax.checkpoint._src.path import async_path
 from orbax.checkpoint._src.path import utils as path_utils
 from orbax.checkpoint._src.serialization import jax_array_restore_args
@@ -1011,6 +1013,50 @@ def _dispatch_serialize_batch(
   _on_batch_callback(batch_infos, callback.on_write_end)
 
 
+def _is_single_controller_dispatcher(
+    dispatcher: dispatchers.Dispatcher,
+) -> bool:
+  """Returns whether `dispatcher` runs work on TPU workers of a controller."""
+  if isinstance(dispatcher, dispatchers.ColocatedPythonDispatcher):
+    return True
+  return False
+
+
+def _resolve_worker_primary_host(
+    dispatcher: dispatchers.Dispatcher,
+    devices: tuple[jax.Device, ...],
+    primary_host: int | None,
+) -> int | None:
+  """Returns the worker primary host for a single-controller save.
+
+  In the single-controller setting (e.g. Pathways), the controller is always
+  process 0. After the save is dispatched to TPU workers, one worker acts as the
+  worker primary host: it creates TensorStore metadata (`create=True`) and the
+  `array_metadatas/` directory. That is `primary_host` (typically worker 0),
+  unless that worker holds none of `devices` (e.g. its slice is down during
+  Pathways replica resize). In that case the lowest worker process index among
+  `devices` is elected.
+
+  Args:
+    dispatcher: The dispatcher that runs the save on TPU workers.
+    devices: The accelerator devices holding the arrays being saved.
+    primary_host: The configured primary host.
+
+  Returns:
+    The worker primary host, or `primary_host` unchanged if the save is not
+    dispatched to TPU workers by a single controller.
+  """
+  if (
+      primary_host is None
+      or not devices
+      or not _is_single_controller_dispatcher(dispatcher)
+  ):
+    return primary_host
+  return pathways_multihost.worker_primary_host(
+      dispatcher, devices, primary_host
+  )
+
+
 def _serialize_arrays_with_dispatcher(
     prioritized: Sequence[_ArrayToSerialize],
     deprioritized: Sequence[_ArrayToSerialize],
@@ -1040,6 +1086,13 @@ def _serialize_arrays_with_dispatcher(
   prioritized_arrays: Sequence[jax.Array] = ()
   prioritized_infos: Sequence[types.ParamInfo] = ()
   prioritized_args: Sequence[types.SaveArgs] = ()
+  # Colocated Python rejects saves whose arrays use more than one device list
+  # (see `ArrayHandler.serialize`), so every batch runs on the same workers and
+  # the worker primary host is elected once per save. Devices are captured
+  # before the D2H transfer moves the arrays to host memory.
+  devices = worker_memory_utils._active_devices(  # pylint: disable=protected-access
+      v for v, _, _ in itertools.chain(prioritized, deprioritized)
+  )
   if prioritized:
     logging.info(
         'Scheduling D2H of %d prioritized jax.Array.',
@@ -1051,28 +1104,40 @@ def _serialize_arrays_with_dispatcher(
   else:
     _log_no_prioritized_params(deprioritized)
 
-  dispatch_batch = functools.partial(
-      _dispatch_serialize_batch,
-      replica_id=replica_id,
-      use_replica_parallel=use_replica_parallel,
-      min_slice_bytes_for_replica_parallel=min_slice_bytes_for_replica_parallel,
-      max_replicas_for_replica_parallel=max_replicas_for_replica_parallel,
-      primary_host=primary_host,
-      metadata_key=metadata_key,
-      array_metadata_store=array_metadata_store,
-      enable_replica_parallel_separate_folder=(
-          enable_replica_parallel_separate_folder
-      ),
-      ext_metadata=ext_metadata,
-      callback=callback,
-      balance_arrays_across_replicas=balance_arrays_across_replicas,
-  )
-
   # See `_serialize_arrays_batches_without_dispatcher` for why
   # `deprioritized_params` is an argument rather than a captured variable.
   async def _serialize(deprioritized_params: Sequence[_ArrayToSerialize]):
     for info in all_infos:
       await info.await_path_creation()
+    worker_primary_host = _resolve_worker_primary_host(
+        dispatcher, devices, primary_host
+    )
+    worker_metadata_store = array_metadata_store
+    if (
+        array_metadata_store is not None
+        and worker_primary_host != array_metadata_store.primary_host
+    ):
+      # Workers get a copy so that the shared store is not mutated.
+      worker_metadata_store = copy.copy(array_metadata_store)
+      worker_metadata_store.set_primary_host(worker_primary_host)
+    dispatch_batch = functools.partial(
+        _dispatch_serialize_batch,
+        replica_id=replica_id,
+        use_replica_parallel=use_replica_parallel,
+        min_slice_bytes_for_replica_parallel=(
+            min_slice_bytes_for_replica_parallel
+        ),
+        max_replicas_for_replica_parallel=max_replicas_for_replica_parallel,
+        primary_host=worker_primary_host,
+        metadata_key=metadata_key,
+        array_metadata_store=worker_metadata_store,
+        enable_replica_parallel_separate_folder=(
+            enable_replica_parallel_separate_folder
+        ),
+        ext_metadata=ext_metadata,
+        callback=callback,
+        balance_arrays_across_replicas=balance_arrays_across_replicas,
+    )
     if prioritized_infos:
       dispatch_batch(
           dispatcher,
@@ -1832,6 +1897,11 @@ class ArrayHandler(types.TypeHandler):
   def has_dispatcher(self) -> bool:
     return self._dispatcher is not None
 
+  @property
+  def dispatcher(self) -> dispatchers.Dispatcher | None:
+    """The dispatcher that runs (de)serialization on workers, if any."""
+    return self._dispatcher
+
   def typestr(self) -> str:
     return JAX_ARRAY_TYPE_STR
 
@@ -2190,26 +2260,22 @@ def _validate_sharding_and_get_primary_replica_processes(
           primary_replica_id=primary_replica_id,
       )
   )
-  if len(primary_replica_device_ids) == len(jax.devices()):
+  if len(primary_replica_device_ids) == sharding.mesh.devices.size:
     raise InvalidShardingError(
         'All devices are in the primary replica. There are no non-primary'
         ' replicas to broadcast to.'
     )
-
-  expected_primary_replica_device_ids = {
-      d.id
-      for d in jax.devices()
-      if multihost.process_index_from_device(d) in primary_replica_pids
-  }
-  if not primary_replica_device_ids.issubset(
-      expected_primary_replica_device_ids
+  replica_axis_name = sharding.mesh.axis_names[replica_axis_index]
+  if any(
+      replica_axis_name in axis
+      if isinstance(axis, tuple)
+      else axis == replica_axis_name
+      for axis in sharding.spec
   ):
     raise InvalidShardingError(
-        'The provided sharding is not valid. The primary replica has the'
-        f' following devices: {primary_replica_device_ids}, which is not a'
-        ' subset of the expected devices:'
-        f' {expected_primary_replica_device_ids}. for the primary processes:'
-        f' {primary_replica_pids}.'
+        f'Replica axis {replica_axis_name!r} (index {replica_axis_index}) must'
+        ' not be present in sharding.spec, as the array must be replicated'
+        f' across replicas. Got sharding.spec={sharding.spec}.'
     )
 
   return primary_replica_pids
@@ -2357,22 +2423,11 @@ class SingleReplicaArrayHandler(ArrayHandler):
   multihost training. Normally each host reads relevant data from the
   checkpoint, even if other hosts are reading the exact same data. This can be
   very inefficient with large number of pods/hosts and large checkpoint size.
-  With SingleReplicaArrayhandler the data is read only on hosts that are in
-  primary replica. Then these hosts broadcast the data to other hosts. It is
-  assumed that all hosts have ALL their devices either inside the primary
-  replica or outside.
-  Consider, for example, the following sharding on v4-128 which has 16 hosts and
-  64 devices::
-
-    shape = (32, 2)
-    mesh = jax.sharding.Mesh(jax.devices().reshape(shape), ('x', 'y'))
-    pspec = jax.sharding.PartitionSpec(None, 'y')
-    sharding=jax.sharding.NamedSharding(mesh, pspec)
-
-  This sharding will not work since the primary replica has only two devices,
-  and hence there is a host which has 2 devices in the primary replica, and 2
-  devices outside of primary replica. However, changing shape, for example, to
-  (4, 16) will result in a valid sharding.
+  With SingleReplicaArrayHandler the data is read only on hosts that have
+  devices in the primary replica. Then these hosts broadcast the data to the
+  other replicas. The mesh must have more than one replica along
+  `replica_axis_index`, and the array must be replicated along the replica axis
+  (i.e., the replica axis name must not appear in the `PartitionSpec`).
 
   This TypeHandler can be registered by running::
 
@@ -2426,16 +2481,18 @@ class SingleReplicaArrayHandler(ArrayHandler):
   def _construct_single_replica_sharding(
       self, sharding: jax.sharding.Sharding
   ) -> jax.sharding.Sharding:
-    """Constructs a single replica sharding."""
+    """Constructs a single replica sharding for the primary replica."""
     assert isinstance(sharding, jax.sharding.NamedSharding)
-    local_replica_devices = multislice.local_replica_devices(
-        sharding.mesh, replica_axis_index=self.replica_axis_index  # pyrefly: ignore[bad-argument-type]
+    replica_devices = multislice.replica_devices(
+        sharding.mesh,  # pyrefly: ignore[bad-argument-type]
+        replica_id=self.primary_replica_id,  # pyrefly: ignore[bad-argument-type]
+        replica_axis_index=self.replica_axis_index,  # pyrefly: ignore[bad-argument-type]
     )
-    local_replica_devices = np.expand_dims(  # pyrefly: ignore[no-matching-overload]
-        local_replica_devices, axis=self.replica_axis_index
+    replica_devices = np.expand_dims(  # pyrefly: ignore[no-matching-overload]
+        replica_devices, axis=self.replica_axis_index
     )
     replica_mesh = jax.sharding.Mesh(
-        local_replica_devices,
+        replica_devices,
         sharding.mesh.axis_names,
     )
     return jax.sharding.NamedSharding(replica_mesh, sharding.spec)
@@ -2507,16 +2564,19 @@ class SingleReplicaArrayHandler(ArrayHandler):
       dummy_input_array = dispatchers.get_dummy_input_array(
           primary_replica_devices  # pyrefly: ignore[bad-argument-type]
       )
+      result_specs = _single_replica_abstract_arrays(
+          args, single_replica_shardings
+      )
+      if result_specs is None:
+        raise ValueError(
+            'Restoring with a dispatcher requires `global_shape` and `dtype` on'
+            ' every `SingleReplicaArrayRestoreArgs`.'
+        )
       # Step 1: Deserialize arrays on a single replica.
       ret = self._dispatcher.dispatch(
           _single_replica_deserialize_on_worker,
           input_arrays=dummy_input_array,
-          result_specs=await _get_abstract_arrays(
-              args,
-              single_replica_shardings,
-              self._array_metadata_store,
-              infos,
-          ),
+          result_specs=list(result_specs),
           func_kwargs={
               'infos': infos,
               'args': args,
@@ -2528,14 +2588,26 @@ class SingleReplicaArrayHandler(ArrayHandler):
       # devices according to the final desired sharding. This is the equivalent
       # of multislice.broadcast_one_replica_to_all in non-dispatcher based
       # implementation.
-      ret = jax.tree.map(jax.device_put, ret, shardings)
+      physical_shardings = [
+          _physical_read_spec(arg, sharding)[2]  # pyrefly: ignore[bad-argument-type]
+          for arg, sharding in zip(args, shardings)
+      ]
+      ret = jax.tree.map(jax.device_put, ret, physical_shardings)
       jax.block_until_ready(ret)
 
-      if self._array_metadata_store is not None:
-        array_metadatas = await self._array_metadata_store.read(
-            checkpoint_dir=infos[0].parent_dir,
-        )
-        if array_metadatas:
-          ret = _wrap_random_key_data(array_metadatas, infos, list(ret))
+    if self._array_metadata_store is not None:
+      array_metadatas = await self._array_metadata_store.read(
+          checkpoint_dir=infos[0].parent_dir,
+      )
+      if array_metadatas:
+        ret = _wrap_random_key_data(array_metadatas, infos, list(ret))
+
+    if any(_has_prng_key_dtype(arg) for arg in args):
+      ret = list(ret)
+      for i, (arr, arg) in enumerate(zip(ret, args)):
+        if _has_prng_key_dtype(arg) and not jax.dtypes.issubdtype(
+            arr.dtype, jax.dtypes.prng_key
+        ):
+          ret[i] = jax.random.wrap_key_data(arr, impl=arg.dtype)
 
     return ret

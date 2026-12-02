@@ -1,0 +1,385 @@
+[build-system]
+# setuptools 77 reads the PEP 639 `license` expression and `license-files`.
+requires = ["setuptools>=77.0", "setuptools-scm>=8.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "turbo-attn"
+dynamic = ["version"]
+description = "Optimized CUDAgraph-enabled kernels and attention backend for vLLM, SGLang and more based on TurboQuant near-lossless KV cache compression."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [
+    {name = "Dmitri Evseev (Arbi City)", email = "dmitri.evseev@arbi.city"},
+]
+maintainers = [
+    {name = "Dmitri Evseev (Arbi City)", email = "dmitri.evseev@arbi.city"},
+]
+requires-python = ">=3.10"
+keywords = [
+    "kv-cache",
+    "quantization",
+    "vllm",
+    "sglang",
+    "flash-attention",
+    "llm-inference",
+    "transformers",
+    "cuda",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Environment :: GPU :: NVIDIA CUDA",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Typing :: Typed",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+dependencies = [
+    "torch>=2.1",
+    # The CuTeDSL kernel stack (NVIDIA cutlass-dsl + quack + tvm-ffi). turbo-attn's
+    # own prefill kernels are written in CuTeDSL, and the package is GPU-first:
+    # every GPU serving path needs these. `import tkv` itself does not import
+    # them (the prefill dispatcher imports them at first use), so a CPU-only
+    # checkout can still run with `pip install -e . --no-deps`, which is how the
+    # CPU test tier installs.
+    #
+    # cu13 wheel variant: the split-D FP8 (e4m3) MMA path needs a CuTeDSL built
+    # against CUDA >= 13.1 (cu12 4.5.x refuses the sm89 fp8 MMA op).
+    "nvidia-cutlass-dsl[cu13]>=4.6.0",
+    # The companion floors are the 4.6-compatible minimums, not just "present":
+    # cutlass 4.6 dropped cute.core.ThrMma (quack <0.6 annotates with it ->
+    # AttributeError) and its tvm_ffi_provider calls make_kwargs_wrapper(
+    # map_dataclass_to_tuple=), the kwarg whose absence it reports as "install
+    # apache-tvm-ffi>=0.1.11". They are floors, not `==` pins, because the engine
+    # base images ship their own, newer, self-consistent stack and a hard pin would
+    # downgrade it.
+    #
+    # The tvm-ffi floor stops at cutlass's own minimum, which is also where both
+    # engine bases sit: vllm 0.31.0 and sglang 0.5.21 each pin
+    # apache-tvm-ffi==0.1.11 and ship a tilelang bound to its C++ ABI. A floor
+    # above 0.1.11 would move tvm-ffi off that pin and tilelang would abort the
+    # worker (std::terminate, "TypeAttr `__ffi_repr__` is already registered") the
+    # first time anything imports it.
+    "quack-kernels>=0.6",
+    "apache-tvm-ffi>=0.1.11",
+]
+
+[project.urls]
+Homepage = "https://github.com/arbicity/turbo-attn"
+Repository = "https://github.com/arbicity/turbo-attn"
+Documentation = "https://github.com/arbicity/turbo-attn/tree/main/docs"
+Issues = "https://github.com/arbicity/turbo-attn/issues"
+Changelog = "https://github.com/arbicity/turbo-attn/releases"
+
+[project.optional-dependencies]
+codebook = ["scipy>=1.10"]
+# The kernel object store (tkv/kernels/_kernel_store.py) verifies signed release
+# manifests with ed25519. Reads and writes use the standard library.
+store = ["cryptography>=41"]
+triton = ["triton>=3.0"]
+# `vllm` extra installs upstream vLLM, which is sufficient for SGLang use
+# and for non-vLLM runtime paths. The vLLM *plugin* path additionally
+# requires the arbicity/vllm-turbo fork (see "Why we ship engine forks" in
+# the README) until the upstream CacheDType-relaxation PR lands.
+vllm = ["vllm>=0.19"]
+flash-attn = ["flash-attn>=2.5"]
+# `fa4` — UPSTREAM FlashAttention-4, the real Dao-AILab PyPI package. This extra
+# installs a THIRD-PARTY kernel we benchmark AGAINST; turbo-attn's own prefill
+# kernel neither uses nor derives from it. `TurboAttnCute` is an original
+# CuTeDSL kernel (see ATTRIBUTION.md §4) and the CuTeDSL dependency it actually
+# needs is the required `nvidia-cutlass-dsl` dependency above.
+# BENCHMARK-ONLY: the sole in-tree consumer is
+# `benchmarks/bench_turbo_vs_stock_fa4.py`, which times upstream FA4 against the
+# Turbo prefill mainloop. No turbo-attn runtime path imports `flash_attn`, and the
+# vendored `tkv/kernels/cute/_fa/` support substrate depends on nothing here — it
+# carries its own BSD-3-Clause copy of upstream's *utility* modules (masks,
+# softmax, seqlen info, tile schedulers, …), never this package and never an
+# attention mainloop.
+# Pin (not a floor): unlike the required cutlass-dsl floor, no base image ships this,
+# and `flash-attn-4` is still beta with a ~weekly release cadence — an
+# exact pin keeps the benchmark reproducible instead of silently running
+# against whatever happened to be newest that day. Re-check
+# https://pypi.org/project/flash-attn-4/ for the current release before
+# bumping.
+#
+# TWO CAVEATS, CONFIRMED LIVE (2026-07-31, RTX 4090 sm_89), if you install
+# `fa4` alongside turbo-attn (the benchmark script needs both — the Turbo prefill kernel AND
+# upstream FA4 in one process):
+#   - `flash-attn-4`'s wheel ships everything under the top-level `flash_attn`
+#     package (just `flash_attn/cute/*`, no top-level `__init__.py`) — the
+#     SAME namespace classic `flash-attn` (the `flash-attn` extra above,
+#     module `flash_attn`) installs into. The two don't collide file-for-file
+#     today, but co-installing them is unsupported by either upstream project.
+#   - `flash-attn-4` pins `nvidia-cutlass-dsl==4.6.0.dev0`, an EARLIER
+#     pre-release than the `>=4.6.0` floor turbo-attn requires (a dev release
+#     sorts BELOW its final release under PEP 440). pip does NOT refuse to
+#     resolve this — it just installs whichever pin was requested LAST and
+#     warns. Installing `fa4` after turbo-attn silently downgrades cutlass-dsl
+#     and breaks the Turbo prefill kernel (confirmed: `TypeError: fmax() takes 2
+#     positional arguments but 3 ... were given` in `_fa/utils.py`). Fix by
+#     re-asserting the floor last: `pip install "nvidia-cutlass-dsl[cu13]>=4.6.0"`
+#     — the resulting newer-than-FA4-was-tested-with cutlass-dsl (4.6.1 at
+#     time of writing) runs BOTH kernels correctly; the one harmless
+#     side effect is a `UserWarning` about an `aux_data` JitArgument FA4
+#     feature this repo never uses. See the benchmark script's docstring.
+fa4 = ["flash-attn-4==4.0.0b24"]
+eval = [
+    "lm-eval>=0.4.5",
+    "ray",
+    "datasets",
+    "langdetect",
+    "immutabledict",
+    "nltk",
+    "sacrebleu",
+    "absl-py",
+]
+calibration-data = ["datasets>=4.0"]
+# `calibrate-hf` — the engine-agnostic smart-mix calibration fallback
+# (`python -m tkv.auto_calibrate --smartmix --backend hf`), for users whose
+# engine tkv cannot drive in process. It loads the model with transformers and
+# routes attention through tkv's served kernels. A floor, not a pin: the model
+# itself may need a newer transformers than this (its own architecture
+# support), which pip resolves from the base. Deliberately NOT in `all`, and
+# never in an engine image's install: arbi-serve's own `arbiserve` backend
+# (registered by arbi-serve in the group below) does not use it.
+calibrate-hf = ["transformers>=4.56"]
+dev = ["import-linter>=2.0", "pyright>=1.1.380", "pytest>=7.0", "pytest-xdist>=3.0", "pytest-timeout>=2.1", "scipy>=1.10", "triton>=3.0"]
+# `fa4` (upstream FlashAttention-4) is deliberately EXCLUDED from `all`: `vllm`
+# pins `nvidia-cutlass-dsl[cu13]==4.6.0` and `fa4` pins `nvidia-cutlass-dsl==
+# 4.6.0.dev0` (see the `fa4` comment above) -- a genuine upstream conflict
+# (flash-attn-4's own hard pin, not something our own constraints can
+# reconcile), and pip does not error on it, it just silently installs
+# whichever pin was requested last, breaking the Turbo prefill kernel with no
+# warning that would point at the actual cause. `fa4` is narrow-purpose
+# (the upstream-FA4-vs-Arbi-prefill benchmark only -- no serving path imports it) --
+# not something anyone installing "everything" should get silently broken
+# by. Install it explicitly (`turbo-attn[fa4]`, then re-assert the cutlass-dsl floor) if you actually want
+# the benchmark; it asserts the cutlass-dsl version / fails loud with the
+# exact fix command rather than a confusing unrelated TypeError.
+all = ["turbo-attn[vllm,flash-attn,triton,codebook,eval,store]"]
+
+[project.scripts]
+# `tkv version | doctor | config`; also `python -m tkv`. Exit codes 0 / 1 / 2 are
+# documented in tkv/cli.py.
+tkv = "tkv.cli:main"
+
+[project.entry-points."vllm.general_plugins"]
+tkv = "tkv.integrations.vllm.plugin:register_tkv"
+
+# Smart-mix calibration backends (`python -m tkv.auto_calibrate --backend`),
+# resolved by tkv.calibration.backend.load_backend through this group alone.
+# An engine that ships its own backend registers it in its own package's
+# metadata under the same group.
+[project.entry-points."tkv.calibration_backends"]
+hf = "tkv.calibration.bit_allocation._drift_measure:build_calibration_backend"
+
+[tool.setuptools_scm]
+# `[project].version` is dynamic and resolved from the nearest `v*` git tag.
+# The generated module is the version `tkv/__init__.py` imports; it is
+# gitignored and rewritten on every build.
+version_file = "tkv/_version.py"
+# Only `vX.Y.Z` release tags. The default `--match *[0-9]*` also matches the
+# repo's `archive/...-2026-04-26` and `backup-fp8-...` tags.
+git_describe_command = "git describe --dirty --tags --long --match v[0-9]* --abbrev=8"
+tag_regex = "^v(?P<version>[0-9].*)$"
+
+[tool.setuptools.packages.find]
+include = ["tkv*"]
+# Note: top-level tests/, benchmarks/, scripts/, and docker/
+# are intentionally excluded from the wheel by the include= filter above.
+# `tkv.debug` IS shipped — the vLLM plugin uses `tkv.debug.oom_snapshot`
+# as a runtime diagnostic. Sdist exclusion is via MANIFEST.in.
+
+[tool.setuptools.package-data]
+# PEP 561: the package ships inline annotations, so type checkers use them.
+"tkv" = ["py.typed"]
+"tkv.kernels" = ["*.cu", "*.cuh", "*.h", "*.cpp"]
+# BSD-3-Clause obliges a redistribution of the vendored flash_attn.cute
+# support modules to carry their license text; UPSTREAM.md is the per-file
+# provenance / patch ledger those modules' in-file notices point at.
+"tkv.kernels.cute._fa" = ["LICENSE", "UPSTREAM.md"]
+"tkv.kernels.cuda.include" = ["**/*.cuh"]
+# Device-only kernel modules: the driver-API runtime and its header.
+"tkv.kernels.cuda.devmod" = ["*.cpp", "*.h"]
+# Offline decode-tune artifacts. Portable JSON: a fingerprint and integer
+# picks, no paths and no binaries — so the wheel carries the tuning and a
+# serving host does no kernel timing at boot.
+"tkv.data.decode_tune" = ["*.json"]
+# Attention shapes (tkv.shapes): a geometry's config.json, planned like a model.
+"tkv.data" = ["shapes/*/config.json"]
+
+[tool.pytest.ini_options]
+# Per-TEST timeout (not per-file). CPU tests are <30s and GPU cold-compile
+# cells ~30-60s, but the live e2e tests (test_tq_native_e2e etc.) run a
+# full first-decode autotune sweep that legitimately takes ~5-6 min, so the
+# ceiling is 600s: comfortably above the slowest real test yet still fails
+# LOUD on a genuinely deadlocked kernel launch instead of eating the whole
+# sweep budget. thread method so it works without signal support under
+# pytest-xdist workers.
+addopts = "--timeout=600 --timeout-method=thread -rfEs"
+# The canonical suite lives under tests/. A bare `pytest` collects only
+# this dir, so benchmark/experiment scripts named like tests (which run
+# work at import) do not break collection. CI passes explicit file paths,
+# which override testpaths.
+testpaths = ["tests"]
+markers = [
+    "cpu: tests that do not require a GPU (default tier; runs in CI on every PR)",
+    "gpu: tests that require any CUDA-capable GPU",
+    "gpu_ada: tests that require sm_89 (RTX 4090 / Ada Lovelace) for kernel correctness",
+    "slow: tests that take more than ~30s (skipped in default runs)",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+extend-exclude = [
+    "tkv/kernels/cute/_fa",  # vendored flash_attn.cute support modules — keep upstream-diffable, don't lint
+    "internal",
+    "experiments",
+    "docker",
+    "touchstone",
+    "build",
+    "dist",
+    "*.egg-info",
+]
+
+[tool.ruff.lint]
+# Conservative starter set. Tighten over time once the baseline is clean.
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = [
+    "E501",  # line too long — gradually fix; many CUDA-related lines are intentionally wide
+    "E741",  # ambiguous variable names (l, I) — common in math code
+    "B008",  # function calls in default args — used in test fixtures
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["F401", "F811"]      # tests deliberately re-export and shadow
+# The int8 split-race timing driver reads its loop variables late inside the
+# closure that models per-cell cost; it is a bench, not package code.
+"tests/kernels/prefill_split_race.py" = ["B023"]
+"examples/*" = ["F401"]            # examples may import for side-effect demonstration
+# Bench scripts: F401/F841 (refs held for side effects); E402 because
+# vLLM/transformers env vars (VLLM_ENABLE_V1_MULTIPROCESSING,
+# FLASHINFER_CUDA_ARCH_LIST, faulthandler hooks) must be set before the
+# heavy imports — they're read at module load.
+"benchmarks/*" = ["F401", "F841", "E402"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.commitizen]
+# Conventional-commit driven releases. The release workflow
+# (.github/workflows/release.yml) asks `cz bump --get-next` for the SemVer
+# increment implied by the commits since the last v* tag, then creates and
+# pushes ONLY an annotated tag — no commit lands on `main`. Nothing here
+# rewrites a version into a tracked file; the tag IS the version, read back
+# by setuptools-scm at build time.
+name = "cz_conventional_commits"
+# Read the current version from the newest `tag_format` tag, not from a file.
+version_provider = "scm"
+tag_format = "v$version"
+annotated_tag = true
+# Pre-1.0: a breaking change bumps the MINOR (0.1 -> 0.2), never to 1.0.
+# Mirrors the CHANGELOG policy ("0.x minor versions may break the API").
+major_version_zero = true
+changelog_incremental = true
+
+# Import boundaries (issue #1623). Run by tests/test_import_contracts.py in the CPU
+# tier, or directly with `lint-imports`. A layers contract counts function-level
+# imports too, so a lazy import cannot hide a cycle.
+#
+# The tree has known violations today. Each contract lists them in a
+# shrinking-only `ignore_imports` allow-list: a new violation fails, and so does a
+# listed edge that no longer exists.
+#
+# import-linter refuses a layer or source module that does not exist. The design
+# layer `tkv.engine` (beside `tkv.calibration`) is added to these lists in the
+# commit that creates that package.
+[tool.importlinter]
+root_packages = ["tkv"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "layers"
+type = "layers"
+layers = [
+    "tkv.integrations",
+    "tkv.engine | tkv.calibration",
+    "tkv.runtime",
+    "tkv.kernels",
+    "tkv.bundle",
+    "tkv.codec | tkv.oscar | tkv.latent",
+    "tkv.core",
+    "tkv.config | tkv.version",
+]
+unmatched_ignore_imports_alerting = "error"
+# SHRINKING-ONLY allow-list of the layering violations that exist today. Remove a
+# line when the edge is fixed; never add one. A line whose edge no longer exists
+# fails the contract (unmatched_ignore_imports_alerting), so the list cannot rot.
+
+ignore_imports = [
+    "tkv.kernels._precompile_combos -> tkv.runtime.calibration",
+    "tkv.kernels._precompile_combos -> tkv.runtime.smartmix",
+    "tkv.kernels.bake_grid -> tkv.runtime.attention",
+    "tkv.kernels.bake_grid -> tkv.runtime.calibration",
+    "tkv.kernels.precompile -> tkv.runtime._attend_config",
+    "tkv.kernels.precompile -> tkv.runtime.attend.prewarm",
+    "tkv.kernels.precompile -> tkv.runtime.attend.turbo_prefill_paged_loader",
+    "tkv.kernels.precompile -> tkv.runtime.calibration",
+]
+
+[[tool.importlinter.contracts]]
+name = "engines are not imported by the core"
+type = "forbidden"
+source_modules = [
+    "tkv.config",
+    "tkv.core",
+    "tkv.codec",
+    "tkv.bundle",
+    "tkv.oscar",
+    "tkv.kernels",
+    "tkv.runtime",
+    "tkv.engine",
+    "tkv.calibration",
+]
+forbidden_modules = ["vllm", "sglang"]
+unmatched_ignore_imports_alerting = "error"
+# SHRINKING-ONLY (see the layers contract): tkv.runtime.bypass_bf16 imports vllm
+# at module level today.
+
+ignore_imports = [
+    "tkv.runtime.bypass_bf16 -> vllm",
+]
+
+[[tool.importlinter.contracts]]
+name = "engines do not import each other"
+type = "independence"
+modules = ["tkv.integrations.vllm", "tkv.integrations.sglang"]
+
+# Type-check the public surface only: what `pip install turbo-attn` users import
+# and what `tkv/py.typed` promises. `tests/test_typing_public_surface.py` runs this
+# when pyright is installed. Widen `include` as more of the tree is annotated.
+[tool.pyright]
+include = [
+    "tkv/__init__.py",
+    "tkv/errors.py",
+    "tkv/cli.py",
+    "tkv/doctor.py",
+    "tkv/codec/__init__.py",
+]
+pythonVersion = "3.10"
+typeCheckingMode = "basic"
+reportMissingImports = "none"
+reportMissingModuleSource = "none"

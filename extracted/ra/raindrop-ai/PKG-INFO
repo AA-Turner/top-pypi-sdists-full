@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: raindrop-ai
-Version: 2.0.2
+Version: 2.0.5
 Summary: Raindrop AI (Python SDK)
 License: MIT
 Author: Raindrop AI
@@ -404,6 +404,37 @@ interaction.track_tool(
 
 interaction.finish(output="Done")
 ```
+
+`track_tool` needs `tracing_enabled=True`. To record tool calls with tracing
+off, pass them on the event with `track_ai(tool_calls=...)`. Each call needs a
+`name`; `status`, `error`, `arguments`, `result`, `call_id`, `started_at` and
+`ended_at` are optional, so a call can carry only its name, status and error
+code:
+
+```python
+from datetime import datetime, timezone
+from raindrop import ToolCall
+
+started = datetime.now(timezone.utc)
+# ... run the tool ...
+raindrop.track_ai(
+    user_id="user-123",
+    event="reply",
+    input="Open my order page",
+    output="I couldn't load that page.",
+    tool_calls=[
+        ToolCall(
+            name="get_page",
+            status="error",
+            error="TIMEOUT",
+            started_at=started,
+            ended_at=datetime.now(timezone.utc),
+        ),
+    ],
+)
+```
+
+The calls show on the event as tool calls and tool errors and add no events.
 
 ## Signals
 

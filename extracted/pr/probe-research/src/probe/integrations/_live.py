@@ -1,14 +1,18 @@
 """Live samples for ART, SkyRL, verl and TRL (rl-next W37): each rollout's start, progress and end through
-`run.samples`, bounded and fail-open. None of them takes a live command (the W30 spike): their plan says why."""
+`run.samples`, bounded and fail-open. None of them takes a live command (the W30 spike): their plan says why.
+A live end's outcome is provisional: the rollout's recorded result is `derive_result` on its settled row, under the
+run's mark as it stands then (a person's `set_pass_mark`, a task's, the plan's)."""
 
 from __future__ import annotations
 
+import math
 import threading
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from probe.generated.samples import AttemptOutcome
-from probe.generated.samples.result import DEFAULT_REWARD_MAX
+from probe.generated.samples import AttemptOutcome, SampleResult
+from probe.generated.samples.result import derive_result, to_verdict
+from probe.sdk.run.samples.samples import read_env_pass_mark
 
 #: Open samples one adapter remembers; past it a new start is skipped and counted, so memory stays bounded.
 MAX_OPEN = 100_000
@@ -23,15 +27,42 @@ def refuse_commands(samples: Any, why: str) -> None:
         samples.refuse(kind, why)
 
 
-def get_outcome(reward: Any, *, reward_max: float | None = None, is_error: bool = False) -> AttemptOutcome:
-    """How a rollout ended: `error` when it broke; `passed` / `failed` by its reward against the full reward;
-    `ungraded` when it ended unbroken with no reward yet (its sample's `result` says how well, once graded)."""
-    if is_error:
+def get_outcome(reward: Any, *, reward_max: float | None = None, passed: Any = None,
+                is_error: bool = False) -> AttemptOutcome:
+    """How a rollout ended, by the recorded rule (`derive_result`, D14): `passed` / `failed` by its own check
+    (``passed``), else its valid reward against the run's pass mark (``reward_max``, else `PROBE_PASS_MARK`), whatever
+    broke around it; else `error` when it broke; else `ungraded` (no check and no mark, or no reward yet). Never a
+    guessed mark."""
+    number = None if isinstance(reward, bool) or not isinstance(reward, (int, float)) else float(reward)
+    mark = read_env_pass_mark()[0] if reward_max is None else reward_max
+    result = derive_result(number, pass_mark=mark, passed=to_verdict(passed), has_error=is_error)
+    if result is None and is_error:
         return AttemptOutcome.ERROR
-    if isinstance(reward, bool) or not isinstance(reward, (int, float)) or reward != reward:
-        return AttemptOutcome.UNGRADED
-    full = DEFAULT_REWARD_MAX if reward_max is None else reward_max
-    return AttemptOutcome.PASSED if reward >= full else AttemptOutcome.FAILED
+    return _OUTCOMES.get(result, AttemptOutcome.UNGRADED)
+
+
+def get_pass_mark(samples: Any, reward_max: float | None = None) -> float | None:
+    """The mark a live end judges by: the adapter's own (``reward_max``), else the one this process's code sent
+    (`run.samples.plan(reward_max=)`), else None (`get_outcome` then reads `PROBE_PASS_MARK`). Each only as a finite
+    number: a NaN mark would fail every rollout."""
+    if (mark := to_pass_mark(reward_max)) is not None:
+        return mark
+    try:
+        return to_pass_mark(samples.get_code_pass_mark())
+    except Exception:  # noqa: BLE001 -- not a `RunSamples` (a stand-in, Miles' writer before it opens): no code mark
+        return None
+
+
+def to_pass_mark(value: Any) -> float | None:
+    """A stated pass mark as a float: a finite real number, else None (a flag's NaN, inf or 10**309 states no mark).
+    Never raises: a Harbor plugin that cannot be built fails its job."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
 
 
 class LiveAttempts:
@@ -103,8 +134,12 @@ class LiveAttempts:
         with self._lock:
             return key in self._open
 
-    def get_outcome(self, reward: Any, *, is_error: bool = False) -> AttemptOutcome:
-        return get_outcome(reward, reward_max=self.reward_max, is_error=is_error)
+    def get_outcome(self, reward: Any, *, passed: Any = None, is_error: bool = False) -> AttemptOutcome:
+        return get_outcome(reward, reward_max=get_pass_mark(self.samples, self.reward_max), passed=passed,
+                           is_error=is_error)
 
 
 _GONE = object()
+#: A recorded result as the live outcome it ends with; no result (no check, no mark) ends `ungraded`.
+_OUTCOMES = {SampleResult.PASSED: AttemptOutcome.PASSED, SampleResult.FAILED: AttemptOutcome.FAILED,
+             SampleResult.ERROR: AttemptOutcome.ERROR}

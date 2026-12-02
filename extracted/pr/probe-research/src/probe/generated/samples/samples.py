@@ -16,7 +16,13 @@ from .record import Record
 from .evidence import CompactEvidence, GradeStatus
 from .outcome import SampleOutcome, SampleSplit, validate_drop_reason
 from .provenance import Generation, Scorer, Sha256
-from .result import MAX_FAILURE_REASON_CHARS, SampleErrorReason, SampleResult, cut_failure_reason
+from .result import (
+    MAX_FAILURE_REASON_CHARS,
+    SampleErrorReason,
+    SampleResult,
+    cut_failure_reason,
+    to_verdict,
+)
 from .task import MAX_TASK_KEY_CHARS, BlobRef, InlineText, Scenario
 from .turns import SampleEvent, ToolDefinition, Turn, TurnsSource, check_tools
 
@@ -38,6 +44,8 @@ MAX_TRIAL_PATH_CHARS = 1024
 DropReasonText = Annotated[str, AfterValidator(validate_drop_reason)]
 #: Cut, never refused: a 422 would dead-letter the batch.
 FailureReasonText = Annotated[str, BeforeValidator(cut_failure_reason), Field(max_length=MAX_FAILURE_REASON_CHARS)]
+#: Only a real bool is a check: anything else is dropped, never coerced (`1.0` is a score), never refused (a 422).
+Verdict = Annotated[bool | None, BeforeValidator(to_verdict)]
 
 
 def check_log_tail(value: str) -> str:
@@ -309,6 +317,9 @@ class Sample(Record):
     metrics: dict[str, FiniteFloat] = Field(default_factory=dict)
 
     # Result (§3.3b): read `result`; producers send the error facts.
+    #: The task's own check, owned like `reward`: did the rollout solve it? It wins over the reward (`derive_result`);
+    #: read from the part holding the grade, so a regrade with a reward only clears it.
+    passed: Verdict = None
     result: SampleResult | None = None
     error_reason: SampleErrorReason | None = None
     #: The run's own one-line reason it failed, owned like `reward`: a regrade carries its own, or clears it.

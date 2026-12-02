@@ -26,6 +26,7 @@ from skrf.calibration import (
     TwelveTerm,
     TwoPortOnePath,
     UnknownThru,
+    align_measured_ideals,
     compute_switch_terms,
     convert_8term_2_12term,
     convert_12term_2_8term,
@@ -35,7 +36,7 @@ from skrf.calibration import (
     terminate_nport,
 )
 from skrf.constants import mil
-from skrf.media import Coaxial, DistributedCircuit, RectangularWaveguide
+from skrf.media import Coaxial, DefinedGammaZ0, DistributedCircuit, RectangularWaveguide
 from skrf.network import two_port_reflect
 from skrf.networkSet import NetworkSet
 from skrf.util import suppress_warning_decorator
@@ -57,6 +58,76 @@ def _compare_dicts_allclose(first: dict, second: dict) -> None:
     assert first.keys() == second.keys()
     for k in first.keys():
         np.testing.assert_allclose(first[k], second[k], err_msg=f"Values from key '{k}' not equal!")
+
+
+@pytest.mark.parametrize("as_dict", [False, True])
+def test_exact_standard_alignment(as_dict):
+    frequency = rf.Frequency(1, 3, 3, 'GHz')
+    directivity = np.array([0.02 + 0.01j, -0.01 + 0.02j, 0.01 - 0.03j])
+    tracking = np.array([0.7 + 0.1j, 0.8 - 0.05j, 0.6 + 0.2j])
+    source_match = np.array([0.1 - 0.02j, 0.05 + 0.08j, -0.07 + 0.03j])
+
+    def network(name, gamma):
+        return rf.Network(frequency=frequency, s=np.broadcast_to(gamma, (3,)), z0=50, name=name)
+
+    def measured_response(gamma):
+        return directivity + tracking * gamma / (1 - source_match * gamma)
+
+    ideals = [network(f'{gender}-{name}', gamma)
+              for gender, values in [('male', (-0.8, 0.9, 0.1)), ('female', (-1., 1., 0.))]
+              for name, gamma in zip(('short', 'open', 'load'), values)]
+    measured = [network(ideal.name, measured_response(ideal.s[:, 0, 0])) for ideal in ideals[3:]]
+    measured.reverse()
+    original_ideals = [ideal.copy() for ideal in ideals]
+    original_measured = [measure.copy() for measure in measured]
+    cal = OnePort(
+        measured={m.name: m for m in measured} if as_dict else measured,
+        ideals={i.name: i for i in ideals} if as_dict else ideals,
+        sloppy_input='exact',
+    )
+
+    assert [m.name for m in cal.measured] == ['female-load', 'female-open', 'female-short']
+    assert [i.name for i in cal.ideals] == [m.name for m in cal.measured]
+    expected = np.array([0.2 + 0.1j, -0.3 + 0.2j, 0.1 - 0.2j])
+    corrected = cal.apply_cal(network('dut', measured_response(expected)))
+    np.testing.assert_allclose(corrected.s[:, 0, 0], expected, rtol=1e-12, atol=1e-12)
+    for originals, inputs in [(original_ideals, ideals), (original_measured, measured)]:
+        assert [n.name for n in originals] == [n.name for n in inputs]
+        for original, supplied in zip(originals, inputs):
+            np.testing.assert_array_equal(original.s, supplied.s)
+
+
+def test_exact_standard_alignment_repeated_measurements():
+    ideal = WG.load(0.1, name='load')
+    measured = [WG.load(0.2, name='load'), WG.load(0.3, name='load')]
+    aligned_measured, aligned_ideals = align_measured_ideals(measured, [ideal], strict=True)
+    assert len(aligned_measured) == len(aligned_ideals) == 2
+    assert all(actual is supplied for actual, supplied in zip(aligned_measured, measured))
+    assert all(actual is ideal for actual in aligned_ideals)
+
+
+@pytest.mark.parametrize('name', [None, '', 'missing'])
+def test_exact_standard_alignment_missing_name(name):
+    measured = [WG.match(name=name)]
+    ideals = [WG.match(name='load')]
+    with pytest.raises(ValueError, match='exactly one ideal'):
+        align_measured_ideals(measured, ideals, strict=True)
+
+
+def test_exact_standard_alignment_duplicate_ideals():
+    measured = [WG.match(name='load')]
+    ideals = [WG.match(name='load'), WG.load(0.1, name='load')]
+    with pytest.raises(ValueError, match='exactly one ideal'):
+        align_measured_ideals(measured, ideals, strict=True)
+
+
+def test_standard_alignment_substring_compatibility():
+    ideal = WG.match(name='load')
+    measured = [WG.load(0.2, name='load,1'), WG.load(0.3, name='load,2')]
+    aligned_measured, aligned_ideals = align_measured_ideals(measured, [ideal])
+    assert len(aligned_measured) == len(aligned_ideals) == 2
+    assert all(actual is supplied for actual, supplied in zip(aligned_measured, measured))
+    assert all(actual is ideal for actual in aligned_ideals)
 
 
 class DetermineTest(unittest.TestCase):
@@ -96,6 +167,20 @@ class DetermineTest(unittest.TestCase):
         L_found = determine_line(self.T_m, self.L_m,
                                  line_approx=self.L_approx)
         self.assertEqual(L_found,self.L)
+
+    def test_determine_line_across_phase_wrap(self):
+        medium = DefinedGammaZ0(rf.Frequency(99.5, 99.7, 3, unit='GHz'), z0=50)
+        line = medium.match(nports=2)
+        transmission = 0.4 * np.exp(1j * np.deg2rad([-179.9, 179.9, -90.0]))
+        line.s[:, 1, 0] = transmission
+        line.s[:, 0, 1] = transmission
+        approximate = line.copy()
+        approximate_transmission = 0.41 * np.exp(1j * np.deg2rad([179.8, -179.8, -90.0]))
+        approximate.s[:, 1, 0] = approximate_transmission
+        approximate.s[:, 0, 1] = approximate_transmission
+
+        recovered = determine_line(medium.thru(), line, line_approx=approximate)
+        np.testing.assert_allclose(recovered.s, line.s, rtol=1e-12, atol=1e-12)
 
     def test_determine_reflect(self):
         r_found = [determine_reflect(self.T_m,k,self.L_m, l, self.L_approx) \
@@ -1792,6 +1877,65 @@ class LRRMTestNoFit(LRRMTest):
             isolation = measured[3],
             match_fit = 'none'
             )
+
+@pytest.mark.parametrize('thru_length', [0, 1e-10, 50])
+@pytest.mark.parametrize('match_fit', ['l', 'lc', 'none'])
+def test_lrrm_short_thru(thru_length, match_fit):
+    frequency = rf.Frequency(1, 110, 51, unit='GHz')
+    media = DefinedGammaZ0(frequency, z0=50, z0_port=50,
+                          gamma=0.1 + 1j * frequency.w / 3e8)
+    x = media.resistor(5) ** media.line(150, 'um')
+    y = media.line(250, 'um') ** media.shunt_capacitor(3e-15)
+    thru = media.line(thru_length, 'um')
+    short = media.inductor(5.8e-12) ** media.load(-0.98)
+    opened = media.shunt_capacitor(6.1e-15) ** media.open()
+    inductance = 40e-12
+    match = media.inductor(inductance) ** media.match()
+    ideals = [thru] + [two_port_reflect(load, load)
+                       for load in [media.short(), media.open(), media.match()]]
+    actual = [thru, two_port_reflect(short, short),
+              two_port_reflect(opened, opened), two_port_reflect(match, opened)]
+    measured = [x ** standard ** y for standard in actual]
+    cal = LRRM(measured=measured, ideals=ideals,
+               switch_terms=(media.match(), media.match()),
+               isolation=measured[-1], match_fit=match_fit)
+    dut = media.resistor(25) ** media.shunt_capacitor(30e-15) ** media.line(100, 'um')
+
+    np.testing.assert_allclose(cal.apply_cal(x ** dut ** y).s, dut.s, rtol=1e-8, atol=1e-10)
+    np.testing.assert_allclose(cal.solved_l, inductance, rtol=1e-6, atol=1e-16)
+
+
+def test_lrrm_reactance_roots():
+    # Two distinct real roots, a linear equation, and a repeated zero root.
+    roots = LRRM._reactance_roots(np.array([1., 1., 0., 1.]),
+                                 np.array([-3., 3., 2., 0.]),
+                                 np.array([2., 2., -8., 0.]))
+    np.testing.assert_allclose(roots, [[2, -1, 4, 0], [1, -2, 4, 0]])
+
+    # Keep the original +sqrt root first, including when b is signed zero.
+    roots = LRRM._reactance_roots(np.array([1., 1.]), np.array([0., -0.]),
+                                 np.array([-1., -1.]))
+    np.testing.assert_allclose(roots, [[1, 1], [-1, -1]])
+
+    # A direct quadratic formula loses the smaller root to cancellation.
+    roots = LRRM._reactance_roots(np.array([1e-20]), np.array([-1.]), np.array([1.]))
+    np.testing.assert_allclose(np.sort(roots, axis=0).ravel(), [1., 1e20])
+
+
+def test_lrrm_reactance_negative_discriminant():
+    with pytest.warns(UserWarning, match='Load inductance determination failed'):
+        roots = LRRM._reactance_roots(np.array([1., 1., -1., 1.]),
+                                     np.array([2., 0., 2., -3.]),
+                                     np.array([2., 1., -2., 2.]))
+    np.testing.assert_allclose(roots, [[-1, 0, 1, 2], [-1, 0, 1, 1]])
+
+
+@pytest.mark.parametrize('constant', [0., 1.])
+def test_lrrm_degenerate_reactance(constant):
+    # The all-zero equation is underdetermined; a nonzero constant has no root.
+    with pytest.raises(ValueError, match='reactance equation is degenerate'):
+        LRRM._reactance_roots(np.array([0.]), np.array([0.]), np.array([constant]))
+
 
 class MRCTest(EightTermTest):
     def setUp(self):

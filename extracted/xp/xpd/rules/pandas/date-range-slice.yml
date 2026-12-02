@@ -1,0 +1,15 @@
+id: date-range-slice
+language: python
+severity: warning
+message: date_range takes inclusive="left", which leaves out the end point. Write $PD.date_range($$$A, inclusive="left").
+rule:
+  pattern: $PD.date_range($$$A)[:-1]
+  all:
+    - not: { has: { stopBy: end, kind: keyword_argument, has: { field: name, regex: ^(periods|inclusive)$ } } }
+    - not: { has: { stopBy: end, kind: argument_list, regex: ',\s*\)$' } }
+    - not: { has: { stopBy: end, kind: comment } }
+    - not: { has: { stopBy: end, kind: argument_list, has: { nthChild: 3, not: { kind: keyword_argument } }, inside: { kind: call, has: { field: function, regex: 'date_range$' } } } }
+constraints:
+  PD: { regex: '^(pd|pandas)$' }
+fix: $PD.date_range($$$A, inclusive="left")
+metadata: { fix: unsafe }

@@ -9,7 +9,7 @@ import inspect
 import asyncio
 import threading
 from contextlib import contextmanager
-from functools import wraps
+from functools import partial, wraps
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Union, Literal, Callable, TYPE_CHECKING, Protocol
 
@@ -204,6 +204,54 @@ class _ReplayStream:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._stream, name)
+
+
+class _AsyncUsageStream:
+    """Keep the provider stream closable while observing its usage chunks."""
+
+    def __init__(self, stream, llm):
+        self._stream = stream
+        self._llm = llm
+        self._iter = None
+        self._usage_chunk = None
+        self._closed = False
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if self._closed:
+            raise StopAsyncIteration
+        try:
+            if self._iter is None:
+                self._iter = self._stream.__aiter__()
+            chunk = await self._iter.__anext__()
+        except StopAsyncIteration:
+            self._closed = True
+            usage_chunk, self._usage_chunk = self._usage_chunk, None
+            if usage_chunk is not None:
+                self._llm._track_token_usage(usage_chunk, self._llm._response_model_for_tracking(usage_chunk))
+            raise
+        except BaseException:
+            self._closed = True
+            self._usage_chunk = None
+            raise
+        if self._closed:  # aclose() ran while the provider read was pending
+            raise StopAsyncIteration
+        if getattr(chunk, "usage", None):
+            self._usage_chunk = chunk
+        return chunk
+
+    async def aclose(self):
+        self._closed = True
+        self._usage_chunk = None
+        close = getattr(self._stream, "aclose", None)
+        if callable(close):
+            await close()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
 
 # Default per-request timeout (seconds) when ``timeout`` is not passed. Without
 # it litellm falls back to its 6000s ceiling, so a provider that accepts the
@@ -705,6 +753,7 @@ Respond with ONLY a valid JSON tool call in this format:
         failover_manager: Optional[FailoverManagerProtocol] = None,
         auth: Optional[str] = None,           # NEW: "claude-code", "codex", "gemini-cli", "qwen-cli"
         max_iter: Optional[int] = None,       # NEW: maximum iterations for tool calling loops
+        server_side_conversation: bool = False,
         **extra_settings
     ):
         # Configure logging only once at the class level
@@ -723,6 +772,7 @@ Respond with ONLY a valid JSON tool call in this format:
                 )
 
         self.model = model
+        self._stream_usage_by_model: Dict[tuple[str, Optional[str]], bool] = {}
         self.timeout = _DEFAULT_LLM_TIMEOUT_S if timeout is _TIMEOUT_UNSET else timeout
         self.temperature = temperature
         self.top_p = top_p
@@ -741,6 +791,8 @@ Respond with ONLY a valid JSON tool call in this format:
         self.base_url = base_url
         self.events = events
         self.extra_settings = extra_settings
+        self.server_side_conversation = server_side_conversation
+        self._responses_continuation = None
         self.web_search = web_search
         self.web_fetch = web_fetch
         self.prompt_caching = prompt_caching
@@ -2012,16 +2064,12 @@ Respond with ONLY a valid JSON tool call in this format:
         # entirely, so scripted turns never reach (or trip) the guard.
         check_model_request(self.model, "litellm.completion")
         import litellm
-        # A stream's only token count is its usage chunk; ask for it where the
-        # provider supports stream_options (F-08), never overriding the caller.
-        if (completion_params.get("stream") and "stream_options" not in completion_params
-                and self._stream_usage_supported()):
-            completion_params["stream_options"] = {"include_usage": True}
+        complete = partial(self._completion_with_stream_usage, litellm.completion)
         _replay = _replay_llm_begin(self, completion_params)
         try:
             for step in range(_CONTEXT_OVERFLOW_SHRINK_STEPS + 1):
                 try:
-                    response = self._call_with_retry(litellm.completion, **completion_params)
+                    response = self._call_with_retry(complete, **completion_params)
                     break
                 except Exception as e:
                     if not self._shrink_on_context_overflow(e, completion_params, step):
@@ -2040,16 +2088,25 @@ Respond with ONLY a valid JSON tool call in this format:
                 response = _ReplayStream(response, _replay)
         return response
 
-    def _stream_usage_supported(self) -> bool:
-        """Whether litellm sends ``stream_options`` for this model (cached)."""
-        supported = getattr(self, "_stream_usage_ok", None)
+    def _completion_with_stream_usage(self, complete, /, **params):
+        """Request usage for the model selected for this attempt, after failover."""
+        if (params.get("stream") and "stream_options" not in params
+                and self._stream_usage_supported(params.get("model", self.model), params.get("custom_llm_provider"))):
+            params["stream_options"] = {"include_usage": True}
+        return complete(**params)
+
+    def _stream_usage_supported(self, model: str, provider: Optional[str]) -> bool:
+        """Whether LiteLLM sends ``stream_options`` for this model and provider."""
+        key = (model, provider)
+        supported = self._stream_usage_by_model.get(key)
         if supported is None:
             try:
                 import litellm
-                supported = "stream_options" in (litellm.get_supported_openai_params(model=self.model) or [])
+                options = {"custom_llm_provider": provider} if provider else {}
+                supported = "stream_options" in (litellm.get_supported_openai_params(model=model, **options) or [])
             except Exception:  # noqa: BLE001 - unknown model: do not send it
                 supported = False
-            self._stream_usage_ok = supported
+            self._stream_usage_by_model[key] = supported
         return supported
 
     def _track_stream_usage(self, stream):
@@ -2080,12 +2137,13 @@ Respond with ONLY a valid JSON tool call in this format:
         """
         check_model_request(self.model, "litellm.acompletion")
         import litellm
+        complete = partial(self._completion_with_stream_usage, litellm.acompletion)
         _replay = _replay_llm_begin(self, completion_params)
         try:
             for step in range(_CONTEXT_OVERFLOW_SHRINK_STEPS + 1):
                 try:
                     response = await self._call_with_retry_async(
-                        litellm.acompletion,
+                        complete,
                         **completion_params,
                     )
                     break
@@ -2100,8 +2158,10 @@ Respond with ONLY a valid JSON tool call in this format:
             if _replay is not None:
                 _replay_observe(_replay, response, chunk=False)
                 _replay_llm_end(_replay)
-        elif _replay is not None:
-            response = _ReplayStream(response, _replay)
+        else:
+            response = _AsyncUsageStream(response, self)
+            if _replay is not None:
+                response = _ReplayStream(response, _replay)
         return response
 
     def _supports_web_search(self) -> bool:
@@ -7243,6 +7303,9 @@ Output MUST be JSON with 'reflection' and 'satisfactory'.
         clone = cls.__new__(cls)
         memo[id(self)] = clone
         for key, value in self.__dict__.items():
+            if key == "_responses_continuation":
+                clone.__dict__[key] = None
+                continue
             if key == "_current_agent_name_var":
                 clone.__dict__[key] = contextvars.ContextVar(
                     "praison_llm_current_agent_name", default=None
@@ -7797,6 +7860,9 @@ Output MUST be JSON with 'reflection' and 'satisfactory'.
         if instructions:
             params["instructions"] = instructions
         params["input"] = input_items
+        extra_settings = getattr(self, "extra_settings", None) or {}
+        if "store" in extra_settings:
+            params["store"] = extra_settings["store"]
 
         # ── Tools ───────────────────────────────────────────────────────
         if tools:
@@ -7920,6 +7986,22 @@ Output MUST be JSON with 'reflection' and 'satisfactory'.
 
         return params
 
+    def _prepare_responses_continuation(self, params: Dict[str, Any]) -> Any:
+        if not getattr(self, "server_side_conversation", False):
+            return None
+        if self._responses_continuation is None:
+            from ._responses_continuation import ResponsesContinuation
+            self._responses_continuation = ResponsesContinuation()
+        from ..trace.context_events import get_context_emitter
+        scope = (self.current_agent_id, get_context_emitter()._session_id)
+        return self._responses_continuation.prepare(params, scope)
+
+    def _remember_responses_continuation(self, request, response, text, calls) -> None:
+        if request is not None:
+            message = {"role": "assistant", "content": text, "tool_calls": calls}
+            output = self._build_responses_params([message])["input"]
+            request.complete(response, output)
+
     def _call_responses_api(self, **params) -> Any:
         """``litellm.responses()`` with retry, recorded on the replay trace."""
         span = _replay_llm_begin(self, params)
@@ -7958,7 +8040,19 @@ Output MUST be JSON with 'reflection' and 'satisfactory'.
         """
         check_model_request(self.model, "litellm.responses")
         import litellm
-        return self._call_with_retry(litellm.responses, **params)
+
+        def call_responses(**provider_params):
+            request = self._prepare_responses_continuation(provider_params)
+            if request is None:
+                return litellm.responses(**provider_params)
+            response = request.call(litellm.responses)
+            text, calls, _reasoning = self._extract_from_responses_output(response)
+            message = {"role": "assistant", "content": text, "tool_calls": calls}
+            output = self._build_responses_params([message])["input"]
+            request.complete(response, output)
+            return response
+
+        return self._call_with_retry(call_responses, **params)
 
     async def _call_responses_api_async(self, **params) -> Any:
         """``litellm.aresponses()`` with retry, recorded on the replay trace."""
@@ -7985,12 +8079,26 @@ Output MUST be JSON with 'reflection' and 'satisfactory'.
         """
         check_model_request(self.model, "litellm.aresponses")
         import litellm
-        response = await self._call_with_retry_async(litellm.aresponses, **params)
+
+        async def call_responses(**provider_params):
+            request = self._prepare_responses_continuation(provider_params)
+            if request is None:
+                return await litellm.aresponses(**provider_params)
+            response = await request.acall(litellm.aresponses)
+            text, calls, _reasoning = self._extract_from_responses_output(response)
+            message = {"role": "assistant", "content": text, "tool_calls": calls}
+            output = self._build_responses_params([message])["input"]
+            request.complete(response, output)
+            return response
+
+        response = await self._call_with_retry_async(call_responses, **params)
         self._track_token_usage(response, self._response_model_for_tracking(response))
         return response
 
     def _raise_responses_failure(self, error) -> None:
         """Surface a failed Responses request without accepting partial output."""
+        nested_error = error.get("error") if isinstance(error, dict) else getattr(error, "error", None)
+        error = nested_error or error
         code = error.get("code") if isinstance(error, dict) else getattr(error, "code", None)
         message = error.get("message") if isinstance(error, dict) else getattr(error, "message", None)
         if self._last_stop_reason == "completed":
@@ -8181,7 +8289,11 @@ Output MUST be JSON with 'reflection' and 'satisfactory'.
         if _emit:
             from ..streaming.events import StreamEvent, StreamEventType
 
-        response_stream = litellm.responses(**params)
+        request = self._prepare_responses_continuation(params)
+        response_stream = (
+            request.stream(litellm.responses, self._close_responses_stream)
+            if request is not None else litellm.responses(**params)
+        )
         try:
             for event in response_stream:
                 # Access event type — handle both object and dict
@@ -8303,6 +8415,7 @@ Output MUST be JSON with 'reflection' and 'satisfactory'.
                 },
             })
 
+        self._remember_responses_continuation(request, _final_response, response_text, tool_calls)
         return response_text, tool_calls if tool_calls else None, _final_response
 
     async def _stream_responses_api_async(self, params: Dict[str, Any], *args: Any, **kwargs: Any) -> tuple:
@@ -8344,7 +8457,11 @@ Output MUST be JSON with 'reflection' and 'satisfactory'.
         if _emit:
             from ..streaming.events import StreamEvent, StreamEventType
 
-        response_stream = await litellm.aresponses(**params)
+        request = self._prepare_responses_continuation(params)
+        if request is not None:
+            response_stream = request.astream(litellm.aresponses, self._aclose_responses_stream)
+        else:
+            response_stream = await litellm.aresponses(**params)
         try:
             async for event in response_stream:
                 if isinstance(event, dict):
@@ -8445,6 +8562,7 @@ Output MUST be JSON with 'reflection' and 'satisfactory'.
                 "function": {"name": tc["name"], "arguments": tc["arguments"]},
             })
 
+        self._remember_responses_continuation(request, _final_response, response_text, tool_calls)
         return response_text, tool_calls if tool_calls else None, _final_response
 
     def _process_streaming_chunk(self, chunk) -> Optional[str]:

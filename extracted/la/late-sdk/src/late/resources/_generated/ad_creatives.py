@@ -107,6 +107,7 @@ class AdCreativesResource:
         formats: list[str] | None = None,
         existing_creative_id: str | None = None,
         creative_spec: dict[str, Any] | None = None,
+        product_item_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """Render pre-create ad previews"""
         payload = self._build_body(
@@ -116,18 +117,25 @@ class AdCreativesResource:
                 "formats": formats,
                 "existingCreativeId": existing_creative_id,
                 "creativeSpec": creative_spec,
+                "productItemIds": product_item_ids,
             }
         )
         return self._client._post("/v1/ads/preview", data=payload)
 
     def get_ad_previews(
-        self, ad_id: str, *, account_id: str | None = None, formats: str | None = None
+        self,
+        ad_id: str,
+        *,
+        account_id: str | None = None,
+        formats: str | None = None,
+        product_item_ids: str | None = None,
     ) -> dict[str, Any]:
         """Render previews of an existing ad"""
         params = self._build_query(
             {
                 "accountId": account_id,
                 "formats": formats,
+                "productItemIds": product_item_ids,
             }
         )
         return self._client._get(f"/v1/ads/{ad_id}/preview", params=params)
@@ -438,6 +446,103 @@ class AdCreativesResource:
         )
         return self._client._post("/v1/ads/partnership-permissions", data=payload)
 
+    def check_partnership_approved_creators(
+        self, account_id: str, creator_usernames: str
+    ) -> dict[str, Any]:
+        """Check approved creators"""
+        params = self._build_query(
+            {
+                "accountId": account_id,
+                "creatorUsernames": creator_usernames,
+            }
+        )
+        return self._client._get("/v1/ads/partnership-approved-creators", params=params)
+
+    def approve_partnership_creator(
+        self, account_id: str, creator_username: str
+    ) -> dict[str, Any]:
+        """Approve a creator"""
+        payload = self._build_body(
+            {
+                "accountId": account_id,
+                "creatorUsername": creator_username,
+            }
+        )
+        return self._client._post("/v1/ads/partnership-approved-creators", data=payload)
+
+    def remove_partnership_approved_creator(
+        self, account_id: str, creator_username: str
+    ) -> dict[str, Any]:
+        """Remove an approved creator"""
+        params = self._build_query(
+            {
+                "accountId": account_id,
+                "creatorUsername": creator_username,
+            }
+        )
+        return self._client._delete(
+            "/v1/ads/partnership-approved-creators", params=params
+        )
+
+    def list_partnership_creator_posts(self, account_id: str) -> dict[str, Any]:
+        """List creator posts"""
+        params = self._build_query(
+            {
+                "accountId": account_id,
+            }
+        )
+        return self._client._get("/v1/ads/partnership-creator-posts", params=params)
+
+    def create_partnership_ad_code(
+        self, account_id: str, media_id: str
+    ) -> dict[str, Any]:
+        """Create a partnership ad code"""
+        payload = self._build_body(
+            {
+                "accountId": account_id,
+                "mediaId": media_id,
+            }
+        )
+        return self._client._post("/v1/ads/partnership-ad-codes", data=payload)
+
+    def delete_partnership_ad_code(
+        self, account_id: str, media_id: str
+    ) -> dict[str, Any]:
+        """Delete a partnership ad code"""
+        params = self._build_query(
+            {
+                "accountId": account_id,
+                "mediaId": media_id,
+            }
+        )
+        return self._client._delete("/v1/ads/partnership-ad-codes", params=params)
+
+    def list_partnership_boost_access(
+        self, account_id: str, media_id: str
+    ) -> dict[str, Any]:
+        """List brands allowed to boost a post"""
+        params = self._build_query(
+            {
+                "accountId": account_id,
+                "mediaId": media_id,
+            }
+        )
+        return self._client._get("/v1/ads/partnership-boost-access", params=params)
+
+    def set_partnership_boost_access(
+        self, account_id: str, media_id: str, brand_username: str, allowed: bool
+    ) -> dict[str, Any]:
+        """Allow or stop a brand boosting a post"""
+        payload = self._build_body(
+            {
+                "accountId": account_id,
+                "mediaId": media_id,
+                "brandUsername": brand_username,
+                "allowed": allowed,
+            }
+        )
+        return self._client._post("/v1/ads/partnership-boost-access", data=payload)
+
     async def agenerate_ad_previews(
         self,
         account_id: str,
@@ -446,6 +551,7 @@ class AdCreativesResource:
         formats: list[str] | None = None,
         existing_creative_id: str | None = None,
         creative_spec: dict[str, Any] | None = None,
+        product_item_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """Render pre-create ad previews (async)"""
         payload = self._build_body(
@@ -455,18 +561,25 @@ class AdCreativesResource:
                 "formats": formats,
                 "existingCreativeId": existing_creative_id,
                 "creativeSpec": creative_spec,
+                "productItemIds": product_item_ids,
             }
         )
         return await self._client._apost("/v1/ads/preview", data=payload)
 
     async def aget_ad_previews(
-        self, ad_id: str, *, account_id: str | None = None, formats: str | None = None
+        self,
+        ad_id: str,
+        *,
+        account_id: str | None = None,
+        formats: str | None = None,
+        product_item_ids: str | None = None,
     ) -> dict[str, Any]:
         """Render previews of an existing ad (async)"""
         params = self._build_query(
             {
                 "accountId": account_id,
                 "formats": formats,
+                "productItemIds": product_item_ids,
             }
         )
         return await self._client._aget(f"/v1/ads/{ad_id}/preview", params=params)
@@ -785,4 +898,113 @@ class AdCreativesResource:
         )
         return await self._client._apost(
             "/v1/ads/partnership-permissions", data=payload
+        )
+
+    async def acheck_partnership_approved_creators(
+        self, account_id: str, creator_usernames: str
+    ) -> dict[str, Any]:
+        """Check approved creators (async)"""
+        params = self._build_query(
+            {
+                "accountId": account_id,
+                "creatorUsernames": creator_usernames,
+            }
+        )
+        return await self._client._aget(
+            "/v1/ads/partnership-approved-creators", params=params
+        )
+
+    async def aapprove_partnership_creator(
+        self, account_id: str, creator_username: str
+    ) -> dict[str, Any]:
+        """Approve a creator (async)"""
+        payload = self._build_body(
+            {
+                "accountId": account_id,
+                "creatorUsername": creator_username,
+            }
+        )
+        return await self._client._apost(
+            "/v1/ads/partnership-approved-creators", data=payload
+        )
+
+    async def aremove_partnership_approved_creator(
+        self, account_id: str, creator_username: str
+    ) -> dict[str, Any]:
+        """Remove an approved creator (async)"""
+        params = self._build_query(
+            {
+                "accountId": account_id,
+                "creatorUsername": creator_username,
+            }
+        )
+        return await self._client._adelete(
+            "/v1/ads/partnership-approved-creators", params=params
+        )
+
+    async def alist_partnership_creator_posts(self, account_id: str) -> dict[str, Any]:
+        """List creator posts (async)"""
+        params = self._build_query(
+            {
+                "accountId": account_id,
+            }
+        )
+        return await self._client._aget(
+            "/v1/ads/partnership-creator-posts", params=params
+        )
+
+    async def acreate_partnership_ad_code(
+        self, account_id: str, media_id: str
+    ) -> dict[str, Any]:
+        """Create a partnership ad code (async)"""
+        payload = self._build_body(
+            {
+                "accountId": account_id,
+                "mediaId": media_id,
+            }
+        )
+        return await self._client._apost("/v1/ads/partnership-ad-codes", data=payload)
+
+    async def adelete_partnership_ad_code(
+        self, account_id: str, media_id: str
+    ) -> dict[str, Any]:
+        """Delete a partnership ad code (async)"""
+        params = self._build_query(
+            {
+                "accountId": account_id,
+                "mediaId": media_id,
+            }
+        )
+        return await self._client._adelete(
+            "/v1/ads/partnership-ad-codes", params=params
+        )
+
+    async def alist_partnership_boost_access(
+        self, account_id: str, media_id: str
+    ) -> dict[str, Any]:
+        """List brands allowed to boost a post (async)"""
+        params = self._build_query(
+            {
+                "accountId": account_id,
+                "mediaId": media_id,
+            }
+        )
+        return await self._client._aget(
+            "/v1/ads/partnership-boost-access", params=params
+        )
+
+    async def aset_partnership_boost_access(
+        self, account_id: str, media_id: str, brand_username: str, allowed: bool
+    ) -> dict[str, Any]:
+        """Allow or stop a brand boosting a post (async)"""
+        payload = self._build_body(
+            {
+                "accountId": account_id,
+                "mediaId": media_id,
+                "brandUsername": brand_username,
+                "allowed": allowed,
+            }
+        )
+        return await self._client._apost(
+            "/v1/ads/partnership-boost-access", data=payload
         )

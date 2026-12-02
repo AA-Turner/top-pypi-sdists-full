@@ -1,0 +1,37 @@
+[package]
+name = "sqlload-testkit"
+version.workspace = true
+description = "Test doubles for sqlload: a fake Snowflake service and a Redpanda container."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+arrow-array = { workspace = true, features = ["chrono-tz"] }
+arrow-cast.workspace = true
+arrow-ipc.workspace = true
+arrow-schema.workspace = true
+axum.workspace = true
+bytes.workspace = true
+chrono = { workspace = true, features = ["clock"] }
+flate2.workspace = true
+parquet = { workspace = true, features = ["json"] }
+rcgen.workspace = true
+rdkafka.workspace = true
+regex.workspace = true
+rsa = { workspace = true, features = ["getrandom"] }
+serde_json.workspace = true
+sqlload = { workspace = true, default-features = true }
+tempfile.workspace = true
+testcontainers.workspace = true
+tonic = { workspace = true, features = ["server", "router"] }
+tonic-prost.workspace = true
+tokio.workspace = true
+tokio-postgres.workspace = true
+tokio-util.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

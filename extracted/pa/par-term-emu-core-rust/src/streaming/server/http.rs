@@ -1,0 +1,1065 @@
+//! HTTP and WebSocket handshake plumbing: WS accept config and header
+//! callback, API auth middleware, origin/CORS checks, security headers,
+//! handshake auth, and the axum route handlers.
+
+use super::*;
+
+/// Build the [`WebSocketConfig`] applied to every WS acceptor.
+pub(super) fn ws_accept_config() -> Option<WebSocketConfig> {
+    // `WebSocketConfig` is `#[non_exhaustive]`, so use the builder API rather
+    // than a struct literal.
+    Some(
+        WebSocketConfig::default()
+            .max_message_size(Some(WS_MAX_MESSAGE_SIZE))
+            .max_frame_size(Some(WS_MAX_FRAME_SIZE)),
+    )
+}
+
+/// Build the WebSocket handshake header callback shared by the plain
+/// (`start_websocket_only`) and TLS (`start_websocket_only_tls`) listeners.
+///
+/// The callback captures the request's URI query string into the returned
+/// `Arc<Mutex<..>>` (read back by the caller after the handshake completes),
+/// then enforces two handshake-time checks in order:
+/// 1. Origin allowlist (SEC-005: CSRF-via-WebSocket defense) via
+///    [`check_ws_origin`].
+/// 2. API-key / HTTP Basic auth (if configured) via
+///    [`validate_ws_handshake_auth`].
+///
+/// Both listeners MUST use this single factory so a future auth/origin fix
+/// only needs to change one place instead of two. `peer` is the accepted
+/// TCP stream's remote address, recorded in the 401 log line (SEC-001).
+///
+/// The tungstenite `Callback` trait fixes `ErrorResponse` as
+/// `HttpResponse<Option<String>>` — we cannot box or shrink it without
+/// violating the external API contract.
+#[allow(clippy::type_complexity, clippy::result_large_err)]
+pub(super) fn build_ws_header_callback(
+    api_key: Option<String>,
+    basic_auth: Option<HttpBasicAuthConfig>,
+    allowed_origins: Option<Vec<String>>,
+    allow_api_key_in_query: bool,
+    allow_legacy_password_hashes: bool,
+    auth_throttle: Arc<Mutex<AuthFailureThrottle>>,
+    peer: Option<std::net::SocketAddr>,
+) -> (
+    impl FnOnce(
+        &WsHandshakeRequest,
+        WsHandshakeResponse,
+    ) -> std::result::Result<WsHandshakeResponse, WsHandshakeErrorResponse>,
+    Arc<Mutex<Option<String>>>,
+) {
+    let uri_query = Arc::new(Mutex::new(None::<String>));
+    let uri_query_clone = Arc::clone(&uri_query);
+
+    let callback = move |req: &WsHandshakeRequest,
+                         resp: WsHandshakeResponse|
+          -> std::result::Result<WsHandshakeResponse, WsHandshakeErrorResponse> {
+        if let Some(q) = req.uri().query() {
+            *uri_query_clone.lock() = Some(q.to_string());
+        }
+
+        // Validate Origin header (SEC-005: CSRF-via-WebSocket defense)
+        let origin = req.headers().get("origin").and_then(|v| v.to_str().ok());
+        if !check_ws_origin(origin, allowed_origins.as_deref()) {
+            let reject = tokio_tungstenite::tungstenite::http::Response::builder()
+                .status(403)
+                .body(Some("Origin not allowed".to_string()))
+                .expect("static rejection response body is always valid");
+            return Err(reject);
+        }
+
+        // Validate auth if configured
+        if (api_key.is_some() || basic_auth.is_some())
+            && !validate_ws_handshake_auth(
+                req,
+                api_key.as_deref(),
+                basic_auth.as_ref(),
+                allow_api_key_in_query,
+                allow_legacy_password_hashes,
+            )
+        {
+            // Record the failure into the shared throttle (SEC-004). The
+            // escalating delay itself is imposed on the async HTTP path
+            // only: this callback runs synchronously on a runtime worker,
+            // and sleeping here would let an attacker park every worker
+            // and stall the whole server.
+            auth_throttle.lock().record_failure();
+            log_auth_rejection(peer, req.uri().path());
+            let reject = tokio_tungstenite::tungstenite::http::Response::builder()
+                .status(401)
+                .body(Some("Unauthorized".to_string()))
+                .expect("static rejection response body is always valid");
+            return Err(reject);
+        }
+
+        Ok(resp)
+    };
+
+    (callback, uri_query)
+}
+
+/// Emit the durable record of one rejected authentication attempt (SEC-001):
+/// one WARN line naming the peer and request path. The throttle state is
+/// in-memory only and lost on restart, so this line is the evidence trail.
+/// Only the path is logged, never the query string, which may carry
+/// `?api_key=` material.
+pub(super) fn log_auth_rejection(peer: Option<std::net::SocketAddr>, path: &str) {
+    log::warn!(
+        "[STREAMING] authentication failed: peer={} path={}",
+        peer_display(peer),
+        path
+    );
+}
+
+/// Render an optional peer address for log lines.
+pub(super) fn peer_display(peer: Option<std::net::SocketAddr>) -> String {
+    peer.map_or_else(|| "unknown".to_string(), |addr| addr.to_string())
+}
+
+/// Failed-auth throttle state (SEC-004): consecutive failed auth attempts
+/// escalate the delay imposed on the 401 response, so online guessing at an
+/// API key or Basic password costs wall-clock time even though every guess
+/// needs its own connection. One instance per server, shared by the HTTP
+/// middleware and the WS handshake callback — no per-peer bookkeeping. The
+/// counter decays after [`AuthFailureThrottle::DECAY`] without a failure
+/// (there is no reset-on-success: one shared counter reset by any client's
+/// successful request would let a legit client's traffic zero an attacker's
+/// escalation).
+#[derive(Debug, Default)]
+pub(super) struct AuthFailureThrottle {
+    /// Consecutive failures within the decay window.
+    consecutive_failures: u32,
+    /// When the last failure was recorded.
+    last_failure: Option<std::time::Instant>,
+}
+
+impl AuthFailureThrottle {
+    /// Delay imposed on the first failure; doubles per consecutive failure.
+    const BASE_DELAY_MS: u64 = 50;
+    /// Ceiling on the delay imposed on any single 401.
+    const MAX_DELAY_MS: u64 = 5_000;
+    /// Quiet period after which the escalation restarts from the base.
+    pub(super) const DECAY: Duration = Duration::from_secs(30);
+
+    /// Record a failure observed at `now` and return the delay to apply
+    /// before answering its 401.
+    pub(super) fn record_failure_at(&mut self, now: std::time::Instant) -> Duration {
+        if self
+            .last_failure
+            .is_some_and(|t| now.duration_since(t) > Self::DECAY)
+        {
+            self.consecutive_failures = 0;
+        }
+        self.last_failure = Some(now);
+        let delay_ms =
+            (Self::BASE_DELAY_MS << self.consecutive_failures.min(31)).min(Self::MAX_DELAY_MS);
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        Duration::from_millis(delay_ms)
+    }
+
+    /// Record a failure observed now (see [`AuthFailureThrottle::record_failure_at`]).
+    pub(super) fn record_failure(&mut self) -> Duration {
+        self.record_failure_at(std::time::Instant::now())
+    }
+
+    /// Consecutive failures currently recorded.
+    #[cfg(test)]
+    pub(super) fn consecutive_failures(&self) -> u32 {
+        self.consecutive_failures
+    }
+}
+
+/// Unified API authentication middleware for Axum.
+/// Checks in order: Bearer header → X-API-Key header → ?api_key= query → Basic Auth header.
+/// When both API key and Basic Auth are configured, either one satisfies auth.
+#[cfg(feature = "streaming")]
+pub(super) async fn api_auth_middleware(
+    req: axum::http::Request<axum::body::Body>,
+    next: axum::middleware::Next,
+    auth_config: ApiAuthConfig,
+    auth_throttle: Arc<Mutex<AuthFailureThrottle>>,
+) -> axum::response::Response {
+    use axum::http::{header, HeaderValue, StatusCode};
+    use axum::response::IntoResponse;
+    use subtle::ConstantTimeEq;
+
+    let auth_header = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+
+    let x_api_key_header = req
+        .headers()
+        .get("X-API-Key")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+
+    // Check Bearer token against API key
+    if let Some(ref expected_key) = auth_config.api_key {
+        if let Some(ref auth_value) = auth_header {
+            if let Some(bearer_token) = auth_value.strip_prefix("Bearer ") {
+                if bool::from(
+                    bearer_token
+                        .trim()
+                        .as_bytes()
+                        .ct_eq(expected_key.as_bytes()),
+                ) {
+                    return next.run(req).await;
+                }
+            }
+        }
+
+        // Check X-API-Key header
+        if let Some(ref key) = x_api_key_header {
+            if bool::from(key.as_bytes().ct_eq(expected_key.as_bytes())) {
+                return next.run(req).await;
+            }
+        }
+
+        // Check ?api_key= query param (only if explicitly allowed)
+        if auth_config.allow_api_key_in_query {
+            if let Some(query) = req.uri().query() {
+                for pair in query.split('&') {
+                    if let Some(value) = pair.strip_prefix("api_key=") {
+                        // SEC-002: the value may be URL-encoded — decode
+                        // before the constant-time comparison.
+                        let decoded = percent_decode_query_component(value);
+                        if bool::from(decoded.as_bytes().ct_eq(expected_key.as_bytes())) {
+                            return next.run(req).await;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Check HTTP Basic Auth
+    if let Some(ref basic_config) = auth_config.http_basic_auth {
+        if let Some(ref auth_value) = auth_header {
+            if let Some(credentials) = auth_value.strip_prefix("Basic ") {
+                if let Ok(decoded) = base64::Engine::decode(
+                    &base64::engine::general_purpose::STANDARD,
+                    credentials.trim(),
+                ) {
+                    if let Ok(credentials_str) = String::from_utf8(decoded) {
+                        if let Some((username, password)) = credentials_str.split_once(':') {
+                            if basic_config.verify_with_policy(
+                                username,
+                                password,
+                                auth_config.allow_legacy_password_hashes,
+                            ) {
+                                return next.run(req).await;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Failed auth: escalate a delay on consecutive failures so online
+    // guessing costs wall-clock time (SEC-004). The sleep parks this task
+    // only; the connection holds a client slot while it waits.
+    let delay = auth_throttle.lock().record_failure();
+    log_auth_rejection(
+        req.extensions()
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map(|info| info.0),
+        req.uri().path(),
+    );
+    tokio::time::sleep(delay).await;
+
+    // Build 401 response
+    let mut response = (StatusCode::UNAUTHORIZED, "Unauthorized").into_response();
+    if auth_config.http_basic_auth.is_some() {
+        response.headers_mut().insert(
+            header::WWW_AUTHENTICATE,
+            HeaderValue::from_static("Basic realm=\"Terminal Server\""),
+        );
+    }
+    response
+}
+
+/// Validate auth credentials during WebSocket handshake (for non-HTTP server modes).
+/// Checks Bearer header → X-API-Key header → ?api_key= query (if allowed) → Basic Auth header.
+/// Returns true if auth passes (or no auth is configured).
+/// Check a WebSocket / HTTP request's `Origin` header against the security
+/// policy (SEC-005, CSRF-via-WebSocket defense).
+///
+/// Rules:
+/// - No `Origin` header (non-browser client: curl, native TUI, the embedded
+///   library) → always allowed.
+/// - `Origin` present + `allowed_origins` configured → allowed only if the
+///   origin exactly matches an entry in the list.
+/// - `Origin` present + no allowlist (default) → allowed only if the origin's
+///   host is local (`localhost` / `127.0.0.1` / `::1`), blocking remote browser
+///   origins (e.g. a malicious page on `evil.com`) from driving the PTY.
+pub(super) fn check_ws_origin(origin: Option<&str>, allowed_origins: Option<&[String]>) -> bool {
+    let Some(origin) = origin else {
+        return true;
+    };
+    match allowed_origins {
+        Some(list) => list.iter().any(|o| o == origin),
+        None => is_local_origin(origin),
+    }
+}
+
+/// True if `origin` (e.g. `http://localhost:8099`) points at a loopback host.
+pub(super) fn is_local_origin(origin: &str) -> bool {
+    let after_scheme = origin
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(origin);
+    let authority = after_scheme.split('/').next().unwrap_or(after_scheme);
+    let host = host_of_authority(authority);
+    let h = host.to_ascii_lowercase();
+    h == "localhost" || h == "127.0.0.1" || h == "::1"
+}
+
+/// Extract the host portion of a URL authority, stripping the port.
+/// Handles IPv6 literals (`[::1]:8099` → `::1`).
+pub(super) fn host_of_authority(authority: &str) -> &str {
+    if let Some(rest) = authority.strip_prefix('[') {
+        rest.split(']').next().unwrap_or(rest)
+    } else if let Some((host, _port)) = authority.rsplit_once(':') {
+        host
+    } else {
+        authority
+    }
+}
+
+/// Percent-decode one query-string value (SEC-002).
+///
+/// The `?api_key=` channel cannot carry `&`, `=`, `%`, or `+` raw (the
+/// `&`-split of the query breaks first), so clients must URL-encode such
+/// keys; decode `%XX` escapes before the constant-time comparison. This is
+/// RFC 3986 percent-decoding, not form decoding: a raw `+` passes through
+/// unchanged so it still matches a key containing `+`. A malformed escape
+/// is left as-is and the comparison simply fails.
+pub(super) fn percent_decode_query_component(s: &str) -> String {
+    fn hex_val(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    }
+
+    let bytes = s.as_bytes();
+    if !bytes.contains(&b'%') {
+        return s.to_string();
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                out.push(h * 16 + l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Build a CORS layer for the HTTP server reflecting the `allowed_origins`
+/// policy (SEC-005). When an allowlist is configured, only those origins may
+/// make cross-origin browser requests; otherwise only local (loopback)
+/// origins are allowed, mirroring the WebSocket default of `check_ws_origin`
+/// (SEC-001).
+pub(super) fn build_cors_layer(
+    allowed_origins: &Option<Vec<String>>,
+) -> tower_http::cors::CorsLayer {
+    use axum::http::HeaderValue;
+    use tower_http::cors::{AllowOrigin, Any, CorsLayer};
+    match allowed_origins {
+        Some(list) if !list.is_empty() => {
+            let origins: Vec<HeaderValue> = list.iter().filter_map(|o| o.parse().ok()).collect();
+            CorsLayer::new()
+                .allow_origin(AllowOrigin::list(origins))
+                .allow_methods(Any)
+                .allow_headers(Any)
+        }
+        // SEC-001: without an allowlist, deny remote browser origins the
+        // ability to read HTTP responses cross-origin (no ACAO header),
+        // matching what the WebSocket handlers reject outright.
+        _ => CorsLayer::new()
+            .allow_origin(AllowOrigin::predicate(|origin, _| {
+                origin.to_str().map(is_local_origin).unwrap_or(false)
+            }))
+            .allow_methods(Any)
+            .allow_headers(Any),
+    }
+}
+
+/// Static-route Host allowlist (SEC-003, DNS-rebinding defense).
+///
+/// When the server binds a loopback address, the browser-reachable static
+/// bundle under `web_root` is served only to requests whose `Host` header
+/// names a loopback literal or the bind host itself. A page on
+/// `attacker.com` that rebinds its DNS to 127.0.0.1 sends
+/// `Host: attacker.com` and is refused here; the WS and API routes keep
+/// their own origin/auth checks. Not gated behind a flag: loopback Host
+/// values are a closed set, so this cannot break legitimate loopback use.
+#[derive(Debug, Clone)]
+pub(super) struct StaticHostGuard {
+    /// Guard active (the bind address is loopback)
+    enabled: bool,
+    /// Lowercased host names allowed in the Host header
+    allowed_hosts: Vec<String>,
+}
+
+impl StaticHostGuard {
+    /// Build the guard for a bind address string (`host:port`). Active
+    /// only when that address is loopback.
+    pub(super) fn from_bind_addr(addr: &str) -> Self {
+        let bind_host = host_of_authority(addr).to_ascii_lowercase();
+        let is_loopback = match addr.parse::<std::net::SocketAddr>() {
+            Ok(socket) => socket.ip().is_loopback(),
+            Err(_) => matches!(bind_host.as_str(), "localhost" | "127.0.0.1" | "::1"),
+        };
+        if !is_loopback {
+            return Self {
+                enabled: false,
+                allowed_hosts: Vec::new(),
+            };
+        }
+        let mut allowed_hosts = vec![
+            "localhost".to_string(),
+            "127.0.0.1".to_string(),
+            "::1".to_string(),
+        ];
+        if !allowed_hosts.contains(&bind_host) {
+            allowed_hosts.push(bind_host);
+        }
+        Self {
+            enabled: true,
+            allowed_hosts,
+        }
+    }
+
+    /// Whether the guard is active for this bind.
+    #[cfg(test)]
+    pub(super) fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// True if a request with this Host header may reach the static
+    /// bundle. A missing Host is a non-browser client and passes, mirroring
+    /// `check_ws_origin`'s treatment of an absent Origin; a rebinding
+    /// attack always names its own host.
+    fn allows(&self, host_header: Option<&str>) -> bool {
+        let Some(header) = host_header else {
+            return true;
+        };
+        if !self.enabled {
+            return true;
+        }
+        let host = host_of_authority(header).to_ascii_lowercase();
+        self.allowed_hosts.contains(&host)
+    }
+}
+
+/// Reject static-route requests whose Host header is not in the loopback
+/// allowlist (SEC-003). Layered around the static fallback only; the API
+/// routes keep their own auth and origin checks.
+#[cfg(feature = "streaming")]
+pub(super) async fn static_host_guard_middleware(
+    axum::extract::State(guard): axum::extract::State<StaticHostGuard>,
+    req: axum::http::Request<axum::body::Body>,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+
+    let host = req
+        .headers()
+        .get(axum::http::header::HOST)
+        .and_then(|v| v.to_str().ok());
+    if !guard.allows(host) {
+        return (axum::http::StatusCode::FORBIDDEN, "Host not allowed").into_response();
+    }
+    next.run(req).await
+}
+
+/// Content-Security-Policy on every HTTP-app response (ENH-059, extends
+/// SEC-010). Sources are exactly what the shipped `web_term/` export
+/// loads: Google Fonts CSS + font files and the jsDelivr Nerd Font,
+/// xterm's runtime `<style>` elements and React's SSR `style=` attributes
+/// (`'unsafe-inline'` styles), the image addon's WASM decoder
+/// (`'wasm-unsafe-eval'`) and blob-URL images, and any `ws:`/`wss:`
+/// endpoint (the UI accepts a user-typed server URL). Scripts are
+/// same-origin plus `'unsafe-inline'` in this BASELINE constant: Next.js
+/// inlines a per-page, per-build RSC payload, so a hash list would break
+/// every `--download-frontend` version but the one it was computed for.
+/// SEC-004: HTML document responses do not get the baseline. Each one is
+/// served with `'unsafe-inline'` swapped for a fresh `'nonce-…'` and its
+/// `<script>` tags rewritten to carry it (see `add_security_headers`); the
+/// baseline remains for non-HTML responses and oversized HTML.
+///
+/// Card 01a1ff9b (2026-11-22): `connect-src` carries `blob:`
+/// unconditionally — three.js GLTFLoader's embedded-texture path for GLBs
+/// (bufferView images, the standard Blender export shape) fetches
+/// `blob:<origin>/<uuid>` URLs through ImageBitmapLoader, which is governed
+/// by `connect-src`, not `img-src`. `blob:` URLs are same-page ephemeral
+/// objects with no cross-origin reach, so the token adds no network reach
+/// for a compromised page; the former opt-in
+/// (`allow_blob_connect_src`, card 01a19895bd) had no remaining threat
+/// model and was removed with this change.
+///
+/// Audit 2026-11-27 (SEC-006 companion): the frontend self-hosts its fonts,
+/// so the fonts.googleapis.com / fonts.gstatic.com / cdn.jsdelivr.net
+/// entries are gone. The https://github.com img-src entry records the
+/// footer navigation links the ENH-059 guard pins: anchors are navigations
+/// CSP does not govern, but the guard requires every origin the export
+/// references to appear in this constant, and img-src is the narrowest
+/// directive that can carry it.
+pub(super) const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; \
+    script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; \
+    style-src 'self' 'unsafe-inline'; \
+    font-src 'self' data:; \
+    img-src 'self' data: blob: https://github.com; \
+    connect-src 'self' ws: wss: blob:; \
+    object-src 'none'; base-uri 'self'; form-action 'self'; \
+    frame-ancestors 'none'";
+
+/// Validate one opt-in `connect-src` origin for the CSP allowlist
+/// (`--csp-connect-origins`). Only the strict `https://host[:port]`
+/// source-expression form is accepted: path, query, fragment, userinfo
+/// (credentials), backslash/percent escapes, whitespace and control
+/// characters, and non-HTTPS schemes are rejected, so the composed policy
+/// stays a valid, injection-free header value and the allowlist cannot
+/// grow broader than a host-source. The error text names the rejected
+/// value.
+pub fn validate_csp_connect_origin(origin: &str) -> std::result::Result<(), String> {
+    let invalid = |why: &str| format!("invalid CSP connect-src origin '{origin}': {why}");
+    let Some(rest) = origin.strip_prefix("https://") else {
+        return Err(invalid("expected the form https://host[:port]"));
+    };
+    if rest.is_empty() {
+        return Err(invalid("empty host"));
+    }
+    if rest.chars().any(|c| {
+        matches!(c, '/' | '?' | '#' | '@' | '\\' | '%') || c.is_whitespace() || c.is_ascii_control()
+    }) {
+        return Err(invalid(
+            "only host[:port] is allowed (no path, query, fragment, or userinfo)",
+        ));
+    }
+    // Bracketed IPv6 literals keep their colons; otherwise the last colon
+    // starts the port.
+    let (host, port) = if rest.starts_with('[') {
+        let Some(end) = rest.find(']') else {
+            return Err(invalid("unterminated IPv6 literal"));
+        };
+        let (host, after) = rest.split_at(end + 1);
+        (host, after.strip_prefix(':'))
+    } else {
+        match rest.rsplit_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (rest, None),
+        }
+    };
+    if let Some(port) = port {
+        let ok = !port.is_empty()
+            && port.bytes().all(|b| b.is_ascii_digit())
+            && matches!(port.parse::<u16>(), Ok(1..=65535));
+        if !ok {
+            return Err(invalid("port must be a number between 1 and 65535"));
+        }
+    }
+    if host.starts_with('[') {
+        let inner = &host[1..host.len() - 1];
+        let ok = host.ends_with(']')
+            && !inner.is_empty()
+            && inner.chars().all(|c| c == ':' || c.is_ascii_hexdigit());
+        if !ok {
+            return Err(invalid("malformed IPv6 literal"));
+        }
+    }
+    Ok(())
+}
+
+/// The Content-Security-Policy header value for a configuration. Without
+/// configured origins this is the pinned constant unchanged
+/// (byte-identical baseline); with origins configured they are appended to
+/// `connect-src` after the existing tokens, so the served policy permits
+/// exactly `'self'`, the `ws:`/`wss:` tokens, `blob:`, and nothing beyond
+/// the supplied HTTPS origins. Origins must have passed
+/// [`validate_csp_connect_origin`] — the streamer CLI and the Python
+/// binding both enforce it — or header composition panics rather than
+/// serving a weakened policy.
+pub(super) fn csp_header_value(csp_connect_origins: Option<&[String]>) -> String {
+    let baseline = CONTENT_SECURITY_POLICY;
+    let Some(origins) = csp_connect_origins.filter(|o| !o.is_empty()) else {
+        return baseline.to_string();
+    };
+    let (head, tail) = baseline
+        .split_once("connect-src ")
+        .expect("connect-src directive in the CSP constant");
+    let (connect, rest) = tail
+        .split_once(';')
+        .expect("connect-src terminator in the CSP constant");
+    format!("{head}connect-src {connect} {};{rest}", origins.join(" "))
+}
+
+/// Anti-framing headers on every response (SEC-010), with the full CSP
+/// (ENH-059). The served web frontend drives a live shell; without
+/// `X-Frame-Options: DENY` and a `frame-ancestors 'none'` CSP, a
+/// transparent iframe on an attacker page plus cached Basic credentials
+/// lets the attacker clickjack keystrokes into the terminal. Applied at
+/// the outermost router so static files and API responses both carry it.
+pub(super) async fn add_security_headers(
+    req: axum::http::Request<axum::body::Body>,
+    next: axum::middleware::Next,
+    csp: &str,
+) -> axum::response::Response {
+    use axum::http::{header, HeaderName, HeaderValue};
+    let mut res = next.run(req).await;
+    res.headers_mut().insert(
+        HeaderName::from_static("x-frame-options"),
+        HeaderValue::from_static("DENY"),
+    );
+    // SEC-004: a complete, unencoded HTML document gets a per-response script
+    // nonce instead of `'unsafe-inline'`. Everything else (JS/CSS/assets, API
+    // routes, partial/conditional/oversized responses) keeps the baseline.
+    let is_html = res.status() == axum::http::StatusCode::OK
+        && !res.headers().contains_key(header::CONTENT_ENCODING)
+        && res
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|ct| ct.to_ascii_lowercase().starts_with("text/html"));
+    let known_len = res
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok());
+    let mut csp_value = csp.to_string();
+    if is_html && known_len.is_some_and(|n| n <= MAX_NONCED_HTML_BYTES) {
+        let (parts, body) = res.into_parts();
+        match axum::body::to_bytes(body, MAX_NONCED_HTML_BYTES).await {
+            Ok(bytes) => {
+                let nonce = generate_csp_nonce();
+                let rewritten = add_script_nonces(&bytes, &nonce);
+                csp_value = csp_with_script_nonce(csp, &nonce);
+                res =
+                    axum::response::Response::from_parts(parts, axum::body::Body::from(rewritten));
+                let h = res.headers_mut();
+                h.remove(header::CONTENT_LENGTH);
+                h.remove(header::ETAG);
+                h.remove(header::LAST_MODIFIED);
+                h.remove(header::ACCEPT_RANGES);
+                // The nonce is per response, so a cached or revalidated copy
+                // would pair an old body with a new policy.
+                h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            }
+            Err(_) => {
+                let mut failed = axum::response::Response::new(axum::body::Body::from(
+                    "Failed to read HTML response",
+                ));
+                *failed.status_mut() = axum::http::StatusCode::INTERNAL_SERVER_ERROR;
+                failed.headers_mut().insert(
+                    HeaderName::from_static("x-frame-options"),
+                    HeaderValue::from_static("DENY"),
+                );
+                failed.headers_mut().insert(
+                    HeaderName::from_static("content-security-policy"),
+                    HeaderValue::from_str(csp).expect("valid CSP"),
+                );
+                return failed;
+            }
+        }
+    }
+    let csp_header = HeaderValue::from_str(&csp_value)
+        .expect("validated CSP origins keep the policy a valid header value");
+    res.headers_mut().insert(
+        HeaderName::from_static("content-security-policy"),
+        csp_header,
+    );
+    res
+}
+
+/// Largest HTML document buffered for nonce rewriting (SEC-004). Next.js
+/// exports are well under 1 MiB; a larger body is served unmodified under the
+/// baseline policy rather than buffered.
+const MAX_NONCED_HTML_BYTES: usize = 8 * 1024 * 1024;
+
+/// Fresh 256-bit base64 nonce from the OS CSPRNG (two v4 UUIDs' worth of
+/// `getrandom` output; the 12 fixed version/variant bits are negligible).
+fn generate_csp_nonce() -> String {
+    use base64::Engine;
+    let mut raw = [0u8; 32];
+    raw[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    raw[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    base64::engine::general_purpose::STANDARD.encode(raw)
+}
+
+/// Replace `'unsafe-inline'` in `script-src` (only) with `'nonce-<nonce>'`.
+/// Browsers ignore `'unsafe-inline'` once a nonce is present, so it is dropped
+/// rather than left as a misleading fallback. `style-src` is untouched.
+pub(super) fn csp_with_script_nonce(csp: &str, nonce: &str) -> String {
+    csp.split("; ")
+        .map(|directive| {
+            if directive.starts_with("script-src ") {
+                directive.replace("'unsafe-inline'", &format!("'nonce-{nonce}'"))
+            } else {
+                directive.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Add `nonce="<nonce>"` to every `<script>` open tag, and only to those:
+/// the scanner skips script bodies, so a `<script` substring inside an inline
+/// payload string is never touched. Bytes are processed as ASCII; everything
+/// outside the inserted attribute is copied verbatim.
+pub(super) fn add_script_nonces(html: &[u8], nonce: &str) -> Vec<u8> {
+    let lower = html.to_ascii_lowercase();
+    let mut out = Vec::with_capacity(html.len() + 64);
+    let mut pos = 0;
+    while let Some(rel) = find_sub(&lower[pos..], b"<script") {
+        let tag = pos + rel;
+        let name_end = tag + b"<script".len();
+        // `<scripts>` or `<script-foo>` are not script tags.
+        let boundary = lower.get(name_end).copied();
+        if !matches!(
+            boundary,
+            Some(b' ' | b'\t' | b'\n' | b'\r' | b'\x0c' | b'/' | b'>')
+        ) {
+            out.extend_from_slice(&html[pos..name_end]);
+            pos = name_end;
+            continue;
+        }
+        out.extend_from_slice(&html[pos..name_end]);
+        out.extend_from_slice(format!(" nonce=\"{nonce}\"").as_bytes());
+        // Copy the rest of the open tag, then skip the script body to its
+        // closing tag so payload text is left alone.
+        let Some(gt) = find_sub(&lower[name_end..], b">") else {
+            pos = name_end;
+            break;
+        };
+        let body_start = name_end + gt + 1;
+        let body_end = find_sub(&lower[body_start..], b"</script")
+            .map(|r| body_start + r)
+            .unwrap_or(html.len());
+        out.extend_from_slice(&html[name_end..body_end]);
+        pos = body_end;
+    }
+    out.extend_from_slice(&html[pos..]);
+    out
+}
+
+fn find_sub(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+pub(super) fn validate_ws_handshake_auth(
+    req: &tokio_tungstenite::tungstenite::http::Request<()>,
+    api_key: Option<&str>,
+    basic_auth: Option<&HttpBasicAuthConfig>,
+    allow_api_key_in_query: bool,
+    allow_legacy_password_hashes: bool,
+) -> bool {
+    use subtle::ConstantTimeEq;
+
+    let auth_header = req
+        .headers()
+        .get("Authorization")
+        .and_then(|v| v.to_str().ok());
+
+    let x_api_key_header = req.headers().get("X-API-Key").and_then(|v| v.to_str().ok());
+
+    // Check API key via Bearer header
+    if let Some(expected_key) = api_key {
+        if let Some(auth_value) = auth_header {
+            if let Some(bearer_token) = auth_value.strip_prefix("Bearer ") {
+                if bool::from(
+                    bearer_token
+                        .trim()
+                        .as_bytes()
+                        .ct_eq(expected_key.as_bytes()),
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        // Check X-API-Key header
+        if let Some(key) = x_api_key_header {
+            if bool::from(key.as_bytes().ct_eq(expected_key.as_bytes())) {
+                return true;
+            }
+        }
+
+        // Check ?api_key= query param (only if explicitly allowed)
+        if allow_api_key_in_query {
+            if let Some(query) = req.uri().query() {
+                for pair in query.split('&') {
+                    if let Some(value) = pair.strip_prefix("api_key=") {
+                        // SEC-002: decode URL-encoded values before the
+                        // constant-time comparison.
+                        let decoded = percent_decode_query_component(value);
+                        if bool::from(decoded.as_bytes().ct_eq(expected_key.as_bytes())) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Check HTTP Basic Auth
+    if let Some(basic_config) = basic_auth {
+        if let Some(auth_value) = auth_header {
+            if let Some(credentials) = auth_value.strip_prefix("Basic ") {
+                if let Ok(decoded) = base64::Engine::decode(
+                    &base64::engine::general_purpose::STANDARD,
+                    credentials.trim(),
+                ) {
+                    if let Ok(credentials_str) = String::from_utf8(decoded) {
+                        if let Some((username, password)) = credentials_str.split_once(':') {
+                            if basic_config.verify_with_policy(
+                                username,
+                                password,
+                                allow_legacy_password_hashes,
+                            ) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    false
+}
+
+/// Axum WebSocket handler (extracts query params for multi-session)
+#[cfg(feature = "streaming")]
+pub(super) async fn ws_handler(
+    ws: axum::extract::ws::WebSocketUpgrade,
+    axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>,
+    headers: axum::http::HeaderMap,
+    connect_info: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
+    axum::extract::State(server): axum::extract::State<Arc<StreamingServer>>,
+) -> impl axum::response::IntoResponse {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+
+    // SEC-005: reject browser connections whose Origin is not allowed.
+    let origin = headers.get("origin").and_then(|v| v.to_str().ok());
+    if !check_ws_origin(origin, server.config.allowed_origins.as_deref()) {
+        return (StatusCode::FORBIDDEN, "Origin not allowed").into_response();
+    }
+
+    let peer = connect_info.map(|axum::Extension(axum::extract::ConnectInfo(addr))| addr);
+    let params = ConnectionParams::from_query(&query);
+    ws.max_message_size(WS_MAX_MESSAGE_SIZE)
+        .max_frame_size(WS_MAX_FRAME_SIZE)
+        .on_upgrade(move |socket| async move {
+            if let Err(e) = server.handle_axum_websocket(socket, params, peer).await {
+                crate::debug_error!("STREAMING", "WebSocket handler error: {}", e);
+            }
+        })
+        .into_response()
+}
+
+/// Sessions list HTTP handler
+#[cfg(feature = "streaming")]
+pub(super) async fn sessions_handler(
+    headers: axum::http::HeaderMap,
+    axum::extract::State(server): axum::extract::State<Arc<StreamingServer>>,
+) -> impl axum::response::IntoResponse {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+
+    // SEC-002: reject browser requests whose Origin is not allowed; the
+    // session list exposes live session ids (same guard as the WS handlers).
+    let origin = headers.get("origin").and_then(|v| v.to_str().ok());
+    if !check_ws_origin(origin, server.config.allowed_origins.as_deref()) {
+        return (StatusCode::FORBIDDEN, "Origin not allowed").into_response();
+    }
+
+    // The `?metadata=1` listener state is a routing shell, not a pane
+    // session: the reserved registry id `metadata` never appears in the
+    // listing. (Do not name a mirror session `metadata` — it is reserved.)
+    let sessions: Vec<_> = server
+        .sessions
+        .list_sessions()
+        .into_iter()
+        .filter(|s| s.id != SessionRegistry::METADATA_SESSION_ID)
+        .collect();
+    let max = server.config.max_sessions;
+    let available = max.saturating_sub(sessions.len());
+    axum::Json(serde_json::json!({
+        "sessions": sessions,
+        "max_sessions": max,
+        "available": available,
+    }))
+    .into_response()
+}
+
+/// System stats WebSocket handler
+#[cfg(feature = "streaming")]
+pub(super) async fn stats_ws_handler(
+    ws: axum::extract::ws::WebSocketUpgrade,
+    axum::extract::Query(_query): axum::extract::Query<HashMap<String, String>>,
+    headers: axum::http::HeaderMap,
+    connect_info: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
+    axum::extract::State(server): axum::extract::State<Arc<StreamingServer>>,
+) -> impl axum::response::IntoResponse {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+
+    // Check if system stats are enabled
+    if !server.config.enable_system_stats {
+        return (StatusCode::NOT_FOUND, "System stats not enabled").into_response();
+    }
+
+    // SEC-005: reject browser connections whose Origin is not allowed.
+    let origin = headers.get("origin").and_then(|v| v.to_str().ok());
+    if !check_ws_origin(origin, server.config.allowed_origins.as_deref()) {
+        return (StatusCode::FORBIDDEN, "Origin not allowed").into_response();
+    }
+
+    // Note: API key auth is handled by the basic_auth middleware if configured
+    let interval_secs = server.config.system_stats_interval_secs.max(1);
+
+    let peer = connect_info.map(|axum::Extension(axum::extract::ConnectInfo(addr))| addr);
+    log::info!(
+        "[STREAMING] stats WebSocket connection accepted: peer={}",
+        peer_display(peer)
+    );
+
+    ws.max_message_size(WS_MAX_MESSAGE_SIZE)
+        .max_frame_size(WS_MAX_FRAME_SIZE)
+        .on_upgrade(move |socket| async move {
+            if let Err(e) = handle_stats_websocket(socket, interval_secs).await {
+                crate::debug_error!("STREAMING", "Stats WebSocket error: {}", e);
+            }
+        })
+        .into_response()
+}
+
+/// Handle stats-only WebSocket connection
+#[cfg(feature = "streaming")]
+pub(super) async fn handle_stats_websocket(
+    socket: axum::extract::ws::WebSocket,
+    interval_secs: u64,
+) -> Result<()> {
+    use axum::extract::ws::Message as AxumMessage;
+    use futures_util::{SinkExt, StreamExt};
+    use sysinfo::{CpuRefreshKind, Disks, MemoryRefreshKind, Networks, RefreshKind};
+
+    let (mut sender, mut receiver) = socket.split();
+
+    let refresh_kind = RefreshKind::nothing()
+        .with_cpu(CpuRefreshKind::everything())
+        .with_memory(MemoryRefreshKind::everything());
+    let mut sys = sysinfo::System::new_with_specifics(refresh_kind)
+        .map_err(|err| StreamingError::ServerError(format!("sysinfo init failed: {err}")))?;
+    let mut disks = Disks::new_with_refreshed_list()
+        .map_err(|err| StreamingError::ServerError(format!("sysinfo init failed: {err}")))?;
+    let mut networks = Networks::new_with_refreshed_list()
+        .map_err(|err| StreamingError::ServerError(format!("sysinfo init failed: {err}")))?;
+
+    // Collect static info once (None when the platform query fails)
+    let hostname = sysinfo::System::host_name().ok();
+    let os_name = sysinfo::System::name().ok();
+    let os_version = sysinfo::System::os_version().ok();
+    let kernel_version = sysinfo::System::kernel_version().ok();
+
+    // Initial CPU refresh for baseline
+    sys.refresh_specifics(refresh_kind);
+
+    let mut interval = tokio::time::interval(std::time::Duration::from_secs(interval_secs));
+    interval.tick().await; // Skip first tick
+
+    loop {
+        tokio::select! {
+            _ = interval.tick() => {
+                // Refresh all metrics
+                sys.refresh_specifics(refresh_kind);
+                disks.refresh(true);
+                networks.refresh(true);
+
+                // Build stats JSON
+                let load_avg = sysinfo::System::load_average().unwrap_or_default();
+                let stats = serde_json::json!({
+                    "cpu": {
+                        "overall_usage_percent": sys.global_cpu_usage() as f64,
+                        "physical_core_count": sysinfo::System::physical_core_count().unwrap_or(0),
+                        "per_core_usage_percent": sys.cpus().iter().map(|c| c.usage() as f64).collect::<Vec<_>>(),
+                        "brand": sys.cpus().first().map(|c| c.brand().to_string()),
+                        "frequency_mhz": sys.cpus().first().map(|c| c.frequency()),
+                    },
+                    "memory": {
+                        "total_bytes": sys.total_memory(),
+                        "used_bytes": sys.used_memory(),
+                        "available_bytes": sys.available_memory(),
+                        "swap_total_bytes": sys.total_swap(),
+                        "swap_used_bytes": sys.used_swap(),
+                    },
+                    "disks": disks.iter().map(|d| serde_json::json!({
+                        "name": d.name().to_string_lossy(),
+                        "mount_point": d.mount_point().to_string_lossy(),
+                        "total_bytes": d.total_space(),
+                        "available_bytes": d.available_space(),
+                        "kind": format!("{:?}", d.kind()),
+                        "file_system": d.file_system().to_string_lossy(),
+                        "is_removable": d.is_removable(),
+                    })).collect::<Vec<_>>(),
+                    "networks": networks.iter().map(|(name, data)| serde_json::json!({
+                        "name": name,
+                        "received_bytes": data.received(),
+                        "transmitted_bytes": data.transmitted(),
+                        "total_received_bytes": data.total_received(),
+                        "total_transmitted_bytes": data.total_transmitted(),
+                        "packets_received": data.packets_received(),
+                        "packets_transmitted": data.packets_transmitted(),
+                        "errors_received": data.errors_on_received(),
+                        "errors_transmitted": data.errors_on_transmitted(),
+                    })).collect::<Vec<_>>(),
+                    "load_average": {
+                        "one_minute": load_avg.one,
+                        "five_minutes": load_avg.five,
+                        "fifteen_minutes": load_avg.fifteen,
+                    },
+                    "hostname": hostname,
+                    "os_name": os_name,
+                    "os_version": os_version,
+                    "kernel_version": kernel_version,
+                    "uptime_secs": sysinfo::System::uptime().unwrap_or(0),
+                    "timestamp": std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0),
+                });
+
+                let json = serde_json::to_string(&stats).unwrap_or_default();
+                if sender.send(AxumMessage::Text(json.into())).await.is_err() {
+                    break; // Client disconnected
+                }
+            }
+            msg = receiver.next() => {
+                match msg {
+                    Some(Ok(AxumMessage::Close(_))) | None => break,
+                    Some(Ok(AxumMessage::Ping(data))) => {
+                        let _ = sender.send(AxumMessage::Pong(data)).await;
+                    }
+                    _ => {} // Ignore other messages
+                }
+            }
+        }
+    }
+
+    Ok(())
+}

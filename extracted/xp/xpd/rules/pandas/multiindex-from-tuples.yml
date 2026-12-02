@@ -1,0 +1,77 @@
+id: multiindex-from-tuples
+language: python
+severity: warning
+message: from_tuples builds one Python tuple per row. Pass the columns to $MI.from_arrays([...]).
+rule:
+  any:
+    - pattern: $MI.from_tuples(list(zip($$$COLS)), $$$KW)
+    - pattern: $MI.from_tuples(zip($$$COLS), $$$KW)
+constraints:
+  MI: { regex: '(^|\.)MultiIndex$' }
+fix: $MI.from_arrays([$$$COLS], $$$KW)
+metadata: { fix: unsafe }
+---
+id: multiindex-from-tuples
+language: python
+severity: warning
+message: from_tuples builds one Python tuple per row. Pass the columns to $MI.from_arrays([...]).
+rule:
+  any:
+    - pattern: $MI.from_tuples(list(zip($$$COLS)))
+    - pattern: $MI.from_tuples(zip($$$COLS))
+constraints:
+  MI: { regex: '(^|\.)MultiIndex$' }
+fix: $MI.from_arrays([$$$COLS])
+metadata: { fix: unsafe }
+---
+id: multiindex-from-tuples
+language: python
+severity: warning
+message: from_tuples builds one Python tuple per row. Pass the iterables to $MI.from_product([...]).
+rule:
+  any:
+    - pattern: $MI.from_tuples(list($P($$$ITERS)), $$$KW)
+    - pattern: $MI.from_tuples($P($$$ITERS), $$$KW)
+  not: { has: { field: arguments, has: { stopBy: end, kind: keyword_argument, has: { field: name, regex: ^repeat$ } } } }
+constraints:
+  MI: { regex: '(^|\.)MultiIndex$' }
+  P: { regex: '^(itertools\.)?product$' }
+fix: $MI.from_product([$$$ITERS], $$$KW)
+metadata: { fix: unsafe }
+---
+id: multiindex-from-tuples
+language: python
+severity: warning
+message: from_tuples builds one Python tuple per row. Pass the iterables to $MI.from_product([...]).
+rule:
+  any:
+    - pattern: $MI.from_tuples(list($P($$$ITERS)))
+    - pattern: $MI.from_tuples($P($$$ITERS))
+  not: { has: { field: arguments, has: { stopBy: end, kind: keyword_argument, has: { field: name, regex: ^repeat$ } } } }
+constraints:
+  MI: { regex: '(^|\.)MultiIndex$' }
+  P: { regex: '^(itertools\.)?product$' }
+fix: $MI.from_product([$$$ITERS])
+metadata: { fix: unsafe }
+---
+id: multiindex-from-tuples
+language: python
+severity: warning
+message: from_tuples builds one Python tuple per row. Pass the two iterables to $MI.from_product([$X, $Y]).
+rule:
+  pattern: "$MI.from_tuples([($A, $B) for $A in $X for $B in $Y], $$$KW)"
+constraints:
+  MI: { regex: '(^|\.)MultiIndex$' }
+fix: $MI.from_product([$X, $Y], $$$KW)
+metadata: { fix: unsafe }
+---
+id: multiindex-from-tuples
+language: python
+severity: warning
+message: from_tuples builds one Python tuple per row. Pass the two iterables to $MI.from_product([$X, $Y]).
+rule:
+  pattern: "$MI.from_tuples([($A, $B) for $A in $X for $B in $Y])"
+constraints:
+  MI: { regex: '(^|\.)MultiIndex$' }
+fix: $MI.from_product([$X, $Y])
+metadata: { fix: unsafe }

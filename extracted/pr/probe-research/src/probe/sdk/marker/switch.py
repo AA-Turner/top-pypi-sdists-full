@@ -180,10 +180,12 @@ STATES = (STATE_FULL, STATE_DAEMON, STATE_READ_ONLY, STATE_OFF)
 #: tracked?" asks this, not "is it `full`?".
 RECORDING_STATES = (STATE_FULL, STATE_DAEMON)
 
-#: What a machine that has said nothing gets. `full`, for the same reason
-#: DEFAULT_TRACKING is True: tracking must not depend on anyone remembering to
-#: ask for it. Shipping `read-only` here would quietly stop recording for
+#: What a MANUAL machine that has said nothing gets. `full`, for the same reason
+#: as DEFAULT_TRACKING (a manual machine's unset posture): tracking must not
+#: depend on anyone remembering to ask for it. Shipping `read-only` here would quietly stop recording for
 #: everyone on upgrade -- a product change wearing a plumbing change's clothes.
+#: An AUTO machine that said nothing gets `off` (its agent turns ML chats on):
+#: `get_shipped_state` is the one rule.
 DEFAULT_STATE = STATE_FULL
 
 #: WHAT EACH STATE IS CALLED, which is deliberately not what it is STORED as.

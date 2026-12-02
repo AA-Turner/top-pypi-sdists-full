@@ -131,7 +131,7 @@
     __esExport("QuillInput", quill_1.QuillInput);
     var radio_button_group_1 = require("08a22fed1a") /* ./radio_button_group */;
     __esExport("RadioButtonGroup", radio_button_group_1.RadioButtonGroup);
-    var react_component_1 = require("da0e69965d") /* ./react_component */;
+    var react_component_1 = require("0d20a324aa") /* ./react_component */;
     __esExport("ReactComponent", react_component_1.ReactComponent);
     var reactive_html_1 = require("44b7d77ba5") /* ./reactive_html */;
     __esExport("ReactiveHTML", reactive_html_1.ReactiveHTML);
@@ -148,7 +148,7 @@
     __esExport("State", state_1.State);
     var tabs_1 = require("c5ac7daa0f") /* ./tabs */;
     __esExport("Tabs", tabs_1.Tabs);
-    var terminal_1 = require("4fecff5c68") /* ./terminal */;
+    var terminal_1 = require("0f6298619c") /* ./terminal */;
     __esExport("Terminal", terminal_1.Terminal);
     var textarea_input_1 = require("2f8fe6797e") /* ./textarea_input */;
     __esExport("TextAreaInput", textarea_input_1.TextAreaInput);
@@ -32145,7 +32145,7 @@ ${namesToRegister
     }
     exports.RadioButtonGroup = RadioButtonGroup;
 },
-"da0e69965d": /* models/react_component.js */ function _(require, module, exports, __esModule, __esExport) {
+"0d20a324aa": /* models/react_component.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     const build_views_1 = require("@bokehjs/core/build_views");
     const view_1 = require("@bokehjs/core/view");
@@ -32509,20 +32509,22 @@ ${namesToRegister
         }
     }
     exports.ReactComponentView = ReactComponentView;
-    const REACT_PACKAGES = ["react", "react-dom/client", "@emotion/cache", "@emotion/react"];
+    const REACT_PACKAGES = ["react", "react-dom", "react-dom/client", "@emotion/cache", "@emotion/react"];
     function react_libs_code(mui) {
         if (mui) {
             return `
 import * as React from "react"
+import { flushSync } from "react-dom"
 import { createRoot } from "react-dom/client"
 import createCache from "@emotion/cache"
 import { CacheProvider } from "@emotion/react"
-export default {React, createRoot, createCache, CacheProvider}`;
+export default {React, createRoot, flushSync, createCache, CacheProvider}`;
         }
         return `
 import * as React from "react"
+import { flushSync } from "react-dom"
 import { createRoot } from "react-dom/client"
-export default {React, createRoot}`;
+export default {React, createRoot, flushSync}`;
     }
     // Keyed by React so each React instance (one per bundle) gets its own
     // classes, defined once rather than per render: a component type that is new
@@ -32931,6 +32933,69 @@ export default {React, createRoot}`;
     function uses_emotion(libs) {
         return libs.createCache != null && libs.CacheProvider != null;
     }
+    // React renders each root in a scheduler task of its own and yields to the
+    // browser every 5ms, so when many roots mount at once, e.g. one per widget in
+    // a large layout, only a few mount per frame and the browser restyles and
+    // repaints the whole page for every one of those frames. Mounts are instead
+    // queued and flushed synchronously in batches, yielding once a batch has run
+    // for MOUNT_BUDGET ms.
+    const MOUNT_BUDGET = 50;
+    let pending_mounts = [];
+    let mount_channel = null;
+    function flush_mounts() {
+        const start = performance.now();
+        let i = 0;
+        while (i < pending_mounts.length && performance.now() - start < MOUNT_BUDGET) {
+            try {
+                pending_mounts[i++]();
+            }
+            catch (e) {
+                // Errors raised while rendering used to surface from React's own task,
+                // so they are re-raised without holding up the remaining mounts.
+                queueMicrotask(() => { throw e; });
+            }
+        }
+        pending_mounts = pending_mounts.slice(i);
+        if (pending_mounts.length > 0) {
+            mount_channel.port2.postMessage(null);
+        }
+    }
+    function queue_mount(mount) {
+        if (mount_channel == null) {
+            mount_channel = new MessageChannel();
+            mount_channel.port1.onmessage = flush_mounts;
+        }
+        pending_mounts.push(mount);
+        if (pending_mounts.length === 1) {
+            mount_channel.port2.postMessage(null);
+        }
+    }
+    function mount_root(view, root, rendered, flushSync) {
+        const mount = () => {
+            try {
+                root.render(rendered);
+            }
+            catch (e) {
+                view._resolve_mounted();
+                view.render_error(e);
+            }
+        };
+        if (flushSync == null) {
+            mount();
+            return;
+        }
+        let unmounted = false;
+        const unmount = root.unmount.bind(root);
+        root.unmount = () => {
+            unmounted = true;
+            unmount();
+        };
+        queue_mount(() => {
+            if (!unmounted && !view.is_destroyed) {
+                flushSync(mount);
+            }
+        });
+    }
     function render_react(view, libs) {
         if (view.is_destroyed) {
             return null;
@@ -32963,13 +33028,7 @@ export default {React, createRoot}`;
             container = view.container;
         }
         const root = createRoot(container);
-        try {
-            root.render(rendered);
-        }
-        catch (e) {
-            view._resolve_mounted();
-            view.render_error(e);
-        }
+        mount_root(view, root, rendered, libs.flushSync ?? libs.react_dom?.flushSync);
         return root;
     }
     class ReactComponent extends reactive_esm_1.ReactiveESM {
@@ -34536,7 +34595,7 @@ ${compiled}`;
     }
     exports.Tabs = Tabs;
 },
-"4fecff5c68": /* models/terminal.js */ function _(require, module, exports, __esModule, __esExport) {
+"0f6298619c": /* models/terminal.js */ function _(require, module, exports, __esModule, __esExport) {
     __esModule();
     const dom_1 = require("@bokehjs/core/dom");
     const bokeh_events_1 = require("@bokehjs/core/bokeh_events");
@@ -34586,7 +34645,7 @@ ${compiled}`;
                     this.fit();
                 }
             });
-            this.write();
+            this.write(this.model.history);
             this.shadow_el.appendChild(this.container);
         }
         getNewTerminal() {
@@ -34605,8 +34664,7 @@ ${compiled}`;
         handleOnData(value) {
             this.model.trigger_event(new KeystrokeEvent(value));
         }
-        write() {
-            const text = this.model.output;
+        write(text = this.model.output) {
             if (text == null || !text.length) {
                 return;
             }
@@ -34655,6 +34713,7 @@ ${compiled}`;
             this.define(({ Any, Int, Str }) => ({
                 _clears: [Int, 0],
                 options: [Any, {}],
+                history: [Str, ""],
                 output: [Str, ""],
                 ncols: [Int, 0],
                 nrows: [Int, 0],
@@ -37651,5 +37710,5 @@ ${compiled}`;
         util_1.vtkns.FullScreenRenderWindowSynchronized = FullScreenRenderWindowSynchronized;
     }
 },
-}, "4e90918c0a", {"index":"4e90918c0a","models/index":"606d4d059d","models/ace":"95cdd35e17","models/layout":"1874377162","models/resources":"133ce95cfa","models/util":"aa07eb54cc","styles/models/ace.css":"63195d7453","models/anywidget_component":"f4bc4e23b4","models/reactive_esm":"63ae31d699","models/event-to-object":"e5a0036205","models/html":"e40e09e4dd","styles/models/html.css":"9b8139e439","styles/models/esm.css":"727a14f76b","models/audio":"fdf76c2b8b","models/browser":"f25f215a58","models/button":"29120fca73","models/button_icon":"7e77f478cb","models/icon":"ac804884fa","models/card":"a668a42a0f","models/column":"3967d78fb5","styles/models/card.css":"6342ac8e26","models/checkbox_button_group":"138d8a2ed1","models/chatarea_input":"a9ce3554f5","models/textarea_input":"2f8fe6797e","models/comm_manager":"5f6e6991cc","models/customselect":"9bb1156335","models/multiselect":"8653ba687c","models/tabulator":"ccaec0a50f","models/cell_formatters":"254387d0dc","models/data":"ce212d2be6","styles/models/tabulator.css":"b0fdc4e99b","models/datetime_picker":"7408873be7","models/datetime_slider":"47671196f6","models/deckgl":"2b9c25734d","models/lumagl":"16d69e2b49","models/tooltips":"f8f8ea4284","models/discrete_player":"eee856b107","models/player":"ed49986321","models/echarts":"df5e7d36e5","models/feed":"21518e4c71","models/file_download":"a7746def5a","models/file_dropper":"bff8eeed36","styles/models/filedropper.css":"c03dd3c931","models/ipywidget":"fd4c3f6bc4","models/json":"19285971d9","models/jsoneditor":"372d3e3a52","styles/models/jsoneditor.css":"317a12d360","models/katex":"052b7b0298","models/location":"cc871e1a06","models/mathjax":"07688254ed","models/modal":"37ed29726e","styles/models/modal.css":"be4b4352c6","models/pdf":"87a65d7fb5","models/perspective":"7a00e4d590","styles/models/perspective.css":"2e2913ea54","models/plotly":"f8b44cbee4","styles/models/plotly.css":"3d56c75186","models/progress":"443fb5cf42","models/quill":"3df70ba3b3","models/radio_button_group":"08a22fed1a","models/react_component":"da0e69965d","models/reactive_html":"44b7d77ba5","models/singleselect":"3766e0c917","models/speech_to_text":"95fa78f501","models/state":"188544eb0b","models/tabs":"c5ac7daa0f","models/terminal":"4fecff5c68","models/text_input":"e9d16ed037","models/text_to_speech":"1fb38b62cd","models/time_picker":"5e05e2d651","models/toggle_icon":"49efbd99ad","models/tooltip_icon":"aad04f1876","models/trend":"eb967020e9","models/vega":"b6824c5110","models/video":"e8830cc759","styles/models/video.css":"dfe21e6f1b","models/videostream":"73b5826147","models/vizzu":"e8cb25b7b8","models/vtk/index":"c51f25e2a7","models/vtk/vtkjs":"f0476173e2","models/vtk/vtklayout":"d44e946ae8","models/vtk/util":"df9946ff52","models/vtk/vtkcolorbar":"db98967aab","models/vtk/vtkaxes":"a9b2ad3ad4","models/vtk/vtkvolume":"2d0f1e4d96","models/vtk/vtksynchronized":"04077eec70","models/vtk/panel_fullscreen_renwin_sync":"5e89c7b3eb"}, {});});
+}, "4e90918c0a", {"index":"4e90918c0a","models/index":"606d4d059d","models/ace":"95cdd35e17","models/layout":"1874377162","models/resources":"133ce95cfa","models/util":"aa07eb54cc","styles/models/ace.css":"63195d7453","models/anywidget_component":"f4bc4e23b4","models/reactive_esm":"63ae31d699","models/event-to-object":"e5a0036205","models/html":"e40e09e4dd","styles/models/html.css":"9b8139e439","styles/models/esm.css":"727a14f76b","models/audio":"fdf76c2b8b","models/browser":"f25f215a58","models/button":"29120fca73","models/button_icon":"7e77f478cb","models/icon":"ac804884fa","models/card":"a668a42a0f","models/column":"3967d78fb5","styles/models/card.css":"6342ac8e26","models/checkbox_button_group":"138d8a2ed1","models/chatarea_input":"a9ce3554f5","models/textarea_input":"2f8fe6797e","models/comm_manager":"5f6e6991cc","models/customselect":"9bb1156335","models/multiselect":"8653ba687c","models/tabulator":"ccaec0a50f","models/cell_formatters":"254387d0dc","models/data":"ce212d2be6","styles/models/tabulator.css":"b0fdc4e99b","models/datetime_picker":"7408873be7","models/datetime_slider":"47671196f6","models/deckgl":"2b9c25734d","models/lumagl":"16d69e2b49","models/tooltips":"f8f8ea4284","models/discrete_player":"eee856b107","models/player":"ed49986321","models/echarts":"df5e7d36e5","models/feed":"21518e4c71","models/file_download":"a7746def5a","models/file_dropper":"bff8eeed36","styles/models/filedropper.css":"c03dd3c931","models/ipywidget":"fd4c3f6bc4","models/json":"19285971d9","models/jsoneditor":"372d3e3a52","styles/models/jsoneditor.css":"317a12d360","models/katex":"052b7b0298","models/location":"cc871e1a06","models/mathjax":"07688254ed","models/modal":"37ed29726e","styles/models/modal.css":"be4b4352c6","models/pdf":"87a65d7fb5","models/perspective":"7a00e4d590","styles/models/perspective.css":"2e2913ea54","models/plotly":"f8b44cbee4","styles/models/plotly.css":"3d56c75186","models/progress":"443fb5cf42","models/quill":"3df70ba3b3","models/radio_button_group":"08a22fed1a","models/react_component":"0d20a324aa","models/reactive_html":"44b7d77ba5","models/singleselect":"3766e0c917","models/speech_to_text":"95fa78f501","models/state":"188544eb0b","models/tabs":"c5ac7daa0f","models/terminal":"0f6298619c","models/text_input":"e9d16ed037","models/text_to_speech":"1fb38b62cd","models/time_picker":"5e05e2d651","models/toggle_icon":"49efbd99ad","models/tooltip_icon":"aad04f1876","models/trend":"eb967020e9","models/vega":"b6824c5110","models/video":"e8830cc759","styles/models/video.css":"dfe21e6f1b","models/videostream":"73b5826147","models/vizzu":"e8cb25b7b8","models/vtk/index":"c51f25e2a7","models/vtk/vtkjs":"f0476173e2","models/vtk/vtklayout":"d44e946ae8","models/vtk/util":"df9946ff52","models/vtk/vtkcolorbar":"db98967aab","models/vtk/vtkaxes":"a9b2ad3ad4","models/vtk/vtkvolume":"2d0f1e4d96","models/vtk/vtksynchronized":"04077eec70","models/vtk/panel_fullscreen_renwin_sync":"5e89c7b3eb"}, {});});
 //# sourceMappingURL=panel.js.map

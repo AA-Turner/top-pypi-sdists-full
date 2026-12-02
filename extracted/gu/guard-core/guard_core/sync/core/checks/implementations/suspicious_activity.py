@@ -1,0 +1,184 @@
+from collections.abc import Collection
+from typing import TYPE_CHECKING
+
+from guard_core.models import SecurityConfig
+from guard_core.protocols.response_protocol import GuardResponse
+from guard_core.sync.core.checks.base import SecurityCheck
+from guard_core.sync.core.checks.helpers import (
+    _increment_suspicious_counts,
+    _try_threshold_ban,
+    get_cached_detection_result,
+    route_config_applies,
+)
+from guard_core.sync.core.events.event_types import (
+    EVENT_DECORATOR_VIOLATION,
+    EVENT_PENETRATION_ATTEMPT,
+)
+from guard_core.sync.decorators.base import RouteConfig
+from guard_core.sync.protocols.request_protocol import SyncGuardRequest
+from guard_core.sync.utils import log_activity
+
+if TYPE_CHECKING:
+    from guard_core.sync.protocols.middleware_protocol import (
+        SyncGuardMiddlewareProtocol,
+    )
+
+
+class SuspiciousActivityCheck(SecurityCheck):
+    def __init__(self, middleware: "SyncGuardMiddlewareProtocol") -> None:
+        super().__init__(middleware)
+        from guard_core.sync.handlers.ipban_handler import ip_ban_manager
+
+        self.ip_ban_manager = ip_ban_manager
+
+    @property
+    def check_name(self) -> str:
+        return "suspicious_activity"
+
+    @classmethod
+    def applies_to(
+        cls,
+        config: SecurityConfig,
+        route_configs: Collection[RouteConfig] | None,
+    ) -> bool:
+        return (
+            config.enable_penetration_detection
+            or route_config_applies(
+                route_configs, lambda rc: bool(rc.enable_suspicious_detection)
+            )
+            or config.enable_dynamic_rules
+        )
+
+    def _total_count_for_ip(self, client_ip: str) -> int:
+        return sum(
+            self.middleware.suspicious_request_counts.get(client_ip, {}).values()
+        )
+
+    def _handle_suspicious_passive_mode(
+        self, request: SyncGuardRequest, client_ip: str, trigger_info: str
+    ) -> None:
+        log_activity(
+            request,
+            self.logger,
+            log_type="suspicious",
+            reason=f"Suspicious activity detected: {client_ip}",
+            passive_mode=True,
+            trigger_info=trigger_info,
+            level=self.config.log_suspicious_level,
+            check_name=self.check_name,
+            muted_check_logs=self.config.muted_check_logs,
+            on_block=self.config.on_block,
+            sensitive_headers=self.config.log_sensitive_headers,
+            sensitive_params=self.config.log_sensitive_params,
+            sensitive_body_fields=self.config.log_sensitive_body_fields,
+        )
+
+        message = "Suspicious pattern detected (passive mode)"
+
+        self.middleware.event_bus.send_middleware_event(
+            event_type=EVENT_PENETRATION_ATTEMPT,
+            request=request,
+            action_taken="logged_only",
+            reason=f"{message}: {trigger_info}",
+            request_count=self._total_count_for_ip(client_ip),
+            passive_mode=True,
+            trigger_info=trigger_info,
+        )
+
+    def _handle_suspicious_active_mode(
+        self,
+        request: SyncGuardRequest,
+        client_ip: str,
+        trigger_info: str,
+        threat_categories: list[str],
+    ) -> GuardResponse:
+        banned = _try_threshold_ban(
+            request,
+            self.config,
+            self.ip_ban_manager,
+            self.middleware,
+            client_ip,
+            trigger_info,
+            self.logger,
+            self.check_name,
+            self.config.muted_check_logs,
+            threat_categories,
+        )
+        if banned:
+            return self.middleware.create_error_response(
+                status_code=403,
+                default_message="IP has been banned",
+            )
+
+        sus_specs = f"{client_ip} - {trigger_info}"
+        log_activity(
+            request,
+            self.logger,
+            log_type="suspicious",
+            reason=f"Suspicious activity detected for IP: {sus_specs}",
+            level=self.config.log_suspicious_level,
+            check_name=self.check_name,
+            muted_check_logs=self.config.muted_check_logs,
+            on_block=self.config.on_block,
+            sensitive_headers=self.config.log_sensitive_headers,
+            sensitive_params=self.config.log_sensitive_params,
+            sensitive_body_fields=self.config.log_sensitive_body_fields,
+        )
+
+        self.middleware.event_bus.send_middleware_event(
+            event_type=EVENT_PENETRATION_ATTEMPT,
+            request=request,
+            action_taken="request_blocked",
+            reason=f"Penetration attempt detected: {trigger_info}",
+            request_count=self._total_count_for_ip(client_ip),
+            trigger_info=trigger_info,
+        )
+
+        return self.middleware.create_error_response(
+            status_code=400,
+            default_message="Suspicious activity detected",
+        )
+
+    def check(self, request: SyncGuardRequest) -> GuardResponse | None:
+        if getattr(request.state, "is_whitelisted", False):
+            return None
+
+        client_ip = getattr(request.state, "client_ip", None)
+        route_config = getattr(request.state, "route_config", None)
+
+        if not client_ip:
+            return None
+
+        result = get_cached_detection_result(
+            request,
+            route_config,
+            self.config,
+            self.middleware.route_resolver.should_bypass_check,
+        )
+
+        if result.trigger_info == "disabled_by_decorator":
+            self.middleware.event_bus.send_middleware_event(
+                event_type=EVENT_DECORATOR_VIOLATION,
+                request=request,
+                action_taken="detection_disabled",
+                reason="Suspicious pattern detection disabled by route decorator",
+                decorator_type="advanced",
+                violation_type="suspicious_detection_disabled",
+            )
+            return None
+
+        if not result.is_threat:
+            return None
+
+        trigger_info = result.trigger_info
+        threat_categories = list(result.threat_categories)
+
+        _increment_suspicious_counts(self.middleware, client_ip, threat_categories)
+
+        if self.config.passive_mode:
+            self._handle_suspicious_passive_mode(request, client_ip, trigger_info)
+            return None
+
+        return self._handle_suspicious_active_mode(
+            request, client_ip, trigger_info, threat_categories
+        )

@@ -1,0 +1,67 @@
+id: supervised-encoder-without-target
+language: python
+severity: error
+message: $C learns from the target, and $M without it raises on category_encoders 2.11.2, with TypeError from fit_transform and ValueError from fit. Pass the target as the second argument.
+rule:
+  pattern: $C($$$A).$M($X)
+  not: { any: [{ inside: { kind: with_statement, stopBy: end, regex: '^with [^\n]*(assertRaises|pytest\.raises)' } }, { inside: { kind: try_statement, stopBy: end, has: { kind: except_clause } } }] }
+constraints:
+  C: { regex: '(^|\.)(CatBoostEncoder|CountTargetEncoder|GLMMEncoder|JamesSteinEncoder|LeaveOneOutEncoder|MEstimateEncoder|QuantileEncoder|SummaryEncoder|WOEEncoder)$' }
+  M: { regex: '^(fit|fit_transform)$' }
+  X: { not: { any: [{ kind: keyword_argument }, { kind: dictionary_splat }, { kind: list_splat }] } }
+---
+id: supervised-encoder-without-target
+language: python
+severity: error
+message: The category_encoders TargetEncoder learns from the target, and $M without it raises on 2.11.2, with TypeError from fit_transform and ValueError from fit. Pass the target as the second argument.
+rule:
+  pattern: $C($$$A).$M($X)
+  not: { any: [{ inside: { kind: with_statement, stopBy: end, regex: '^with [^\n]*(assertRaises|pytest\.raises)' } }, { inside: { kind: try_statement, stopBy: end, has: { kind: except_clause } } }] }
+  has:
+    field: function
+    has:
+      field: object
+      kind: call
+      all:
+        - has: { field: function, regex: '(^|\.)TargetEncoder$' }
+        - matches: from-category-encoders
+constraints:
+  M: { regex: '^(fit|fit_transform)$' }
+  X: { not: { any: [{ kind: keyword_argument }, { kind: dictionary_splat }, { kind: list_splat }] } }
+utils:
+  from-category-encoders:
+    any:
+      - has: { field: function, kind: attribute, regex: '^category_encoders\.' }
+      - all:
+          - has: { field: function, kind: attribute, has: { field: object, pattern: $MOD } }
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: aliased_import, all: [{ has: { field: name, regex: '^category_encoders(\.|$)' } }, { has: { field: alias, pattern: $MOD } }] } }
+      - all:
+          - has: { field: function, kind: identifier, pattern: $CLS }
+          - inside:
+              kind: module
+              stopBy: end
+              has:
+                stopBy: end
+                kind: import_from_statement
+                all:
+                  - has: { field: module_name, regex: '^category_encoders(\.|$)' }
+                  - any: [{ has: { kind: dotted_name, pattern: $CLS } }, { has: { kind: wildcard_import } }]
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: import_from_statement, all: [{ not: { has: { field: module_name, regex: '^category_encoders(\.|$)' } } }, { has: { kind: dotted_name, pattern: $CLS } }] } } }
+---
+id: supervised-encoder-without-target
+language: python
+severity: error
+message: $E is a supervised encoder of category_encoders, and $M without the target raises on 2.11.2, with TypeError from fit_transform and ValueError from fit. Pass the target as the second argument.
+rule:
+  pattern: $E.$M($X)
+  not: { any: [{ inside: { kind: with_statement, stopBy: end, regex: '^with [^\n]*(assertRaises|pytest\.raises)' } }, { inside: { kind: try_statement, stopBy: end, has: { kind: except_clause } } }] }
+  inside:
+    stopBy: { kind: function_definition }
+    any: [{ kind: function_definition }, { kind: module }]
+    all:
+      - has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $E } }, { has: { field: right, kind: call, has: { field: function, regex: '(^|\.)(CatBoostEncoder|CountTargetEncoder|GLMMEncoder|JamesSteinEncoder|LeaveOneOutEncoder|MEstimateEncoder|QuantileEncoder|SummaryEncoder|WOEEncoder)$' } } }] }
+      - not: { has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $E } }, { not: { has: { field: right, kind: call, has: { field: function, regex: '(^|\.)(CatBoostEncoder|CountTargetEncoder|GLMMEncoder|JamesSteinEncoder|LeaveOneOutEncoder|MEstimateEncoder|QuantileEncoder|SummaryEncoder|WOEEncoder)$' } } } }] } }
+constraints:
+  E: { kind: identifier }
+  M: { regex: '^(fit|fit_transform)$' }
+  X: { not: { any: [{ kind: keyword_argument }, { kind: dictionary_splat }, { kind: list_splat }] } }

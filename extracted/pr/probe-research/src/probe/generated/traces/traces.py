@@ -22,7 +22,7 @@ PROBE_CLIENT_PATTERN = r"[a-z][a-z0-9_.+-]{0,31}/[0-9]{1,4}"
 MAX_TRACE_SPANS_PER_REQUEST = 1_000
 #: Request body bytes; past it the server answers 413 and the client splits parent-first.
 MAX_TRACE_BODY_BYTES = 4 * 1024 * 1024
-#: The rollout attribute naming the source that wrote a trial; such trials get no LLM description.
+#: The rollout attribute naming the source that wrote a rollout; such rollouts get no LLM description.
 TRACE_SOURCE_ATTRIBUTE = "trace_source"
 
 
@@ -36,7 +36,7 @@ class TraceSourceName(StrEnum):
 
 
 class TraceSpanType(StrEnum):
-    """The span tree the trial page draws: a rollout holds turns, a turn holds tool calls."""
+    """The span tree a rollout view draws: a rollout holds turns, a turn holds tool calls."""
 
     ROLLOUT = "rollout"
     TURN = "turn"

@@ -35,6 +35,12 @@ from .brand_home import BrandHome
 from .ras_retailer_identity import RasRetailerIdentity
 from .ras_campaign_management import RasCampaignManagement
 from .ads_data_manager import AdsDataManager
+from .partner_opportunities import PartnerOpportunities
+from .persona_builder import PersonaBuilder
+from .campaign_diagnostics import CampaignDiagnostics
+from .pre_moderation import PreModeration
+from .moderation import Moderation
+from .ad_library import AdLibrary
 
 __all__ = [
     "v1",
@@ -76,5 +82,11 @@ __all__ = [
     "RasRetailerIdentity",
     "RasCampaignManagement",
     "AdsDataManager",
+    "PartnerOpportunities",
+    "PersonaBuilder",
+    "CampaignDiagnostics",
+    "PreModeration",
+    "Moderation",
+    "AdLibrary",
     "Account"
 ]

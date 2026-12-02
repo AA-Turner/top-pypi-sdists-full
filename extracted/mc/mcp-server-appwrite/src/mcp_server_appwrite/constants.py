@@ -5,6 +5,7 @@ from __future__ import annotations
 from importlib import metadata as importlib_metadata
 from pathlib import Path
 
+from appwrite_console.models.analytics_property import AnalyticsProperty
 from appwrite_console.models.bucket import Bucket
 from appwrite_console.models.database import Database
 from appwrite_console.models.function import Function
@@ -50,6 +51,7 @@ VALIDATION_SERVICE_ORDER = (
     "messaging",
     "locale",
     "avatars",
+    "analytics",
 )
 
 # Service modules in the Appwrite SDK to skip (none by default — every service the
@@ -155,8 +157,14 @@ META_MEMBER = "meta.json"
 
 ZERO_CREATE_TOOL_NAME = "appwrite_create_zero_project"
 ZERO_GET_TOOL_NAME = "appwrite_get_zero_project"
+ZERO_EXTEND_TOOL_NAME = "appwrite_extend_zero_project"
+ZERO_DELETE_TOOL_NAME = "appwrite_delete_zero_project"
 ZERO_SOURCE = "mcp"
-ZERO_TIMEOUT_SECONDS = 60.0
+# Appwrite creates Zero projects one at a time, each in 20-30 seconds, so a
+# create queued behind a few others takes well over a minute.
+ZERO_TIMEOUT_SECONDS = 120.0
+# Hidden tool results warn the agent once fewer minutes than this remain.
+ZERO_WARNING_MINUTES = 10
 
 SERVICE_PROBES = {
     "tablesdb": {
@@ -184,6 +192,11 @@ SERVICE_PROBES = {
         "items_key": "sites",
         "model": Site,
     },
+    "analytics": {
+        "path": "/analytics/properties",
+        "items_key": "properties",
+        "model": AnalyticsProperty,
+    },
     "messaging": {
         "path": "/messaging/messages",
         "items_key": "messages",
@@ -200,53 +213,62 @@ REDACTED_KEYS = {"password", "secret", "key", "token", "otp", "cookie", "session
 
 ACTIVE_WINDOW_SECONDS = 300.0  # rolling window for "active users/clients" gauges
 
-# Known MCP clients (normalized: lowercase, whitespace -> "-"). Client names are
-# client-controlled input; anything not matching becomes "other" to bound the
-# client_id label cardinality.
-KNOWN_MCP_CLIENTS = (
-    "5ire",
-    "amp",
-    "bolt",
-    "chatgpt",
-    "cherry-studio",
-    "claude",
-    "claude-ai",
-    "claude-code",
-    "claude-desktop",
-    "cline",
-    "codex",
-    "codex-cli",
-    "continue",
-    "copilot",
-    "crush",
-    "cursor",
-    "deepchat",
-    "fast-agent",
-    "gemini",
-    "gemini-cli",
-    "github-copilot",
-    "goose",
-    "jetbrains",
-    "kilo-code",
-    "kiro",
-    "langchain",
-    "librechat",
-    "lm-studio",
-    "mcp-inspector",
-    "mcphub",
-    "n8n",
-    "opencode",
-    "openai",
-    "raycast",
-    "roo-cline",
-    "roo-code",
-    "tome",
-    "trae",
-    "visual-studio-code",
-    "void",
-    "vscode",
-    "warp",
-    "windsurf",
-    "witsy",
-    "zed",
-)
+# Known MCP clients: the bounded set of ``client_id`` label values, each with the
+# names that client reports for itself in ``clientInfo.name`` or its User-Agent
+# product. A name matches after normalizing (lowercase, every run of other
+# characters -> "-"), exactly or as a prefix followed by "-", longest alias
+# first. Client names are client-controlled input; anything not matching
+# becomes "other" to bound the label cardinality. The consumer Claude apps
+# (claude.ai, Claude Desktop, and claude.ai's ``Claude-User`` fetcher) share
+# ``claude-ai``; Claude Code, in any host, is ``claude-code``.
+KNOWN_MCP_CLIENTS: dict[str, tuple[str, ...]] = {
+    "5ire": ("5ire",),
+    "amp": ("amp",),
+    "antigravity": ("antigravity",),
+    "bolt": ("bolt",),
+    "cherry-studio": ("cherry-studio",),
+    "claude-ai": ("claude", "claude-ai", "claude-desktop", "claude-user"),
+    "claude-code": ("claude-code",),
+    "cline": ("cline",),
+    "cloudflare": ("cloudflare",),
+    "codex": ("codex",),
+    "continue": ("continue",),
+    "copilot": ("copilot", "github-copilot"),
+    "crush": ("crush",),
+    "cursor": ("cursor",),
+    "deepchat": ("deepchat",),
+    "devin": ("devin",),
+    "executor": ("executor",),
+    "fast-agent": ("fast-agent",),
+    "gemini": ("gemini",),
+    "goose": ("goose",),
+    "hermes": ("hermes",),
+    "jetbrains": ("jetbrains",),
+    "kilo-code": ("kilo-code",),
+    "kiro": ("kiro",),
+    "langchain": ("langchain",),
+    "librechat": ("librechat",),
+    "lm-studio": ("lm-studio",),
+    "lovable": ("lovable",),
+    "manus": ("manus",),
+    "mcp-inspector": ("mcp-inspector",),
+    "mcphub": ("mcphub",),
+    "mistral": ("le-chat", "mistral", "mistralai"),
+    "n8n": ("n8n",),
+    "netlify": ("netlify", "netliloop"),
+    "openai": ("chatgpt", "openai"),
+    "opencode": ("opencode",),
+    "pi": ("oh-my-pi", "omp", "pi"),
+    "qoder": ("qoder",),
+    "raycast": ("raycast",),
+    "roo-code": ("roo-cline", "roo-code"),
+    "tome": ("tome",),
+    "trae": ("trae",),
+    "void": ("void",),
+    "vscode": ("code-insiders", "code-oss", "visual-studio-code", "vscode"),
+    "warp": ("warp",),
+    "windsurf": ("windsurf",),
+    "witsy": ("witsy",),
+    "zcode": ("zcode",),
+    "zed": ("zed",),
+}

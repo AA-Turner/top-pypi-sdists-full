@@ -4,6 +4,7 @@ attempts, compute phases), journaled to the outbox and sent as `/samples/batch`;
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import threading
@@ -22,6 +23,7 @@ from .points import PointWriter
 from .prepare import PartPreparer, PendingBlob, PreparedPart, upload_spill
 from ....generated.samples import MAX_ACTIVITY_CHARS, AttemptKind, AttemptOutcome, AttemptProgress, PartRole
 from ....generated.samples.capture import MAX_REFUSAL_CHARS, CaptureField
+from ....generated.samples.result import to_verdict
 from .wire import (
     MAX_LOG_TAIL_BYTES,
     PLAN_CAPTURE_FIELD,
@@ -30,6 +32,7 @@ from .wire import (
     BatchList,
     cut_tail,
     get_known_turn_capture,
+    is_judged_by_mark,
     measure_bytes,
     strip_turn_capture,
     to_wire_item,
@@ -56,6 +59,9 @@ _CANCEL_ENDINGS = frozenset({AttemptOutcome.ERROR, AttemptOutcome.ABORTED, Attem
                              AttemptOutcome.CANCELED})
 #: `PROBE_LIVE_PROXY` values that turn the rollout proxy off: `live_url` then hands out the upstream URL.
 _PROXY_OFF = frozenset({"0", "false", "off", "no"})
+#: A run's pass mark from the job's environment (D22): the reward a rollout with no check of its own passes at, sent
+#: as the plan's `default_reward_max`, which only fills a run with no mark yet. A `reward_max` in code wins.
+PASS_MARK_ENV = "PROBE_PASS_MARK"
 
 
 def _get_now() -> str:
@@ -94,6 +100,20 @@ class RunSamples:
         #: Why this producer refuses each kind it cannot do (`refuse`), sent whole each time (`PlanIn.refusals`).
         self._refusals: dict[str, str] = {}
         self._points: PointWriter | None = None
+        #: A pass mark went out from this process (code's or the env's) and its write was taken; read on the root,
+        #: so once per run. A write that was lost leaves it unset, so the mark goes again with the next rewards.
+        self._has_pass_mark = False
+        #: The pass mark code sent (`plan(reward_max=)`), on the root: a live end judges by it (`_live.get_outcome`).
+        self._code_mark: float | None = None
+        #: Its latest write was lost (or raised), on the root: it goes again with the next plan, write or close.
+        self._is_code_mark_due = False
+        #: Rewards with no check went out, on the root: a mark still owed then goes again at close.
+        self._has_unjudged = False
+        #: One mark write at a time, on the root: a resend of an older mark never lands after a newer one.
+        self._mark_lock = threading.RLock()
+        self._warn_lock = threading.RLock()  # the pass-mark warning's leaf lock; re-entrant, as the view lock was
+        #: A part's task carried its own mark (`reward_max`), on the root: no "no pass mark" warning then.
+        self._has_task_mark = False
 
     def as_producer(self, producer: str) -> RunSamples:
         """The same run's samples written as another producer (a trainer beside a rollout)."""
@@ -111,10 +131,10 @@ class RunSamples:
     ) -> int:
         """Journal parts (dicts or `SamplePartIn`-shaped models), ``role`` unless a part names its
         own. ``step`` is the step they count toward in its seal (default: each part's consumed,
-        else scheduled step). Returns how many were taken. Never raises. A graded part may carry
-        `failure_reason` (why it failed, a short category: its first line, ≤200 chars, is kept), a generator
-        part `sampling` (a dict of engine sampling params or a `SamplingSettings`: temperature, top_p, top_k and
-        the token cap are kept)."""
+        else scheduled step). Returns how many were taken. Never raises. A graded part may carry `passed` (the
+        grader's own check, which decides pass/fail over the reward) and `failure_reason` (why it failed, a short
+        category: its first line, ≤200 chars, is kept), a generator part `sampling` (a dict of engine sampling params
+        or a `SamplingSettings`: temperature, top_p, top_k and the token cap are kept)."""
         return self._guard("log", self._log_parts, samples, role, step) or 0
 
     def log_hardware(self, sample_key: str, readings) -> None:
@@ -131,12 +151,17 @@ class RunSamples:
         reward: float | None = None,
         reward_parts: Mapping[str, float] | None = None,
         failure_reason: str | None = None,
+        passed: bool | None = None,
     ) -> None:
         """Append a grade to an attempt (a regrade, a judge): one `scorer` part. ``failure_reason``: why this grade
-        failed, a short category; a regrade without one shows none (the reason belongs to its grade)."""
+        failed, a short category; a regrade without one shows none (the reason belongs to its grade). ``passed``: the
+        grader's own check, which decides pass/fail whatever the reward (D1); only a real bool, anything else is left
+        out with one warning."""
         part = {"key": key, "role": PartRole.SCORER, "scored_by": [dict(scorer)]}
         if reward is not None:
             part["reward"] = reward
+        if passed is not None:
+            part["passed"] = passed  # checked with every part's (`_check_verdict`)
         if reward_parts:
             part["reward_parts"] = dict(reward_parts)
         if failure_reason is not None:
@@ -296,7 +321,7 @@ class RunSamples:
     def live_url(self, key: str, *, upstream: str, can_cancel: bool = False) -> str:
         """The model URL to give one sample's agent (rl-next W35): Probe's local rollout proxy forwards its calls to
         ``upstream`` (the API root it would call, `http://router:30000/v1`) byte for byte and records the sample's
-        progress and, while watched, its turns. ``can_cancel``: `probe samples cancel` may stop it (its calls then
+        progress and, while watched, its turns. ``can_cancel``: `probe episodes cancel` may stop it (its calls then
         answer `403 probe_canceled`); off by default. Call after `attempt_start`. Returns ``upstream`` itself when
         the proxy is off (`PROBE_LIVE_PROXY=0`), cannot start, or fails its health check. Never raises."""
 
@@ -381,7 +406,8 @@ class RunSamples:
         """A change to what the run expects (`PlanIn`): `expected_steps`, `producers`, `reward_max`,
         `max_staleness`, and the owner's terminal manifest `final_step` + `is_closed` (`closed`
         works too). `unsupported={field: why}` declares the capture fields (`CaptureField`) this producer's framework
-        cannot give a sample, replacing its earlier map. Only the fields given change."""
+        cannot give a sample, replacing its earlier map. Only the fields given change. With no `reward_max`, the run's
+        first plan write carries `PROBE_PASS_MARK` as `default_reward_max`, which never replaces a mark (D22)."""
         if "closed" in fields:
             fields.setdefault("is_closed", fields.pop("closed"))
         unknown = sorted(set(fields) - set(PLAN_FIELDS))
@@ -399,8 +425,20 @@ class RunSamples:
                     del plan["unsupported"]  # every entry invalid: never sent as {}, which would clear the map
                 elif not self._is_turn_capture_supported():
                     self._warn_turn_capture([PLAN_CAPTURE_FIELD])
-            if plan:
-                self._write_op({}, plan=to_wire_plan(plan))
+            root = self._root
+            with root._mark_lock:
+                self._add_pass_mark(plan)
+                if not plan:
+                    return
+                wire = to_wire_plan(plan)
+                code_mark = wire.get("reward_max")
+                if code_mark is not None:  # owed before the write: one that raises still goes again
+                    root._code_mark, root._is_code_mark_due = code_mark, True
+                is_taken = self._write_op({}, plan=wire)
+                if code_mark is not None:
+                    root._is_code_mark_due = not is_taken
+                if is_taken and (code_mark is not None or wire.get("default_reward_max") is not None):
+                    root._has_pass_mark = True
 
         self._guard("plan", send)
 
@@ -481,6 +519,89 @@ class RunSamples:
                 f"({', '.join(field.value for field in CaptureField)}) with a reason. The other entries were sent."
             )
         return kept
+
+    def get_code_pass_mark(self) -> float | None:
+        """The pass mark this process's code sent (`plan(reward_max=)`, any producer of the run), else None."""
+        return self._root._code_mark
+
+    def _add_pass_mark(self, plan: dict) -> None:
+        """Until a mark went out, a plan with no code `reward_max` carries `PROBE_PASS_MARK` as `default_reward_max`,
+        which only fills a run with no mark (D22): a worker's env never replaces a code mark. Latched by the caller."""
+        root = self._root
+        if plan.get("reward_max") is not None:
+            return
+        if root._is_code_mark_due:
+            plan["reward_max"] = root._code_mark  # a code mark whose write was lost goes again, never the env's
+        elif (not root._has_pass_mark and plan.get("default_reward_max") is None
+              and (mark := self._read_pass_mark()) is not None):
+            plan["default_reward_max"] = mark
+
+    def _send_pass_mark(self, is_unjudged: bool) -> None:
+        """A lost code mark goes again (after any write); unjudged rewards (``is_unjudged``) get the env's mark when
+        no plan carried one, else one warning per run (D17) unless a task carries its own mark. Never guessed."""
+        root = self._root
+        if not root._is_code_mark_due and (root._has_pass_mark or not is_unjudged):
+            return
+        with root._mark_lock:
+            self._send_owed_mark(is_unjudged)
+
+    def _send_owed_mark(self, is_unjudged: bool) -> None:
+        """`_send_pass_mark` under the mark lock, which a newer `plan()` mark waits on."""
+        root = self._root
+        if root._is_code_mark_due:
+            if self._write_op({}, plan=to_wire_plan({"reward_max": root._code_mark})):
+                root._is_code_mark_due, root._has_pass_mark = False, True
+            return
+        if root._has_pass_mark or not is_unjudged:
+            return
+        mark = self._read_pass_mark()
+        if mark is not None:
+            if self._write_op({}, plan=to_wire_plan({"default_reward_max": mark})):
+                root._has_pass_mark = True
+            return
+        if root._has_task_mark:
+            return
+        self._warn_pass_mark(
+            f"probe: rewards went out with no pass mark and no `passed` check, so these rollouts read 'No pass/fail'. "
+            f"Set {PASS_MARK_ENV}=<mark> (the reward a rollout passes at) in the job's environment, or send each "
+            f"rollout's own check as `passed`. Training continues."
+        )
+
+    def _read_pass_mark(self) -> float | None:
+        """`PROBE_PASS_MARK`; a value that is not a finite number is left out with the one warning (never echoed)."""
+        mark, is_bad = read_env_pass_mark()
+        if is_bad:
+            self._warn_pass_mark(f"probe: {PASS_MARK_ENV} is set but is not a finite number, so it was left out and "
+                                 f"rollouts with no `passed` check read 'No pass/fail'. Training continues.")
+        return mark
+
+    def _check_verdict(self, part: dict) -> None:
+        """A part's `passed` is the grader's own check only as a real bool (a numpy bool too, made a bool): anything
+        else is left out, never coerced (`1.0` is a score, not a check), with one warning per process."""
+        if part.get("passed") is None:  # no check (a mapper's None too): nothing to say
+            part.pop("passed", None)
+            return
+        verdict = to_verdict(part["passed"])
+        if verdict is not None:
+            part["passed"] = verdict
+            return
+        del part["passed"]
+        root = self._root
+        with root._lock:
+            if "passed not bool" in root._warned:
+                return
+            root._warned.add("passed not bool")
+        _diagnostics.warn("probe: a sample's `passed` was not a bool, so it was left out (only True or False is a "
+                          "check; a number is a score). Later ones are not shown. Training continues.")
+
+    def _warn_pass_mark(self, message: str) -> None:
+        """The run's one pass-mark warning; never under a view's `_lock` (`log()` holds it while samples `plan()`)."""
+        root = self._root
+        with root._warn_lock:
+            if "pass mark" in root._warned:
+                return
+            root._warned.add("pass mark")
+        _diagnostics.warn(message)
 
     def _guard(self, what: str, call, *args):
         try:
@@ -604,7 +725,7 @@ class RunSamples:
             effect = ("its samples cannot be asked to do it" if what.startswith("on_")
                       else "an ask it cannot do is refused with the generic reason" if what == "refuse"
                       else "its samples call the model server directly" if what == "live_url"
-                      else "`probe samples live` misses those samples" if what.startswith("attempt_")
+                      else "`probe episodes live` misses those samples" if what.startswith("attempt_")
                       else "the run's capture will answer 'no'")  # fmt: skip
             _diagnostics.warn(
                 f"probe: run.samples.{what} could not record ({type(exc).__name__}: {exc}); "
@@ -645,6 +766,7 @@ class RunSamples:
         except Exception as exc:  # noqa: BLE001 -- one bad sample never costs the rest
             self._record_failure("log", exc)
             return None
+        self._check_verdict(prepared.part)
         return prepared
 
     def _send_seal(self, step: int, sent: int | None, dropped: Mapping[str, int] | None) -> None:
@@ -677,16 +799,20 @@ class RunSamples:
         self._send({BatchList.SAMPLES: parts})
 
     def _close_all(self) -> None:
-        if self._root is self and self._proxy is not None:
-            self._proxy.stop(should_fail_live=False)  # first: what it saw last is journaled below
-        for view in list(self._views.values()):
-            view.close()
-        self._beats.stop()
-        if self._root is self and self._live is not None:
-            self._live.close()
-        steps = set(self._waiting) | set(self._bundles.get_open_steps())
-        for step in sorted(steps, key=lambda value: (value is None, value or 0)):
-            self._release_waiting(step)
+        try:
+            if self._root is self and self._proxy is not None:
+                self._proxy.stop(should_fail_live=False)  # first: what it saw last is journaled below
+            for view in list(self._views.values()):
+                view.close()
+            self._beats.stop()
+            if self._root is self and self._live is not None:
+                self._live.close()
+            steps = set(self._waiting) | set(self._bundles.get_open_steps())
+            for step in sorted(steps, key=lambda value: (value is None, value or 0)):
+                self._release_waiting(step)
+        finally:  # the run's, once every view journaled (or a flush raised): a mark lost after the last rewards goes
+            if self._root is self:
+                self._guard("plan", self._send_pass_mark, self._has_unjudged)
 
     @staticmethod
     def _drop_unsealed_refs(parts: list[dict]) -> list[dict]:
@@ -714,6 +840,8 @@ class RunSamples:
                     continue
                 if name == BatchList.SAMPLES:
                     self._count_part_sent(model)
+                elif name == BatchList.TASKS and getattr(model, "reward_max", None) is not None:
+                    self._root._has_task_mark = True
                 checked.append((str(name), wire))
         return checked
 
@@ -752,22 +880,33 @@ class RunSamples:
             self._beats.forget(part.key)
 
     def _write_items(self, items: list[tuple[str, dict]]) -> None:
-        """Journal ``items`` as ops of at most `OP_MAX_ITEMS` items and `OP_MAX_BYTES`."""
+        """Journal ``items`` as ops of at most `OP_MAX_ITEMS` items and `OP_MAX_BYTES`, then send a mark still owed
+        (or warn there is none): after them, so a full outbox loses the mark (sent again later), never the rollouts."""
         if not items:
             return
+        is_unjudged = any(name == BatchList.SAMPLES and is_judged_by_mark(item) for name, item in items)
         body: dict[str, list] = {}
-        count = size = 0
-        for name, item in items:
-            weight = measure_bytes(item)
-            if count and (count + 1 > OP_MAX_ITEMS or size + weight > OP_MAX_BYTES):
-                self._write_op(body)
-                body, count, size = {}, 0, 0
-            body.setdefault(name, []).append(item)
-            count += 1
-            size += weight
-        self._write_op(body)
+        is_owed, count, size = False, 0, 0  # an op delivered unjudged rewards: owed at close should a later op raise
+        try:
+            for name, item in items:
+                weight = measure_bytes(item)
+                if count and (count + 1 > OP_MAX_ITEMS or size + weight > OP_MAX_BYTES):
+                    is_owed |= self._write_op(body) and any(map(is_judged_by_mark, body.get(BatchList.SAMPLES, ())))
+                    body, count, size = {}, 0, 0
+                body.setdefault(name, []).append(item)
+                count += 1
+                size += weight
+            self._write_op(body)
+            is_owed = is_unjudged  # as main once the batch returned: every reward in it
+        finally:  # at the batch's end, never mid-batch: a close never sends ahead of the batch's later ops
+            if is_owed:
+                self._root._has_unjudged = True  # only ever set to True: a concurrent batch never writes a stale False
+        if is_unjudged or self._root._is_code_mark_due:  # this batch's own: a judged batch never sends the env's mark
+            self._guard("plan", self._send_pass_mark, is_unjudged)
 
-    def _write_op(self, lists: dict[str, list], *, plan: dict | None = None) -> None:
+    def _write_op(self, lists: dict[str, list], *, plan: dict | None = None) -> bool:
+        """Journal (or send) one op; False when the client lost it (its `lost_writes` moved: a drop, a refused append).
+        Another thread's loss may read as this one's (only a resend); a later 4xx dead letter reads as taken."""
         run = self._run
         body = run._stamp_writer({"producer": self.producer, **lists})
         # Required by the batch, and never a fence there: an epoch this handle does not know is 1.
@@ -775,7 +914,9 @@ class RunSamples:
         if plan is not None:
             body[PLAN_FIELD] = plan
         run._progress.bump()
+        lost = _count_lost_writes(run._client)
         run._client.write("POST", path_for(WriteOp.SAMPLES, run.id), body, strict=False)
+        return _count_lost_writes(run._client) == lost
 
     def _send_phases(self, step: int, phases: list) -> None:
         from ..metrics.spans import _span_id_for
@@ -811,6 +952,25 @@ class RunSamples:
 
     def _upload_text(self, path: Path, sha256: str, size: int) -> None:
         upload_spill(self._run, (path, sha256, size))
+
+
+def read_env_pass_mark() -> tuple[float | None, bool]:
+    """`PROBE_PASS_MARK` as (its finite number or None, whether it is set but is not one). Unset or blank: no mark,
+    nothing wrong (the run states no mark)."""
+    text = os.environ.get(PASS_MARK_ENV, "").strip()
+    if not text:
+        return None, False
+    try:
+        mark = float(text)
+    except ValueError:
+        return None, True
+    return (mark, False) if math.isfinite(mark) else (None, True)
+
+
+def _count_lost_writes(client: Any) -> int:
+    """The writes this client lost so far (`lost_writes`); 0 for a client that does not count them."""
+    count = getattr(client, "lost_writes", 0)
+    return count if isinstance(count, int) else 0
 
 
 def _to_iso(value: datetime | str | None) -> str | None:

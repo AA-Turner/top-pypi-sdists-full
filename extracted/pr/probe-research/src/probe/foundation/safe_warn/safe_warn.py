@@ -127,11 +127,14 @@ class DeliveryNotices:
     AUTH_BLOCK = "auth_block"
     DROP = "drop"
     STALLED = "stalled"
+    #: A write refused before it was queued, never to be sent (a per-run token's for another run).
+    REFUSED = "refused"
 
     _FIX = {
         DEAD_LETTER: "see `probe outbox status`, fix the cause, then `probe outbox retry`",
         DROP: "free disk space next to the outbox, or see `probe outbox status`",
         STALLED: "they stay on disk; see `probe outbox status`",
+        REFUSED: "a per-run token writes only its own run, so send another run's writes with its own token",
     }
 
     def __init__(self, *, prefix: str = "probe", clock=None) -> None:

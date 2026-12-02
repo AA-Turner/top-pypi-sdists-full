@@ -69,6 +69,7 @@ too). It becomes v2 on the next genuine save.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import stat
@@ -188,9 +189,11 @@ DAEMON_SHELL_CONFIG = "/nonexistent/probe-daemon-shell/config.json"
 RUN_TOKEN_PREFIX = "probe_run_"
 
 
+@functools.lru_cache(maxsize=16)
 def run_token_run_id(token: str | None) -> str | None:
     """The run a per-run token records (its `rid` claim), else None. Read WITHOUT verifying:
-    this only routes the attach; the server checks signature, run and expiry per request."""
+    this only routes the attach; the server checks signature, run and expiry per request.
+    Cached: every send asks it (`Transport.request`), and it depends on the string alone."""
     if not token or not token.startswith(RUN_TOKEN_PREFIX):
         return None
     import base64
@@ -631,6 +634,11 @@ class Settings:
         if self.should_use_service_token:
             return self.service_token
         return self.token or self.service_token
+
+    def get_bearer_run_id(self) -> str | None:
+        """The one run `get_api_bearer` may write, when it is a per-run token; None for a login or
+        a team key (a run token on `token` that a team key outranks restricts nothing)."""
+        return run_token_run_id(self.get_api_bearer())
 
 
 def resolve(

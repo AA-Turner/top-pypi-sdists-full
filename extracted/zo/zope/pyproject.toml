@@ -9,7 +9,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "Zope"
-version = "6.3"
+version = "6.4"
 description = "Zope application server / web framework"
 dynamic = ["readme"]
 requires-python = ">=3.11"
@@ -40,7 +40,7 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Application Frameworks",
 ]
 dependencies = [
-  "AccessControl",
+  "AccessControl >= 7.6",
   "Acquisition",
   "BTrees",
   "Chameleon",

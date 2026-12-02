@@ -1,0 +1,42 @@
+id: char-module
+language: python
+severity: info
+message: numpy.char is legacy, and NumPy's docs say to use numpy.strings. Write $NP.strings.$F.
+rule: { pattern: $NP.char.$F }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  F: { regex: '^(add|capitalize|center|count|decode|encode|endswith|expandtabs|find|index|isalnum|isalpha|isdecimal|isdigit|islower|isnumeric|isspace|istitle|isupper|ljust|lower|lstrip|mod|replace|rfind|rindex|rjust|rstrip|slice|startswith|str_len|strip|swapcase|title|translate|upper|zfill)$' }
+fix: $NP.strings.$F
+metadata: { fix: safe, since: "2.0" }
+---
+id: char-module
+language: python
+severity: info
+message: numpy.char is legacy, and NumPy's docs say to use numpy.strings. Write $NP.strings.$F, which does not strip trailing whitespace before it compares.
+rule: { pattern: $NP.char.$F }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  F: { regex: '^(equal|not_equal|greater|greater_equal|less|less_equal)$' }
+fix: $NP.strings.$F
+metadata: { fix: unsafe, since: "2.0" }
+---
+id: char-module
+language: python
+severity: info
+message: numpy.char is legacy, and NumPy's docs say to use numpy.strings. Write $NP.strings.multiply.
+rule: { pattern: $NP.char.multiply }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+fix: $NP.strings.multiply
+metadata: { fix: unsafe, since: "2.0" }
+---
+id: char-module
+language: python
+severity: info
+message: numpy.char is legacy, and NumPy's docs say to use numpy.strings. Write $NP.strings.$F, which returns a tuple of three arrays instead of one array with a last axis of length 3.
+rule: { pattern: $NP.char.$F }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  F: { regex: '^(partition|rpartition)$' }
+fix: $NP.strings.$F
+metadata: { fix: unsafe, since: "2.0" }

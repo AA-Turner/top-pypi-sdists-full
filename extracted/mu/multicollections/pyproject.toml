@@ -1,0 +1,63 @@
+[build-system]
+requires = ["uv_build>=0.12,<0.14"]
+build-backend = "uv_build"
+
+[project]
+name = "multicollections"
+version = "2.0.0"
+description = "Fully generic MultiDict class"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE.txt"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Software Development :: Libraries",
+    "Typing :: Typed",
+    "Operating System :: OS Independent",
+]
+requires-python = ">=3.12"
+
+[[project.authors]]
+name = "Gabriel S. Gerlero"
+email = "ggerlero@cimec.unl.edu.ar"
+
+[project.urls]
+Homepage = "https://github.com/gerlero/multicollections"
+Repository = "https://github.com/gerlero/multicollections"
+Documentation = "https://multicollections.readthedocs.io"
+
+[dependency-groups]
+lint = ["ruff"]
+typing = ["ty"]
+test = [
+    "multidict>=7.1,<8",
+    "pytest>=9,<10",
+    "pytest-cov",
+]
+docs = [
+    "mkdocs>=1.6.1,<2",
+    "mkdocs-material>=9.6.12,<10",
+    "mkdocstrings[python]>=1.0.5,<2",
+]
+
+[[dependency-groups.dev]]
+include-group = "lint"
+
+[[dependency-groups.dev]]
+include-group = "typing"
+
+[[dependency-groups.dev]]
+include-group = "test"
+
+[[dependency-groups.dev]]
+include-group = "docs"
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"

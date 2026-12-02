@@ -112,13 +112,13 @@ class FailuresMixin:
                     # What a power cut leaves of an op `log()` had not yet fsynced (plan T6): no
                     # run id survives in it, so it is counted, never attributed to a run.
                     torn.append(
-                        {
-                            "run_ref": None,
-                            "op_id": path.name.rsplit("-", 1)[-1][: -len(".json")],
-                            "error": "torn: an empty or unparseable op file (a power cut?)",
-                            "status": None,
-                            "reason": "torn",
-                        }
+                        make_dead_letter(
+                            None,
+                            op_id=path.name.rsplit("-", 1)[-1][: -len(".json")],
+                            error="torn: an empty or unparseable op file (a power cut?)",
+                            reason=RefusalReason.TORN.value,
+                        )
+                        | {UNREPORTED: True}  # the worker's next pass counts it (D1)
                     )
             if moved:
                 fsync_directory(self.failed_dir)
@@ -199,10 +199,12 @@ class FailuresMixin:
                     continue
                 if run_ref is not None and op.get("run_ref") != run_ref:
                     continue
-                if "first_failed_at" in op:
+                if "first_failed_at" in op or AUTO_RETRY_KEY in op:
                     # A human asked for another try: the transient budget's clock restarts, or an op
                     # dead-lettered by the budget would be dead-lettered again by its first failure.
+                    # Its automatic retries' count starts again too.
                     op.pop("first_failed_at", None)
+                    op.pop(AUTO_RETRY_KEY, None)
                     write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
                 os.replace(path, self.ops_dir / path.name)
                 moved += 1
@@ -218,7 +220,8 @@ class FailuresMixin:
         return self.dir / "dead_letters.json"
 
     def recent_dead_letters(self) -> list[dict]:
-        """The last `_RECENT_DEAD_LETTERS` dead letters (`{run_ref, op_id, error, status}`, errors
+        """The newest `_RECENT_DEAD_LETTERS` reported dead letters plus every one the worker has not
+        counted yet (`{run_ref, op_id, error, status}`, errors
         redacted at the source) for a training process to say so while it runs (plan 1.7). Their
         own file, written only by the drain and the dead-letter commands: in status.json every
         append re-read and rewrote them (review of #2055: 15 KB, 179 -> 511 us)."""
@@ -228,22 +231,49 @@ class FailuresMixin:
             return []
         return [r for r in records if isinstance(r, dict)] if isinstance(records, list) else []
 
+    def take_unreported_dead_letters(self) -> list[dict]:
+        """The dead letters written outside a drain's settle (a waiting upload, a torn file) that
+        no worker pass has reported yet, each ONCE, whichever process or Journal wrote them (D1): their
+        records carry `UNREPORTED` in `dead_letters.json`. Returned without the flag; the caller
+        passes them back as ``new_dead_letters`` in the same status write, under the append lock,
+        and the flag-free copy replaces the flagged record (`_record_dead_letters`)."""
+        return [
+            {key: value for key, value in record.items() if key != UNREPORTED}
+            for record in self.recent_dead_letters()
+            if record.get(UNREPORTED) is True
+        ]
+
     def _record_dead_letters(self, new: list[dict] | None = None) -> None:
         """Append ``new`` and forget entries whose op is no longer a dead letter (retried or
-        discarded). Under the append lock."""
+        discarded). Under the append lock. A record for an op already kept replaces it (the newest
+        wins: a drain's report clears the waiting room's `UNREPORTED` this way); one naming no op
+        is never merged."""
         try:
             present = {
                 name for name in os.listdir(self.failed_dir) if name.endswith(".json")
             } if self.failed_dir.exists() else set()
         except OSError:
             present = None
-        kept = self.recent_dead_letters() + list(new or [])
+        merged: list[dict | None] = []
+        at: dict[str, int] = {}
+        for record in self.recent_dead_letters() + [r for r in new or [] if isinstance(r, dict)]:
+            op_id = record.get("op_id")
+            if op_id:
+                if str(op_id) in at:
+                    merged[at[str(op_id)]] = None
+                at[str(op_id)] = len(merged)
+            merged.append(record)
+        kept = [record for record in merged if record is not None]
         if present is not None:
             # A record names its op, not its file: keep those whose op id still names a file in
             # failed/ (the name ends in "-<op_id>.json").
             ids = {name.rsplit("-", 1)[-1][: -len(".json")] for name in present}
             kept = [r for r in kept if str(r.get("op_id")) in ids]
-        kept = kept[-_RECENT_DEAD_LETTERS:]
+        # The cap keeps the newest reported records but never an `UNREPORTED` one: dropped before the
+        # worker's pass, its loss was never counted (D1). Still bounded: each names a file in failed/.
+        reported = [r for r in kept if r.get(UNREPORTED) is not True]
+        recent = {id(r) for r in reported[-_RECENT_DEAD_LETTERS:]}
+        kept = [r for r in kept if r.get(UNREPORTED) is True or id(r) in recent]
         try:
             if kept:
                 write_text_atomic(
@@ -257,3 +287,5 @@ class FailuresMixin:
         except OSError:
             pass
 from probe.sdk.delivery.ops.ops import op_meta  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.failures.dead_letters import UNREPORTED, RefusalReason, make_dead_letter  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.failures.auto_retries import AUTO_RETRY_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first

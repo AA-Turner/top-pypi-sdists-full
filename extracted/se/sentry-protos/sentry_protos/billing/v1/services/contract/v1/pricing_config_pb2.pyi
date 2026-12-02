@@ -207,17 +207,38 @@ class SpendAllocation(google.protobuf.message.Message):
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
+    class _Change:
+        ValueType = typing.NewType("ValueType", builtins.int)
+        V: typing_extensions.TypeAlias = ValueType
+
+    class _ChangeEnumTypeWrapper(google.protobuf.internal.enum_type_wrapper._EnumTypeWrapper[SpendAllocation._Change.ValueType], builtins.type):
+        DESCRIPTOR: google.protobuf.descriptor.EnumDescriptor
+        CHANGE_UNSPECIFIED: SpendAllocation._Change.ValueType  # 0
+        CHANGE_REMOVE: SpendAllocation._Change.ValueType  # 1
+
+    class Change(_Change, metaclass=_ChangeEnumTypeWrapper):
+        """A checkout operation on the allocation. The default sets the allocation to
+        quantity. A contract never stores CHANGE_REMOVE. It is a request to delete the
+        project's allocation, and quantity is ignored.
+        """
+
+    CHANGE_UNSPECIFIED: SpendAllocation.Change.ValueType  # 0
+    CHANGE_REMOVE: SpendAllocation.Change.ValueType  # 1
+
     QUANTITY_FIELD_NUMBER: builtins.int
     PROJECT_ID_FIELD_NUMBER: builtins.int
+    CHANGE_FIELD_NUMBER: builtins.int
     quantity: builtins.int
     project_id: builtins.int
+    change: global___SpendAllocation.Change.ValueType
     def __init__(
         self,
         *,
         quantity: builtins.int = ...,
         project_id: builtins.int = ...,
+        change: global___SpendAllocation.Change.ValueType = ...,
     ) -> None: ...
-    def ClearField(self, field_name: typing.Literal["project_id", b"project_id", "quantity", b"quantity"]) -> None: ...
+    def ClearField(self, field_name: typing.Literal["change", b"change", "project_id", b"project_id", "quantity", b"quantity"]) -> None: ...
 
 global___SpendAllocation = SpendAllocation
 

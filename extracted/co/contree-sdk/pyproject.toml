@@ -1,6 +1,6 @@
 [project]
 name = "contree-sdk"
-version = "0.5.2"
+version = "0.5.3"
 readme = "README.md"
 description = "SDK for ConTree container runtime with versioned filesystem state"
 license = { text = "Apache-2.0" }
@@ -21,6 +21,9 @@ dependencies = [
     "contree-client[httpx]>=0.6.0",
     "typing-extensions; python_version < '3.11'",
 ]
+
+[project.scripts]
+contree = "contree_sdk.cli.__main__:main"
 
 [project.optional-dependencies]
 async = [
@@ -91,6 +94,7 @@ only-include = [
 ]
 
 [tool.hatch.build]
+exclude = ["/contree_sdk/cli/ruff.toml"]
 only-packages = true
 
 [tool.ruff]

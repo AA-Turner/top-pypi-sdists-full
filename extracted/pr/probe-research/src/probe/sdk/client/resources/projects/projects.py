@@ -72,9 +72,6 @@ class ProjectsMixin:
         name: str | None = None,
         *,
         kind: str,
-        part_of: list[str] | None = None,
-        parent_project_id: str | None = None,
-        part_of_reason: str | None = None,
         workspace_id: str | None = None,
         description: str | None = None,
         document: str | None = None,
@@ -90,19 +87,12 @@ class ProjectsMixin:
         structures the dashboard page; it never gates data. Machine paths with
         no intent-holder pass ``"general"``.
 
-        Projects are flat. ``part_of`` (project ids) links the new project as a
-        PART of each of them (0401): a phase of a bigger effort is its own
-        project, linked to it, never filed under it. Nothing moves and nothing
-        is inherited; with no ``workspace_id`` the server files it in the
-        first target's workspace. ``parent_project_id`` is the older spelling,
-        kept for existing callers: the server records it as a ``part_of`` link
-        too. ``part_of_reason`` (1-2 sentences, in the writer's own words) is
-        stored on each of those links; it needs ``part_of`` or
-        ``parent_project_id`` (the server answers 422 otherwise).
+        Projects are flat. A phase of a bigger effort is an experiment in that
+        project (:meth:`create_experiment`); separate work that drew on another
+        project is its own project, linked with :meth:`add_project_reference`.
 
         ``workspace_id`` (an id, or a workspace slug) names the workspace;
-        omitted (and no ``part_of``/``parent_project_id``), this computer's
-        workspace (:meth:`computer_workspace_id`). With neither, a team with
+        omitted, this computer's workspace (:meth:`computer_workspace_id`). With neither, a team with
         several workspaces refuses, so your home workspace is pinned on this
         computer and the create sent again; with no home (or after `probe
         workspace use --clear`) it raises ``WorkspaceRequired``. A pin naming a
@@ -129,24 +119,16 @@ class ProjectsMixin:
         if name:
             body["name"] = name
         _put_authorship(body, authored_by)
-        if part_of:
-            body["part_of"] = list(part_of)
-        if parent_project_id is not None:
-            body["parent_project_id"] = parent_project_id
-        if part_of_reason is not None:
-            body["part_of_reason"] = part_of_reason
         is_computer_workspace = False
         if workspace_id is not None:
             # A slug is looked up only here, on the create itself: a caller
             # whose project already exists never pays for (or trips on) it.
             workspace_id = self.workspace_id_for(workspace_id)
-        elif parent_project_id is None and not part_of:
+        else:
             # This computer's workspace: what its setup picked (`probe workspace
             # use`), or PROBE_WORKSPACE. None leaves it to the server, which
             # files into a team's only workspace and refuses (422
-            # `workspace_required`) when there are several. Not for a linked
-            # create: the server files that beside its first target, and
-            # sending this computer's workspace would override it.
+            # `workspace_required`) when there are several.
             workspace_id = self.computer_workspace_id()
             is_computer_workspace = workspace_id is not None
         if workspace_id is not None:
@@ -364,13 +346,12 @@ class ProjectsResource(ProjectDetailsReads, Resource):
         *,
         workspace_id: str | None = None,
         tags: list[str] | None = None,
-        part_of: str | None = None,
         parent_id: str | None = None,
         **params: Any,
     ) -> Page:
         """A page of projects, filtered as `Client.list_projects` filters them."""
         page = self._client.list_projects(
-            workspace_id=workspace_id, tags=tags, part_of=part_of, parent_id=parent_id, **params,
+            workspace_id=workspace_id, tags=tags, parent_id=parent_id, **params,
         )
         return self._to_typed_page(ProjectOut, page)
 

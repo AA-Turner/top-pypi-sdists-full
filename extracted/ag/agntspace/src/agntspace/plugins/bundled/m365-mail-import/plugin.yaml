@@ -1,0 +1,105 @@
+name: m365-mail-import
+version: "0.2.0"
+title: "Microsoft 365 Mail"
+description: "Imports Microsoft 365 emails tagged with a category (default 'AgntSpace') into the main knowledge base as markdown, via Microsoft Graph. Reaches the cloud mailbox directly — works with New Outlook, Classic Outlook, web, or mobile (unlike the COM outlook-import plugin, which needs Classic Outlook). Cross-platform. Supports MULTIPLE accounts: connect a personal Outlook.com mailbox AND a work mailbox under one Azure app, then import all of them in one run. Needs a one-time device-code connect (and a BYO Azure app registration). Registers the m365_mail_import + m365_mail_list_categorized + m365_mail_list_recent + m365_mail_ingest + m365_mail_import_all tools. Trigger from chat (\"import my tagged M365 emails\" / \"import from all my accounts\") or POST /api/plugins/m365-mail-import/run."
+author: "AgntSpace"
+license: MIT
+provides:
+  tools:
+    - m365_mail_import
+    - m365_mail_list_categorized
+    - m365_mail_list_recent
+    - m365_mail_ingest
+    - m365_mail_import_all
+  routes:
+    - /api/plugins/m365-mail-import/status
+    - /api/plugins/m365-mail-import/accounts
+    - /api/plugins/m365-mail-import/connect
+    - /api/plugins/m365-mail-import/run
+    - /api/plugins/m365-mail-import/run-all
+contract_actions:
+  - write_vault
+  - read_vault
+ui:
+  panel:
+    title: "Microsoft 365 Mail"
+    description: "Import Microsoft 365 emails into your vault via Graph. ONE-TIME SETUP: register your own Azure app (free), enter its client ID below + Configure, then Connect (you'll get a code to enter at microsoft.com/devicelogin). After that, tag emails with the 'AgntSpace' category in Outlook and run an import — they're ingested into the main KB. MULTIPLE ACCOUNTS: leave the Account field blank for your main account, or type a name (e.g. 'work') to connect a second mailbox — then 'Import from ALL accounts' loops every connected one. Works with any Outlook client (New Outlook, Classic, web, mobile)."
+    status:
+      endpoint: /api/plugins/m365-mail-import/status
+      poll_interval_s: 3
+      display:
+        - { field: auth_state, label: "Connection (main account)" }
+        - { field: user_code, label: "Enter this code at microsoft.com/devicelogin", emphasis: true }
+        - { field: verification_uri, label: "Go to" }
+        - { field: connected_count, label: "Accounts connected", emphasis: true }
+        - { field: client_source, label: "App registration" }
+        - { field: default_category, label: "Category" }
+        - { field: email_count, label: "Imported emails (tracked)" }
+        - { field: state_path, label: "State file" }
+    actions:
+      - id: configure
+        label: "Configure Azure app"
+        method: POST
+        endpoint: /api/plugins/m365-mail-import/configure
+        fields:
+          - { name: client_id, type: text, label: "Azure app (client) ID" }
+          - { name: tenant_id, type: text, label: "Tenant ID (or 'common')", default: "common" }
+      - id: connect
+        label: "Connect account (device code)"
+        method: POST
+        endpoint: /api/plugins/m365-mail-import/connect
+        fields:
+          - { name: slug, type: text, label: "Account name (blank = main; e.g. 'work', 'personal')", default: "" }
+          - { name: label, type: text, label: "Friendly label (optional)", default: "" }
+      - id: disconnect
+        label: "Disconnect account"
+        method: POST
+        endpoint: /api/plugins/m365-mail-import/disconnect
+        fields:
+          - { name: slug, type: text, label: "Account name to disconnect (blank = main)", default: "" }
+        confirm: true
+      - id: run
+        label: "Import tagged emails (main account)"
+        method: POST
+        endpoint: /api/plugins/m365-mail-import/run
+        fields:
+          - { name: category, type: text, label: "Outlook category", default: "AgntSpace" }
+        returns:
+          job_id_field: job_id
+      - id: run-all
+        label: "Import from ALL connected accounts"
+        method: POST
+        endpoint: /api/plugins/m365-mail-import/run-all
+        fields:
+          - { name: category, type: text, label: "Outlook category", default: "AgntSpace" }
+        returns:
+          job_id_field: job_id
+    progress:
+      endpoint: /api/plugins/m365-mail-import/progress/{job_id}
+      poll_interval_ms: 1000
+      progress_bar_field: progress_ratio
+      eta_field: eta_s
+      state_field: state
+      terminal_states: [completed, failed, cancelled]
+      display:
+        - { field: state, label: "Status" }
+        - { field: emails_processed, label: "Processed" }
+        - { field: emails_total, label: "Total" }
+        - { field: emails_imported, label: "Imported", emphasis: true }
+        - { field: emails_skipped, label: "Skipped" }
+        - { field: errors_count, label: "Errors" }
+        - { field: current_subject, label: "Subject" }
+      cancel:
+        endpoint: /api/plugins/m365-mail-import/jobs/{job_id}
+        method: DELETE
+        label: "Cancel"
+    history:
+      endpoint: /api/plugins/m365-mail-import/jobs
+      results_field: jobs
+      empty_label: "No imports yet."
+      columns:
+        - { field: state, label: "Status" }
+        - { field: started_at, label: "Started" }
+        - { field: emails_imported, label: "Imported" }
+        - { field: errors_count, label: "Errors" }
+        - { field: elapsed_s, label: "Duration (s)" }

@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 from dreamscale_core import gr00t_n17_deploy as C
+from dreamscale_core.families import GR00T_N17
 
 from dreamscale.deploy_bases import (
     Base,
@@ -42,16 +43,12 @@ CLI = Base(dict(C.PRESET_LABELS), (
     ("Saving", ("validating", "sealing", "built")),
     ("Testing on a server", ("qualifying", "ready", "failed")),
 ), None)
-# The rig `dreamscale run <robot>` drives each preset on.
-RUNNERS = {C.PRESET: "yam", C.SO101_PRESET: "so101"}
-# The SO-101 units an SO-101 create may name: degrees run on `dreamscale run so101`; LeRobot's
-# ±100 range is the robot's own deployment.
-SO101_UNITS = ("deg", "range_m100_100")
+ROBOT_PRESETS = (C.PRESET, C.SO101_PRESET)
 
 
 def _robot(spec: dict) -> str:
     preset = spec.get("preset")
-    if preset in (C.PRESET, C.SO101_PRESET):
+    if preset in ROBOT_PRESETS:
         return C.PRESET_LABELS[preset]
     if spec.get("state_dim") is None:
         return "Custom robot"
@@ -66,7 +63,7 @@ def gr00t_n17_robot_line(checkpoint: dict) -> str:
     parts = [LABEL, _robot(spec)]
     horizon = spec.get("action_horizon") or C.ACTION_HORIZON
     executed = spec.get("executed_actions") or horizon // 2
-    rate = spec.get("action_hz") or (C.ACTION_HZ if spec.get("preset") in RUNNERS else None)
+    rate = spec.get("action_hz") or (C.ACTION_HZ if spec.get("preset") in ROBOT_PRESETS else None)
     parts.append(f"{executed} of {horizon} actions"
                  + (f" at {cmd.hz_text(rate)} Hz" if rate is not None else ""))
     return " · ".join(parts)
@@ -75,7 +72,7 @@ def gr00t_n17_robot_line(checkpoint: dict) -> str:
 def _cameras(detected: dict) -> str:
     """A preset's cameras by the checkpoint's names; a custom robot's, each robot key that
     differs from the checkpoint camera it fills shown beside it."""
-    preset = detected.get("preset") in RUNNERS
+    preset = detected.get("preset") in ROBOT_PRESETS
     return ", ".join(
         camera["feature"] if preset or camera["key"] == camera["feature"]
         else f"{camera['key']} → {camera['feature']}"
@@ -107,30 +104,31 @@ def gr00t_n17_found_lines(found: dict) -> list[str]:
 def gr00t_n17_embodiment(detected: dict, *, preset=None, cameras=None, hz=None,
                          joint_unit=None, executed=None) -> dict:
     """The robot a create declares (what the control plane's normalize takes): a preset, or a
-    custom robot's cameras (default: the checkpoint's own names), rate and joint unit."""
+    custom robot's cameras (default: the checkpoint's own names), rate and joint unit. A preset
+    fixes its cameras; its rate and unit go to the server, which keeps the preset where they are
+    its own and makes the robot custom where they aren't."""
     preset = preset or detected.get("preset") or "custom"
     if preset not in C.PRESETS:
         raise cmd.invalid_deployment(f"{LABEL} runs {', '.join(C.PRESETS)}",
                                      f"use --preset {' or --preset '.join(C.PRESETS)}")
-    if preset == C.PRESET:
-        if cameras or hz is not None or joint_unit is not None:
+    if preset in ROBOT_PRESETS:
+        # The server keeps the preset with other cameras, and its build seals the preset's own.
+        if cameras:
             raise cmd.invalid_deployment(
-                f"--preset {C.PRESET} fixes its cameras, rate and units",
-                "omit --camera, --hz and --joint-unit, or declare your robot with --preset "
-                "custom")
-        embodiment: dict = {"preset": C.PRESET}
-    elif preset == C.SO101_PRESET:
-        if cameras or hz is not None:
-            raise cmd.invalid_deployment(
-                f"--preset {C.SO101_PRESET} fixes its cameras and rate",
-                "omit --camera and --hz, or declare your robot with --preset custom")
-        if joint_unit not in SO101_UNITS:
+                f"--preset {preset} fixes its cameras",
+                "omit --camera, or declare your robot with --preset custom",
+            )
+        if preset == C.SO101_PRESET and joint_unit is None:
             raise cmd.invalid_deployment(
                 "an SO-101 checkpoint names the unit its joints were trained in",
                 "pass --joint-unit deg for current LeRobot degrees (what `dreamscale run "
                 "so101` sends), or --joint-unit range_m100_100 for LeRobot's ±100 range",
                 cause="the checkpoint's statistics can't tell the two apart")
-        embodiment = {"preset": C.SO101_PRESET, "joint_unit": joint_unit}
+        embodiment: dict = {"preset": preset}
+        if hz is not None:
+            embodiment["action_hz"] = hz
+        if joint_unit is not None:
+            embodiment["joint_unit"] = joint_unit
     else:
         if hz is None:
             raise cmd.invalid_deployment(
@@ -233,27 +231,18 @@ def _create(*, repo, given, preset, camera, hz, path, executed, steps, joint_uni
 # --- `dreamscale run` ----------------------------------------------------------------------------
 
 
-def _runs_on(spec: dict) -> str | None:
-    """The rig a deployment's preset runs on (its preset's cameras, widths and units), else
-    None: a custom robot, or an SO-101 checkpoint in its own units, runs from Python."""
-    robot = RUNNERS.get(spec.get("preset"))
-    if robot == "so101" and spec.get("joint_unit", "deg") != "deg":
-        return None
-    return robot
-
-
 def runner(embodiment, checkpoint_id, row, model):
     """The model `dreamscale run <robot> --deployment` runs: the base on its preset's rig; a
     clear error, naming how to run it, otherwise."""
     spec = row.get("embodiment") or {}
-    robot = _runs_on(spec)
-    if robot == embodiment.name:
+    expected = C.runner_for(spec)
+    if expected is not None and expected.robot == embodiment.name:
         return NAME
-    if robot is not None:
+    if expected is not None:
         raise cmd.invalid_deployment(
             f"{checkpoint_id} is a {LABEL} deployment for {C.PRESET_LABELS[spec['preset']]}, "
             f"not {embodiment.label}",
-            f"run it with `dreamscale run {robot} --deployment {checkpoint_id}`",
+            f"run it with `{expected.command(checkpoint_id)}`",
             cause=f"`dreamscale run {embodiment.name}` drives {embodiment.label} only",
         )
     raise cmd.invalid_deployment(
@@ -269,9 +258,9 @@ def runner(embodiment, checkpoint_id, row, model):
 
 def run_command(deployment: dict) -> str:
     """How to run a deployment: its preset's `dreamscale run`, else Python."""
-    robot = _runs_on(deployment.get("embodiment") or {})
-    if robot is not None:
-        return f"dreamscale run {robot} --deployment {deployment['id']}"
+    expected = C.runner_for(deployment.get("embodiment") or {})
+    if expected is not None:
+        return expected.command(deployment["id"])
     return f'dreamscale.connect("{PUBLIC}", deployment="{deployment["id"]}")'
 
 
@@ -287,5 +276,5 @@ BASE = DeployBase(
     show=Show(robot_line=gr00t_n17_robot_line),
     detect=Detect(as_itself=True, found_lines=gr00t_n17_found_lines),
     session=Session(exported=EXPORTED, runner=runner, run_command=run_command,
-                    robots=tuple(RUNNERS.values())),
+                    robots=tuple(runner.robot for runner in GR00T_N17.deploy.cli_runners)),
 )

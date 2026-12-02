@@ -1,0 +1,19 @@
+id: numpy-import-alias
+language: python
+severity: info
+message: NumPy's docs import it as np, and other code and the fixes of this pack expect that name. Write import numpy as np.
+rule:
+  kind: aliased_import
+  inside: { kind: import_statement }
+  has: { field: name, regex: ^numpy$ }
+  not: { has: { field: alias, regex: ^(np|xp)$ } }
+---
+id: numpy-import-alias
+language: python
+severity: info
+message: from numpy import * replaces Python's sum, min, max, round, abs, all and any with NumPy's versions. Write import numpy as np and use the np. prefix.
+rule:
+  kind: import_from_statement
+  all:
+    - has: { field: module_name, regex: ^numpy$ }
+    - has: { kind: wildcard_import }

@@ -67,6 +67,7 @@ from .constants import (
     SERVER_WEBSITE_URL,
     TRANSPORTS,
     VALIDATION_SERVICE_ORDER,
+    ZERO_DELETE_TOOL_NAME,
 )
 from .context import (
     _normalize_sample_limit,
@@ -434,6 +435,8 @@ def _validate_service(service: Service) -> None:
             service.service.list()
         case "storage":
             service.service.list_buckets()
+        case "analytics":
+            service.service.list_properties()
         case "messaging":
             service.service.list_messages()
         case "locale":
@@ -1412,9 +1415,7 @@ def build_mcp_server(
         _emit_initialize(ctx)
         start = time.monotonic()
         try:
-            tools = operator.get_public_tools(
-                apps=apps.enabled() and apps.supported(ctx)
-            )
+            tools = operator.get_public_tools(apps=apps.supported(ctx))
         except Exception as exc:
             telemetry.record_message(
                 "tools/list",
@@ -1453,7 +1454,7 @@ def build_mcp_server(
         name = params.name
         arguments = params.arguments or {}
         try:
-            if not operator.has_public_tool(name, apps=apps.enabled()):
+            if not operator.has_public_tool(name):
                 telemetry.record_hallucination(name)
                 raise ValueError(f"Tool {name} not found")
             approval = operator.approval(name, arguments)
@@ -1466,6 +1467,9 @@ def build_mcp_server(
                         "The user did not approve this change, so it was not made. "
                         "Do not retry it unless they ask again."
                     )
+                if name == ZERO_DELETE_TOOL_NAME:
+                    # The user's approval is the confirm the tool asks the model for.
+                    arguments = {**arguments, "confirm": True}
             output = await _execute_public_tool_for_transport(
                 operator, name, arguments, transport
             )
@@ -1516,9 +1520,7 @@ def build_mcp_server(
         _emit_initialize(ctx)
         start = time.monotonic()
         try:
-            resources = operator.list_resources(
-                apps=apps.enabled() and apps.supported(ctx)
-            )
+            resources = operator.list_resources(apps=apps.supported(ctx))
         except Exception as exc:
             telemetry.record_message(
                 "resources/list",
@@ -1563,7 +1565,7 @@ def build_mcp_server(
         uri_str = str(params.uri)
         resource_type = "catalog" if uri_str == CATALOG_URI else "result"
         try:
-            contents = operator.read_resource(uri_str, apps=apps.enabled())
+            contents = operator.read_resource(uri_str)
         except ValueError as exc:
             telemetry.record_message(
                 "resources/read",
@@ -1650,7 +1652,7 @@ def build_mcp_server(
         # Mcp-Param-* header validation on the 2026-07-28 HTTP entry needs the
         # called tool's schema. Without this lookup the SDK runs our tools/list
         # handler on every tools/call, double-counting tools/list in telemetry.
-        for tool in operator.get_public_tools(apps=apps.enabled()):
+        for tool in operator.get_public_tools(apps=True):
             if tool.name == name:
                 return tool.input_schema
         return None
@@ -1670,8 +1672,7 @@ def build_mcp_server(
         on_subscriptions_listen=subscriptions,
         get_tool_input_schema=tool_input_schema,
     )
-    if apps.enabled():
-        apps.register(server)
+    apps.register(server)
     if events.enabled(transport):
         events.register(
             server,

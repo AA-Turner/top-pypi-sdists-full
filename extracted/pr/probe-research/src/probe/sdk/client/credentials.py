@@ -2,6 +2,7 @@
 account identity, refresh and staleness."""
 
 from __future__ import annotations
+import dataclasses
 import os
 import threading
 import time
@@ -174,6 +175,12 @@ class CredentialsMixin:
         ingest_fingerprint = credential_fingerprint(None, ingest)
         if ingest_fingerprint:
             stamp["ingest_fingerprint"] = ingest_fingerprint
+        # A per-run token's run: the journal refuses this client's writes for any other run
+        # (`Journal._base_op`), which the server would answer 404. Read off the credential `/v1`
+        # sends: a team key that outranks a run token on `token` may write any run.
+        run_id = self._get_bearer_run_id(token)
+        if run_id:
+            stamp["run_id"] = run_id
         # The account behind a stored login, as the sign-in recorded it -- only
         # when recorded for THIS token. A drainer may send a stored-login write
         # with a LATER login of the context only if that login is the same
@@ -188,6 +195,11 @@ class CredentialsMixin:
             stamp["customer_id"] = str(recorded["customer_id"])
             stamp["user_id"] = str(recorded["user_id"])
         return stamp
+
+    def _get_bearer_run_id(self, token: str | None) -> str | None:
+        """The run this client's writes are restricted to with ``token`` as its login: the run of
+        the credential `/v1` would send (`Settings.get_api_bearer`), else None."""
+        return dataclasses.replace(self.settings, token=token).get_bearer_run_id()
 
     def _stamp_account(self, token: str | None, who: tuple[str, str], *, adopt: bool = False) -> None:
         """Record in this client's credential stamp which account ``token``
@@ -209,12 +221,20 @@ class CredentialsMixin:
             self._credential_fingerprints.add(fingerprint)
         elif stamp.get("fingerprint") != fingerprint:
             return
-        context["principal"] = {
+        principal = {
             **stamp,
             "fingerprint": fingerprint,
             "customer_id": who[0],
             "user_id": who[1],
         }
+        if adopt:
+            # The new token's run (or none): a refresh to a token of another kind must not keep
+            # the old one's (A1).
+            principal.pop("run_id", None)
+            run_id = self._get_bearer_run_id(token)
+            if run_id:
+                principal["run_id"] = run_id
+        context["principal"] = principal
 
     def _outbox_client_factory(self):
         """client_factory for ``journal.drain`` -- shared by ``flush()`` and

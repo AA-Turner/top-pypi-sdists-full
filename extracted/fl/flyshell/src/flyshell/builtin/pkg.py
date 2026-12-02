@@ -1,0 +1,81 @@
+# src/flyshell/builtin/pkg.py
+
+from flyshell import constants as c
+from flyshell import BaseCmd, ParentCmd, pkgm
+
+from typing import List, Tuple
+
+
+class PkgApi(BaseCmd):
+    name: str = "api"
+    description: str = "View configured package/plugin API keys"
+    min_args: int = 1
+    options: str = "'add'/'del'/'edit'/'view', then package name and key name details"
+    aliases: List[str] = ["keys"]
+
+    def execute(self, args: List[str]) -> Tuple[int, str]:
+        arg = args[0]
+        remaining_args = args[1:]
+        match arg:
+            case "add" | "edit":
+                if len(remaining_args) < 3:
+                    return (
+                        1,
+                        "\nCommand Error: Define a package name, a key name and a value.\n",
+                    )
+                plugin_name = remaining_args[0]
+                key_name = remaining_args[1]
+                val = " ".join(remaining_args[2:])
+                code, output = pkgm.set_plugin_api_key(plugin_name, key_name, val)
+                return (code, f"\n{output}\n")
+            case "del" | "rm":
+                if len(remaining_args) < 2:
+                    return (
+                        1,
+                        "\nCommand Error: Define a package name and a key name for deletion.\n",
+                    )
+                plugin_name = remaining_args[0]
+                key_name = remaining_args[1]
+                code, output = pkgm.remove_plugin_api_key(plugin_name, key_name)
+                return (code, f"\n{output}\n")
+            case "view":
+                if not remaining_args:
+                    code, output = pkgm.get_all_keys()
+                else:
+                    package_name = remaining_args[0]
+                    code, output = pkgm.get_plugin_keys_formatted(package_name)
+                return (code, f"\n{output}\n")
+            case _:
+                return (1, f"\nCommand Error: Unknown target '{arg}'\n")
+
+
+class PkgPlugins(BaseCmd):
+    name = "plugins"
+    description = "Display installed plugins and their details"
+    min_args = 0
+    options = None
+    aliases = ["plugin"]
+
+    def execute(self, args: list[str]) -> tuple[int, str]:
+        lines = ["\nInstalled Plugins:"]
+        if c.PLUGINS:
+            for name, plugin in c.PLUGINS.items():
+                p_name = getattr(plugin, "name", name)
+                p_desc = getattr(plugin, "description", "No description provided.")
+                lines.append(f"Plugin '{name}' [{p_name}]: {p_desc}")
+        else:
+            lines.append("No plugins installed.")
+        lines.append(f"\nTotal available plugins: {len(c.PLUGINS)}\n")
+        return (0, "\n".join(lines))
+
+
+class Pkg(ParentCmd):
+    name: str = "pkg"
+    description: str = "Manage Flyshell packages, plugins, and dependencies"
+    aliases: List[str] = ["package"]
+
+    def get_subcommands(self) -> List[BaseCmd]:
+        return [
+            PkgApi(),
+            PkgPlugins(),
+        ]

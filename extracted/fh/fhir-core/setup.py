@@ -23,6 +23,10 @@ requirements = ["pydantic>=2.7.4,<3.0",
 if PY_VERSION_9_OR_EARLIER:
     requirements.append("eval-type-backport")
 
+yaml_requirements = ["PyYAML>=6.0.1"]
+
+xml_requirements = ["lxml"]
+
 setup_requirements = ["pytest-runner"]
 
 test_requirements = [
@@ -42,7 +46,9 @@ test_requirements = [
     "types-PyYAML",
     "types-simplejson",
     "types-requests",
-    "setuptools==65.6.3;python_version>='3.7'",
+    # setuptools<66 relies on pkgutil.ImpImporter, removed in Python 3.12
+    "setuptools==65.6.3;python_version>='3.7' and python_version<'3.12'",
+    "setuptools>=68;python_version>='3.12'",
     "lxml" + (PY_VERSION_9_OR_EARLIER and "==6.1.2" or "==6.1.3"),
 ]
 if PY_VERSION_10_OR_LATER:
@@ -74,6 +80,7 @@ setup(
         "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
         "Programming Language :: Python :: 3.14",
+        "Programming Language :: Python :: 3.15",
         "Intended Audience :: Developers",
         "Intended Audience :: Education",
         "Intended Audience :: Healthcare Industry",
@@ -95,14 +102,14 @@ setup(
     ),
     package_data={"fhir_core": ["py.typed"]},
     setup_requires=setup_requirements,
-    test_suite="tests",
-    tests_require=test_requirements,
     extras_require={
+        "yaml": yaml_requirements,
+        "xml": xml_requirements,
         "test": (test_requirements + setup_requirements),
         "dev": (test_requirements + development_requirements),
     },
     url="https://github.com/nazrulworld/fhir-core",
-    version="1.1.12",
+    version="1.1.13",
     zip_safe=False,
     python_requires=">=3.8",
     project_urls={

@@ -7,15 +7,7 @@ from collections.abc import Iterator
 from .... import errors
 from ....values.tags import canonical_tags
 from ....delivery.transport.transport import Page
-
-
-class _UNSET:  # noqa: N801 — a sentinel type, used as the value itself
-    """Distinguishes "argument omitted" from an explicit ``None`` (0148).
-
-    ``update_project``'s ``parent_project_id`` is the one field where those
-    differ on the wire: an explicit null DETACHES, an omitted key leaves the
-    parent untouched. A default of ``None`` could not express that.
-    """
+from .papers import refuse_part_of
 
 
 class ProjectAdminMixin:
@@ -75,40 +67,24 @@ class ProjectAdminMixin:
                     "the backend."
                 )
 
-    @staticmethod
-    def _verify_part_of_filter(requested: str, items: list, route: str) -> None:
-        """The same trap for ``part_of=`` (0401): an older backend ignores it and
-        returns every project, which would read as the parts of ``requested``.
-        Every row a 0401 backend returns carries ``part_of``, naming
-        ``requested``. (An empty page proves nothing and passes.)"""
-        for item in items:
-            if str(requested) not in {str(target) for target in item.get("part_of") or ()}:
-                raise errors.NotFoundError(
-                    f"this research-os backend predates {route}?part_of= (0401): "
-                    "it ignored the filter and returned unfiltered rows. Upgrade "
-                    "the backend."
-                )
-
     def list_projects(
         self,
         *,
         workspace_id: str | None = None,
         tags: list[str] | None = None,
-        part_of: str | None = None,
         parent_id: str | None = None,
         **params,
     ) -> Page:
         """``tags`` filters to projects carrying ALL of them (AND, 0066).
 
-        ``part_of`` lists the projects linked as a part of that one (0401), in
-        any workspace. ``parent_id`` is the older filter, kept for existing
-        callers.
+        ``parent_id`` lists the experiments filed under that project. ``part_of``
+        was removed and raises ``ValueError`` before any request.
         """
+        if "part_of" in params:
+            refuse_part_of("part_of")
         query = dict(params)
         if workspace_id is not None:
             query["workspace_id"] = workspace_id
-        if part_of is not None:
-            query["part_of"] = part_of
         if parent_id is not None:
             query["parent_id"] = parent_id
         # Send the canonical form (the server normalizes anyway): the guard
@@ -119,8 +95,6 @@ class ProjectAdminMixin:
         page = self.transport.get_page("/v1/projects", params=query or None)
         if tags and page.items:
             self._verify_tags_filter(tags, page.items, "GET /v1/projects")
-        if part_of is not None and page.items:
-            self._verify_part_of_filter(part_of, page.items, "GET /v1/projects")
         if parent_id is not None and page.items:
             self._verify_parent_filter(parent_id, page.items, "GET /v1/projects")
         return page
@@ -148,7 +122,6 @@ class ProjectAdminMixin:
         tags: list[str] | None = None,
         metadata: dict | None = None,
         kind: str | None = None,
-        parent_project_id: str | None | type[_UNSET] = _UNSET,
         authored_by: str | None = None,
     ) -> dict:
         """PATCH /v1/projects/{id} for display fields and visible Markdown.
@@ -172,13 +145,6 @@ class ProjectAdminMixin:
         ``kind`` re-declares what the project is for (0149); ``None`` leaves it
         untouched (kind cannot be cleared).
 
-        ``parent_project_id`` is kept for existing callers and is the ONE
-        explicit-null field: a project id moves the one ``part_of`` link that
-        stands for this project's old filing to that project, ``None`` drops
-        it, and omitting the argument leaves it untouched; the project's other
-        ``part_of`` links stay. New code links projects with
-        :meth:`add_project_reference` (``relation="part_of"``).
-
         A project's README embed is part of ``document``, not a separate
         field: write ``[README](https://github.com/owner/repo)`` on its own line
         and the repository's README renders at that point in the document. The
@@ -200,9 +166,6 @@ class ProjectAdminMixin:
             }.items()
             if value is not None
         }
-        if parent_project_id is not _UNSET:
-            # Explicit null on the wire = detach; a uuid = attach/move.
-            body["parent_project_id"] = parent_project_id
         if not body:
             raise ValueError("update_project needs at least one field to set")
         # AFTER the emptiness check, deliberately. `authored_by` declares who
@@ -302,8 +265,8 @@ class ProjectAdminMixin:
         until when); after that it is deleted for good. A server without the
         `trash` feature (:meth:`supports_feature`) deletes PERMANENTLY and
         returns None. 409 if a published experiment version pins something in
-        it. Deleting a project never deletes the projects linked to it
-        (``part_of`` or ``references``); ``recursive`` is kept for existing
+        it. Deleting a project never deletes the projects that reference it
+        or that it references; ``recursive`` is kept for existing
         callers. ``dry_run=True`` changes nothing and answers what would go,
         whose it is and when it last changed."""
         # transport.request, not .delete: the parity guard resolves paths from

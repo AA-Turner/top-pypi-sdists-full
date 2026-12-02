@@ -1,5 +1,5 @@
-"""RunEdit: one change to a run's recorded data (hide, shift, scale, rename, move, set config, revert), kept with who
-made it and why, so it can be undone. How edits apply: app/runs/edits/DESIGN.md."""
+"""RunEdit: one change to a run's recorded data (hide, shift, scale, rename, move, set config, set the pass mark,
+revert), kept with who made it and why, so it can be undone. How edits apply: app/runs/edits/DESIGN.md."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ class EditOp(StrEnum):
     RENAME = "rename"
     MOVE_SERIES = "move_series"
     SET_CONFIG = "set_config"
+    SET_PASS_MARK = "set_pass_mark"
     REVERT = "revert"
 
 
@@ -121,6 +122,13 @@ class SetConfigArgs(BaseModel):
     values: dict
 
 
+class SetPassMarkArgs(BaseModel):
+    """Set the run's pass mark (the reward a rollout with no verdict passes at); None clears it. It outranks a task's
+    and the producer's mark; the edit keeps the old one (`config_before`) for Undo."""
+
+    mark: float | None = Field(allow_inf_nan=False)
+
+
 class RevertArgs(BaseModel):
     """Undo an earlier edit of this run."""
 
@@ -136,6 +144,7 @@ EDIT_OP_ARGS: dict[EditOp, type[BaseModel]] = {
     EditOp.RENAME: RenameArgs,
     EditOp.MOVE_SERIES: MoveSeriesArgs,
     EditOp.SET_CONFIG: SetConfigArgs,
+    EditOp.SET_PASS_MARK: SetPassMarkArgs,
     EditOp.REVERT: RevertArgs,
 }
 
@@ -153,6 +162,11 @@ class EditCounts(BaseModel):
     #: Identities other points already hold: refused unless the edit replaces them.
     collisions: int = 0
     config_keys: int = 0
+    #: `set_pass_mark`: the run's rollouts that read passed and failed before the edit, and after it.
+    passed_before: int = 0
+    failed_before: int = 0
+    passed_after: int = 0
+    failed_after: int = 0
 
 
 class RunEdit(Record):
@@ -177,7 +191,7 @@ class RunEdit(Record):
     revert_of: UUID | None = None
     reverted_by: UUID | None = None
     counts: EditCounts
-    #: `set_config`: the values the changed keys held before.
+    #: `set_config`: the values the changed keys held before. `set_pass_mark`: `{"mark": <the edited mark before>}`.
     config_before: dict | None = None
     error: str | None = None
     created_at: datetime

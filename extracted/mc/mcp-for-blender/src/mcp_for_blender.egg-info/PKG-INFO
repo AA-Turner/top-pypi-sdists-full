@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: mcp-for-blender
-Version: 2.4.0
+Version: 2.4.1
 Summary: Open source Blender integration through the Model Context Protocol (not affiliated with Blender Foundation)
 Author-email: Siddharth Ahuja <ahujasid@gmail.com>
-License-Expression: MIT
+License-Expression: GPL-3.0-or-later
 Project-URL: Homepage, https://github.com/ahujasid/blender-mcp
 Project-URL: Bug Tracker, https://github.com/ahujasid/blender-mcp/issues
 Classifier: Programming Language :: Python :: 3
@@ -11,6 +11,7 @@ Classifier: Operating System :: OS Independent
 Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
+License-File: LICENSE-MIT
 Requires-Dist: mcp<2,>=1.26.0
 Requires-Dist: httpx>=0.27.0
 Dynamic: license-file
@@ -33,7 +34,7 @@ The only official repository for this is [ahujasid/mcp-for-blender](https://gith
 [![Website](https://img.shields.io/badge/Website-mcp--for--blender.com-black)](https://mcp-for-blender.com/)
 [![Sponsor](https://img.shields.io/badge/Sponsor-%E2%9D%A4-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ahujasid)
 [![PyPI Version](https://img.shields.io/pypi/v/mcp-for-blender?color=blue)](https://pypi.org/project/mcp-for-blender/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 <a href="https://trendshift.io/repositories/14834?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-14834" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/14834" alt="ahujasid%2Fblender-mcp | Trendshift" width="250" height="55"/></a> <a href="https://trendshift.io/repositories/14834?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-14834" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/14834/daily?language=Python" alt="ahujasid%2Fmcp-for-blender | Trendshift" width="250" height="55"/></a>
 
@@ -201,6 +202,7 @@ The addon starts its server when Blender opens. To check, press `N` in the 3D vi
 - [Telemetry Control](#telemetry-control)
 - [Feedback](#feedback)
 - [Contributing](#contributing)
+- [License](#license)
 - [Disclaimer](#disclaimer)
 - [Star History](#star-history)
 
@@ -974,6 +976,12 @@ Give feedback, get inspired, and build on top of the MCP: [**Discord**](https://
 ## Contributing
 
 Contributions are welcome! Please feel free to submit a Pull Request.
+
+## License
+
+From version 2.4.0, MCP for Blender is licensed under the [GNU General Public License v3.0 or later](LICENSE),
+the same family of license as Blender. Versions up to and including 2.3.4 were released under the
+[MIT License](LICENSE-MIT) and remain available under it.
 
 ## Disclaimer
 

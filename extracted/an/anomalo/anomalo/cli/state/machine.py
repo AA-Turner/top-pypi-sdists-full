@@ -23,6 +23,7 @@ from .file import FileDriver
 from .filters import TableFilters
 from .models import (
     Action,
+    AnomaloViewAction,
     Check,
     CheckAction,
     LabelAction,
@@ -30,6 +31,7 @@ from .models import (
     State,
     Table,
     TableConfigAction,
+    is_anomalo_view_ref,
 )
 from .plan import Plan, ResourceKey, build_plan, describe_resource
 
@@ -76,6 +78,26 @@ def _with_default_params(check: Check | None) -> Check | None:
     completed = copy(check)
     completed.params = {**SYSTEM_CHECK_PARAM_DEFAULTS, **check.params}
     return completed
+
+
+def _anomalo_view_action(
+    table_ref: str, from_table: Table, to_table: Table, permit_destroy: bool
+) -> AnomaloViewAction | None:
+    """Create an Anomalo View the file names and the server lacks, or delete one.
+
+    A view that exists always reads back with its SQL in its configuration, so a
+    view ref with no SQL on the server side is a view that doesn't exist yet. A
+    view whose SQL changes is a configuration change, not this action.
+    """
+    if not is_anomalo_view_ref(table_ref):
+        return None
+    actual_sql = from_table.config.get("anomalo_view_sql")
+    desired_sql = to_table.config.get("anomalo_view_sql")
+    if actual_sql is None and desired_sql:
+        return AnomaloViewAction(prev=None, new=desired_sql, table_ref=table_ref)
+    if permit_destroy and actual_sql is not None and not to_table.config:
+        return AnomaloViewAction(prev=actual_sql, new=None, table_ref=table_ref)
+    return None
 
 
 def _exclude_labeled_checks(table: Table, exclude_labels: set[str]) -> None:
@@ -388,6 +410,15 @@ class StateMachine:
             # Consider table configuration
             from_table = from_state.tables[table_ref]
             to_table = to_state.tables[table_ref]
+
+            if view_action := _anomalo_view_action(
+                table_ref, from_table, to_table, permit_destroy
+            ):
+                actions.append(view_action)
+                if view_action.is_delete:
+                    # Deleting the view removes its configuration and checks with
+                    # it, so there is nothing else to write to this table.
+                    continue
 
             if from_table.config and not to_table.config:
                 # On table deconfiguration, just unset check_cadence_type

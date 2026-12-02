@@ -15,14 +15,17 @@ __lazy_modules__ = (
     "functools",
     "itertools",
     "nab_index.cache",
+    "nab_project._lockfile.builder",
     "nab_project.lockfile",
     "nab_provider.errors",
     "nab_provider.policy",
+    "nab_provider.preference",
     "nab_provider.provider",
     "nab_provider.ranges",
     "nab_provider.resolver_inputs",
     "nab_provider.target",
     "nab_provider.yanked_resolution",
+    "nab_resolver.diagnostics",
     "nab_resolver.errors",
     "nab_resolver.types",
     "packaging.utils",
@@ -45,24 +48,26 @@ from nab_provider.errors import (
     YankAdmissionRequiredError,
 )
 from nab_provider.policy import BuildPolicy, ResolutionStrategy
+from nab_provider.preference import UnavailableMetadataError
 from nab_provider.provider import ListingFilterCache, Provider, join_extra, split_extra
 from nab_provider.ranges import VersionRange
 from nab_provider.resolver_inputs import ProxyConstraints, build_resolver_inputs
 from nab_provider.target import MicroBoundaries, micro_boundaries
 from nab_provider.value import FACTORY, FactoryDefault, Record, factory_value, replace
 from nab_provider.yanked_resolution import YankProxyProvider
+from nab_resolver.diagnostics import Suggestion
 from nab_resolver.errors import ResolutionError, ResolutionTerminatedError
 from nab_resolver.resolver import Resolver, ResolverObserver
 from nab_resolver.types import IncompatibilityCause, RootRequirement
 
 from .._compat import override
+from .._lockfile.builder import attach_dependency_requirements
 from ..diagnostics import ResolutionMessage
 from ..lockfile import (
     ArtifactMemo,
     IndexPin,
     LockValidationError,
     build_target_lock,
-    collect_dependency_requirements,
 )
 
 if TYPE_CHECKING:
@@ -74,6 +79,7 @@ if TYPE_CHECKING:
     from packaging.version import Version
 
     from nab_provider.diagnostics import Diagnostic
+    from nab_provider.policy import ArchiveMaterializations
     from nab_provider.resolver_inputs import MarkerHolds
     from nab_provider.target import ResolveTarget
     from nab_resolver.resolver import ResolverStats
@@ -82,7 +88,7 @@ if TYPE_CHECKING:
     from ..declarations import DependencyDeclaration
     from ..fetch import FetchCoordinator
     from ..inputs import ResolveInputs
-    from ..lock_preferences import LockPreferences
+    from ..lock_preferences import SavedPreferences
     from ..lockfile import TargetLock
 
 
@@ -374,7 +380,7 @@ class ResolveResult(Record):
 _MAX_MICRO_SPLIT_PASSES = 10
 
 # Terms in a look-ahead grouped clause.
-_GROUPED_CLAUSE_TERMS = 2
+_BINARY_CLAUSE_TERMS = 2
 
 
 def _resolve_with_micro_narrowing(
@@ -480,6 +486,7 @@ def _resolve_slices(
                 settings,
                 accumulated,
                 fork.contexts,
+                parent_result=first_result,
             )
 
             results.extend(pass_results)
@@ -638,6 +645,7 @@ class _EngineSettings(Record):
         "marker_holds",
         "progress",
         "listing_filter_cache",
+        "archive_materializations",
         "release_refused_wheels",
         "include_dependency_requirements",
         "lookahead_versions",
@@ -664,6 +672,8 @@ class _EngineSettings(Record):
     # of the listing filter reads are fixed for the run.
     listing_filter_cache: ListingFilterCache
 
+    archive_materializations: ArchiveMaterializations
+
     # Whether the wheel-tag filter may release what it refuses; see
     # ``resolve_with_coordinator``.
     release_refused_wheels: bool
@@ -677,7 +687,7 @@ class _EngineSettings(Record):
     # Lock artifacts shared by the targets of one resolve.
     artifacts: ArtifactMemo
     preferred_names: set[str]
-    lock_preferences: LockPreferences | None
+    lock_preferences: SavedPreferences | None
 
     def __init__(  # noqa: PLR0913 - One argument per record field.
         self,
@@ -691,13 +701,14 @@ class _EngineSettings(Record):
         marker_holds: MarkerHolds,
         progress: ProgressSink | None = None,
         listing_filter_cache: ListingFilterCache | FactoryDefault = FACTORY,
+        archive_materializations: ArchiveMaterializations | FactoryDefault = FACTORY,
         release_refused_wheels: bool = False,
         include_dependency_requirements: bool = False,
         lookahead_versions: int | None = None,
         warned_dropped_markers: set[tuple[str, str]] | FactoryDefault = FACTORY,
         artifacts: ArtifactMemo | FactoryDefault = FACTORY,
         preferred_names: set[str] | FactoryDefault = FACTORY,
-        lock_preferences: LockPreferences | None = None,
+        lock_preferences: SavedPreferences | None = None,
     ) -> None:
         self.coordinator = coordinator
         self.inputs = inputs
@@ -710,6 +721,7 @@ class _EngineSettings(Record):
         self.listing_filter_cache = factory_value(
             listing_filter_cache, ListingFilterCache
         )
+        self.archive_materializations = factory_value(archive_materializations, dict)
         self.release_refused_wheels = release_refused_wheels
         self.include_dependency_requirements = include_dependency_requirements
         self.lookahead_versions = lookahead_versions
@@ -741,6 +753,8 @@ def _run_pass(
     settings: _EngineSettings,
     preferences: Mapping[str, Version],
     contexts: InstallContexts | None = None,
+    *,
+    parent_result: TargetResult | None = None,
 ) -> list[TargetResult]:
     """Resolve every target in ``targets`` once, in order.
 
@@ -749,8 +763,20 @@ def _run_pass(
     results: list[TargetResult] = []
     accumulated = dict(preferences)
     for target in targets:
+        choices = accumulated
+        if (
+            parent_result is not None
+            and parent_result.success
+            and settings.align
+            and settings.resolution is ResolutionStrategy.HIGHEST
+            and target.marker_env == parent_result.target.marker_env
+        ):
+            # This slice has the same representative patch as the parent minor.
+            # Use its pins where the current pass has no preference yet.
+            choices = parent_result.pins | accumulated
+
         tr = _resolve_one_target(
-            target, requirements, constraints, settings, accumulated, contexts
+            target, requirements, constraints, settings, choices, contexts
         )
         results.append(tr)
         accumulated = _threaded_preferences(accumulated, [tr], align=settings.align)
@@ -981,6 +1007,7 @@ def _make_target_provider(
         trust_unverified_sdist_deps=inputs.trust_unverified_sdist_deps,
         assume_universal_deps=inputs.assume_universal_deps,
         assume_consistent_metadata=inputs.assume_consistent_metadata,
+        cache_built_metadata=inputs.cache_built_metadata,
         vcs_config=inputs.vcs,
         local_sources=list(inputs.local_sources) or None,
         vcs_sources=list(inputs.vcs_sources) or None,
@@ -996,9 +1023,11 @@ def _make_target_provider(
         ),
         preferences=dict(preferences),
         listing_filter_cache=settings.listing_filter_cache,
+        archive_materializations=settings.archive_materializations,
         release_refused_wheels=settings.release_refused_wheels,
         defer_yanked=True,
         lookahead_versions=settings.lookahead_versions,
+        root_metadata_versions=settings.coordinator.prefetch_settings.root_metadata_versions,
     )
 
 
@@ -1026,9 +1055,6 @@ def _preferred_hint(
     if (
         not settings.align
         or settings.resolution is not ResolutionStrategy.HIGHEST
-        or inputs.build_policy is not BuildPolicy.NEVER
-        or inputs.package_overrides
-        or inputs.index_overrides
         or inputs.local_sources
         or inputs.vcs_sources
         or inputs.archive_sources
@@ -1068,6 +1094,7 @@ class _TargetAttempt:
         hint: Mapping[str, Version] | None,
         *,
         unchanged_only: bool = False,
+        allow_new: bool = False,
     ) -> None:
         """Keep a validated model; discard trial state when it fails."""
         # Reject impossible unchanged trials before narrowing provider candidates.
@@ -1080,21 +1107,29 @@ class _TargetAttempt:
         ):
             return
 
-        self.provider.prepare_preferred_releases(hint, unchanged_only=unchanged_only)
+        # Package or index policy can depend on releases outside the prior model.
+        if not allow_new:
+            self.provider.prepare_preferred_releases(
+                hint, unchanged_only=unchanged_only
+            )
 
-        # Buffer decisions until the saved model is accepted unchanged.
+        # Publish decisions only after confirming the previously chosen versions.
         observer = self.resolver.observer
         decisions = _TrialDecisions(observer) if unchanged_only else None
         if decisions is not None:
             self.resolver.observer = decisions
 
         try:
-            self.pins = self.resolver.try_resolve_preferred(roots, hint, constraints)
+            with self.provider.checking_preferred_metadata(aligned=allow_new):
+                self.pins = self.resolver.try_resolve_preferred(
+                    roots, hint, constraints, allow_new=allow_new
+                )
         except ResolutionTerminatedError:
             raise
         except (
             ResolutionError,
             MetadataError,
+            UnavailableMetadataError,
             MissingExtraError,
             YankAdmissionRequiredError,
         ):
@@ -1103,7 +1138,10 @@ class _TargetAttempt:
             self.resolver.observer = observer
 
         if decisions is not None and self.pins is not None:
-            if any(version != hint[package] for package, version in self.pins.items()):
+            if any(
+                version != hint.get(package, version)
+                for package, version in self.pins.items()
+            ):
                 self.pins = None
             else:
                 decisions.publish()
@@ -1212,26 +1250,39 @@ def _resolve_one_target(
     prior_stats: _TargetStats | None = None
 
     try:
-        attempt.try_preferred(
-            root_requirements,
-            resolver_constraints,
-            _preferred_hint(
+        full_listing = (
+            inputs.build_policy is not BuildPolicy.NEVER
+            or bool(inputs.package_overrides)
+            or bool(inputs.index_overrides)
+        )
+        # Only preferences from this resolution can be extended on a full listing.
+        if not full_listing or settings.lock_preferences is None:
+            hint = _preferred_hint(
                 settings,
                 model_hint if model_hint is not None else preferences,
                 requirements,
                 constraints,
-            ),
-            unchanged_only=model_hint is not None,
-        )
+            )
+            attempt.try_preferred(
+                root_requirements,
+                resolver_constraints,
+                hint,
+                unchanged_only=model_hint is not None or full_listing,
+                allow_new=full_listing,
+            )
+
         provider, resolver = attempt.provider, attempt.resolver
         prior_stats = attempt.prior_stats
         resolved_versions = attempt.pins
 
         try:
             if resolved_versions is None:
-                resolved_versions = resolver.resolve(
-                    root_requirements, constraints=resolver_constraints
-                )
+                with provider.postpone_withdrawn_blockers(
+                    itertools.chain(requirements, constraints)
+                ):
+                    resolved_versions = resolver.resolve(
+                        root_requirements, constraints=resolver_constraints
+                    )
         except (YankAdmissionRequiredError, ResolutionError, MissingExtraError) as exc:
             if isinstance(exc, ResolutionError) and (
                 isinstance(exc, ResolutionTerminatedError)
@@ -1264,7 +1315,8 @@ def _resolve_one_target(
         }
         _raise_for_source_python(provider, target, pins)
     except ResolutionError as exc:
-        _augment_resolution_error(exc, provider)
+        suggestions = _workspace_version_suggestions(exc, provider, inputs, target)
+        _augment_resolution_error(exc, provider, suggestions)
         return TargetResult(
             target=target,
             success=False,
@@ -1293,12 +1345,8 @@ def _resolve_one_target(
     )
 
     if settings.include_dependency_requirements:
-        declarations = collect_dependency_requirements(
-            provider, pins, resolved_versions, target_lock.dependencies
-        )
-        target_lock = replace(
-            target_lock,
-            dependency_requirements=declarations,
+        target_lock = attach_dependency_requirements(
+            target_lock, provider, pins, resolved_versions
         )
 
     if provider.yank_admissions:
@@ -1514,11 +1562,116 @@ def _raise_for_source_python(
             raise ResolutionError(msg)
 
 
-def _augment_resolution_error(exc: ResolutionError, provider: Provider) -> None:
+def _workspace_version_suggestions(
+    error: ResolutionError,
+    provider: Provider,
+    inputs: ResolveInputs,
+    target: ResolveTarget,
+) -> tuple[Suggestion, ...]:
+    """Suggest a member exception only for a bound the workspace can change."""
+    proof = error.incompatibility
+    if (
+        proof is None
+        or isinstance(error, ResolutionTerminatedError)
+        or not any(source.workspace_member_path for source in inputs.local_sources)
+    ):
+        return ()
+
+    mismatched: dict[str, str] = {}
+    strict: set[str] = set()
+    for node in proof.walk():
+        blocked = _blocked_workspace_member(node, provider, target)
+        if blocked is None:
+            continue
+
+        name, path, version = blocked
+        constraint = provider.constraints.get(name)
+        if (
+            constraint is not None and version not in constraint
+        ) or not _can_relax_workspace_bound(node, provider, inputs):
+            strict.add(name)
+        else:
+            mismatched[name] = path
+
+    return tuple(
+        Suggestion(
+            "if the checkout has the required changes, set "
+            f"`ignore-version-bounds = true` on workspace member {path!r}"
+        )
+        for name, path in mismatched.items()
+        if name not in strict
+    )
+
+
+def _blocked_workspace_member(
+    node: Incompatibility[str, Version], provider: Provider, target: ResolveTarget
+) -> tuple[str, str, Version] | None:
+    """Find an unflagged checkout excluded by a requirement in the proof."""
+    if (
+        node.cause
+        not in (
+            IncompatibilityCause.ROOT,
+            IncompatibilityCause.DEPENDENCY,
+        )
+        or len(node.terms) != _BINARY_CLAUSE_TERMS
+    ):
+        return None
+
+    dependency = node.terms[1]
+    if dependency.is_positive():
+        return None
+
+    name = dependency.package
+    source = provider.local_sources.get(name)
+    if (
+        source is None
+        or source.workspace_member_path is None
+        or name in (source.workspace_version_overrides or ())
+    ):
+        return None
+
+    listing = provider.versions_cache.get(name)
+    if not listing:
+        return None
+
+    version = listing[0][0]
+    requires_python = provider.metadata_cache[(name, version)].requires_python
+    if version in dependency.constraint or (
+        requires_python is not None
+        and not target.admits_requires_python(requires_python)
+    ):
+        return None
+
+    return name, source.workspace_member_path, version
+
+
+def _can_relax_workspace_bound(
+    node: Incompatibility[str, Version], provider: Provider, inputs: ResolveInputs
+) -> bool:
+    if node.cause is IncompatibilityCause.ROOT:
+        # Build-group requirements can share a root clause with runtime requirements.
+        return (
+            inputs.workspace_version_overrides is not None
+            and inputs.build_group is None
+        )
+
+    name, _ = split_extra(node.terms[0].package)
+    source = provider.local_sources.get(name)
+    if source is None or source.workspace_member_path is None:
+        return False
+
+    # The proof's dependency clause came from the only local candidate.
+    version = provider.versions_cache[name][0][0]
+    return provider.effective_metadata_override(name, version)[0] is None
+
+
+def _augment_resolution_error(
+    exc: ResolutionError, provider: Provider, suggestions: tuple[Suggestion, ...] = ()
+) -> None:
     """Attach short and verbose no-versions diagnostics to exc.
 
     Combine repeated packages' ranges before filtering permanent bans.
-    Listing causes use only availability clauses when present.
+    Listing causes include the gaps named when the proof was rendered.
     """
     if isinstance(exc, ResolutionTerminatedError) or exc.incompatibility is None:
         return
@@ -1528,7 +1681,11 @@ def _augment_resolution_error(exc: ResolutionError, provider: Provider) -> None:
         earlier = failed.get(package)
         failed[package] = clause_range if earlier is None else earlier | clause_range
 
-    unavailable: dict[str, RangeProtocol[Version]] = {}
+    unavailable: dict[str, RangeProtocol[Version]] = {
+        package: gap
+        for package, gap in exc.unavailable_ranges.items()
+        if isinstance(package, str)
+    }
     for package, clause_range in _walk_no_versions_packages(
         exc.incompatibility, include_dependencies=False
     ):
@@ -1556,11 +1713,10 @@ def _augment_resolution_error(exc: ResolutionError, provider: Provider) -> None:
         if diagnostic is not None:
             entries.append((label, diagnostic))
 
-    if not entries:
+    if not entries and not suggestions:
         return
 
-    base = str(exc)
-    message = ResolutionMessage(base, tuple(entries))
+    message = ResolutionMessage(str(exc), tuple(entries), suggestions=suggestions)
     exc.args = (message,)
     exc.verbose_message = message.render(verbose=True)
 
@@ -1576,7 +1732,7 @@ def _rules_out_candidate(node: Incompatibility[Any, Any]) -> bool:
         return False
 
     terms = node.terms
-    if len(terms) == _GROUPED_CLAUSE_TERMS:
+    if len(terms) == _BINARY_CLAUSE_TERMS:
         return terms[0].is_positive() and terms[1].is_positive()
     return len(terms) == 1 and terms[0].is_positive()
 

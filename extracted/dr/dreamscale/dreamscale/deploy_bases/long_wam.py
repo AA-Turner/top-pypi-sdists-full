@@ -19,7 +19,15 @@ from dataclasses import dataclass
 
 from dreamscale_core import long_wam_deploy as C
 
-from dreamscale.deploy_bases import Base, DeployBase, ExportedBase, Session, Upload, cmd
+from dreamscale.deploy_bases import (
+    Base,
+    DeployBase,
+    ExportedBase,
+    Session,
+    Upload,
+    cmd,
+    create_flags,
+)
 from dreamscale.deploy_bases._preset import PresetUnits
 
 NAME = "long-wam-yam"
@@ -37,6 +45,10 @@ CLI = Base({C.PRESET: C.PRESET_LABEL}, (
 @dataclass(frozen=True)
 class LongWamUnits(PresetUnits):
     """The preset base's hooks; a custom robot's rows name it by its cameras."""
+
+    def create(self, *, executed, **kwargs) -> None:
+        create_flags.embodiment(BASE, {}, executed=executed)
+        super().create(executed=executed, **kwargs)
 
     def robot_name(self, spec: dict) -> str:
         if spec.get("preset") == C.CUSTOM:
@@ -65,6 +77,7 @@ UNITS = LongWamUnits(
     action_hz=C.ACTION_HZ, action_space=C.ACTION_SPACE, joint_unit=C.JOINT_UNIT,
     gripper_unit=C.GRIPPER_UNIT, gripper_indices=C.GRIPPER_INDICES,
     default_executed=C.DEFAULT_EXECUTED,
+    custom_from_export=True,
     # `--hz`: its server refuses a declared rate (long_wam_deploy_base's embodiment fields), so
     # the SDK does too: a deployment's rate is its export's (a custom robot's run's), never a
     # create's. None once its server takes one, and the server's validation decides.

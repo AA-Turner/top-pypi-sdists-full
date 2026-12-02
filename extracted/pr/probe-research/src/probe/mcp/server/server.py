@@ -23,7 +23,6 @@ from ...sdk import errors
 from ...sdk.client import BROWSE_NAME_QUERY_FEATURE, BROWSE_PROJECT_QUERY_FEATURE, KEY_METRICS
 from ..delivery import delivery as continuation
 from ..generated.sql import QUERY_SQL_DESCRIPTION, SOURCE_ARG_DOC, SQL_ARG_DOC, TABLES_ARG_DOC
-from ...foundation.token_budget.token_budget import MAX_TOKENS, MIN_TOKENS, cap_to_range
 from ...shared.reads.search_contract import (
     BROWSE_MODE_LEGACY,
     COLLAPSE_MODE_LEGACY,
@@ -45,13 +44,15 @@ from ...shared.reads.search_contract import (
     get_current_values)
 from ..generated.views import View
 from ..events import follow_events
-from ..tools.reads.samples import SampleQuery, SampleView
+from ..tools.reads.episodes import EpisodesQuery, EpisodesView
 from ..tools.tools import ResearchReadService
 from ..source.people import PeopleFilters
+from probe.mcp.server.compute import register_compute
 from probe.mcp.server.browse_args import (
     FILTER_JSON_SCHEMA, NAME_QUERY_MODES, _browse_args_for_mode, normalize_browse_scope, normalize_text_filter,
 )
-from probe.mcp.server.limits import _WEB_MAX_LIMIT, _WEB_QUERY_CHARS
+from probe.mcp.server.episodes_args import _EpisodeKey, _SampleText, _SampleTexts
+from probe.mcp.server.limits import _WEB_MAX_LIMIT, _WEB_QUERY_CHARS, TokenBudget, _clamp
 from probe.mcp.server.metric_mode import _METRIC_ROUTES, _metric_args_for_mode
 from probe.mcp.server.metric_modes.series import _SERIES_BUDGET, _SERIES_OFFSET
 from probe.mcp.server.pool import _leased_service
@@ -60,7 +61,7 @@ from probe.mcp.server.tool_runner import _tool
 from probe.mcp.server.tool_text import (
     EVENTS_DESCRIPTION,
     MCP_INSTRUCTIONS,
-    SAMPLES_DESCRIPTION,
+    EPISODES_DESCRIPTION,
     _BR_ACTIVE_DOC,
     _BR_BEST_DOC,
     _BR_BRANCH_DOC,
@@ -143,8 +144,8 @@ from probe.mcp.server.tool_text import (
     _SM_METRIC_DOC,
     _SM_PASS_DOC,
     _SM_RUN_DOC,
-    _SM_SAMPLE_DOC,
-    _SM_SPLIT_DOC,
+    _SM_BRANCH_DOC, _SM_ROLLOUT_DOC, _SM_EPISODE_DOC, _SM_GROUP_BY_DOC, _SM_ORDER_DOC, _SM_RANGE_DOC, _SM_STEP_DOC,
+    _SM_SPLIT_DOC, _SM_TEXT_DOC, _SM_TURNS_DOC,
     _SM_STATE_DOC,
     _SM_TASK_DOC,
     _SM_VIEW_DOC,
@@ -157,22 +158,12 @@ from probe.mcp.server.tool_text import (
 )
 
 
-def _clamp(low: int, high: int) -> BeforeValidator:
-    """A before-validator capping a number into [low, high]: an over-ask gets the most there is, not an
-    error (the response's `budget` block says what was used). Not a number: left for the type check."""
-    return BeforeValidator(lambda value: cap_to_range(value, low, high))
-
-
 def _accept_legacy(legacy: dict) -> BeforeValidator:
     """Map a value's legacy spellings (`search_contract.*_LEGACY`) to the current ones before the enum
     check. The schema never sees them: a before-validator leaves the JSON schema to the type it wraps."""
     return BeforeValidator(lambda value: get_current_values(value, legacy))
 
 
-#: Every tool's `token_budget`: the schema keeps its bounds, a value past them is capped.
-#: The bounds come BEFORE the validator: after it, pydantic writes them as raw `ge`/`le` keys, not
-#: `minimum`/`maximum`, and no client (nor the reader's tool list) reads them.
-TokenBudget = Annotated[int, Field(ge=MIN_TOKENS, le=MAX_TOKENS), _clamp(MIN_TOKENS, MAX_TOKENS)]
 #: browse's `depth`: 1 or 2, capped the same way.
 Depth = Annotated[int, Field(ge=1, le=2), _clamp(1, 2)]
 
@@ -210,7 +201,8 @@ def create_server(
     _register_entity_and_metrics(mcp, svc)
     _register_sql_and_papers(mcp, svc)
     _register_events(mcp, svc)
-    _register_samples(mcp, svc)
+    _register_episodes(mcp, svc)
+    register_compute(mcp, svc)
 
     # The three deprecation stubs (`get_metrics_grouped`,
     # `get_run_coordinates`, `export_metric_points`) are GONE. They were
@@ -314,7 +306,6 @@ def _register_browse_and_search(mcp, svc):
         limit: Annotated[int, Field(description=_BR_LIMIT_DOC)] = 10,
         cursor: Annotated[str | None, Field(description=_BR_CURSOR_DOC)] = None,
         runs_cursor: Annotated[str | None, Field(description=_BR_SIDE_CURSOR_DOC)] = None,
-        subprojects_cursor: Annotated[str | None, Field(description=_BR_SIDE_CURSOR_DOC)] = None,
         token_budget: Annotated[TokenBudget, Field(description=_RESP_BUDGET_DOC)] = 2000,
     ) -> dict:
         """List what EXISTS in this lab: projects, their experiments, their runs.
@@ -369,7 +360,6 @@ def _register_browse_and_search(mcp, svc):
                 "branch": branch,
                 "limit": limit,
                 "runs_cursor": runs_cursor,
-                "subprojects_cursor": subprojects_cursor,
                 "project": project,
                 "experiment": experiment,
                 "run": run,
@@ -401,7 +391,6 @@ def _register_browse_and_search(mcp, svc):
                     limit=limit,
                     cursor=cursor,
                     runs_cursor=runs_cursor,
-                    subprojects_cursor=subprojects_cursor,
                     people=people,
                     query=query or None,
                 )
@@ -567,7 +556,7 @@ def _register_entity_and_metrics(mcp, svc):
         ] = None,
     ) -> dict:
         """Read the full details of an entity you have an address (slug or uuid) for - a
-        run, experiment, project, artifact, trial, group, agent session, dataset, checkpoint, source
+        run, experiment, project, artifact, group, agent session, dataset, checkpoint, source
 
         ### PARAMETERS:
 
@@ -575,7 +564,7 @@ def _register_entity_and_metrics(mcp, svc):
         2. `view_options` - (optional) per-view options, listed below
 
         ### VIEW DESCRIPTIONS:
-        1. `trajectory` = the spans themselves (ask a TRIAL for one rollout's whole subtree)
+        1. `trajectory` = the spans themselves (one rollout's whole tree: `rollout` = its span id)
         2. `lineage` = `origin` + links in and out; runs add ancestry, projects/experiments children; catalog refs, the walk to sources
         3. `code` = the GitHub resolution at that grain
         4. `record` = the raw source record, any kind, pageable
@@ -592,7 +581,6 @@ def _register_entity_and_metrics(mcp, svc):
         ### CONSTRUCTED FORMS:
         - `artifact:<name>` for the shared-registry reuse check
         - `session:<agent>/<session_id>` `agent` = claude_code|codex|pi|kimi_code
-        - `trial:<rollout span id>` from a run's trials view
         - `dataset:`, `source:`, `checkpoint:` - forms in `refs`
 
         ### FYI:
@@ -724,7 +712,7 @@ def _register_entity_and_metrics(mcp, svc):
 
         ### `mode`:
 
-        1.`coordinates` - the run's axis catalog (rank/split/seed...). Call FIRST when you do not know the axes. `run_id` only.
+        1.`coordinates` - the run's axis catalog (rank/split/seed...), not its keys (entity view `metrics` lists every key in `all_keys`). Call FIRST when you do not know the axes. `run_id` only.
         2.`grouped` - reduce ONE metric server-side. "loss per rank": key="loss", by=["rank"]. Never average raw points yourself.
         3.`points` - raw points, one bounded page -- the drill-down when an aggregate looks wrong.
         4.`series` - several runs x keys in ONE read, to compare curves: run_ids=[...], keys=["loss"]. One row per series; points are arrays in `point_fields` order, downsampled to `max_points` per series (default 100, endpoints and extremes kept). A series is never split: one too big for `token_budget` is refused with `min_token_budget`.
@@ -922,36 +910,29 @@ def _register_events(mcp, svc):
             )
 
 
-#: The `samples` tool's text and list arguments: plain `str` with "" for absent (a slug like `1` stays text).
-_SampleText = Annotated[str, BeforeValidator(_none_as_empty), Field(max_length=256)]
-_SampleItem = Annotated[str, Field(min_length=1, max_length=256)]
-_SampleTexts = Annotated[list[_SampleItem] | None, Field(max_length=32)]
+def _register_episodes(mcp, svc):
+    """Register `episodes`, read-only (rl-next W34, D49, D61); `samples` until 2026-11-30, renamed outright."""
 
-
-def _to_one_item_list(value: Any) -> Any:
-    """One filter sent as a bare string is that filter, as a one-item list (it is never a list of letters)."""
-    return [value] if isinstance(value, str) else value
-
-
-#: The schema publishes the string form too, so a client that validates against it (Pi) can send it.
-_SampleWhere = Annotated[_SampleTexts, BeforeValidator(_to_one_item_list, json_schema_input_type=_SampleTexts | _SampleItem)]
-
-
-def _register_samples(mcp, svc):
-    """Register `samples`: the RL sample store's reads, read-only (rl-next W34, D49, D61)."""
-
-    @mcp.tool(description=SAMPLES_DESCRIPTION)
+    @mcp.tool(description=EPISODES_DESCRIPTION)
     @_tool
-    def samples(
-        view: Annotated[SampleView, Field(description=_SM_VIEW_DOC)],
+    def episodes(
+        view: Annotated[EpisodesView, Field(description=_SM_VIEW_DOC)],
         run: Annotated[_SampleText, Field(description=_SM_RUN_DOC)] = "",
-        sample: Annotated[_SampleText, Field(description=_SM_SAMPLE_DOC)] = "",
+        episode: Annotated[_EpisodeKey, Field(description=_SM_EPISODE_DOC)] = "",
+        branch: Annotated[_SampleText, Field(description=_SM_BRANCH_DOC)] = "",
+        rollout: Annotated[_SampleText, Field(description=_SM_ROLLOUT_DOC)] = "",
         task: Annotated[_SampleText, Field(description=_SM_TASK_DOC)] = "",
-        step: Annotated[int | None, Field(ge=0, description=_SM_FILTER_DOC)] = None,
+        step: Annotated[int | None, Field(ge=0, description=_SM_STEP_DOC)] = None,
         result: Annotated[_SampleText, Field(description=_SM_FILTER_DOC)] = "",
         reward: Annotated[float | None, Field(description=_SM_FILTER_DOC)] = None,
         split: Annotated[_SampleText, Field(description=_SM_SPLIT_DOC)] = "",
-        where: Annotated[_SampleWhere, Field(description=_SM_WHERE_DOC)] = None,
+        group_by: Annotated[_SampleText, Field(description=_SM_GROUP_BY_DOC)] = "",
+        order: Annotated[_SampleText, Field(description=_SM_ORDER_DOC)] = "",
+        start: Annotated[int | None, Field(ge=0, description=_SM_RANGE_DOC)] = None,
+        end: Annotated[int | None, Field(ge=0, description=_SM_RANGE_DOC)] = None,
+        turns: Annotated[_SampleText, Field(max_length=32, description=_SM_TURNS_DOC)] = "",
+        text: Annotated[int | None, Field(ge=0, le=1_000_000, description=_SM_TEXT_DOC)] = None,
+        where: Annotated[_SampleTexts, Field(description=_SM_WHERE_DOC)] = None,
         include: Annotated[_SampleTexts, Field(description=_SM_INCLUDE_DOC)] = None,
         grep: Annotated[_SampleText, Field(description=_SM_GREP_DOC)] = "",
         by: Annotated[_SampleTexts, Field(description=_SM_BY_DOC)] = None,
@@ -967,14 +948,15 @@ def _register_samples(mcp, svc):
         token_budget: Annotated[TokenBudget, Field(description=_RESP_BUDGET_DOC)] = 2000,
         cursor: Annotated[str | None, Field(description=_RESP_CURSOR_DOC)] = None,
     ) -> dict:
-        query = SampleQuery(
-            run=run, sample=sample, task=task, step=step, result=result, reward=reward, split=split,
-            where=list(where or ()), include=list(include or ()), grep=grep, by=list(by or ()),
-            measure=list(measure or ()), pass_rule=pass_rule, at=list(at or ()), metric=metric, mode=mode,
-            state=list(state or ()), hung_after=hung_after, after=after, cursor=cursor, limit=limit,
+        query = EpisodesQuery(
+            run=run, episode=episode, branch=branch, rollout=rollout, task=task, step=step, result=result,
+            reward=reward, split=split, group_by=group_by, order=order, start=start, end=end, turns=turns, text=text,
+            where=list(where or ()), include=list(include or ()), grep=grep, by=list(by or ()), at=list(at or ()),
+            measure=list(measure or ()), pass_rule=pass_rule, metric=metric, mode=mode, state=list(state or ()),
+            hung_after=hung_after, after=after, cursor=cursor, limit=limit,
         )  # fmt: skip
         with svc() as service:
-            return service.read_samples(view, query)
+            return service.read_episodes(view, query)
 
 
 def main() -> None:

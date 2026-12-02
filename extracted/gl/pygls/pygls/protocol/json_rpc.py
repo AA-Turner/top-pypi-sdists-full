@@ -26,9 +26,10 @@ import sys
 import traceback
 import typing
 import uuid
+from collections.abc import Callable
 from concurrent.futures import Future
 from functools import partial
-from typing import Any, Callable, Protocol, Type, Union, runtime_checkable
+from typing import Any, Protocol, Union, runtime_checkable
 
 import attrs
 from cattrs.errors import ClassValidationError
@@ -201,10 +202,10 @@ class JsonRPCProtocol:
            Keyword arguments to pass to the handler
         """
         future: Future[Any]
-        args = args or tuple()
+        args = args or ()
         kwargs = kwargs or {}
 
-        if asyncio.iscoroutinefunction(handler):
+        if inspect.iscoroutinefunction(handler):
             future = asyncio.ensure_future(handler(*args, **kwargs))
             self._request_futures[msg_id] = future
             future.add_done_callback(callback)
@@ -369,10 +370,7 @@ class JsonRPCProtocol:
             logger.warning("Ignoring notification for unknown method %r", method_name)
         except Exception as error:
             logger.exception(
-                "Failed to handle notification %r: %s",
-                method_name,
-                params,
-                exc_info=True,
+                "Failed to handle notification %r: %s", method_name, params
             )
             self._server._report_server_error(error, FeatureNotificationError)
 
@@ -400,21 +398,13 @@ class JsonRPCProtocol:
             self._server._report_server_error(error, FeatureRequestError)
         except JsonRpcException as error:
             logger.exception(
-                "Failed to handle request %s %s %s",
-                msg_id,
-                method_name,
-                params,
-                exc_info=True,
+                "Failed to handle request %s %s %s", msg_id, method_name, params
             )
             self._send_response(msg_id, None, error.to_response_error())
             self._server._report_server_error(error, FeatureRequestError)
         except Exception as error:
             logger.exception(
-                "Failed to handle request %s %s %s",
-                msg_id,
-                method_name,
-                params,
-                exc_info=True,
+                "Failed to handle request %s %s %s", msg_id, method_name, params
             )
             err = JsonRpcInternalError.of(sys.exc_info()).to_response_error()
             self._send_response(msg_id, None, err)
@@ -428,9 +418,16 @@ class JsonRPCProtocol:
     ):
         """Handles a response from the client."""
         future = self._request_futures.pop(msg_id, None)
+        self._result_types.pop(msg_id, None)
 
         if not future:
             logger.warning('Received response to unknown message id "%s"', msg_id)
+            return
+
+        if future.cancelled():
+            logger.debug(
+                'Received response to cancelled message "%s": %s', msg_id, result
+            )
             return
 
         if error is not None:
@@ -543,17 +540,17 @@ class JsonRPCProtocol:
                 asyncio.ensure_future(res)
 
         except BrokenPipeError:
-            logger.exception("Error sending data. BrokenPipeError", exc_info=True)
+            logger.exception("Error sending data. BrokenPipeError")
             raise
         except Exception as error:
-            logger.exception("Error sending data", exc_info=True)
+            logger.exception("Error sending data")
             self._server._report_server_error(error, JsonRpcInternalError)
 
     def _send_response(
         self,
         msg_id: MsgId,
         result: Any | None = None,
-        error: Union[ResponseError, None] = None,
+        error: ResponseError | None = None,
     ):
         """Send a JSON-RPC response
 
@@ -604,11 +601,11 @@ class JsonRPCProtocol:
         self.writer = writer
         self._include_headers = include_headers
 
-    def get_message_type(self, method: str) -> Type[Any] | None:
+    def get_message_type(self, method: str) -> type[Any] | None:
         """Return the type definition of the message associated with the given method."""
         return None
 
-    def get_result_type(self, method: str) -> Type[Any] | None:
+    def get_result_type(self, method: str) -> type[Any] | None:
         """Return the type definition of the result associated with the given method."""
         return None
 
@@ -696,6 +693,13 @@ class JsonRPCProtocol:
 
         self._request_futures[msg_id] = future
         self._result_types[msg_id] = self.get_result_type(method)
+
+        def cleanup_request(fut: Future[Any]):
+            if self._request_futures.get(msg_id) is fut:
+                self._request_futures.pop(msg_id, None)
+                self._result_types.pop(msg_id, None)
+
+        future.add_done_callback(cleanup_request)
 
         self._send_data(request)
 

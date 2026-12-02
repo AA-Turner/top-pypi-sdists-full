@@ -1,0 +1,54 @@
+id: write-to-copy
+language: python
+severity: error
+message: $X[$A] is a copy, because the index is a mask or a list of positions, so this write never reaches $X. Index $X once, with the two selections combined.
+rule:
+  pattern: $X[$A][$B]
+  any:
+    - inside: { kind: assignment, field: left }
+    - inside: { kind: augmented_assignment, field: left }
+  not: { has: { stopBy: end, kind: string } }
+constraints:
+  A: { matches: copying-index }
+utils:
+  copying-index:
+    any:
+      - kind: comparison_operator
+      - kind: list
+      - kind: list_comprehension
+      - kind: binary_operator
+        all:
+          - has: { field: operator, regex: '^[&|^]$' }
+          - has: { matches: copying-index }
+      - kind: unary_operator
+        has: { field: operator, regex: ^~$ }
+      - kind: parenthesized_expression
+        has: { matches: copying-index }
+      - kind: call
+        has:
+          field: function
+          regex: '^(np|numpy)\.(isnan|isfinite|isinf|isin|isclose|logical_and|logical_or|logical_not|logical_xor|where|nonzero|flatnonzero|argwhere|argsort|unique|arange|array|asarray)$|\.(nonzero|argsort)$'
+---
+id: write-to-copy
+language: python
+severity: error
+message: $X.$M() returns a copy, so this write never reaches $X. Write to $X itself, as in $X[$B].
+rule:
+  pattern: $X.$M($$$ARGS)[$B]
+  any:
+    - inside: { kind: assignment, field: left }
+    - inside: { kind: augmented_assignment, field: left }
+constraints:
+  M: { regex: '^(astype|copy)$' }
+fix: $X[$B]
+metadata: { fix: unsafe }
+---
+id: write-to-copy
+language: python
+severity: error
+message: $X.flatten() returns a copy, so this write never reaches $X. Write to $X itself.
+rule:
+  pattern: $X.flatten($$$ARGS)[$B]
+  any:
+    - inside: { kind: assignment, field: left }
+    - inside: { kind: augmented_assignment, field: left }

@@ -1,0 +1,65 @@
+id: animation-frame
+language: python
+severity: info
+message: $F shows one frame at a time, so the reader compares the frames from memory. On the gapminder data it drew 142 of 1,704 rows at once, where facet_col with facet_col_wrap=4 drew all of them in 12 panels. Tufte's small multiples put the frames side by side. Use facet_col when the frames are few enough to fit.
+rule:
+  kind: call
+  all:
+    - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(area|bar|box|choropleth|density_contour|density_heatmap|ecdf|funnel|histogram|imshow|line|line_geo|scatter|scatter_geo|strip|timeline|violin)$' } }, { has: { field: object, matches: { px: { ALIAS: { pattern: $PX } } } } }] }
+    - has: { field: arguments, has: { kind: keyword_argument, pattern: $F, all: [{ has: { field: name, regex: '^animation_frame$' } }, { has: { field: value, kind: string } }] } }
+metadata: { style: house }
+---
+id: animation-frame
+language: python
+severity: info
+message: $F shows one frame at a time, so the reader compares the frames from memory. On the gapminder data px.scatter drew 142 of 1,704 rows at once that way, and all of them in 12 panels with facet_col. Tufte's small multiples put the frames side by side. This function has no facet_col, so draw one panel for each frame with make_subplots when the frames are few enough to fit.
+rule:
+  kind: call
+  all:
+    - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(bar_polar|choropleth_map|density_map|line_3d|line_map|line_polar|line_ternary|scatter_3d|scatter_map|scatter_polar|scatter_ternary)$' } }, { has: { field: object, matches: { px: { ALIAS: { pattern: $PX } } } } }] }
+    - has: { field: arguments, has: { kind: keyword_argument, pattern: $F, all: [{ has: { field: name, regex: '^animation_frame$' } }, { has: { field: value, kind: string } }] } }
+metadata: { style: house }
+---
+id: animation-frame
+language: python
+severity: info
+message: This code sets figure frames. If multiple frames display different data, animation asks the reader to compare them from memory. An empty figure or a single frame does not establish that comparison. A measured go.Figure with three frames of one point drew 1 point, where make_subplots(rows=1, cols=3) drew all 3. Tufte's small multiples put comparable frames side by side. Use make_subplots when multiple displayed frames are few enough to fit.
+rule:
+  any:
+    - kind: keyword_argument
+      all:
+        - has: { field: name, regex: '^frames$' }
+        - has: { field: value, matches: own-frames }
+        - inside:
+            kind: argument_list
+            inside:
+              kind: call
+              any:
+                - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(Figure|FigureWidget)$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+                - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^update$' } }, { has: { field: object, matches: figure } }] }
+    - kind: assignment
+      all:
+        - has: { field: left, kind: attribute, all: [{ has: { field: attribute, regex: '^frames$' } }, { has: { field: object, matches: figure } }] }
+        - has: { field: right, matches: own-frames }
+utils:
+  figure-type:
+    kind: type
+    has: { kind: attribute, all: [{ has: { field: attribute, regex: '^Figure(Widget)?$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+  figure-expr:
+    any:
+      - matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } }
+      - kind: call
+        all:
+          - has: { field: function, kind: attribute, has: { field: attribute, regex: '^(update_|add_|for_each_)' } }
+          - has: { stopBy: { not: { any: [{ kind: call }, { kind: attribute }] } }, matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } } }
+  figure:
+    any:
+      - matches: figure-expr
+      - { kind: identifier, pattern: $FIG }
+  own-frames:
+    not:
+      any:
+        - kind: none
+        - { kind: list, not: { has: { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } } } } }
+        - { kind: attribute, has: { field: attribute, regex: '^frames$' } }
+metadata: { style: house, holds: { FIG: { any: [{ matches: figure-expr }, { matches: figure-type }] } } }

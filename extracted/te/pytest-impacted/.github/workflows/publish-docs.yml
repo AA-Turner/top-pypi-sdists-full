@@ -1,0 +1,38 @@
+name: Publish docs
+
+on:
+  push:
+    branches:
+      - main  # only: gh-deploy publishes the site, so a docs/* branch pushed for review must not
+
+permissions:
+  contents: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Configure Git Credentials
+        run: |
+            git config --global user.name "${GITHUB_ACTOR}"
+            git config --global user.email "${GITHUB_ACTOR_ID}+${GITHUB_ACTOR}@users.noreply.github.com"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: 3.x
+      - run: echo "cache_id=$(date --utc '+%V')" >> "${GITHUB_ENV}"
+      - uses: actions/cache@v6
+        with:
+          key: mkdocs-material-${{ env.cache_id }}
+          path: .cache
+          restore-keys: |
+            mkdocs-material-
+      # Pinned, the theme and what --strict depends on: a new warning from any of them would fail the deploy.
+      - run: pip install mkdocs==1.6.1 mkdocs-material==9.8.2 markdown-callouts==0.4.0 pymdown-extensions==13.1.2
+      - name: copy README.md to docs/
+        run: |
+          cp README.md docs/
+      # --strict: a broken link or a missing page fails the deploy instead of publishing it.
+      - run: mkdocs gh-deploy --force --strict
+        env:
+          NO_MKDOCS_2_WARNING: "1"

@@ -40,6 +40,7 @@ _RECORDS = (
     "RunType",
     "ScaleArgs",
     "SetConfigArgs",
+    "SetPassMarkArgs",
     "ShiftStepArgs",
     "ShiftTimeArgs",
     "Span",

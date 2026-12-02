@@ -1,11 +1,12 @@
 """Source for pyproject.toml files or more generally toml files."""
+
 from __future__ import annotations
 
 import sys
 from pathlib import Path
 
 from pytoolconfig.sources.source import Source
-from pytoolconfig.types import Key
+from pytoolconfig.types import JSON_DICT
 from pytoolconfig.universal_config import UniversalConfig
 from pytoolconfig.utils import (
     _dict_to_dataclass,
@@ -15,14 +16,13 @@ from pytoolconfig.utils import (
     parse_dependencies,
 )
 
-if sys.version_info < (3, 11, 0):
-    import tomli as tomllib
-else:
+if sys.version_info >= (3, 11):
     import tomllib
+else:
+    import tomli as tomllib
 
 
 class PyProject(Source):
-
     """Source for pyproject.toml and pytool.toml files.
 
     Can be extended to other toml files.
@@ -68,7 +68,7 @@ class PyProject(Source):
             return False
         return self.tool in self.toml_dict["tool"]
 
-    def parse(self) -> dict[str, Key] | None:
+    def parse(self) -> JSON_DICT | None:
         """Parse the TOML file."""
         if not self._read():
             return None

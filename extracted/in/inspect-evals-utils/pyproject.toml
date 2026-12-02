@@ -1,0 +1,128 @@
+[build-system]
+requires = ["uv_build>=0.12.22,<0.14.0"]
+build-backend = "uv_build"
+
+[project]
+name = "inspect-evals-utils"
+version = "0.3.0"
+description = "Runtime helpers for Inspect AI evaluations: dataset loading with retries, sample ids, prompts and README generation"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = [
+    "backoff>=2.2.0",
+    "inspect_ai>=0.3.262",
+    "platformdirs",
+    "pyyaml>=5.1.0",
+]
+
+[[project.authors]]
+name = "Matt Fisher"
+email = "m@ttfisher.com"
+
+[project.optional-dependencies]
+huggingface = [
+    "datasets>=4.8.5",
+    "hf_xet",
+    "httpx>=0.27.0",
+    "huggingface_hub>=1.2.0",
+    "requests>=2.32.0",
+]
+
+[project.scripts]
+inspect-evals-readmes = "inspect_evals_utils.readmes.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/Generality-Labs/inspect-evals-utils"
+Repository = "https://github.com/Generality-Labs/inspect-evals-utils"
+Issues = "https://github.com/Generality-Labs/inspect-evals-utils/issues"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4.0",
+    "pytest-cov>=7.0.0",
+    "basedpyright>=1.39",
+    "pre-commit>=4.0.0",
+    "ruff==0.17.3",
+    "scriv>=1.8",
+    "datasets>=4.8.5",
+    "httpx>=0.27.0",
+    "huggingface_hub>=1.2.0",
+    "pytest-asyncio>=1.0",
+    "pytest-inspect-evals[huggingface]>=0.3.0",
+    "requests>=2.32.0",
+    "types-PyYAML",
+    "types-requests",
+]
+
+[tool.scriv]
+format = "md"
+fragment_directory = "changelog.d"
+categories = [
+    "Added",
+    "Changed",
+    "Deprecated",
+    "Removed",
+    "Fixed",
+    "Security",
+]
+skip_fragments = "[A-Z]*"
+new_fragment_template = "file: TEMPLATE.md"
+entry_title_template = "[{{ version }}] - {{ date.strftime('%Y-%m-%d') }}"
+md_header_level = "2"
+md_html_anchors = false
+compact_fragments = true
+version = "literal: pyproject.toml: project.version"
+
+[tool.ruff]
+line-length = 100
+src = ["src"]
+target-version = "py311"
+
+[tool.ruff.lint]
+select = [
+    "E",
+    "W",
+    "F",
+    "I",
+    "UP",
+    "B",
+    "SIM",
+    "D",
+    "C4",
+    "PT",
+    "PIE",
+    "DTZ",
+    "ISC",
+    "ASYNC",
+    "N",
+    "FURB",
+    "RUF",
+    "PLE",
+    "PLW",
+]
+ignore = [
+    "E501",
+    "D10",
+    "D415",
+    "ISC001",
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D"]
+
+[tool.basedpyright]
+pythonVersion = "3.11"
+typeCheckingMode = "standard"
+reportMissingTypeStubs = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-rA --durations=10 --color=yes --cov=src --cov-report=term-missing"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ['ignore:The configuration option "asyncio_default_fixture_loop_scope" is unset:pytest.PytestDeprecationWarning']

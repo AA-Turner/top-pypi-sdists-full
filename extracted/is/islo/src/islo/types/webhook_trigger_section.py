@@ -7,6 +7,7 @@ from ..core.pydantic_utilities import UniversalBaseModel
 
 
 class WebhookTriggerSection(UniversalBaseModel):
+    id: typing.Optional[str] = None
     path: str
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)

@@ -3,20 +3,20 @@
 # 'tag' field means that a collection's release wasn't tagged.
 amazon.aws:
   repository: https://github.com/ansible-collections/amazon.aws
-  tag: 12.0.0
-  version: 12.0.0
+  tag: 12.1.0
+  version: 12.1.0
 ansible.mariadb:
   repository: https://github.com/ansible-collections/ansible.mariadb
-  tag: 6.0.2
-  version: 6.0.2
+  tag: 6.0.3
+  version: 6.0.3
 ansible.mysql:
   repository: https://github.com/ansible-collections/ansible.mysql
-  tag: 5.2.0
-  version: 5.2.0
+  tag: 5.2.1
+  version: 5.2.1
 ansible.netcommon:
   repository: https://github.com/ansible-collections/ansible.netcommon
-  tag: v8.7.1
-  version: 8.7.1
+  tag: v8.8.0
+  version: 8.8.0
 ansible.posix:
   repository: https://github.com/ansible-collections/ansible.posix
   tag: 2.2.2
@@ -35,8 +35,8 @@ arista.eos:
   version: 12.3.0
 azure.azcollection:
   repository: https://github.com/ansible-collections/azure
-  tag: v4.2.0
-  version: 4.2.0
+  tag: v4.3.0
+  version: 4.3.0
 check_point.mgmt:
   repository: https://github.com/CheckPointSW/CheckPointAnsibleMgmtCollection
   tag: v7.0.1
@@ -56,12 +56,12 @@ cisco.intersight:
   version: 2.23.0
 cisco.ios:
   repository: https://github.com/ansible-collections/cisco.ios
-  tag: v11.6.0
-  version: 11.6.0
+  tag: v11.7.1
+  version: 11.7.1
 cisco.iosxr:
   repository: https://github.com/ansible-collections/cisco.iosxr
-  tag: v13.0.0
-  version: 13.0.0
+  tag: v13.0.1
+  version: 13.0.1
 cisco.meraki:
   repository: https://github.com/meraki/dashboard-api-ansible
   tag: v2.25.1
@@ -96,20 +96,20 @@ community.clickhouse:
   version: 2.4.0
 community.crypto:
   repository: https://github.com/ansible-collections/community.crypto
-  tag: 3.5.1
-  version: 3.5.1
+  tag: 3.6.0
+  version: 3.6.0
 community.dns:
   repository: https://github.com/ansible-collections/community.dns
-  tag: 4.3.1
-  version: 4.3.1
+  tag: 4.3.2
+  version: 4.3.2
 community.docker:
   repository: https://github.com/ansible-collections/community.docker
-  tag: 5.4.0
-  version: 5.4.0
+  tag: 5.4.1
+  version: 5.4.1
 community.general:
   repository: https://github.com/ansible-collections/community.general
-  tag: 14.0.1
-  version: 14.0.1
+  tag: 14.1.0
+  version: 14.1.0
 community.grafana:
   repository: https://github.com/ansible-collections/grafana
   tag: 2.3.0
@@ -144,8 +144,8 @@ community.okd:
   version: 6.0.0
 community.postgresql:
   repository: https://github.com/ansible-collections/community.postgresql
-  tag: 5.1.1
-  version: 5.1.1
+  tag: 5.1.3
+  version: 5.1.3
 community.proxmox:
   repository: https://github.com/ansible-collections/community.proxmox
   tag: 2.1.0
@@ -160,8 +160,8 @@ community.rabbitmq:
   version: 1.7.0
 community.routeros:
   repository: https://github.com/ansible-collections/community.routeros
-  tag: 3.23.0
-  version: 3.23.0
+  tag: 3.24.0
+  version: 3.24.0
 community.sap_libs:
   repository: https://github.com/sap-linuxlab/community.sap_libs
   tag: 1.7.1
@@ -180,16 +180,16 @@ community.windows:
   version: 3.3.0
 community.zabbix:
   repository: https://github.com/ansible-collections/community.zabbix
-  tag: 4.2.0
-  version: 4.2.0
+  tag: 4.3.0
+  version: 4.3.0
 containers.podman:
   repository: https://github.com/containers/ansible-podman-collections
   tag: 1.21.2
   version: 1.21.2
 cyberark.conjur:
   repository: https://github.com/cyberark/ansible-conjur-collection
-  tag: v1.3.14
-  version: 1.3.14
+  tag: v1.3.15
+  version: 1.3.15
 dellemc.enterprise_sonic:
   repository: https://github.com/ansible-collections/dellemc.enterprise_sonic
   tag: 4.1.0
@@ -221,20 +221,20 @@ f5networks.f5_modules:
   version: 1.45.0
 fortinet.fortimanager:
   repository: https://github.com/fortinet-ansible-dev/ansible-galaxy-fortimanager-collection
-  tag: 2.15.0
-  version: 2.15.0
+  tag: 2.16.0
+  version: 2.16.0
 fortinet.fortios:
   repository: https://github.com/fortinet-ansible-dev/ansible-galaxy-fortios-collection
   tag: 2.6.0
   version: 2.6.0
 google.cloud:
   repository: https://github.com/ansible-collections/google.cloud
-  tag: v1.15.0
-  version: 1.15.0
+  tag: v1.16.0
+  version: 1.16.0
 grafana.grafana:
   repository: https://github.com/grafana/grafana-ansible-collection
-  tag: 6.1.0
-  version: 6.1.0
+  tag: 6.2.0
+  version: 6.2.0
 graphiant.naas:
   collection_directory: ./ansible_collections/graphiant/naas
   repository: https://github.com/Graphiant-Inc/graphiant-playbooks
@@ -246,8 +246,8 @@ hetzner.hcloud:
   version: 7.2.0
 hitachivantara.vspone_block:
   repository: https://github.com/hitachi-vantara/vspone-block-ansible
-  tag: 4.9.0
-  version: 4.9.0
+  tag: 4.9.2
+  version: 4.9.2
 hitachivantara.vspone_object:
   repository: https://github.com/hitachi-vantara/vspone-object-ansible
   tag: v1.2.0
@@ -286,8 +286,8 @@ kubevirt.core:
   version: 2.3.0
 lowlydba.sqlserver:
   repository: https://github.com/LowlyDBA/lowlydba.sqlserver
-  tag: 3.1.0
-  version: 3.1.0
+  tag: 3.1.1
+  version: 3.1.1
 microsoft.ad:
   repository: https://github.com/ansible-collections/microsoft.ad
   tag: 1.12.1
@@ -298,28 +298,28 @@ microsoft.iis:
   version: 1.3.0
 netapp.ontap:
   repository: https://github.com/ansible-collections/netapp.ontap
-  tag: 24.0.0
-  version: 24.0.0
+  tag: 24.1.0
+  version: 24.1.0
 netapp.storagegrid:
   repository: https://github.com/ansible-collections/netapp.storagegrid
   tag: 21.17.0
   version: 21.17.0
 netapp_eseries.santricity:
   repository: https://github.com/netapp-eseries/santricity
-  tag: v2.0.3
-  version: 2.0.3
+  tag: v2.0.4
+  version: 2.0.4
 netbox.netbox:
   repository: https://github.com/netbox-community/ansible_modules
-  tag: v3.23.1
-  version: 3.23.1
+  tag: v3.24.0
+  version: 3.24.0
 ngine_io.cloudstack:
   repository: https://github.com/ngine-io/ansible-collection-cloudstack
   tag: v3.3.0
   version: 3.3.0
 openstack.cloud:
   repository: https://opendev.org/openstack/ansible-collections-openstack
-  tag: 2.6.0
-  version: 2.6.0
+  tag: 2.7.0
+  version: 2.7.0
 ovirt.ovirt:
   repository: https://github.com/ovirt/ovirt-ansible-collection
   tag: 3.2.2-1
@@ -338,28 +338,28 @@ purestorage.flashblade:
   version: 1.28.0
 ravendb.ravendb:
   repository: https://github.com/ravendb/ansible-collection-ravendb
-  tag: 1.0.4
-  version: 1.0.4
+  tag: 1.1.1
+  version: 1.1.1
 splunk.es:
   repository: https://github.com/ansible-collections/splunk.es
   tag: v6.0.1
   version: 6.0.1
 telekom_mms.icinga_director:
   repository: https://github.com/telekom-mms/ansible-collection-icinga-director
-  tag: 2.6.1
-  version: 2.6.1
+  tag: 2.7.0
+  version: 2.7.0
 theforeman.foreman:
   repository: https://github.com/theforeman/foreman-ansible-modules
   tag: v6.0.0
   version: 6.0.0
 vmware.vmware:
   repository: https://github.com/ansible-collections/vmware.vmware
-  tag: 2.12.0
-  version: 2.12.0
+  tag: 2.13.0
+  version: 2.13.0
 vmware.vmware_rest:
   repository: https://github.com/ansible-collections/vmware.vmware_rest
-  tag: 5.0.0
-  version: 5.0.0
+  tag: 5.1.0
+  version: 5.1.0
 vultr.cloud:
   repository: https://github.com/vultr/ansible-collection-vultr
   tag: v1.14.1

@@ -1,0 +1,16 @@
+id: test-suppressed-health-check
+language: python
+severity: warning
+message: This turns off a Hypothesis check of correctness, so the test can pass while it checks the wrong thing. Make the state inside the test for each input, such as with tempfile.TemporaryDirectory(), and drop the suppression.
+files: ["**/tests/**", "**/test_*.py", "**/*_test.py", "**/conftest.py"]
+rule:
+  kind: keyword_argument
+  all:
+    - has: { field: name, regex: ^suppress_health_check$ }
+    - has:
+        stopBy: end
+        any:
+          - kind: attribute
+            regex: (^|\.)HealthCheck\.(function_scoped_fixture|differing_executors)$
+          - pattern: list(HealthCheck)
+          - pattern: HealthCheck.all()

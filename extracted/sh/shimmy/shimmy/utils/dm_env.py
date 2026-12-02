@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import copy
 from collections import OrderedDict
-from typing import Any
+from typing import Any, cast
 
-import dm_env
+import gymnasium
 import numpy as np
 from dm_env.specs import Array, BoundedArray, DiscreteArray
 from gymnasium import spaces
+
+# `Discrete` only gained a `dtype` argument in Gymnasium 1.3.0, and this package
+# supports 1.0.0 upwards, so the argument is passed only from 1.3.0 onwards.
+_DISCRETE_ACCEPTS_DTYPE = tuple(
+    int(part) for part in gymnasium.__version__.split(".")[:2]
+) >= (1, 3)
 
 
 def dm_spec2gym_space(spec) -> spaces.Space[Any]:
@@ -48,6 +54,15 @@ def dm_spec2gym_space(spec) -> spaces.Space[Any]:
             dtype=spec.dtype,  # pyright: ignore[reportGeneralTypeIssues]
         )
     elif type(spec) is DiscreteArray:
+        # Both branches above carry `spec.dtype` into the space. Dropping it
+        # here left the space reporting int64 while `DiscreteArray` defaults to
+        # int32, so an action sampled from the space failed the spec's own
+        # `validate()`.
+        if _DISCRETE_ACCEPTS_DTYPE:
+            return spaces.Discrete(
+                spec.num_values,
+                dtype=spec.dtype,  # pyright: ignore[reportGeneralTypeIssues]
+            )
         return spaces.Discrete(spec.num_values)
     else:
         raise NotImplementedError(
@@ -72,7 +87,9 @@ def dm_obs2gym_obs(obs) -> np.ndarray | dict[str, Any]:
         return np.asarray(obs)
 
 
-def dm_env_step2gym_step(timestep) -> tuple[Any, float, bool, bool, dict[str, Any]]:
+def dm_env_step2gym_step(
+    timestep,
+) -> tuple[Any, float, bool, bool, dict[str, Any]]:
     """Converts a dm_env timestep to the required return info from Gymnasium step() function.
 
     Args:
@@ -82,7 +99,21 @@ def dm_env_step2gym_step(timestep) -> tuple[Any, float, bool, bool, dict[str, An
         observation, reward, terminated, truncated, info.
     """
     obs = dm_obs2gym_obs(timestep.observation)
-    reward = timestep.reward or 0
+
+    # Gymnasium only supports scalar float-like rewards
+    if hasattr(timestep.reward, "__getitem__"):
+        if isinstance(timestep.reward, (np.floating, np.integer)):
+            reward = timestep.reward
+        elif isinstance(timestep.reward, np.ndarray) and timestep.reward.size == 1:
+            reward = timestep.reward.item()
+        elif isinstance(timestep.reward, (list, tuple)) and len(timestep.reward) == 1:
+            reward = timestep.reward[0]
+        else:
+            raise TypeError(
+                f"Gymnasium only supports scalar reward, got {timestep.reward}"
+            )
+    else:
+        reward = timestep.reward if timestep.reward is not None else 0
 
     # set terminated and truncated
     terminated, truncated = False, False
@@ -100,7 +131,7 @@ def dm_env_step2gym_step(timestep) -> tuple[Any, float, bool, bool, dict[str, An
 
     return (
         obs,
-        reward,
+        cast(float, reward),
         terminated,
         truncated,
         info,

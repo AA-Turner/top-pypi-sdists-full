@@ -117,9 +117,9 @@ def test_map(tmp_path, keys):
     path = str(tmp_path / f"{uuid4()}.bin")
     trie.save(path)
 
-    data = open(path, "rb").read()
     trie2 = marisa_trie.Trie()
-    trie2.map(data)
+    with open(path, "rb") as fh:
+        trie2.map(fh.read())
 
     for key in keys:
         assert key in trie2
@@ -133,7 +133,8 @@ def test_map_with_pad(tmp_path, keys):
     path = str(tmp_path / f"{uuid4()}.bin")
     trie.save(path)
 
-    data = b"pad" + open(path, "rb").read() + b"pad"
+    with open(path, "rb") as fh:
+        data = b"pad" + fh.read() + b"pad"
     trie2 = marisa_trie.Trie()
     trie2.map(memoryview(data)[3:-3])
 
@@ -209,6 +210,7 @@ def test_gt_lt_exceptions():
 def test_iter():
     trie = marisa_trie.Trie(["foo", "bar"])
     assert list(trie) == list(trie.iterkeys())
+    assert list(trie.iterkeys("f")) == list(trie.iterkeys("fo")) == ["foo"]
 
 
 def test_len():
@@ -259,6 +261,8 @@ def test_keys():
 def test_keys_prefix():
     keys = ["foo", "f", "foobar", "bar"]
     trie = marisa_trie.Trie(keys)
+    assert set(trie.keys("b")) == {"bar"}
+    assert set(trie.keys("f")) == {"f", "foo", "foobar"}
     assert set(trie.keys("fo")) == {"foo", "foobar"}
     assert trie.keys("foobarz") == []
 

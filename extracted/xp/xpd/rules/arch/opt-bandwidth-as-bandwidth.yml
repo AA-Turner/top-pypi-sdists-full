@@ -1,0 +1,16 @@
+id: opt-bandwidth-as-bandwidth
+language: python
+severity: warning
+message: Since arch 9.0 $K uses opt_bandwidth minus 1 as its bandwidth, so passing opt_bandwidth back gives another estimate. Bartlett gave a long run variance of 0.5245 on its own and 0.5158 with bandwidth=opt_bandwidth. Write bandwidth=$E.bandwidth to repeat the estimate.
+rule:
+  kind: keyword_argument
+  all:
+    - has: { field: name, regex: '^bandwidth$' }
+    - has: { field: value, kind: attribute, pattern: $E.opt_bandwidth }
+    - inside:
+        kind: argument_list
+        inside:
+          kind: call
+          has: { field: function, pattern: $K, regex: '(^|\.)(Bartlett|Gallant|NeweyWest|Parzen|ParzenCauchy|ParzenGeometric|ParzenRiesz|TukeyHamming|TukeyHanning|TukeyParzen)$' }
+fix: bandwidth=$E.bandwidth
+metadata: { fix: unsafe, since: "9.0" }

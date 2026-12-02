@@ -1,0 +1,98 @@
+id: fit-on-test
+language: python
+severity: error
+message: This fits on the test rows, so a score on those rows says nothing about new data. A model fitted this way scored 0.997 AUC on data with no signal. Fit on the training rows.
+rule:
+  any:
+    - pattern: $S.fit($X, $Y)
+    - pattern: $S.fit($X, $Y, $$$REST)
+constraints:
+  X: { regex: '(?i)(^|[^a-z])test([^a-z]|$)', not: { any: [{ regex: '(?i)train|_and_|_all|full|combined|concat|append|stack|r_\[' }, { has: { stopBy: end, kind: string, regex: '(?i)test' } }] } }
+  Y: { not: { kind: keyword_argument } }
+  S: { not: { regex: '(?i)permutation' } }
+---
+id: fit-on-test
+language: python
+severity: error
+message: partial_fit on the test rows trains the model on them, so a score on those rows says nothing about new data. It scored 0.924 AUC on data with no signal. Call partial_fit on the training rows only.
+rule:
+  pattern: $S.partial_fit($X, $$$REST)
+constraints:
+  X: { regex: '(?i)(^|[^a-z])(test|holdout)([^a-z]|$)|(^|(^|[^a-z])(x|y|df|data)_)(val|valid|validation)([^a-z]|$)', not: { any: [{ regex: '(?i)train|concat|append|stack|r_\[' }, { has: { stopBy: end, kind: string, regex: '(?i)test' } }] } }
+---
+id: fit-on-test
+language: python
+severity: info
+message: fit_transform on test data learns from the test rows, so the same value can get another code or scale than in training. Call $S.transform($X) on the object that was fitted on the training data.
+rule:
+  pattern: $S.fit_transform($X)
+constraints:
+  X: { regex: '(?i)(^|[^a-z])(test|holdout)([^a-z]|$)|(^|(^|[^a-z])(x|y|df|data)_)(val|valid|validation)([^a-z]|$)', not: { any: [{ regex: '(?i)train|concat|append|stack|r_\[' }, { has: { stopBy: end, kind: string, regex: '(?i)test' } }] } }
+  S: { not: { kind: call }, regex: '(?i)scal|^(sc|ss|st|si|simp|le|lbl|enc|ohe|tf|cv)$|imput|encod|tfidf|vectori' }
+fix: $S.transform($X)
+metadata: { fix: unsafe }
+---
+id: fit-on-test
+language: python
+severity: info
+message: fit_transform on test data learns from the test rows. Fit the step on the training data, keep it, and call transform here.
+rule:
+  pattern: $S.fit_transform($X)
+  not: { matches: label-step }
+constraints:
+  X: { regex: '(?i)(^|[^a-z])(test|holdout)([^a-z]|$)|(^|(^|[^a-z])(x|y|df|data)_)(val|valid|validation)([^a-z]|$)', not: { any: [{ regex: '(?i)train|concat|append|stack|r_\[' }, { has: { stopBy: end, kind: string, regex: '(?i)test' } }] } }
+  S: { kind: call, regex: '^[\w.]*(Scaler|Imputer|Encoder|Vectorizer|QuantileTransformer|PowerTransformer|KBinsDiscretizer)\(' }
+utils:
+  label-step:
+    any:
+      - has: { field: function, has: { field: object, kind: call, regex: '^[\w.]*(LabelBinarizer|MultiLabelBinarizer)\(' } }
+      - all:
+          - has: { field: function, has: { field: object, kind: call, regex: '^[\w.]*LabelEncoder\(' } }
+          - inside: { kind: argument_list }
+      - inside:
+          any: [{ kind: block }, { kind: module }]
+          stopBy: end
+          has: { kind: expression_statement, has: { kind: assignment, all: [{ has: { field: left, pattern: $S } }, { has: { field: right, kind: call, regex: '^[\w.]*(LabelBinarizer|MultiLabelBinarizer)\(' } }] } }
+---
+id: fit-on-test
+language: python
+severity: info
+message: fit_transform on test data learns from the test rows and their labels. Call $S.transform($X) on the object that was fitted on the training data.
+rule:
+  pattern: $S.fit_transform($X, $$$REST)
+constraints:
+  X: { regex: '(?i)(^|[^a-z])(test|holdout)([^a-z]|$)|(^|(^|[^a-z])(x|y|df|data)_)(val|valid|validation)([^a-z]|$)', not: { any: [{ regex: '(?i)train|concat|append|stack|r_\[' }, { has: { stopBy: end, kind: string, regex: '(?i)test' } }] } }
+  S: { not: { kind: call }, regex: '(?i)encod|^(enc|te)$|select|kbest|rfe' }
+fix: $S.transform($X)
+metadata: { fix: unsafe }
+---
+id: fit-on-test
+language: python
+severity: info
+message: fit_transform on test data learns from the test rows and their labels. Call transform on the object that was fitted on the training data.
+rule:
+  pattern: $S.fit_transform($X, $$$REST)
+constraints:
+  X: { regex: '(?i)(^|[^a-z])(test|holdout)([^a-z]|$)|(^|(^|[^a-z])(x|y|df|data)_)(val|valid|validation)([^a-z]|$)', not: { any: [{ regex: '(?i)train|concat|append|stack|r_\[' }, { has: { stopBy: end, kind: string, regex: '(?i)test' } }] } }
+  S: { kind: call, regex: '(?i)encod|^(enc|te)$|select|kbest|rfe' }
+---
+id: fit-on-test
+language: python
+severity: info
+message: This fits $S on the test rows, so the same value can get another scale or code than in training. Fit $S on the training rows and call transform on the test rows.
+rule:
+  pattern: $S.fit($X)
+  not: { matches: label-step }
+constraints:
+  X: { regex: '(?i)(^|[^a-z])test([^a-z]|$)', not: { any: [{ regex: '(?i)train|concat|append|stack|r_\[' }, { has: { stopBy: end, kind: string, regex: '(?i)test' } }] } }
+utils:
+  label-step:
+    any:
+      - has: { field: function, has: { field: object, kind: call, regex: '^[\w.]*(LabelBinarizer|MultiLabelBinarizer)\(' } }
+      - all:
+          - has: { field: function, has: { field: object, kind: call, regex: '^[\w.]*LabelEncoder\(' } }
+          - inside: { kind: argument_list }
+      - inside:
+          any: [{ kind: block }, { kind: module }]
+          stopBy: end
+          has: { kind: expression_statement, has: { kind: assignment, all: [{ has: { field: left, pattern: $S } }, { has: { field: right, kind: call, regex: '^[\w.]*(LabelBinarizer|MultiLabelBinarizer)\(' } }] } }

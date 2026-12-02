@@ -8,6 +8,7 @@ import re
 import socket
 import threading
 import time
+from pathlib import Path
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping
 from .vocab import HashMode, Identity
@@ -48,6 +49,7 @@ class Prepared:
     manifest: Manifest | None = None
     #: The local file or folder, or None for a remote uri.
     local: str | None = None
+    file_path: str | None = None
 
 
 def to_local_path(uri: str | None) -> str | None:
@@ -146,7 +148,14 @@ def prepare(
         meta=meta,
         manifest=manifest,
         local=local,
+        file_path=None if is_dir else _get_relative_file_path(local),
     )
+
+
+def _get_relative_file_path(local: str) -> str:
+    file = Path(local)
+    root = Path.cwd()
+    return file.relative_to(root).as_posix() if file.is_relative_to(root) else file.name
 
 
 def _hash_local(
@@ -215,7 +224,16 @@ def _fresh_budget() -> list[int]:
     return [inputs.RUN_HASH_BUDGET_BYTES]
 
 
-def run_file_spec(run_id: str, name: str, prepared: Prepared) -> dict:
+def get_dataset_display_meta(prepared: Prepared, display_name: str) -> dict:
+    display = {"display_name": display_name}
+    if prepared.file_path is not None:
+        display["file_path"] = prepared.file_path
+    return {**prepared.meta, "dataset_display": display}
+
+
+def run_file_spec(
+    run_id: str, name: str, prepared: Prepared, *, display_name: str | None = None
+) -> dict:
     """`run_file` in `POST /v1/catalog/datasets`: the producing run's file."""
     return {
         "run_id": run_id,
@@ -224,7 +242,7 @@ def run_file_spec(run_id: str, name: str, prepared: Prepared) -> dict:
         "content_hash": prepared.content_hash,
         "size_bytes": prepared.size_bytes,
         "identity": prepared.identity,
-        "meta": dict(prepared.meta),
+        "meta": get_dataset_display_meta(prepared, display_name) if display_name is not None else dict(prepared.meta),
     }
 
 
@@ -279,14 +297,19 @@ def registration_body(
     sources: Iterable[Any] = (),
     publish: bool = False,
     description: str | None = None,
+    display_name: str | None = None,
     composition: list[dict] | None = None,
+    step: Mapping[str, Any] | None = None,
 ) -> dict:
     """The `POST /v1/catalog/datasets` body: exactly one of ``run_file``,
-    ``reference`` or ``hosted``."""
+    ``reference`` or ``hosted``. ``step`` (`{name, project_id, inputs}`) records
+    a data step on a project as the version's maker: never with a run."""
     given = [k for k, v in (("run_file", run_file), ("reference", reference), ("hosted", hosted)) if v]
     if len(given) != 1:
         raise CatalogRefused("a registration names exactly one of run_file, reference or hosted")
     body: dict[str, Any] = {"name": check_name(name), given[0]: run_file or reference or hosted}
+    if display_name is not None:
+        body["display_name"] = display_name
     if reference:
         from probe.sdk.catalog.catalog import _refuse_credential  # call time: catalog imports this module
 
@@ -316,4 +339,9 @@ def registration_body(
         body["description"] = description
     if composition:
         body["composition"] = composition
+    if step:
+        if run_file or (hosted or {}).get("run_id") or composition:
+            raise CatalogRefused("a step and a run: pick one")
+        body["step"] = {"name": str(step["name"]), "project_id": str(step["project_id"]),
+                        "inputs": [str(ref) for ref in step["inputs"]]}
     return body

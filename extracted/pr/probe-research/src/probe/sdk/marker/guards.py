@@ -43,7 +43,9 @@ WRITE_GROUPS = frozenset(
         "version",
         # The data catalog (data-catalog C5): `source add`, `dataset add|use`
         # and `checkpoint use` record; `list`, `show` and `download` read.
+        # `eval register` records an eval version as `source add` does (D3).
         "source",
+        "eval",
         "dataset",
         "checkpoint",
         # A project's or experiment's summary and its Metrics-center visuals,
@@ -108,6 +110,8 @@ READ_VERBS = frozenset(
         "team",
         "check",
         "reproduce",
+        # `probe run config` prints a run's effective config (`--file` the kept file).
+        "config",
         # `probe notes checkout` pulls a note into a local file; the edit lands
         # later through `push`. `audit-advisory` prints the note-size nudge the
         # `note_audit` hook shows.
@@ -210,8 +214,8 @@ HELP_FLAGS = frozenset({HELP_FLAG, "-h"})
 #: to the CLI's tree.
 UNKNOWN_OPTIONS_PASSED = frozenset(
     {"exec", "docs", "cli search", "daemon worker", "daemon override", "daemon session", "daemon task", "run resume",
-     # The removed W&B imports take any old argv and only print what replaced them (#5245).
-     "wandb import-local", "wandb import-hosted", "client check"}
+     # The removed W&B imports and trial reads take any old argv and only print what replaced them (#5245).
+     "wandb import-local", "wandb import-hosted", "client check", "trial list", "trial get", "trial set"}
 )
 
 
@@ -245,7 +249,7 @@ def _may_pass_options_on(args: "list[str]") -> bool:
 NO_VALUE_OPTIONS = frozenset({
     "--accept-env", "--after-install", "--agent-rules", "--all", "--allow-mismatch",
     "--allow-missing", "--allow-write", "--ascii", "--async", "--auto-update", "--background",
-    "--backup-unsent", "--brief", "--cancel", "--capture", "--chats-all", "--check", "--clear",
+    "--backup-unsent", "--branches", "--brief", "--cancel", "--capture", "--chats-all", "--check", "--clear",
     "--clear-dead-end", "--curve", "--derived", "--detached-launcher", "--device", "--direct",
     "--directed", "--discard-unsent", "--down", "--dry-run", "--endpoint-only", "--experimental",
     "--failing", "--files", "--fix", "--follow", "--force", "--from-evals", "--full", "--held",
@@ -285,18 +289,19 @@ def is_help_flag(word: str, args: "list[str]") -> bool:
 #: `docs` reads Probe's own docs, not the team's record: a read so that `off`
 #: refuses it as it refuses `paper find`.
 READ_GROUPS = frozenset(
-    {"metrics", "series", "get", "bundle", "events", "coordinates", "shared", "provenance", "docs", "samples", "watch"}
+    {"metrics", "series", "get", "bundle", "events", "coordinates", "shared", "provenance", "docs", "episodes", "samples",
+     "watch"}
 )
 
 #: Commands inside a `READ_GROUPS` group that record rather than print:
 #: `metrics backfill` stores a derived curve, `shared add` uploads into the
 #: team's Shared folder, `shared share|unshare` move a file into or out of it,
-#: `samples export` writes a file and can register it as a dataset, `samples cancel|retry`
-#: ask a running sample's producer to stop or rerun it, `samples proxy` records a run's samples.
-#: Read as reads, `read` let them through.
+#: `episodes export` writes a file and can register it as a dataset, `episodes cancel|retry`
+#: ask a running rollout's producer to stop or rerun it, `episodes proxy` records a run's rollouts
+#: (`samples ...`: the group's old name, hidden one release). Read as reads, `read` let them through.
 READ_GROUP_WRITES = frozenset(
-    {"metrics backfill", "shared add", "shared share", "shared unshare", "samples export", "samples cancel",
-     "samples retry", "samples proxy"}
+    {"metrics backfill", "shared add", "shared share", "shared unshare", "episodes export", "episodes cancel",
+     "episodes retry", "episodes proxy", "samples export", "samples cancel", "samples retry", "samples proxy"}
 )
 
 #: ...and the ones that remove: cleanup, never refused, as `REMOVAL_VERBS` is in
@@ -340,12 +345,15 @@ DAEMON_AGENT_WRITES = frozenset(
         "run send",
         # Declaring a metric range on the agent's own run (the profile admits it, DAEMON_PROFILE_ALLOWED).
         "run expect",
-        # ...and of its RL samples (rl-next W34): stop or rerun one; the rollout proxy sidecar (W35) a
-        # launch starts beside its harness.
+        # ...and of its RL rollouts (rl-next W34): stop or rerun one; the rollout proxy sidecar (W35) a
+        # launch starts beside its harness. `samples`: the group's old name, hidden one release.
+        "episodes cancel",
+        "episodes retry",
         "samples cancel",
         "samples retry",
         # Relaunching a run from its checkpoint (agentic W&B C.2): a launch, like `exec`.
         "run resume",
+        "episodes proxy",
         "samples proxy",
         "span add",
         "trial add",
@@ -565,7 +573,8 @@ DAEMON_PROFILE_ALLOWED = frozenset(
      "access-group list", "notes sync", "agent-rules refresh", "draft edit",
      "file preview", "feedback flush", "feedback install", "capy sync", "capy disconnect", "session owed", "session home show",
      "pin add", "pin list", "pin rm", "client check",
-     "compute nodes", "compute node", "compute clusters",
+     "compute nodes", "compute node", "compute clusters", "compute queue", "compute idle", "compute usage",
+     "compute history", "compute run",
      # EXPERIMENT (research-os compute_messages.py): the guarded last step a Probe compute
      # directive allows -- frees a GPU held by a job of THIS session, nothing else.
      "compute job stop", "compute job show", "compute job save", "compute reply"}
@@ -593,15 +602,23 @@ _SETS_BY_ARGUMENT = "workspace limit"
 #: The team's tables are `DAEMON_PROFILE_TABLE_READS`; searches across the team's
 #: work (`series latest`, `artifact list`, `provenance`, `commits`) stay the daemon's,
 #: through `probe ask`.
-#: An RL run's samples and best checkpoint are its own (`instrument-code` checks the
-#: capture of a run before its long launch); `samples export` writes, so it stays out.
+#: An RL run's episodes and best checkpoint are its own (`instrument-code` checks the
+#: capture of a run before its long launch); `episodes export` writes, so it stays out.
+#: `samples ...`: the group's old name, hidden one release.
 DAEMON_PROFILE_RUN_READS = frozenset(
-    {"run get", "run series", "run metrics", "run inputs", "run upstream", "run reproduce", "run edits",
+    {"run get", "run series", "run metrics", "run inputs", "run upstream", "run reproduce", "run config", "run edits",
      "run commands", "run logs", "get",
      "bundle", "events", "metrics wide", "metrics plot", "metrics export", "metrics grouped",
-     "span list", "span get", "trial list", "trial get", "artifact tree", "artifact versions",
-     "snapshot-show", "samples capture", "samples stats", "samples list", "samples show", "samples logs",
-     "samples tokens", "samples tasks", "samples task", "samples weights", "samples compare", "checkpoint best",
+     "span list", "span get", "artifact tree", "artifact versions",
+     # The removed trial reads only print their replacement (`probe span get`); admitting them
+     # lets that hint reach a daemon-profile agent instead of a refusal.
+     "trial list", "trial get",
+     "snapshot-show", "episodes capture", "episodes stats", "episodes branches", "episodes branch", "episodes logs",
+     "episodes tokens", "episodes tasks", "episodes task", "episodes weights", "episodes compare", "checkpoint best",
+     "episodes live", "episodes tail", "episodes commands", "episodes points", "episodes list", "episodes episode",
+     "episodes hardware", "episodes failures", "episodes verdict",
+     "samples capture", "samples stats", "samples list", "samples show", "samples logs",
+     "samples tokens", "samples tasks", "samples task", "samples weights", "samples compare",
      "samples live", "samples tail", "samples commands", "samples points"}
 )
 
@@ -1331,7 +1348,8 @@ def grants_auto(args: "list[str]") -> "str | None":
 #: run, run with no flag; what changes the team's machines or their enrollment credentials runs with
 #: `--directed` (the person said yes to it), outside an inline chat. The daemon's own process never
 #: runs any of it: those commands are SETUP in its command rules (`command_rules.OWNERS`).
-COMPUTE_READS = frozenset({"compute nodes", "compute node", "compute clusters", "compute enroll-token list"})
+COMPUTE_READS = frozenset({"compute nodes", "compute node", "compute clusters", "compute queue", "compute idle",
+                           "compute usage", "compute history", "compute run", "compute enroll-token list"})
 COMPUTE_CHANGES = frozenset(
     {"compute connect", "compute disconnect", "compute enroll-token create", "compute enroll-token revoke"})
 #: ...and the change whose `--dry-run`, or no `--target`, only detects targets and prints each plan.

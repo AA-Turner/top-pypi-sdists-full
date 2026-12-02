@@ -1,0 +1,566 @@
+//! The rule catalog of one project: the packs that ship with xpd, the project's own rules, and
+//! xpd's rule about suppression comments. `xpd check`, `xpd rules`, the hook and the language
+//! server all read their rules from it.
+
+mod local;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use crate::severity::Severity;
+use anyhow::{Context, Result, bail};
+use ast_grep_language::SupportLang;
+use serde_json::{Value, json};
+
+pub(crate) use self::local::LocalProject;
+use crate::category::{Categories, Category, Policy, RuleCategory};
+
+/// Loads bundled and optional project category policies into a [`Categories`] resolver.
+pub(crate) fn load_categories(config: Option<&Path>) -> Result<Categories> {
+    let bundled = pack::category_policies()?;
+    let mut project = BTreeMap::<String, Policy>::new();
+    if let Some(config) = config {
+        for (package, policy) in LocalProject::category_policies(config)? {
+            project.entry(package).or_insert(policy);
+        }
+    }
+    Ok(Categories::from_policies(bundled, project))
+}
+
+/// Loads category policies for the current working directory.
+pub(crate) fn current_categories() -> Result<Categories> {
+    let config = LocalProject::find(&std::env::current_dir()?)?;
+    load_categories(config.as_deref())
+}
+use crate::fix_safety::Applicability;
+use crate::pack::{self, Pack, PackageCheck};
+use crate::package_check;
+use crate::rule::Rule;
+use crate::rule_id::RuleId;
+use crate::style::{Mark, Style};
+use crate::venv::Distributions;
+use crate::version::Version;
+
+/// The rules of one project for one set of installed libraries.
+#[derive(Debug)]
+pub(crate) struct Catalog {
+    /// The embedded packs in name order, then the project's packs, then xpd's own pack. A
+    /// scan reports the issues at one place in this order.
+    pub(crate) packs: Vec<Arc<Pack>>,
+    /// The project whose rules the catalog holds beside the embedded ones.
+    pub(crate) project: Option<LocalProject>,
+    /// Effective reporting style applied to all packs in this catalog.
+    pub(crate) style: Style,
+    /// Installed versions of the packages present in this catalog.
+    versions: HashMap<String, Version>,
+    /// Active rule and severity filter applied without cloning compiled packs.
+    filters: Filters,
+}
+
+/// Which rules of a catalog a run uses.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Filters {
+    /// When not empty, only the rules and package checks that one entry names: a package such
+    /// as `pandas`, a rule such as `chained-assignment`, or both as
+    /// `pandas/chained-assignment`.
+    pub(crate) rules: Vec<String>,
+    /// The lowest severity that still runs.
+    pub(crate) severity: Option<Severity>,
+}
+
+impl Filters {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.rules.is_empty() && self.severity.is_none()
+    }
+
+    fn keeps(&self, package: &str, id: &str, severity: Severity) -> bool {
+        (self.rules.is_empty()
+            || self
+                .rules
+                .iter()
+                .any(|selector| names(selector, package, id)))
+            && self.severity.is_none_or(|lowest| severity >= lowest)
+    }
+
+    /// Returns the embedded pack modules that `self.rules` can match, or `None` when a bare rule
+    /// selector requires inspecting every embedded pack.
+    fn embedded_modules<'a>(&'a self, local: &'a [Pack]) -> Option<HashSet<&'a str>> {
+        if self.rules.is_empty() {
+            return None;
+        }
+        let mut modules = HashSet::new();
+        for selector in &self.rules {
+            if let Some((package, _)) = selector.split_once('/') {
+                modules.insert(package);
+            } else if pack::has_embedded_module(selector) {
+                modules.insert(selector.as_str());
+            } else {
+                return None;
+            }
+        }
+        for pack in local {
+            if pack::has_embedded_module(&pack.module) {
+                modules.insert(pack.module.as_str());
+            }
+        }
+        Some(modules)
+    }
+}
+
+fn names(selector: &str, package: &str, id: &str) -> bool {
+    match selector.split_once('/') {
+        Some((in_package, rule)) => in_package == package && rule == id,
+        None => selector == package || selector == id,
+    }
+}
+
+/// Which local rule languages a workflow is allowed to compile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LocalRuleLanguages {
+    All,
+    Ledger,
+}
+
+impl LocalRuleLanguages {
+    /// Whether local rules may be compiled and run for this source language.
+    pub(crate) fn allows(self, language: SupportLang) -> bool {
+        self == Self::All
+            || !(crate::javascript::is_js_ts(language)
+                || matches!(language, SupportLang::Go | SupportLang::Rust))
+    }
+}
+
+impl Catalog {
+    pub(crate) fn config(root: &Path, given: Option<&Path>) -> Result<Option<PathBuf>> {
+        given.map_or_else(
+            || LocalProject::find(root),
+            |path| Ok(Some(path.to_path_buf())),
+        )
+    }
+
+    pub(crate) fn load(
+        config: Option<&Path>,
+        installed: Option<&Distributions>,
+        style: Style,
+    ) -> Result<Self> {
+        match config {
+            Some(config) => Self::load_config(config, installed, style),
+            None => Self::embedded(installed, style),
+        }
+    }
+
+    /// Loads the project catalog, compiling only embedded packs that `filters` can match.
+    pub(crate) fn load_filtered(
+        config: Option<&Path>,
+        installed: Option<&Distributions>,
+        style: Style,
+        languages: LocalRuleLanguages,
+        filters: &Filters,
+    ) -> Result<Self> {
+        let (local, project) = match config {
+            Some(config) if languages == LocalRuleLanguages::All => {
+                let (project, packs) = LocalProject::read(config)?;
+                (packs, Some(project))
+            }
+            Some(config) => {
+                let (project, packs) = LocalProject::read_with_languages(config, languages)?;
+                (packs, Some(project))
+            }
+            None => (Vec::new(), None),
+        };
+        Self::assemble_filtered(local, project, installed, style, filters)
+    }
+
+    /// The catalog for the project of the project file `config`.
+    pub(crate) fn load_config(
+        config: &Path,
+        installed: Option<&Distributions>,
+        style: Style,
+    ) -> Result<Self> {
+        Self::load_filtered(
+            Some(config),
+            installed,
+            style,
+            LocalRuleLanguages::All,
+            &Filters::default(),
+        )
+    }
+
+    /// The catalog of the rules that ship with xpd, whatever project the run is in.
+    pub(crate) fn embedded(installed: Option<&Distributions>, style: Style) -> Result<Self> {
+        Self::embedded_filtered(installed, style, &Filters::default())
+    }
+
+    /// The embedded catalog, compiling only the packs that `filters` can match.
+    pub(crate) fn embedded_filtered(
+        installed: Option<&Distributions>,
+        style: Style,
+        filters: &Filters,
+    ) -> Result<Self> {
+        Self::assemble_filtered(Vec::new(), None, installed, style, filters)
+    }
+
+    pub(crate) fn embedded_pack(
+        module: &str,
+        installed: Option<&Distributions>,
+        style: Style,
+    ) -> Result<Self> {
+        let pack = pack::embedded_pack(module)?;
+        let versions = installed_pack_versions(std::slice::from_ref(&pack), installed);
+        Ok(Self {
+            packs: vec![pack],
+            project: None,
+            style,
+            versions,
+            filters: Filters::default(),
+        })
+    }
+
+    fn assemble_filtered(
+        local: Vec<Pack>,
+        project: Option<LocalProject>,
+        installed: Option<&Distributions>,
+        style: Style,
+        filters: &Filters,
+    ) -> Result<Self> {
+        let mut packs = match filters.embedded_modules(&local) {
+            Some(modules) => pack::embedded_selected(&modules),
+            None => pack::embedded(),
+        }
+        .context("invalid embedded rules")?;
+        packs.extend(local.into_iter().map(Arc::new));
+        if filters.is_empty() {
+            packs.push(Pack::suppressions()?);
+        }
+        let mut sources = DeclaredSources::default();
+        for rule in packs.iter().flat_map(|pack| &pack.rules) {
+            if let Some(first) = sources.record(rule) {
+                bail!(
+                    "the rule {} is in {} and in {}",
+                    rule.id,
+                    first.display(),
+                    rule.source().display()
+                );
+            }
+        }
+        let versions = installed_pack_versions(&packs, installed);
+        let mut catalog = Self {
+            packs,
+            project,
+            style,
+            versions,
+            filters: Filters::default(),
+        };
+        catalog.select(filters)?;
+        Ok(catalog)
+    }
+
+    fn rule_is_version_active(&self, pack: &Pack, rule: &Rule) -> bool {
+        rule_applies_to_version(rule, self.versions.get(&pack.module))
+    }
+
+    /// Rules of `pack` that are active for the installed version and current filters.
+    pub(crate) fn active_rules<'a>(&'a self, pack: &'a Pack) -> impl Iterator<Item = &'a Rule> {
+        let version = self.versions.get(&pack.module);
+        pack.rules
+            .iter()
+            .filter(move |rule| rule_matches(pack, rule, version, self.style, &self.filters))
+    }
+
+    /// Versioned-out rules of `pack` that still consume suppression comments.
+    pub(crate) fn inactive_rules<'a>(&'a self, pack: &'a Pack) -> impl Iterator<Item = &'a Rule> {
+        let version = self.versions.get(&pack.module);
+        pack.rules
+            .iter()
+            .filter(move |rule| !rule_applies_to_version(rule, version))
+    }
+
+    /// Package checks of `pack` that match the current filters.
+    pub(crate) fn active_package_checks<'a>(
+        &'a self,
+        pack: &'a Pack,
+    ) -> impl Iterator<Item = &'a PackageCheck> {
+        pack.package_checks.iter().filter(|check| {
+            self.filters
+                .keeps(&pack.module, &check.id, package_check::SEVERITY)
+        })
+    }
+
+    /// Keeps the rules and package checks that `filters` select. A filtered catalog no longer
+    /// reports unused suppression comments, because a comment may be for a rule that is left
+    /// out of the run.
+    fn select(&mut self, filters: &Filters) -> Result<()> {
+        if filters.is_empty() {
+            return Ok(());
+        }
+        self.packs
+            .retain(|pack| pack.unused_suppression().is_none());
+        for selector in &filters.rules {
+            let known = self.packs.iter().any(|pack| {
+                let checks = pack.package_checks.iter().map(|check| check.id.as_str());
+                let mut ids = pack
+                    .rules
+                    .iter()
+                    .filter(|rule| self.rule_is_version_active(pack, rule))
+                    .map(|rule| rule.id.name())
+                    .chain(checks);
+                ids.any(|id| names(selector, &pack.module, id))
+            });
+            if !known {
+                bail!("no rule or package is named {selector}. `xpd rules` lists them");
+            }
+        }
+        self.filters = filters.clone();
+        let Self {
+            packs,
+            style,
+            versions,
+            filters: active_filters,
+            ..
+        } = self;
+        let style = *style;
+        packs.retain(|pack| {
+            let version = versions.get(&pack.module);
+            pack.rules
+                .iter()
+                .any(|rule| rule_matches(pack, rule, version, style, active_filters))
+                || pack.package_checks.iter().any(|check| {
+                    active_filters.keeps(&pack.module, &check.id, package_check::SEVERITY)
+                })
+        });
+        Ok(())
+    }
+
+    /// Checks an editor's rule document with the project's utilities and declared IDs.
+    pub(crate) fn validate_document(&self, path: &Path, text: &str) -> Result<()> {
+        let Some(project) = &self.project else {
+            return Ok(());
+        };
+        let rules = project.check_document(path, text)?;
+        let mut sources = DeclaredSources::default();
+        for rule in self.packs.iter().flat_map(|pack| &pack.rules) {
+            let _ = sources.record(rule);
+        }
+        for rule in &rules {
+            if let Some(other) = sources.record(rule) {
+                bail!(
+                    "duplicate rule id in {}: the rule {} is also in {}",
+                    rule.source().display(),
+                    rule.id,
+                    other.display()
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct DeclaredSources<'a>(HashMap<&'a RuleId, &'a Path>);
+
+impl<'a> DeclaredSources<'a> {
+    fn record(&mut self, rule: &'a Rule) -> Option<&'a Path> {
+        let first = *self
+            .0
+            .entry(&rule.declared_id)
+            .or_insert_with(|| rule.source());
+        (first != rule.source()).then_some(first)
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum HelpLink {
+    Url(String),
+    File(std::path::PathBuf),
+}
+
+impl Catalog {
+    pub(crate) fn help(&self, id: &RuleId) -> Option<(&str, Option<HelpLink>)> {
+        let name = id.name();
+        let find = |rule: &&Rule| {
+            if id.source().is_some() {
+                rule.id == *id
+            } else {
+                rule.id.name() == name
+            }
+        };
+        let (pack, rule) = self
+            .packs
+            .iter()
+            .filter(|pack| pack.module == id.package())
+            .find_map(|pack| {
+                let rule = self.active_rules(pack).find(find);
+                (rule.is_some() || (id.source().is_none() && pack.doc(name).is_some()))
+                    .then_some((pack, rule))
+            })?;
+        let doc = pack.doc(name).or_else(|| {
+            rule.map(|rule| rule.config.note.as_deref().unwrap_or(&rule.config.message))
+        })?;
+        let url = pack
+            .page(name)
+            .or_else(|| rule.and_then(|rule| rule.config.url.clone()));
+        let link = url
+            .map(HelpLink::Url)
+            .or_else(|| rule.map(|rule| HelpLink::File(rule.source().to_owned())));
+        Some((doc, link))
+    }
+}
+
+/// One rule as the catalog lists it. A rule file may hold several documents with the same id,
+/// one for each form the rule matches, and the catalog lists them as one rule: the highest
+/// severity of its documents, the message of its first, the least safe fix, and the lowest
+/// `since`, which is no version at all when one document applies to every version.
+#[derive(Debug)]
+pub(crate) struct Entry<'a> {
+    pub(crate) id: RuleId,
+    category: RuleCategory,
+    /// The severity that the catalog's run reports the rule with.
+    severity: Severity,
+    /// What `metadata.style` marks the rule as. `None` for a rule that is not about style.
+    style: Option<Mark>,
+    /// The severity without a style setting, and the one with `style = "strict"`.
+    by_style: [Severity; 2],
+    message: &'a str,
+    /// `None` when no document of the rule has a fix.
+    fix: Option<Applicability>,
+    since: Option<&'a Version>,
+    /// The page about the rule. `None` for a local rule without `url`.
+    url: Option<String>,
+    /// The rule's Markdown, which its published page shows, or the `note` of a local rule.
+    doc: Option<&'a str>,
+}
+
+impl Entry<'_> {
+    pub(crate) fn categories(&self, policy: &Categories) -> BTreeSet<Category> {
+        self.category.resolve(policy, &self.id)
+    }
+
+    /// One line per rule, such as
+    /// `error [pandas/chained-assignment] (unsafe fix) Chained assignment writes to a copy ...`.
+    pub(crate) fn line(&self) -> String {
+        let fix = self
+            .fix
+            .map(|fix| format!(" ({} fix)", fix.as_str()))
+            .unwrap_or_default();
+        let since = self
+            .since
+            .map(|since| format!(" (since {since})"))
+            .unwrap_or_default();
+        format!(
+            "{} [{}]{fix}{since} {}",
+            self.severity, self.id, self.message
+        )
+    }
+
+    pub(crate) fn to_json(&self) -> Value {
+        json!({
+            "package": self.id.package(),
+            "rule": self.id.name(),
+            "severity": self.severity.as_str(),
+            "style": self.style.map(Mark::as_str),
+            "severities": {
+                Style::Default.as_str(): self.by_style[0].as_str(),
+                Style::Strict.as_str(): self.by_style[1].as_str(),
+            },
+            "message": self.message,
+            "fix": self.fix.map(Applicability::as_str),
+            "since": self.since.map(ToString::to_string),
+            "url": self.url,
+            "doc": self.doc,
+        })
+    }
+}
+
+impl Catalog {
+    /// Every rule of each pack and then its package checks, pack by pack.
+    pub(crate) fn entries(&self) -> Vec<Entry<'_>> {
+        let mut entries: Vec<Entry<'_>> = Vec::new();
+        for pack in &self.packs {
+            let first = entries.len();
+            let page = |id: &str| pack.page(id);
+            for rule in self.active_rules(pack) {
+                let id = rule.id.name();
+                let effective = rule.severity_under(self.style);
+                let since = rule.since.as_ref();
+                let by_style =
+                    [Style::Default, Style::Strict].map(|style| rule.severity_under(style));
+                match entries[first..]
+                    .iter_mut()
+                    .find(|entry| entry.id.name() == id)
+                {
+                    Some(entry) => {
+                        entry.severity = entry.severity.max(effective);
+                        entry.style = entry.style.or(rule.style);
+                        for (highest, severity) in entry.by_style.iter_mut().zip(by_style) {
+                            *highest = (*highest).max(severity);
+                        }
+                        entry.fix = entry.fix.max(rule.fix);
+                        entry.since = entry.since.zip(since).map(|(a, b)| a.min(b));
+                    }
+                    None => entries.push(Entry {
+                        id: rule.id.clone(),
+                        category: pack.rule_category(),
+                        severity: effective,
+                        style: rule.style,
+                        by_style,
+                        message: &rule.config.message,
+                        fix: rule.fix,
+                        since,
+                        url: page(id).or_else(|| rule.config.url.clone()),
+                        doc: pack.doc(id).or(rule.config.note.as_deref()),
+                    }),
+                }
+            }
+            entries.extend(self.active_package_checks(pack).map(|check| Entry {
+                id: RuleId::qualified(&pack.module, &check.id),
+                category: RuleCategory::Default(pack.default_category),
+                severity: package_check::SEVERITY,
+                style: None,
+                by_style: [package_check::SEVERITY, package_check::SEVERITY],
+                message: &check.message,
+                fix: None,
+                since: None,
+                url: page(&check.id),
+                doc: pack.doc(&check.id),
+            }));
+        }
+        entries
+    }
+}
+
+fn rule_applies_to_version(rule: &Rule, version: Option<&Version>) -> bool {
+    version.map_or_else(
+        || rule.applies_to_newest(),
+        |installed| rule.applies_to(installed),
+    )
+}
+
+fn rule_matches(
+    pack: &Pack,
+    rule: &Rule,
+    version: Option<&Version>,
+    style: Style,
+    filters: &Filters,
+) -> bool {
+    rule_applies_to_version(rule, version)
+        && filters.keeps(&pack.module, rule.id.name(), rule.severity_under(style))
+}
+
+fn installed_pack_versions(
+    packs: &[Arc<Pack>],
+    installed: Option<&Distributions>,
+) -> HashMap<String, Version> {
+    let Some(installed) = installed else {
+        return HashMap::new();
+    };
+    let mut versions = HashMap::new();
+    for pack in packs {
+        if let Some(version) = installed.version(&pack.module) {
+            versions
+                .entry(pack.module.clone())
+                .or_insert_with(|| version.clone());
+        }
+    }
+    versions
+}

@@ -1,0 +1,42 @@
+id: clustered-without-clusters
+language: python
+severity: error
+message: For linearmodels PanelOLS, PooledOLS, RandomEffects and FirstDifferenceOLS, cov_type="clustered" with no cluster_entity, cluster_time or clusters puts each observation in a cluster of its own, which is the robust covariance. PanelOLS on the wage panel gave the standard error 0.0413, the same as cov_type="robust", against 0.0494 with cluster_entity=True. Add cluster_entity=True to cluster by entity.
+rule:
+  kind: call
+  all:
+    - { has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(cov_type)$' } }, { has: { field: value, kind: string, regex: '^[a-zA-Z]*["'']+(?i:clustered|one-way)["'']+$' } }] } } }
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - not: { has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(cluster_entity|cluster_time|clusters)$' } }] } } }
+    - not: { has: { field: arguments, has: { any: [{ kind: dictionary_splat }, { kind: list_splat }] } } }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(PanelOLS|PooledOLS|RandomEffects|FirstDifferenceOLS)$' }] }
+---
+id: clustered-without-clusters
+language: python
+severity: error
+message: For linearmodels OLS, IV2SLS, IVLIML, AbsorbingLS, SUR and IV3SLS, cov_type="clustered" with no clusters puts each observation in a cluster of its own, which is the robust covariance. IV2SLS on the mroz data gave the standard error 0.4277, the same as cov_type="robust". Pass clusters= with the group of each observation.
+rule:
+  kind: call
+  all:
+    - { has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(cov_type)$' } }, { has: { field: value, kind: string, regex: '^[a-zA-Z]*["'']+(?i:clustered|one-way)["'']+$' } }] } } }
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - not: { has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(cluster_entity|cluster_time|clusters)$' } }] } } }
+    - not: { has: { field: arguments, has: { any: [{ kind: dictionary_splat }, { kind: list_splat }] } } }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(IVLIML|AbsorbingLS|IV3SLS)$' }, { all: [{ regex: '(^|\.)(OLS|IV2SLS|SUR)$' }, { matches: from-linearmodels }] }] }
+---
+id: clustered-without-clusters
+language: python
+severity: error
+message: In linearmodels, IVGMM, IVGMMCUE and IVJIVE require clusters for cov_type="clustered", and without them fit raises TypeError. Pass clusters= with the group of each observation.
+rule:
+  kind: call
+  all:
+    - { has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(cov_type)$' } }, { has: { field: value, kind: string, regex: '^[a-zA-Z]*["'']+(?i:clustered|one-way)["'']+$' } }] } } }
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - not: { has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(cluster_entity|cluster_time|clusters)$' } }] } } }
+    - not: { has: { field: arguments, has: { any: [{ kind: dictionary_splat }, { kind: list_splat }] } } }
+    - not: { matches: expected-to-raise }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(IVGMMCUE|IVJIVE)$' }, { all: [{ regex: '(^|\.)(IVGMM)$' }, { matches: from-linearmodels }] }] }

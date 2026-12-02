@@ -1,0 +1,17 @@
+identifiers:
+  cnames: []
+  ips: []
+  nameservers: []
+  not_cnames: []
+matcher_rule:
+  matchers:
+  - condition: and
+    part: body
+    type: word
+    words:
+    - If you need specifics, here's the error
+    - Domain not found
+  matchers-condition: and
+mode: http
+service_name: gitbook takeover detection
+source: nucleitemplates

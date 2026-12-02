@@ -158,7 +158,7 @@ LINTER_RULE_NODE_TYPES = {
     TooManyReturnsRule: (ast.FunctionDef, ast.AsyncFunctionDef),
     BooleanTrapRule: (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef),
     BroadExceptionRule: (ast.ExceptHandler,),
-    MissingNetworkTimeoutRule: (ast.Call,),
+    MissingNetworkTimeoutRule: (ast.Module, ast.Call),
     NoEffectStatementRule: (ast.Module, ast.Expr),
     GodFileRule: (ast.Module,),
     GodClassRule: (ast.Module, ast.ClassDef),
@@ -435,12 +435,14 @@ def _scan_typescript_like_file(
     *,
     enable_quality_rules: bool,
     enable_danger_rules: bool,
+    project_root=None,
 ):
     return scan_typescript_file(
         file,
         cfg,
         enable_quality_rules=enable_quality_rules,
         enable_danger_rules=enable_danger_rules,
+        project_root=project_root,
         _include_analysis_metadata=True,
     )
 
@@ -476,7 +478,12 @@ def _scan_php_file(file, cfg, *, enable_danger_rules: bool, **_options):
 
 
 def _scan_rust_file(
-    file, cfg, *, enable_danger_rules: bool, enable_quality_rules: bool, **_options
+    file,
+    cfg,
+    *,
+    enable_danger_rules: bool,
+    enable_quality_rules: bool,
+    project_root=None,
 ):
     return scan_rust_file(
         file,
@@ -484,6 +491,7 @@ def _scan_rust_file(
         enable_danger_rules=enable_danger_rules,
         enable_quality_rules=enable_quality_rules,
         _include_analysis_metadata=True,
+        project_root=project_root,
     )
 
 
@@ -504,10 +512,15 @@ def _scan_ruby_file(file, cfg, *, enable_danger_rules: bool, **_options):
     )
 
 
-def _scan_swift_file(file, cfg, **_options):
+def _scan_swift_file(file, cfg, *, enable_danger_rules: bool, **_options):
     from skylos.visitors.languages.swift import scan_swift_file
 
-    return scan_swift_file(file, cfg, _include_analysis_metadata=True)
+    return scan_swift_file(
+        file,
+        cfg,
+        enable_danger_rules=enable_danger_rules,
+        _include_analysis_metadata=True,
+    )
 
 
 def _scan_dart_file(file, cfg, *, enable_danger_rules: bool, **_options):
@@ -519,13 +532,15 @@ def _scan_dart_file(file, cfg, *, enable_danger_rules: bool, **_options):
 
 
 def _scan_csharp_file(
-    file, cfg, *, enable_quality_rules: bool, enable_danger_rules: bool
+    file, cfg, *, enable_quality_rules: bool, enable_danger_rules: bool,
+    csharp_route_facts=None,
 ):
     return scan_csharp_file(
         file,
         cfg,
         enable_quality_rules=enable_quality_rules,
         enable_danger_rules=enable_danger_rules,
+        route_facts=csharp_route_facts,
     )
 
 
@@ -575,6 +590,28 @@ def _scan_config_only_file(_file, cfg, **_options):
     )
 
 
+def _scan_sql_file(file, cfg, *, enable_quality_rules, enable_danger_rules, project_root=None):
+    from skylos.analysis.sql_files import analyze_sql_file
+    from skylos.reporting.listing import POSTGRESQL_SECURITY_REVIEWS
+
+    result = _scan_config_only_file(file, cfg)
+    if not (enable_quality_rules or enable_danger_rules):
+        return result
+    findings, coverage = analyze_sql_file(file, cfg, project_root)
+    result[5].sql_coverage = coverage
+    for finding in findings:
+        rule_id = finding["rule_id"]
+        if rule_id in cfg.get("ignore", ()):
+            continue
+        if rule_id in POSTGRESQL_SECURITY_REVIEWS:
+            if enable_danger_rules:
+                finding["review_item"] = {"kind": POSTGRESQL_SECURITY_REVIEWS[rule_id], "blocking": False}
+                result[7].append(finding)
+        elif enable_quality_rules:
+            result[6].append(finding)
+    return result
+
+
 NON_PYTHON_SCANNERS = (
     (TS_JS_SOURCE_EXTS, _scan_typescript_like_file),
     ((".go",), _scan_go_file),
@@ -588,6 +625,7 @@ NON_PYTHON_SCANNERS = (
     ((".cs",), _scan_csharp_file),
     (KOTLIN_SOURCE_EXTS, _scan_kotlin_file),
     (SHELL_SOURCE_EXTS, _scan_shell_file),
+    ((".sql",), _scan_sql_file),
     (SECRET_CONFIG_SUFFIXES, _scan_config_only_file),
 )
 
@@ -680,8 +718,11 @@ def scan_non_python_file(
     enable_danger_rules: bool = True,
     project_root=None,
     go_scan_scope=None,
+    csharp_route_facts=None,
 ):
     file_name = str(file)
+    if Path(file).suffix.lower() == ".sql":
+        file_name = file_name.lower()
     for suffixes, scanner in NON_PYTHON_SCANNERS:
         if file_name.endswith(suffixes):
             scope_options = (
@@ -689,6 +730,10 @@ def scan_non_python_file(
                 if scanner is _scan_go_file and go_scan_scope is not None
                 else {}
             )
+            if scanner is _scan_csharp_file:
+                scope_options["csharp_route_facts"] = csharp_route_facts
+            if scanner in (_scan_typescript_like_file, _scan_rust_file, _scan_sql_file):
+                scope_options["project_root"] = project_root
             out = scanner(
                 file,
                 cfg,

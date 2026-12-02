@@ -1,0 +1,1788 @@
+RF_001:
+  UUID: RF_001
+  Lattice:
+    FamName: RF_001
+    Class: RFCavity
+    Length: 0.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN01-SD/RF-CAV/CAV
+  Localisation:
+    S_pos: 0.0
+    Cell: 1
+QF_001:
+  UUID: QF_001
+  Lattice:
+    FamName: QF_001
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN01-AR/EM-QP/QF.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 0.0
+    Cell: 1
+SF_001:
+  UUID: SF_001
+  Lattice:
+    FamName: SF_001
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN01-AR/EM-SX/SF.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 0.4
+    Cell: 1
+BPM_001:
+  UUID: BPM_001
+  Lattice:
+    FamName: BPM_001
+    Class: Monitor
+    Length: 0.0
+    Controllable: false
+  Nomenclature:
+    TANGO: AN01-AR/DG-EPOS/BPM.01
+  Localisation:
+    S_pos: 0.5
+    Cell: 1
+COR_001:
+  UUID: COR_001
+  Lattice:
+    FamName: COR_001
+    Class: Multipole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN01-AR/EM-COR/CH.01
+    TANGO_2ND: AN01-AR/EM-COR/CV.01
+  Twin:
+    Mapping: {TANGO: B0, TANGO_2ND: A0}
+  Localisation:
+    S_pos: 0.5
+    Cell: 1
+B_001:
+  UUID: B_001
+  Lattice:
+    FamName: B_001
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN01-AR/EM-DIP/B.01
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 0.9
+    Cell: 1
+QD_001:
+  UUID: QD_001
+  Lattice:
+    FamName: QD_001
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN01-AR/EM-QP/QD.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 2.4
+    Cell: 1
+SD_001:
+  UUID: SD_001
+  Lattice:
+    FamName: SD_001
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN01-AR/EM-SX/SD.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 2.8
+    Cell: 1
+B_002:
+  UUID: B_002
+  Lattice:
+    FamName: B_002
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN01-AR/EM-DIP/B.02
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 3.3
+    Cell: 1
+QF_002:
+  UUID: QF_002
+  Lattice:
+    FamName: QF_002
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN02-AR/EM-QP/QF.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 4.8
+    Cell: 2
+SF_002:
+  UUID: SF_002
+  Lattice:
+    FamName: SF_002
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN02-AR/EM-SX/SF.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 5.2
+    Cell: 2
+BPM_002:
+  UUID: BPM_002
+  Lattice:
+    FamName: BPM_002
+    Class: Monitor
+    Length: 0.0
+    Controllable: false
+  Nomenclature:
+    TANGO: AN02-AR/DG-EPOS/BPM.01
+  Localisation:
+    S_pos: 5.3
+    Cell: 2
+COR_002:
+  UUID: COR_002
+  Lattice:
+    FamName: COR_002
+    Class: Multipole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN02-AR/EM-COR/CH.01
+    TANGO_2ND: AN02-AR/EM-COR/CV.01
+  Twin:
+    Mapping: {TANGO: B0, TANGO_2ND: A0}
+  Localisation:
+    S_pos: 5.3
+    Cell: 2
+B_003:
+  UUID: B_003
+  Lattice:
+    FamName: B_003
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN02-AR/EM-DIP/B.01
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 5.7
+    Cell: 2
+QD_002:
+  UUID: QD_002
+  Lattice:
+    FamName: QD_002
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN02-AR/EM-QP/QD.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 7.2
+    Cell: 2
+SD_002:
+  UUID: SD_002
+  Lattice:
+    FamName: SD_002
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN02-AR/EM-SX/SD.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 7.6
+    Cell: 2
+B_004:
+  UUID: B_004
+  Lattice:
+    FamName: B_004
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN02-AR/EM-DIP/B.02
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 8.1
+    Cell: 2
+QF_003:
+  UUID: QF_003
+  Lattice:
+    FamName: QF_003
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN03-AR/EM-QP/QF.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 9.6
+    Cell: 3
+SF_003:
+  UUID: SF_003
+  Lattice:
+    FamName: SF_003
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN03-AR/EM-SX/SF.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 10.0
+    Cell: 3
+BPM_003:
+  UUID: BPM_003
+  Lattice:
+    FamName: BPM_003
+    Class: Monitor
+    Length: 0.0
+    Controllable: false
+  Nomenclature:
+    TANGO: AN03-AR/DG-EPOS/BPM.01
+  Localisation:
+    S_pos: 10.1
+    Cell: 3
+COR_003:
+  UUID: COR_003
+  Lattice:
+    FamName: COR_003
+    Class: Multipole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN03-AR/EM-COR/CH.01
+    TANGO_2ND: AN03-AR/EM-COR/CV.01
+  Twin:
+    Mapping: {TANGO: B0, TANGO_2ND: A0}
+  Localisation:
+    S_pos: 10.1
+    Cell: 3
+B_005:
+  UUID: B_005
+  Lattice:
+    FamName: B_005
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN03-AR/EM-DIP/B.01
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 10.5
+    Cell: 3
+QD_003:
+  UUID: QD_003
+  Lattice:
+    FamName: QD_003
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN03-AR/EM-QP/QD.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 12.0
+    Cell: 3
+SD_003:
+  UUID: SD_003
+  Lattice:
+    FamName: SD_003
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN03-AR/EM-SX/SD.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 12.4
+    Cell: 3
+B_006:
+  UUID: B_006
+  Lattice:
+    FamName: B_006
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN03-AR/EM-DIP/B.02
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 12.9
+    Cell: 3
+QF_004:
+  UUID: QF_004
+  Lattice:
+    FamName: QF_004
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN04-AR/EM-QP/QF.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 14.4
+    Cell: 4
+SF_004:
+  UUID: SF_004
+  Lattice:
+    FamName: SF_004
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN04-AR/EM-SX/SF.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 14.8
+    Cell: 4
+BPM_004:
+  UUID: BPM_004
+  Lattice:
+    FamName: BPM_004
+    Class: Monitor
+    Length: 0.0
+    Controllable: false
+  Nomenclature:
+    TANGO: AN04-AR/DG-EPOS/BPM.01
+  Localisation:
+    S_pos: 14.9
+    Cell: 4
+COR_004:
+  UUID: COR_004
+  Lattice:
+    FamName: COR_004
+    Class: Multipole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN04-AR/EM-COR/CH.01
+    TANGO_2ND: AN04-AR/EM-COR/CV.01
+  Twin:
+    Mapping: {TANGO: B0, TANGO_2ND: A0}
+  Localisation:
+    S_pos: 14.9
+    Cell: 4
+B_007:
+  UUID: B_007
+  Lattice:
+    FamName: B_007
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN04-AR/EM-DIP/B.01
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 15.3
+    Cell: 4
+QD_004:
+  UUID: QD_004
+  Lattice:
+    FamName: QD_004
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN04-AR/EM-QP/QD.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 16.8
+    Cell: 4
+SD_004:
+  UUID: SD_004
+  Lattice:
+    FamName: SD_004
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN04-AR/EM-SX/SD.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 17.2
+    Cell: 4
+B_008:
+  UUID: B_008
+  Lattice:
+    FamName: B_008
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN04-AR/EM-DIP/B.02
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 17.7
+    Cell: 4
+QF_005:
+  UUID: QF_005
+  Lattice:
+    FamName: QF_005
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN05-AR/EM-QP/QF.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 19.2
+    Cell: 5
+SF_005:
+  UUID: SF_005
+  Lattice:
+    FamName: SF_005
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN05-AR/EM-SX/SF.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 19.6
+    Cell: 5
+BPM_005:
+  UUID: BPM_005
+  Lattice:
+    FamName: BPM_005
+    Class: Monitor
+    Length: 0.0
+    Controllable: false
+  Nomenclature:
+    TANGO: AN05-AR/DG-EPOS/BPM.01
+  Localisation:
+    S_pos: 19.7
+    Cell: 5
+COR_005:
+  UUID: COR_005
+  Lattice:
+    FamName: COR_005
+    Class: Multipole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN05-AR/EM-COR/CH.01
+    TANGO_2ND: AN05-AR/EM-COR/CV.01
+  Twin:
+    Mapping: {TANGO: B0, TANGO_2ND: A0}
+  Localisation:
+    S_pos: 19.7
+    Cell: 5
+B_009:
+  UUID: B_009
+  Lattice:
+    FamName: B_009
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN05-AR/EM-DIP/B.01
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 20.1
+    Cell: 5
+QD_005:
+  UUID: QD_005
+  Lattice:
+    FamName: QD_005
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN05-AR/EM-QP/QD.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 21.6
+    Cell: 5
+SD_005:
+  UUID: SD_005
+  Lattice:
+    FamName: SD_005
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN05-AR/EM-SX/SD.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 22.0
+    Cell: 5
+B_010:
+  UUID: B_010
+  Lattice:
+    FamName: B_010
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN05-AR/EM-DIP/B.02
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 22.5
+    Cell: 5
+QF_006:
+  UUID: QF_006
+  Lattice:
+    FamName: QF_006
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN06-AR/EM-QP/QF.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 24.0
+    Cell: 6
+SF_006:
+  UUID: SF_006
+  Lattice:
+    FamName: SF_006
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN06-AR/EM-SX/SF.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 24.4
+    Cell: 6
+BPM_006:
+  UUID: BPM_006
+  Lattice:
+    FamName: BPM_006
+    Class: Monitor
+    Length: 0.0
+    Controllable: false
+  Nomenclature:
+    TANGO: AN06-AR/DG-EPOS/BPM.01
+  Localisation:
+    S_pos: 24.5
+    Cell: 6
+COR_006:
+  UUID: COR_006
+  Lattice:
+    FamName: COR_006
+    Class: Multipole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN06-AR/EM-COR/CH.01
+    TANGO_2ND: AN06-AR/EM-COR/CV.01
+  Twin:
+    Mapping: {TANGO: B0, TANGO_2ND: A0}
+  Localisation:
+    S_pos: 24.5
+    Cell: 6
+B_011:
+  UUID: B_011
+  Lattice:
+    FamName: B_011
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN06-AR/EM-DIP/B.01
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 24.9
+    Cell: 6
+QD_006:
+  UUID: QD_006
+  Lattice:
+    FamName: QD_006
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN06-AR/EM-QP/QD.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 26.4
+    Cell: 6
+SD_006:
+  UUID: SD_006
+  Lattice:
+    FamName: SD_006
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN06-AR/EM-SX/SD.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 26.8
+    Cell: 6
+B_012:
+  UUID: B_012
+  Lattice:
+    FamName: B_012
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN06-AR/EM-DIP/B.02
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 27.3
+    Cell: 6
+QF_007:
+  UUID: QF_007
+  Lattice:
+    FamName: QF_007
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN07-AR/EM-QP/QF.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 28.8
+    Cell: 7
+SF_007:
+  UUID: SF_007
+  Lattice:
+    FamName: SF_007
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN07-AR/EM-SX/SF.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 29.2
+    Cell: 7
+BPM_007:
+  UUID: BPM_007
+  Lattice:
+    FamName: BPM_007
+    Class: Monitor
+    Length: 0.0
+    Controllable: false
+  Nomenclature:
+    TANGO: AN07-AR/DG-EPOS/BPM.01
+  Localisation:
+    S_pos: 29.3
+    Cell: 7
+COR_007:
+  UUID: COR_007
+  Lattice:
+    FamName: COR_007
+    Class: Multipole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN07-AR/EM-COR/CH.01
+    TANGO_2ND: AN07-AR/EM-COR/CV.01
+  Twin:
+    Mapping: {TANGO: B0, TANGO_2ND: A0}
+  Localisation:
+    S_pos: 29.3
+    Cell: 7
+B_013:
+  UUID: B_013
+  Lattice:
+    FamName: B_013
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN07-AR/EM-DIP/B.01
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 29.7
+    Cell: 7
+QD_007:
+  UUID: QD_007
+  Lattice:
+    FamName: QD_007
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN07-AR/EM-QP/QD.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 31.2
+    Cell: 7
+SD_007:
+  UUID: SD_007
+  Lattice:
+    FamName: SD_007
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN07-AR/EM-SX/SD.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 31.6
+    Cell: 7
+B_014:
+  UUID: B_014
+  Lattice:
+    FamName: B_014
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN07-AR/EM-DIP/B.02
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 32.1
+    Cell: 7
+QF_008:
+  UUID: QF_008
+  Lattice:
+    FamName: QF_008
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN08-AR/EM-QP/QF.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 33.6
+    Cell: 8
+SF_008:
+  UUID: SF_008
+  Lattice:
+    FamName: SF_008
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN08-AR/EM-SX/SF.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 34.0
+    Cell: 8
+BPM_008:
+  UUID: BPM_008
+  Lattice:
+    FamName: BPM_008
+    Class: Monitor
+    Length: 0.0
+    Controllable: false
+  Nomenclature:
+    TANGO: AN08-AR/DG-EPOS/BPM.01
+  Localisation:
+    S_pos: 34.1
+    Cell: 8
+COR_008:
+  UUID: COR_008
+  Lattice:
+    FamName: COR_008
+    Class: Multipole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN08-AR/EM-COR/CH.01
+    TANGO_2ND: AN08-AR/EM-COR/CV.01
+  Twin:
+    Mapping: {TANGO: B0, TANGO_2ND: A0}
+  Localisation:
+    S_pos: 34.1
+    Cell: 8
+B_015:
+  UUID: B_015
+  Lattice:
+    FamName: B_015
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN08-AR/EM-DIP/B.01
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 34.5
+    Cell: 8
+QD_008:
+  UUID: QD_008
+  Lattice:
+    FamName: QD_008
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN08-AR/EM-QP/QD.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 36.0
+    Cell: 8
+SD_008:
+  UUID: SD_008
+  Lattice:
+    FamName: SD_008
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN08-AR/EM-SX/SD.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 36.4
+    Cell: 8
+B_016:
+  UUID: B_016
+  Lattice:
+    FamName: B_016
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN08-AR/EM-DIP/B.02
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 36.9
+    Cell: 8
+QF_009:
+  UUID: QF_009
+  Lattice:
+    FamName: QF_009
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN09-AR/EM-QP/QF.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 38.4
+    Cell: 9
+SF_009:
+  UUID: SF_009
+  Lattice:
+    FamName: SF_009
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN09-AR/EM-SX/SF.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 38.8
+    Cell: 9
+BPM_009:
+  UUID: BPM_009
+  Lattice:
+    FamName: BPM_009
+    Class: Monitor
+    Length: 0.0
+    Controllable: false
+  Nomenclature:
+    TANGO: AN09-AR/DG-EPOS/BPM.01
+  Localisation:
+    S_pos: 38.9
+    Cell: 9
+COR_009:
+  UUID: COR_009
+  Lattice:
+    FamName: COR_009
+    Class: Multipole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN09-AR/EM-COR/CH.01
+    TANGO_2ND: AN09-AR/EM-COR/CV.01
+  Twin:
+    Mapping: {TANGO: B0, TANGO_2ND: A0}
+  Localisation:
+    S_pos: 38.9
+    Cell: 9
+B_017:
+  UUID: B_017
+  Lattice:
+    FamName: B_017
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN09-AR/EM-DIP/B.01
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 39.3
+    Cell: 9
+QD_009:
+  UUID: QD_009
+  Lattice:
+    FamName: QD_009
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN09-AR/EM-QP/QD.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 40.8
+    Cell: 9
+SD_009:
+  UUID: SD_009
+  Lattice:
+    FamName: SD_009
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN09-AR/EM-SX/SD.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 41.2
+    Cell: 9
+B_018:
+  UUID: B_018
+  Lattice:
+    FamName: B_018
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN09-AR/EM-DIP/B.02
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 41.7
+    Cell: 9
+QF_010:
+  UUID: QF_010
+  Lattice:
+    FamName: QF_010
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN10-AR/EM-QP/QF.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 43.2
+    Cell: 10
+SF_010:
+  UUID: SF_010
+  Lattice:
+    FamName: SF_010
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN10-AR/EM-SX/SF.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 43.6
+    Cell: 10
+BPM_010:
+  UUID: BPM_010
+  Lattice:
+    FamName: BPM_010
+    Class: Monitor
+    Length: 0.0
+    Controllable: false
+  Nomenclature:
+    TANGO: AN10-AR/DG-EPOS/BPM.01
+  Localisation:
+    S_pos: 43.7
+    Cell: 10
+COR_010:
+  UUID: COR_010
+  Lattice:
+    FamName: COR_010
+    Class: Multipole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN10-AR/EM-COR/CH.01
+    TANGO_2ND: AN10-AR/EM-COR/CV.01
+  Twin:
+    Mapping: {TANGO: B0, TANGO_2ND: A0}
+  Localisation:
+    S_pos: 43.7
+    Cell: 10
+B_019:
+  UUID: B_019
+  Lattice:
+    FamName: B_019
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN10-AR/EM-DIP/B.01
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 44.1
+    Cell: 10
+QD_010:
+  UUID: QD_010
+  Lattice:
+    FamName: QD_010
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN10-AR/EM-QP/QD.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 45.6
+    Cell: 10
+SD_010:
+  UUID: SD_010
+  Lattice:
+    FamName: SD_010
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN10-AR/EM-SX/SD.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 46.0
+    Cell: 10
+B_020:
+  UUID: B_020
+  Lattice:
+    FamName: B_020
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN10-AR/EM-DIP/B.02
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 46.5
+    Cell: 10
+QF_011:
+  UUID: QF_011
+  Lattice:
+    FamName: QF_011
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN11-AR/EM-QP/QF.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 48.0
+    Cell: 11
+SF_011:
+  UUID: SF_011
+  Lattice:
+    FamName: SF_011
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN11-AR/EM-SX/SF.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 48.4
+    Cell: 11
+BPM_011:
+  UUID: BPM_011
+  Lattice:
+    FamName: BPM_011
+    Class: Monitor
+    Length: 0.0
+    Controllable: false
+  Nomenclature:
+    TANGO: AN11-AR/DG-EPOS/BPM.01
+  Localisation:
+    S_pos: 48.5
+    Cell: 11
+COR_011:
+  UUID: COR_011
+  Lattice:
+    FamName: COR_011
+    Class: Multipole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN11-AR/EM-COR/CH.01
+    TANGO_2ND: AN11-AR/EM-COR/CV.01
+  Twin:
+    Mapping: {TANGO: B0, TANGO_2ND: A0}
+  Localisation:
+    S_pos: 48.5
+    Cell: 11
+B_021:
+  UUID: B_021
+  Lattice:
+    FamName: B_021
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN11-AR/EM-DIP/B.01
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 48.9
+    Cell: 11
+QD_011:
+  UUID: QD_011
+  Lattice:
+    FamName: QD_011
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN11-AR/EM-QP/QD.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 50.4
+    Cell: 11
+SD_011:
+  UUID: SD_011
+  Lattice:
+    FamName: SD_011
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN11-AR/EM-SX/SD.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 50.8
+    Cell: 11
+B_022:
+  UUID: B_022
+  Lattice:
+    FamName: B_022
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN11-AR/EM-DIP/B.02
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 51.3
+    Cell: 11
+QF_012:
+  UUID: QF_012
+  Lattice:
+    FamName: QF_012
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN12-AR/EM-QP/QF.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 52.8
+    Cell: 12
+SF_012:
+  UUID: SF_012
+  Lattice:
+    FamName: SF_012
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN12-AR/EM-SX/SF.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 53.2
+    Cell: 12
+BPM_012:
+  UUID: BPM_012
+  Lattice:
+    FamName: BPM_012
+    Class: Monitor
+    Length: 0.0
+    Controllable: false
+  Nomenclature:
+    TANGO: AN12-AR/DG-EPOS/BPM.01
+  Localisation:
+    S_pos: 53.3
+    Cell: 12
+COR_012:
+  UUID: COR_012
+  Lattice:
+    FamName: COR_012
+    Class: Multipole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN12-AR/EM-COR/CH.01
+    TANGO_2ND: AN12-AR/EM-COR/CV.01
+  Twin:
+    Mapping: {TANGO: B0, TANGO_2ND: A0}
+  Localisation:
+    S_pos: 53.3
+    Cell: 12
+B_023:
+  UUID: B_023
+  Lattice:
+    FamName: B_023
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN12-AR/EM-DIP/B.01
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 53.7
+    Cell: 12
+QD_012:
+  UUID: QD_012
+  Lattice:
+    FamName: QD_012
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN12-AR/EM-QP/QD.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 55.2
+    Cell: 12
+SD_012:
+  UUID: SD_012
+  Lattice:
+    FamName: SD_012
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN12-AR/EM-SX/SD.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 55.6
+    Cell: 12
+B_024:
+  UUID: B_024
+  Lattice:
+    FamName: B_024
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN12-AR/EM-DIP/B.02
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 56.1
+    Cell: 12
+QF_013:
+  UUID: QF_013
+  Lattice:
+    FamName: QF_013
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN13-AR/EM-QP/QF.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 57.6
+    Cell: 13
+SF_013:
+  UUID: SF_013
+  Lattice:
+    FamName: SF_013
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN13-AR/EM-SX/SF.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 58.0
+    Cell: 13
+BPM_013:
+  UUID: BPM_013
+  Lattice:
+    FamName: BPM_013
+    Class: Monitor
+    Length: 0.0
+    Controllable: false
+  Nomenclature:
+    TANGO: AN13-AR/DG-EPOS/BPM.01
+  Localisation:
+    S_pos: 58.1
+    Cell: 13
+COR_013:
+  UUID: COR_013
+  Lattice:
+    FamName: COR_013
+    Class: Multipole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN13-AR/EM-COR/CH.01
+    TANGO_2ND: AN13-AR/EM-COR/CV.01
+  Twin:
+    Mapping: {TANGO: B0, TANGO_2ND: A0}
+  Localisation:
+    S_pos: 58.1
+    Cell: 13
+B_025:
+  UUID: B_025
+  Lattice:
+    FamName: B_025
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN13-AR/EM-DIP/B.01
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 58.5
+    Cell: 13
+QD_013:
+  UUID: QD_013
+  Lattice:
+    FamName: QD_013
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN13-AR/EM-QP/QD.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 60.0
+    Cell: 13
+SD_013:
+  UUID: SD_013
+  Lattice:
+    FamName: SD_013
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN13-AR/EM-SX/SD.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 60.4
+    Cell: 13
+B_026:
+  UUID: B_026
+  Lattice:
+    FamName: B_026
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN13-AR/EM-DIP/B.02
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 60.9
+    Cell: 13
+QF_014:
+  UUID: QF_014
+  Lattice:
+    FamName: QF_014
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN14-AR/EM-QP/QF.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 62.4
+    Cell: 14
+SF_014:
+  UUID: SF_014
+  Lattice:
+    FamName: SF_014
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN14-AR/EM-SX/SF.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 62.8
+    Cell: 14
+BPM_014:
+  UUID: BPM_014
+  Lattice:
+    FamName: BPM_014
+    Class: Monitor
+    Length: 0.0
+    Controllable: false
+  Nomenclature:
+    TANGO: AN14-AR/DG-EPOS/BPM.01
+  Localisation:
+    S_pos: 62.9
+    Cell: 14
+COR_014:
+  UUID: COR_014
+  Lattice:
+    FamName: COR_014
+    Class: Multipole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN14-AR/EM-COR/CH.01
+    TANGO_2ND: AN14-AR/EM-COR/CV.01
+  Twin:
+    Mapping: {TANGO: B0, TANGO_2ND: A0}
+  Localisation:
+    S_pos: 62.9
+    Cell: 14
+B_027:
+  UUID: B_027
+  Lattice:
+    FamName: B_027
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN14-AR/EM-DIP/B.01
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 63.3
+    Cell: 14
+QD_014:
+  UUID: QD_014
+  Lattice:
+    FamName: QD_014
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN14-AR/EM-QP/QD.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 64.8
+    Cell: 14
+SD_014:
+  UUID: SD_014
+  Lattice:
+    FamName: SD_014
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN14-AR/EM-SX/SD.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 65.2
+    Cell: 14
+B_028:
+  UUID: B_028
+  Lattice:
+    FamName: B_028
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN14-AR/EM-DIP/B.02
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 65.7
+    Cell: 14
+QF_015:
+  UUID: QF_015
+  Lattice:
+    FamName: QF_015
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN15-AR/EM-QP/QF.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 67.2
+    Cell: 15
+SF_015:
+  UUID: SF_015
+  Lattice:
+    FamName: SF_015
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN15-AR/EM-SX/SF.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 67.6
+    Cell: 15
+BPM_015:
+  UUID: BPM_015
+  Lattice:
+    FamName: BPM_015
+    Class: Monitor
+    Length: 0.0
+    Controllable: false
+  Nomenclature:
+    TANGO: AN15-AR/DG-EPOS/BPM.01
+  Localisation:
+    S_pos: 67.7
+    Cell: 15
+COR_015:
+  UUID: COR_015
+  Lattice:
+    FamName: COR_015
+    Class: Multipole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN15-AR/EM-COR/CH.01
+    TANGO_2ND: AN15-AR/EM-COR/CV.01
+  Twin:
+    Mapping: {TANGO: B0, TANGO_2ND: A0}
+  Localisation:
+    S_pos: 67.7
+    Cell: 15
+B_029:
+  UUID: B_029
+  Lattice:
+    FamName: B_029
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN15-AR/EM-DIP/B.01
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 68.1
+    Cell: 15
+QD_015:
+  UUID: QD_015
+  Lattice:
+    FamName: QD_015
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN15-AR/EM-QP/QD.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 69.6
+    Cell: 15
+SD_015:
+  UUID: SD_015
+  Lattice:
+    FamName: SD_015
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN15-AR/EM-SX/SD.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 70.0
+    Cell: 15
+B_030:
+  UUID: B_030
+  Lattice:
+    FamName: B_030
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN15-AR/EM-DIP/B.02
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 70.5
+    Cell: 15
+QF_016:
+  UUID: QF_016
+  Lattice:
+    FamName: QF_016
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN16-AR/EM-QP/QF.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 72.0
+    Cell: 16
+SF_016:
+  UUID: SF_016
+  Lattice:
+    FamName: SF_016
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN16-AR/EM-SX/SF.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 72.4
+    Cell: 16
+BPM_016:
+  UUID: BPM_016
+  Lattice:
+    FamName: BPM_016
+    Class: Monitor
+    Length: 0.0
+    Controllable: false
+  Nomenclature:
+    TANGO: AN16-AR/DG-EPOS/BPM.01
+  Localisation:
+    S_pos: 72.5
+    Cell: 16
+COR_016:
+  UUID: COR_016
+  Lattice:
+    FamName: COR_016
+    Class: Multipole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN16-AR/EM-COR/CH.01
+    TANGO_2ND: AN16-AR/EM-COR/CV.01
+  Twin:
+    Mapping: {TANGO: B0, TANGO_2ND: A0}
+  Localisation:
+    S_pos: 72.5
+    Cell: 16
+B_031:
+  UUID: B_031
+  Lattice:
+    FamName: B_031
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN16-AR/EM-DIP/B.01
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 72.9
+    Cell: 16
+QD_016:
+  UUID: QD_016
+  Lattice:
+    FamName: QD_016
+    Class: Quadrupole
+    Length: 0.4
+    Controllable: true
+  Nomenclature:
+    TANGO: AN16-AR/EM-QP/QD.01
+  Twin:
+    Mapping: {TANGO: B1}
+  Localisation:
+    S_pos: 74.4
+    Cell: 16
+SD_016:
+  UUID: SD_016
+  Lattice:
+    FamName: SD_016
+    Class: Sextupole
+    Length: 0.1
+    Controllable: true
+  Nomenclature:
+    TANGO: AN16-AR/EM-SX/SD.01
+  Twin:
+    Mapping: {TANGO: B2}
+  Localisation:
+    S_pos: 74.8
+    Cell: 16
+B_032:
+  UUID: B_032
+  Lattice:
+    FamName: B_032
+    Class: Bend
+    Length: 1.0
+    Controllable: true
+  Nomenclature:
+    TANGO: AN16-AR/EM-DIP/B.02
+  Twin:
+    Mapping: {TANGO: B0}
+  Localisation:
+    S_pos: 75.3
+    Cell: 16

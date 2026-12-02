@@ -1,0 +1,91 @@
+id: compare-to-nan
+language: python
+severity: error
+message: A comparison with NaN is False for every value, NaN included. Write $NP.isnan($X).
+rule:
+  any:
+    - pattern: $X == $NP.nan
+    - pattern: $NP.nan == $X
+  not: { any: [{ matches: in-pandas-file }, { matches: in-assert-call }] }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+utils:
+  in-pandas-file: { inside: { stopBy: end, kind: module, has: { stopBy: end, matches: pandas-import } } }
+  in-assert-call:
+    inside: { stopBy: end, kind: call, has: { field: function, regex: '(^|\.)assert\w*$' } }
+fix: $NP.isnan($X)
+metadata: { fix: unsafe }
+---
+id: compare-to-nan
+language: python
+severity: error
+message: A comparison with NaN is True for every value, NaN included. Write ~$NP.isnan($X).
+rule:
+  any:
+    - pattern: $X != $NP.nan
+    - pattern: $NP.nan != $X
+  not: { any: [{ matches: in-pandas-file }, { matches: in-assert-call }] }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+utils:
+  in-pandas-file: { inside: { stopBy: end, kind: module, has: { stopBy: end, matches: pandas-import } } }
+  in-assert-call:
+    inside: { stopBy: end, kind: call, has: { field: function, regex: '(^|\.)assert\w*$' } }
+fix: ~$NP.isnan($X)
+metadata: { fix: unsafe }
+---
+id: compare-to-nan
+language: python
+severity: error
+message: A comparison with NaN is False for every value, NaN included. Write np.isnan($X).
+rule:
+  any:
+    - { pattern: $X == $N, has: { nthChild: 2, matches: other-nan } }
+    - { pattern: $N == $X, has: { nthChild: 1, matches: other-nan } }
+  not: { any: [{ matches: in-pandas-file }, { matches: in-assert-call }] }
+utils:
+  other-nan: { regex: '^(math\.nan|float\(\s*["''](nan|NaN|NAN)["'']\s*\))$' }
+  in-pandas-file: { inside: { stopBy: end, kind: module, has: { stopBy: end, matches: pandas-import } } }
+  in-assert-call:
+    inside: { stopBy: end, kind: call, has: { field: function, regex: '(^|\.)assert\w*$' } }
+fix: np.isnan($X)
+metadata: { fix: unsafe }
+---
+id: compare-to-nan
+language: python
+severity: error
+message: A comparison with NaN is True for every value, NaN included. Write ~np.isnan($X).
+rule:
+  any:
+    - { pattern: $X != $N, has: { nthChild: 2, matches: other-nan } }
+    - { pattern: $N != $X, has: { nthChild: 1, matches: other-nan } }
+  not: { any: [{ matches: in-pandas-file }, { matches: in-assert-call }] }
+utils:
+  other-nan: { regex: '^(math\.nan|float\(\s*["''](nan|NaN|NAN)["'']\s*\))$' }
+  in-pandas-file: { inside: { stopBy: end, kind: module, has: { stopBy: end, matches: pandas-import } } }
+  in-assert-call:
+    inside: { stopBy: end, kind: call, has: { field: function, regex: '(^|\.)assert\w*$' } }
+fix: ~np.isnan($X)
+metadata: { fix: unsafe }
+---
+id: compare-to-nan
+language: python
+severity: error
+message: The in operator compares with ==, and NaN equals nothing, so it never finds NaN in an array. Write $NP.isnan($A).any().
+rule: { pattern: $NP.nan in $A }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  A: { kind: call, has: { field: function, regex: '^(np|numpy)\.' } }
+fix: $NP.isnan($A).any()
+metadata: { fix: unsafe }
+---
+id: compare-to-nan
+language: python
+severity: error
+message: The in operator compares with ==, and NaN equals nothing, so `not in` always finds NaN missing from an array. Write not $NP.isnan($A).any().
+rule: { pattern: $NP.nan not in $A }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  A: { kind: call, has: { field: function, regex: '^(np|numpy)\.' } }
+fix: not $NP.isnan($A).any()
+metadata: { fix: unsafe }

@@ -6,12 +6,12 @@ The ``type`` URIs are static, so only the client can render the specific failure
 
 import re
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
 
 __all__ = ["RemoteError", "Unreachable", "RemoteTimeout", "ServerProblem", "SessionEnded",
-           "describe", "NO_NODE_FAILED", "EARLIER_JOB_UNTIED", "grant_step", "clean",
-           "listed"]
+           "describe", "NO_NODE_FAILED", "EARLIER_JOB_UNTIED", "grant_step", "upload_step",
+           "clean", "listed", "grant_names"]
 
 
 class RemoteError(Exception):
@@ -68,7 +68,7 @@ class SessionEnded(ServerProblem):
 
 # The extension members that name the instance, in reading order.
 _DISCRIMINATORS = (
-    "resource", "keypath", "limit", "reason", "feature", "artifact_kind", "job_ids",
+    "resource", "resources", "keypath", "limit", "reason", "feature", "artifact_kind", "job_ids",
     "resource_kind", "detected", "member", "step", "index", "job_id",
 )
 
@@ -178,10 +178,10 @@ _UNRESOLVED_KIND = {"python": "python", "tools": "tool", "interpreter": "interpr
                     "class": "task class", "package": "package"}
 
 
-def _member(value) -> str:
+def _member(value, separator: str = " ") -> str:
     '''One extension member as a person reads it; an empty list is "none".'''
     if isinstance(value, (list, tuple)):
-        return " ".join(str(item) for item in value) if value else "none"
+        return separator.join(str(item) for item in value) if value else "none"
     return str(value)
 
 
@@ -211,8 +211,10 @@ def describe(problem: Dict[str, Any], status: Optional[int] = None,
     first = f"{title}" if status is None else f"{title} ({status})"
     lines.append(first if not detail else f"{first}: {detail}")
 
+    # A resource's name may hold spaces, so a list of them is set apart by commas.
     named = [f"{name}: "
-             + clean(_keypath(problem[name]) if name == "keypath" else _member(problem[name]))
+             + clean(_keypath(problem[name]) if name == "keypath" else
+                     _member(problem[name], ", " if name == "resources" else " "))
              for name in _DISCRIMINATORS if problem.get(name) is not None]
     if named:
         lines.append("  " + ", ".join(named))
@@ -255,16 +257,47 @@ _CAPABILITY_STEP = {
 }
 
 
+def grant_names(problem: Dict[str, Any]) -> List[str]:
+    '''The names ``POST /v1/auth/browser`` is asked for one page with, as `resources`,
+    where a person asks for what a refusal names: every grant an `entitlement-denied`
+    lists, or the one `resource` an `upload-forbidden` names. None for any other
+    refusal, or where it holds no list of names, so no page is asked for. A list of
+    names goes as the server sent it, since that server checks it.'''
+    slug = _slug(problem)
+    names = problem.get("resources") if slug == "entitlement-denied" else \
+        [problem.get("resource")] if slug == "upload-forbidden" else None
+    if isinstance(names, list) and names and \
+            all(isinstance(name, str) and name for name in names):
+        return names
+    return []
+
+
 def grant_step(problem: Dict[str, Any], opened: bool = False) -> str:
-    '''`entitlement-denied`'s next step: ask for the grant on the page this client
-    opened, else in the portal, which `sc-config remote portal` opens at a person's own
-    terminal, never in CI.'''
-    ask = "Ask for the grant on the page just opened" if opened else \
-        ("Ask for the grant in this server's portal, which sc-config remote portal opens "
+    '''`entitlement-denied`'s next step: ask for each grant it lists on the page this
+    client opened, else in the portal, which `sc-config remote portal` opens at a
+    person's own terminal, never in CI.'''
+    names = grant_names(problem)
+    grants = "grants" if len(names) > 1 else "grant"
+    ask = f"Ask for the {grants} on the page just opened" if opened else \
+        (f"Ask for the {grants} in this server's portal, which sc-config remote portal opens "
          "from a terminal of your own")
-    other = _CAPABILITY_STEP.get(problem.get("resource")) \
-        if problem.get("resource_kind") == "capability" else None
+    # What does without a capability, where it is the one grant refused.
+    other = _CAPABILITY_STEP.get(names[0]) if len(names) == 1 else None
     return ask + (other or "; waiting will not help.")
+
+
+def upload_step(problem: Dict[str, Any], opened: bool = False) -> str:
+    '''`upload-forbidden`'s next step. Whether a grant allows an upload is not on the
+    wire, so where it names a `resource` this only points to the page where the
+    person may ask, or reads why not.'''
+    if opened:
+        return ("Ask on the page just opened to upload your own copy, where this server "
+                "allows it; otherwise use this server's copy.")
+    step = _NEXT_STEP["upload-forbidden"]
+    if isinstance(problem.get("resource"), str) and problem["resource"]:
+        step += (" To ask to upload your own copy, where this server allows it, use its "
+                 "portal, which sc-config remote portal opens from a terminal of your own.")
+    return step
 
 
 def _advice(slug: Optional[str], problem: Dict[str, Any],
@@ -284,6 +317,8 @@ def _advice(slug: Optional[str], problem: Dict[str, Any],
                 "Python it has.")
     if slug == "entitlement-denied":
         return grant_step(problem)
+    if slug == "upload-forbidden":
+        return upload_step(problem)
     if slug == "prior-results-unavailable" and problem.get("reason") == "unsupported":
         # A node is named only when its outputs are not here to upload instead.
         return ("This server continues no earlier job, and the node's outputs are not "

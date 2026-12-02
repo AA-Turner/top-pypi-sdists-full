@@ -21,11 +21,13 @@ import logging
 import os
 import pathlib
 import re
-from typing import Optional, Pattern, Sequence
+from collections.abc import Sequence
+from re import Pattern
 
 from lsprotocol import types
 
-from pygls.uris import urlparse, to_fs_path
+from pygls.uris import to_fs_path, urlparse
+
 from .position_codec import PositionCodec, ServerTextPosition, ServerTextRange
 
 # TODO: this is not the best e.g. we capture numbers
@@ -35,16 +37,16 @@ RE_START_WORD = re.compile("[A-Za-z_0-9]*$")
 logger = logging.getLogger(__name__)
 
 
-class TextDocument(object):
+class TextDocument:
     def __init__(
         self,
         uri: str,
-        source: Optional[str] = None,
-        version: Optional[int] = None,
-        language_id: Optional[str] = None,
+        source: str | None = None,
+        version: int | None = None,
+        language_id: str | None = None,
         local: bool = True,
         sync_kind: types.TextDocumentSyncKind = types.TextDocumentSyncKind.Incremental,
-        position_codec: Optional[PositionCodec] = None,
+        position_codec: PositionCodec | None = None,
     ):
         self.uri = uri
         self.version = version
@@ -54,7 +56,7 @@ class TextDocument(object):
 
         self.path = path
         self.language_id = language_id
-        self.filename: Optional[str] = os.path.basename(self.path)
+        self.filename: str | None = os.path.basename(self.path)
 
         self._local = local
         self._source = source
@@ -125,7 +127,6 @@ class TextDocument(object):
 
         Currently does nothing, provided for consistency.
         """
-        pass
 
     def apply_change(self, change: types.TextDocumentContentChangeEvent) -> None:
         """Apply a text change to a document, considering TextDocumentSyncKind
@@ -197,12 +198,13 @@ class TextDocument(object):
         Convert a numeric character offset (index into self.source) into a line-column position.
         """
         remaining_offset = offset
-        for lineno, line in enumerate(self.lines):
+        lines = self.lines
+        for lineno, line in enumerate(lines):
             if remaining_offset < len(line):
                 return ServerTextPosition(lineno, remaining_offset)
             remaining_offset -= len(line)
         # The desired position is beyond the end of the last line.
-        return ServerTextPosition(lineno + 1, 0)
+        return ServerTextPosition(len(lines), 0)
 
     def client_position_at_offset(self, offset: int) -> types.Position:
         """

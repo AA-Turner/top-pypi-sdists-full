@@ -1,0 +1,113 @@
+id: sort-then-select
+language: python
+severity: warning
+message: This sorts every value to read the smallest one, which ran 39 times slower on 1,000,000 values. Write $NP.min($X).
+rule: { pattern: "$NP.sort($X)[0]" }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+fix: $NP.min($X)
+metadata: { fix: unsafe }
+---
+id: sort-then-select
+language: python
+severity: warning
+message: This sorts every value to read the largest one, which ran 28 times slower on 1,000,000 values. Write $NP.max($X).
+rule: { pattern: "$NP.sort($X)[-1]" }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+fix: $NP.max($X)
+metadata: { fix: unsafe }
+---
+id: sort-then-select
+language: python
+severity: warning
+message: This sorts every value to read the $K smallest, which ran 4 times slower on 1,000,000 values. Write $NP.sort($NP.partition($X, $K)[:$K]).
+rule: { pattern: "$NP.sort($X)[:$K]" }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  K: { kind: integer, regex: '^[1-9][0-9]?$' }
+fix: $NP.sort($NP.partition($X, $K)[:$K])
+metadata: { fix: unsafe }
+---
+id: sort-then-select
+language: python
+severity: warning
+message: This sorts every value to read the $K largest, which ran 7 times slower on 1,000,000 values. Write $NP.sort($NP.partition($X, -$K)[-$K:]).
+rule: { pattern: "$NP.sort($X)[-$K:]" }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  K: { kind: integer, regex: '^[1-9][0-9]?$' }
+fix: $NP.sort($NP.partition($X, -$K)[-$K:])
+metadata: { fix: unsafe }
+---
+id: sort-then-select
+language: python
+severity: warning
+message: This sorts every value to read the $K largest, which ran 7 times slower on 1,000,000 values. Write $NP.sort($NP.partition($X, -$K)[-$K:])[::-1].
+rule: { pattern: "$NP.sort($X)[::-1][:$K]" }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  K: { kind: integer, regex: '^[1-9][0-9]?$' }
+fix: $NP.sort($NP.partition($X, -$K)[-$K:])[::-1]
+metadata: { fix: unsafe }
+---
+id: sort-then-select
+language: python
+severity: warning
+message: Indexing $X by its own argsort builds an index array and then copies by it, which ran 3.7 times slower on 1,000,000 values. Write $NP.sort($X).
+rule: { pattern: "$X[$NP.argsort($X)]" }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+fix: $NP.sort($X)
+metadata: { fix: unsafe }
+---
+id: sort-then-select
+language: python
+severity: warning
+message: This sorts every value to find the position of the smallest, which ran 84 times slower on 1,000,000 values. Write $NP.argmin($X).
+rule: { pattern: "$NP.argsort($X)[0]" }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+fix: $NP.argmin($X)
+metadata: { fix: unsafe }
+---
+id: sort-then-select
+language: python
+severity: warning
+message: This sorts every value to find the position of the largest, which ran 72 times slower on 1,000,000 values. Write $NP.argmax($X).
+rule: { pattern: "$NP.argsort($X)[-1]" }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+fix: $NP.argmax($X)
+metadata: { fix: unsafe }
+---
+id: sort-then-select
+language: python
+severity: warning
+message: This sorts every value to find the positions of the $K smallest, which ran 9 times slower on 1,000,000 values. Write idx = $NP.argpartition($X, $K)[:$K] and then idx[$NP.argsort($X[idx])].
+rule: { pattern: "$NP.argsort($X)[:$K]" }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  K: { kind: integer, regex: '^[1-9][0-9]?$' }
+---
+id: sort-then-select
+language: python
+severity: warning
+message: This sorts every value to find the positions of the $K largest, which ran 16 times slower on 1,000,000 values. Write idx = $NP.argpartition($X, -$K)[-$K:] and then idx[$NP.argsort($X[idx])], reversed with [::-1] where the largest comes first.
+rule:
+  any:
+    - pattern: "$NP.argsort($X)[-$K:]"
+    - pattern: "$NP.argsort($X)[::-1][:$K]"
+    - pattern: "$NP.argsort($X)[-$K:][::-1]"
+  not: { inside: { kind: subscript, pattern: "$Y[::-1]", stopBy: neighbor } }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  K: { kind: integer, regex: '^[1-9][0-9]?$' }
+---
+id: sort-then-select
+language: python
+severity: warning
+message: argsort of an argsort sorts twice to rank the values, which ran 1.9 times slower on 1,000,000 values. Write order = $NP.argsort($X), then ranks = $NP.empty_like(order) and ranks[order] = $NP.arange(order.size).
+rule: { pattern: "$NP.argsort($NP.argsort($X))" }
+constraints:
+  NP: { regex: '^(np|numpy)$' }

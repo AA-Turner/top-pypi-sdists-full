@@ -2,7 +2,7 @@
 .. module:: skrf.calibration.calibration
 
 ================================================================
-calibration (:mod:`skrf.calibration.calibration`)
+:mod:`calibration <skrf.calibration.calibration>`
 ================================================================
 
 
@@ -128,7 +128,7 @@ from numpy.typing import NDArray
 from .. import __version__ as skrf__version__
 from .. import util
 from ..io.touchstone import read_zipped_touchstones
-from ..mathFunctions import ALMOST_ZERO, cross_ratio, find_closest, find_correct_sign, rand_c, sqrt_phase_unwrap
+from ..mathFunctions import ALMOST_ZERO, cross_ratio, find_closest, rand_c, sqrt_phase_unwrap
 from ..network import (
     Network,
     average,
@@ -229,7 +229,8 @@ class Calibration:
         `sloppy_input=False`, then their elements must align. However,
         if the measured and ideals are dictionaries, or
         `sloppy_input=True`, then we will try to align them for you
-        based on the names of the networks (see `func:`align_measured_ideals`).
+        based on the names of the networks (see :func:`align_measured_ideals`).
+        Use `sloppy_input='exact'` to require exact network-name matches.
 
         You do not want to use this `sloppy_input` feature if the
         calibration depends on the standard order (like TRL).
@@ -244,9 +245,14 @@ class Calibration:
             Predicted ideal response of the calibration standards.
             The order must align with `ideals` list ( or use `sloppy_input`)
 
-        sloppy_input :  Boolean.
-            Allows ideals and measured lists to be 'aligned' based on
-            the network names.
+        sloppy_input : bool or 'exact'
+            Align standards by network name. True matches ideal names as
+            substrings of measured names, allowing repeated measurements
+            such as 'load,1' and 'load,2' to match 'load'. 'exact' requires
+            each measured name to match exactly one ideal name; unused
+            ideals are ignored. False keeps the supplied list order.
+            Dictionaries automatically enable substring matching unless
+            'exact' is requested. Dictionary keys are not used for matching.
 
         is_reciprocal : Boolean
             enables the reciprocity assumption on the calculation of the
@@ -289,7 +295,7 @@ class Calibration:
         self.sloppy_input=sloppy_input
         if sloppy_input:
             self.measured, self.ideals = \
-                align_measured_ideals(self.measured, self.ideals)
+                align_measured_ideals(self.measured, self.ideals, strict=sloppy_input == 'exact')
 
         self.self_calibration = self_calibration
         if not self_calibration and len(self.measured) != len(self.ideals):
@@ -4663,6 +4669,30 @@ class LRRM(EightTerm):
             isolation = isolation,
             **kwargs)
 
+    @staticmethod
+    def _reactance_roots(a, b, c):
+        """Solve the match reactance equation without subtractive cancellation."""
+        if np.any((a == 0) & (b == 0)):
+            raise ValueError('Cannot determine match inductance: the reactance equation is degenerate.')
+
+        det = b**2 - 4*a*c
+        negative_det = det < 0
+        if np.any(negative_det):
+            warnings.warn('Load inductance determination failed. Calibration might be incorrect.', stacklevel=3)
+        det[negative_det] = 0
+        q = -0.5 * (b + np.copysign(np.sqrt(det), b))
+        roots = [np.zeros_like(a), np.zeros_like(a)]
+        np.divide(q, a, out=roots[0], where=a != 0)
+        np.divide(c, q, out=roots[1], where=q != 0)
+        # Clamping the discriminant invalidates c/q; keep the repeated root.
+        roots[1][negative_det] = roots[0][negative_det]
+        # A flush thru gives a linear equation with one finite root.
+        roots[0][a == 0] = roots[1][a == 0]
+        # Preserve the +sqrt, -sqrt ordering used to choose between equal guesses.
+        negative_b = np.signbit(b)
+        return [np.where(negative_b, roots[0], roots[1]),
+                np.where(negative_b, roots[1], roots[0])]
+
     def run(self):
         mList = [k for k in self.measured_unterminated]
         lm = mList[0]
@@ -4790,13 +4820,7 @@ class LRRM(EightTerm):
         b = 4*R*(gr2.imag + (gr2*thru_s21**(-2)).imag)
         c = 4*R**2*(np.abs(gr2)**2 - 1)
 
-        det = b**2 - 4*a*c
-        if np.any(det < 0):
-            warnings.warn('Load inductance determination failed. Calibration might be incorrect.', stacklevel=2)
-        det[det < 0] = 0
-        wL = [None, None]
-        wL[0] = (-b+np.sqrt(det))/(2*a)
-        wL[1] = (-b-np.sqrt(det))/(2*a)
+        wL = self._reactance_roots(a, b, c)
 
         gm_guess = [None, None]
         for p in [0,1]:
@@ -6345,7 +6369,7 @@ def unterminate(ntwk, gamma_f, gamma_r):
 
     Parameters
     ----------
-    two_port : 2-port Network
+    ntwk : 2-port Network
         the raw measurement
     gamma_f : 1-port Network
         the measured forward switch term.
@@ -6390,7 +6414,7 @@ def terminate(ntwk, gamma_f, gamma_r):
 
     Parameters
     ----------
-    two_port : 2-port Network
+    ntwk : 2-port Network
         an unterminated network
     gamma_f : 1-port Network
         measured forward switch term.
@@ -6434,7 +6458,7 @@ def terminate_nport(ntwk, gammas):
 
     Parameters
     ----------
-    two_port : Network
+    ntwk : Network
         an unterminated network.
     gammas : list of 1-port Network
         measured switch term.
@@ -6540,8 +6564,8 @@ def determine_line(thru_m, line_m, line_approx=None):
     Given raw measurements of a `thru` and a matched `line` with unknown
     s21, this will calculate the response of the line. This works for
     lossy lines, and attenuators. The `line_approx`
-    is an approximation to line, this used to choose the correct
-    root sign. If left as `None`, it will be estimated from raw measurements,
+    is an approximation to the line response. The root closest to its
+    complex transmission is selected. If left as `None`, it will be estimated from raw measurements,
     which requires your error networks to be well matched  (S_ij >>S_ii).
 
 
@@ -6600,7 +6624,7 @@ def determine_line(thru_m, line_m, line_approx=None):
     # we need to choose the correct one
     w,v = linalg.eig(C.t)
     s12_0, s12_1 = w[:,0], w[:,1]
-    s12 = find_correct_sign(s12_0, s12_1, line_approx_s21)
+    s12 = find_closest(s12_0, s12_1, line_approx_s21)
     found_line = line_m.copy()
     found_line.s = np.array([[zero, s12],[s12,zero]]).transpose(2,0,1)
     return found_line
@@ -6943,11 +6967,41 @@ def convert_skrfcoefs_2_pna(coefs, ports = (1,2)):
 
     return pna_coefs
 
-def align_measured_ideals(measured, ideals):
+def align_measured_ideals(measured, ideals, strict=False):
     """
-    Aligns two lists of networks based on the intersection of their names.
+    Align two lists of networks by name.
+
+    Parameters
+    ----------
+    measured, ideals : list of :class:`~skrf.network.Network`
+        Measured and ideal calibration standards.
+    strict : bool, optional
+        If False, match ideal names as substrings of measured names.
+        If True, require a nonempty measured name and exactly one ideal
+        with the same name. Repeated measurements can share one ideal.
+
+    Returns
+    -------
+    measured, ideals : list of :class:`~skrf.network.Network`
+        Aligned standards in measured order. Unused ideals are omitted.
+
+    Raises
+    ------
+    ValueError
+        If strict matching cannot find exactly one ideal for a measurement.
 
     """
+    if strict:
+        aligned_measured, aligned_ideals = [], []
+        for measure in measured:
+            matches = [ideal for ideal in ideals if measure.name and ideal.name == measure.name]
+            if len(matches) != 1:
+                raise ValueError(f'Measured standard {measure.name!r} must match exactly one ideal by name; '
+                                 f'found {len(matches)}.')
+            aligned_measured.append(measure)
+            aligned_ideals.append(matches[0])
+        return aligned_measured, aligned_ideals
+
     measured = [ measure for measure in measured\
         for ideal in ideals if ideal.name in measure.name]
     ideals = [ ideal for measure in measured\

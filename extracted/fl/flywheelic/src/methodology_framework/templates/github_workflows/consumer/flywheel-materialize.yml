@@ -1,0 +1,85 @@
+# Adopter-side caller for Flywheel skeleton materialization / upgrade.
+#
+# This file is materialized and managed by Flywheel; do not edit it by hand or
+# by a dependency bot — a bot's bump to this file is reverted by the next
+# materialize run; close it and let the bump arrive with the next release.
+# Binding values (project key, playbook id, doc paths) are rendered from
+# .flywheel/playbook-bindings.yml at materialization time, and the file itself
+# is refreshed by every subsequent materialize run — the tool maintains its own
+# entry point, the operator only ever chooses the version.
+#
+# Run:  gh workflow run flywheel-materialize.yml -f flywheel_version=v0.9.0
+#
+# Notes:
+# - flywheel_version is required and has NO default: the version pin lives in
+#   the factory's configuration, and a default here would be a second pin free
+#   to drift from it.
+# - flywheel-package-version is derived from the ref by stripping the leading
+#   "v", so there is exactly one input and no way for the pair to disagree.
+# - The default run refuses a target older than the repo's current
+#   .flywheel/version (and refuses an unparseable pin); set allow_rollback: true
+#   only for a deliberate pin-back.
+# - The composite action is pinned to the release tag like every other
+#   framework reference (checklist row 4.2); the release stamper and the
+#   materializer move the pin. A materialize run at vN+1 executes the action at
+#   the pin the adopter currently carries (vN) and rewrites this file to vN+1 —
+#   the new action runs from the following materialize onward.
+# - The app token is required because materialization writes workflow files
+#   (.github/workflows/*), which the default GITHUB_TOKEN cannot push.
+
+name: Flywheel materialize skeleton
+
+on:
+  workflow_dispatch:
+    inputs:
+      flywheel_version:
+        description: "Flywheel release ref to materialize (e.g. v0.9.0)"
+        required: true
+        type: string
+      allow_rollback:
+        description: "Permit a deliberate pin-back to an older Flywheel release"
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  materialize:
+    runs-on: ${{ vars.RUNNER_DEFAULT || vars.FLYWHEEL_RUNS_ON || 'ubuntu-latest' }}
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Derive package version from ref
+        id: ver
+        run: |
+          REF="${{ inputs.flywheel_version }}"
+          echo "pkg=${REF#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Mint app token (workflow-file write access)
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ vars.REPOFACTORY_APP_ID }}
+          private-key: ${{ secrets.REPOFACTORY_APP_PRIVATE_KEY }}
+
+      # The action fetches its PR branch itself, so this checkout's fetch-depth is free.
+      - uses: actions/checkout@v7
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Materialize Flywheel skeleton
+        uses: invoice-cloud/Flywheel/.github/actions/materialize-flywheel-skeleton@v1.3.3
+        with:
+          flywheel-version: ${{ inputs.flywheel_version }}
+          flywheel-package-version: ${{ steps.ver.outputs.pkg }}
+          repo: ${{ github.repository }}
+          project-key: {{PROJECT_KEY}}
+          playbook-id: {{PLAYBOOK_ID}}
+          req-doc-path: {{REQ_DOC_PATH}}
+          story-path-pattern: "{{STORY_PATH_PATTERN}}"
+          config-doc-path: {{CONFIG_DOC_PATH}}
+          allow-rollback: ${{ inputs.allow_rollback }}
+          commit-mode: pull-request
+          branch-name: flywheel/materialize-${{ inputs.flywheel_version }}
+          pr-title: "chore: materialize Flywheel skeleton at ${{ inputs.flywheel_version }}"
+          token: ${{ steps.app-token.outputs.token }}

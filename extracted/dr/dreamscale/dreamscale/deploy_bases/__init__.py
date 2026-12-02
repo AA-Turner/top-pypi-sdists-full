@@ -129,7 +129,7 @@ class Show:
 
     robot_line: Callable[[dict], str] | None = None
     # `deployments show`: the facts of a row its shared lines don't say, in order, after the
-    # robot line (None: none).
+    # robot line (None: use the control plane's details rows).
     facts: Callable[[dict], list[Fact]] | None = None
     # `deployments show`: the rtc line of a row with an RTC method (None: the shared one), or
     # None for a method it can't describe (no line).

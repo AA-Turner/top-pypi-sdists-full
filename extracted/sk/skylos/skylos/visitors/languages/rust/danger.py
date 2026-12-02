@@ -3,18 +3,33 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 from functools import lru_cache
+from itertools import pairwise
 from pathlib import Path
 
+from . import (
+    cookies,
+    log_formats,
+    permissions,
+    request_patterns,
+    reqwest,
+    sensitive,
+    sql,
+    tls,
+    transport,
+)
+from . import unbounded_input
 from ._security_bindings import (
     SYMBOLIC,
     UNKNOWN,
     State,
     Value,
+    bind_http_return,
     joined,
     unwrap,
     use_bindings,
 )
 from .core import RUST_LANG, _get_parser, _is_test_path
+from .syntax import parse_rust_source
 from .web_model import (
     GLOB_EXPORTS,
     HTML_ESCAPERS,
@@ -88,6 +103,18 @@ _INERT_ATTRIBUTES = {
     "track_caller",
     "warn",
 }
+_CERTIFICATE_MODULES = {
+    "rustls::client::danger",
+    "rustls::client",
+    "tokio_rustls::rustls::client::danger",
+    "tokio_rustls::rustls::client",
+}
+_CERTIFICATE_VERIFIER_TRAITS = {
+    f"{module}::ServerCertVerifier" for module in _CERTIFICATE_MODULES
+}
+_CERTIFICATE_ASSERTIONS = {
+    f"{module}::ServerCertVerified::assertion" for module in _CERTIFICATE_MODULES
+}
 _CALLER_ROUNDS = 6
 # Arguments that name a database pool, connection or transaction.
 _STORE_ARGUMENT_RE = re.compile(
@@ -100,6 +127,7 @@ _STORE_WRITES = ("create", "insert", "update", "upsert", "save", "replace", "sto
 _MAX_CHAIN = 4
 _OPERATOR_INPUT = "operator_input"
 _D210 = "SKY-D210"
+_D211 = "SKY-D211"
 _D212 = "SKY-D212"
 _D215 = "SKY-D215"
 _D216 = "SKY-D216"
@@ -108,6 +136,7 @@ _D228 = "SKY-D228"
 _REQUEST_ONLY_RULES = frozenset({_D216, _D228})
 _SEVERITY = {
     _D210: "HIGH",
+    _D211: "CRITICAL",
     _D212: "HIGH",
     _D215: "HIGH",
     _D216: "CRITICAL",
@@ -211,7 +240,9 @@ def _declared_test_only(file_path):
         try:
             if owner != path and owner.is_file():
                 source = owner.read_bytes()
-                root = _get_parser(RUST_LANG).parse(source).root_node
+                root = parse_rust_source(
+                    _get_parser(RUST_LANG), source, owner
+                ).root_node
                 if root.has_error:
                     return False
                 declarations.extend(_test_module_declarations(root, source, name))
@@ -256,21 +287,104 @@ def _test_module_declarations(root, source, name):
     return declarations
 
 
-class _SecurityFlow:
-    def __init__(self, root, file_path, source, refuted=frozenset(), summaries=None):
+class _ScopeAttributes:
+    def __init__(self, source):
+        self.source = source
+
+    def text(self, node):
+        if node is None:
+            return ""
+        return self.source[node.start_byte : node.end_byte].decode("utf-8", "ignore")
+
+    def cfg_key(self, node):
+        """Compare exact cfg token trees; this does not evaluate features."""
+        tokens = []
+        pending = [node]
+        while pending:
+            part = pending.pop()
+            if (
+                part is None
+                or part.has_error
+                or part.type in {"line_comment", "block_comment"}
+            ):
+                continue
+            if (
+                part.type in {"string_literal", "raw_string_literal"}
+                or not part.child_count
+            ):
+                tokens.append(self.text(part))
+            else:
+                pending.extend(reversed(part.children))
+        return tuple(tokens)
+
+    def scope_entries(self, node):
+        conditional = scope_conditional = False
+        guards = scope_guards = frozenset()
+        unsupported = scope_unsupported = False
+        for child in node.named_children:
+            if child.type in {"attribute_item", "inner_attribute_item"}:
+                attribute = next(
+                    (part for part in child.named_children if part.type == "attribute"),
+                    None,
+                )
+                names = (
+                    [
+                        part
+                        for part in attribute.named_children
+                        if part.type not in {"line_comment", "block_comment"}
+                    ]
+                    if attribute is not None
+                    else []
+                )
+                optional = bool(names and self.text(names[0]) in {"cfg", "cfg_attr"})
+                cfg = bool(names and self.text(names[0]) == "cfg")
+                key = self.cfg_key(names[1]) if cfg and len(names) == 2 else ()
+                if child.type == "inner_attribute_item":
+                    scope_conditional |= optional
+                    if key:
+                        scope_guards |= {key}
+                    scope_unsupported |= optional and not key
+                else:
+                    conditional |= optional
+                    if key:
+                        guards |= {key}
+                    unsupported |= optional and not key
+                continue
+            if child.type in {"line_comment", "block_comment"}:
+                continue
+            yield (
+                child,
+                conditional or scope_conditional,
+                guards | scope_guards,
+                not (unsupported or scope_unsupported),
+            )
+            conditional = False
+            guards, unsupported = frozenset(), False
+
+
+class _SecurityFlow(_ScopeAttributes):
+    def __init__(self, root, file_path, source, refuted=frozenset(), summaries=None, http_returns=None, *, siblings=None):
         self.root = root
         self.file = str(Path(file_path))
-        self.source = source
+        super().__init__(source)
         self.findings = []
         self.return_values = []
+        self.deferred_http = []
+        self.http_returns_in = http_returns or {}
+        self.http_returns = {}
+        self.siblings = siblings
         self.refuted = refuted
         self.call_arguments = {}
+        self.tls_callers = (
+            {} if any(name in source for name in tls.OPTION_NAMES) else None
+        )
+        self.tls_parameters = []
         self.library_calls = set()
         self.build_script = _is_build_script(file_path)
         self.harness_file = (
             self.build_script
             or _is_test_path(file_path)
-            or _declared_test_only(file_path)
+            or (siblings is None and _declared_test_only(file_path))
         )
         # Which parameters of this file's functions reach a sink, from the
         # previous round: {function start byte: {index: {(rule, via)}}}.
@@ -282,11 +396,6 @@ class _SecurityFlow:
         self.functions = []
         self.local_functions = {}
         self.index_functions(root, None)
-
-    def text(self, node):
-        if node is None:
-            return ""
-        return self.source[node.start_byte : node.end_byte].decode("utf-8", "ignore")
 
     def field(self, node, name):
         return node.child_by_field_name(name) if node is not None else None
@@ -336,6 +445,10 @@ class _SecurityFlow:
                 ),
             }
         }
+        if rule == _D211 and sql.REMOTE_SOURCE in sources:
+            metadata["security_evidence"]["assumption"] = (
+                "The HTTP peer can supply SQL text. A source path alone does not establish exploitability."
+            )
         if extra:
             metadata.update(extra)
         finding = {
@@ -380,6 +493,16 @@ class _SecurityFlow:
         request data (and, for D212/D215, operator input as review)."""
         if not self.reaches(rule, value):
             return
+        if rule == _D216 and _TEST_CFG in state.conditions:
+            return
+        if (
+            rule == _D216
+            and self.deferred_http
+            and self.deferred_http[-1] is not None
+            and reqwest.has_dispatch(via)
+        ):
+            self.deferred_http[-1].append((via, value))
+            return
         self.record_summary(rule, value, via)
         if rule in _REQUEST_ONLY_RULES:
             if not value.request_sources or _TEST_CFG in state.conditions:
@@ -390,11 +513,35 @@ class _SecurityFlow:
 
     def declarations(self, node, state):
         # Rust items (including use declarations) apply throughout their scope.
-        for child, _conditional in self.scope_statements(node):
+        local_names = set()
+        for child, conditional in self.scope_statements(node):
             if child.type in _ITEMS:
                 name = self.field(child, "name")
                 if name is not None:
-                    state.bind(self.text(name), UNKNOWN)
+                    ident = self.text(name)
+                    value = UNKNOWN
+                    if (
+                        child.type == "function_item"
+                        and not conditional
+                        and ident not in local_names
+                    ):
+                        value = Value(local_function=child.start_byte)
+                    elif (
+                        child.type == "const_item"
+                        and not conditional
+                        and ident not in local_names
+                    ):
+                        initializer = self.field(child, "value")
+                        if (
+                            initializer is not None
+                            and initializer.type == "boolean_literal"
+                        ):
+                            value = tls.literal(initializer)
+                    state.bind(ident, value)
+                    local_names.add(ident)
+        if self.siblings and node == self.root:
+            for name, api in self.siblings.roots.items():
+                state.bind(name, Value(api=api))
         bindings = {}
         globs = []
         for child, conditional, guards, complete_guards in self.scope_entries(node):
@@ -404,6 +551,16 @@ class _SecurityFlow:
                         globs.append((state.resolve(path), conditional))
                         continue
                     api = state.resolve(path)
+                    if (
+                        self.siblings
+                        and api
+                        and api.startswith("@crate::")
+                        and any(
+                            name not in _INERT_ATTRIBUTES
+                            for name, _ in self.attributes(child)
+                        )
+                    ):
+                        api = None
                     value = (
                         Value(guarded_api=(guards, api))
                         if conditional and guards and complete_guards and api
@@ -423,7 +580,7 @@ class _SecurityFlow:
         # provide a name make it ambiguous.
         provided = {}
         for module, conditional in globs:
-            for name in GLOB_EXPORTS.get(module, ()):
+            for name in GLOB_EXPORTS.get(module, sql.MYSQL_GLOBS.get(module, ())):
                 if name in state.frames[-1]:
                     continue
                 provided.setdefault(name, set()).add(
@@ -436,60 +593,6 @@ class _SecurityFlow:
     def scope_statements(self, node):
         for child, conditional, _guards, _complete in self.scope_entries(node):
             yield child, conditional
-
-    def cfg_key(self, node):
-        """Compare exact cfg token trees; this does not evaluate features."""
-        if node is None or node.has_error:
-            return ()
-        if node.type in {"line_comment", "block_comment"}:
-            return ()
-        if node.type in {"string_literal", "raw_string_literal"} or not node.children:
-            return (self.text(node),)
-        return tuple(part for child in node.children for part in self.cfg_key(child))
-
-    def scope_entries(self, node):
-        conditional = scope_conditional = False
-        guards = scope_guards = frozenset()
-        unsupported = scope_unsupported = False
-        for child in node.named_children:
-            if child.type in {"attribute_item", "inner_attribute_item"}:
-                attribute = next(
-                    (part for part in child.named_children if part.type == "attribute"),
-                    None,
-                )
-                names = (
-                    [
-                        part
-                        for part in attribute.named_children
-                        if part.type not in {"line_comment", "block_comment"}
-                    ]
-                    if attribute is not None
-                    else []
-                )
-                optional = bool(names and self.text(names[0]) in {"cfg", "cfg_attr"})
-                cfg = bool(names and self.text(names[0]) == "cfg")
-                key = self.cfg_key(names[1]) if cfg and len(names) == 2 else ()
-                if child.type == "inner_attribute_item":
-                    scope_conditional |= optional
-                    if key:
-                        scope_guards |= {key}
-                    scope_unsupported |= optional and not key
-                else:
-                    conditional |= optional
-                    if key:
-                        guards |= {key}
-                    unsupported |= optional and not key
-                continue
-            if child.type in {"line_comment", "block_comment"}:
-                continue
-            yield (
-                child,
-                conditional or scope_conditional,
-                guards | scope_guards,
-                not (unsupported or scope_unsupported),
-            )
-            conditional = False
-            guards, unsupported = frozenset(), False
 
     def module(self, node, inherited=None):
         state = inherited.copy() if inherited is not None else State()
@@ -598,7 +701,24 @@ class _SecurityFlow:
                 sources = frozenset()
                 if inner not in NON_TEXT_TYPES:
                     sources = frozenset({request_label(f"extractor {api}")})
-                self.bind_pattern(pattern, Value(sources=sources | symbolic), state)
+                kind = None
+                if (
+                    pattern is not None
+                    and pattern.type == "tuple_struct_pattern"
+                    and inner
+                    and state.resolve(inner) == "std::string::String"
+                ):
+                    kind = sql.TEXT
+                elif (
+                    inner == "usize"
+                    and pattern is not None
+                    and pattern.type == "tuple_struct_pattern"
+                    and not any("usize" in frame for frame in state.frames)
+                ):
+                    kind = request_patterns.SIZE
+                self.bind_pattern(
+                    pattern, Value(sources=sources | symbolic, kind=kind), state
+                )
                 continue
             if pattern is None or pattern.type != "identifier":
                 self.bind_pattern(pattern, Value(sources=symbolic), state)
@@ -606,10 +726,32 @@ class _SecurityFlow:
             name = self.text(pattern)
             sources = frozenset()
             kind = "path" if api in _PATH_TYPES else None
+            if api in {sensitive.SECRET, unbounded_input.SOCKET}:
+                kind = api
+            if api in permissions.FS_TYPES:
+                kind = self.fs_type_kind(self.field(param, "type"), state)
             if api in REQUEST_OBJECTS:
-                kind = "http_request"
+                kind = (
+                    "actix_http_request"
+                    if api in {"actix_web::HttpRequest", "actix_web::web::HttpRequest"}
+                    else "http_request"
+                )
+            elif api in reqwest.TYPES:
+                kind = reqwest.TYPES[api]
+            elif api in cookies.RECEIVERS:
+                kind = api
+            elif api in sql.EXECUTOR_TYPES:
+                kind = sql.executor_type(api, inner, state)
+            elif (
+                api == sql.CONNECTION
+                or api in sql.MYSQL_TYPES
+                or api in tls.HANDLE_TYPES
+            ):
+                kind = api
             elif api in HTTP_CLIENT_TYPES:
                 kind = "http_client"
+            if self.text(self.field(param, "type")) == "bool":
+                kind = tls.PARAMETER
             if name in route_params:
                 # A typed route parameter was validated by its FromParam.
                 if self.rocket_text_type(param, state):
@@ -620,14 +762,50 @@ class _SecurityFlow:
                 and (node.start_byte, name) not in self.refuted
             ):
                 sources = frozenset({f"parameter:{name}"})
-            state.bind(name, Value(sources=sources | symbolic, kind=kind))
+            http_transport = (
+                transport.HTTP_ALLOWED
+                if api in {"reqwest::Client", "reqwest::blocking::Client"}
+                else None
+            )
+            state.bind_value(name, Value(sources=sources | symbolic, kind=kind, http_transport=http_transport))
         self.return_values.append([])
         self.functions.append(node)
+        self.deferred_http.append(None)
         try:
-            self.block(self.field(node, "body"), state)
+            body = self.field(node, "body")
+            tail, continuing = self.block(body, state)
+            returned = self.return_values[-1]
+            if continuing:
+                returned.append(tail if self.has_tail_expression(body) else UNKNOWN)
+            # Require all returning branches to agree on the HTTP value type.
+            if returned and all(
+                v.kind and ("reqwest_" in v.kind or v.kind == "rust_helper_future")
+                for v in returned
+            ):
+                value = joined(returned)
+                if value.kind:
+                    self.http_returns[node.start_byte] = value
         finally:
+            self.deferred_http.pop()
             self.functions.pop()
             self.return_values.pop()
+
+    def has_tail_expression(self, body):
+        if body is None:
+            return False
+        last = next(
+            (
+                child
+                for child in reversed(body.named_children)
+                if child.type not in {"line_comment", "block_comment"}
+            ),
+            None,
+        )
+        return bool(
+            last is not None
+            and last.type not in _ITEMS | {"use_declaration", "let_declaration"}
+            and not (last.children and last.children[-1].type == ";")
+        )
 
     def parameter_type(self, type_node, state):
         """(resolved outer type, text of its first type argument)."""
@@ -654,6 +832,19 @@ class _SecurityFlow:
                 inner = self.text(first) if first is not None else None
             type_node = self.field(type_node, "type")
         return state.resolve(self.text(type_node)), inner
+
+    def fs_type_kind(self, node, state):
+        if node is not None and node.type == "reference_type":
+            mutable = any(child.type == "mutable_specifier" for child in node.named_children)
+            node = self.field(node, "type")
+        else:
+            mutable = True
+        if node is None or node.type not in {"type_identifier", "scoped_type_identifier"}:
+            return None
+        identity = state.resolve(self.text(node))
+        if identity in permissions.FS_TYPES and (mutable or identity in {permissions.METADATA, permissions.FILE}):
+            return identity
+        return None
 
     def rocket_route_parameters(self, node):
         """Names in ``<name>``/``<name..>`` segments and ``data = "<name>"``
@@ -700,7 +891,7 @@ class _SecurityFlow:
         if node is None:
             return
         if node.type in {"identifier", "shorthand_field_identifier"}:
-            state.bind(self.text(node), value)
+            state.bind_value(self.text(node), value)
             return
         for index, child in enumerate(node.children):
             if child.is_named and node.field_name_for_child(index) not in {
@@ -745,15 +936,40 @@ class _SecurityFlow:
             children = node.named_children
             return self.statement(children[0], state) if children else (UNKNOWN, True)
         if kind == "let_declaration":
-            value = self.expression(self.field(node, "value"), state)
+            initializer = self.field(node, "value")
+            value = self.expression(initializer, state)
+            type_node = self.field(node, "type")
+            if type_node is not None:
+                fs_kind = self.fs_type_kind(type_node, state)
+                if fs_kind or value.kind in permissions.FS_TYPES:
+                    value = replace(value, kind=fs_kind)
+                api, inner = self.parameter_type(type_node, state)
+                if request_patterns.integer_vec(
+                    type_node, state
+                ) and request_patterns.empty_constructor(initializer, state):
+                    value = Value(kind=request_patterns.EMPTY_VEC)
+                if api in tls.HANDLE_TYPES:
+                    value = replace(value, kind=reqwest.TYPES.get(api, api))
+                elif api in sql.EXECUTOR_TYPES or api in sql.MYSQL_TYPES:
+                    value = Value(kind=sql.executor_type(api, inner, state))
             pattern = self.field(node, "pattern")
+            if pattern is not None and pattern.type == "identifier":
+                if any(c.type == "mutable_specifier" for c in node.children):
+                    if (value.kind or "").startswith("rust_fixed_bytes_"):
+                        value = replace(value, kind=None)
+                else:
+                    key_kind = sensitive.repeated_key_kind(initializer)
+                    if key_kind:
+                        value = replace(value, kind=key_kind)
             self.bind_pattern(pattern, value, state)
             return value, True
         if kind == "assignment_expression":
             value = self.expression(self.field(node, "right"), state)
             left = self.field(node, "left")
             if left is not None and left.type == "identifier":
-                state.assign(self.text(left), value)
+                state.assign(self.text(left), replace(value, kind=None) if (value.kind or "").startswith("rust_fixed_bytes_") else value)
+            else:
+                self.assign_request_url(left, value, state)
             return value, True
         if kind == "return_expression":
             value = joined(
@@ -770,8 +986,16 @@ class _SecurityFlow:
             return self.match(node, state)
         if kind in {"while_expression", "for_expression", "loop_expression"}:
             before, branch = state.copy(), state.copy()
-            self.expression(self.field(node, "condition"), branch)
+            condition = self.expression(self.field(node, "condition"), branch)
+            if kind == "while_expression" and condition == tls.FALSE:
+                return UNKNOWN, True
             value = self.expression(self.field(node, "value"), branch)
+            if (
+                kind == "for_expression"
+                and value.kind == sql.MAPPED_ROWS
+                and not value.items
+            ):
+                self.sql_result(node, replace(value, kind=sql.EXECUTED + sql.MAPPED_ROWS + "::next"), branch)
             branch.frames.append({})
             self.bind_pattern(
                 self.field(node, "pattern"),
@@ -807,6 +1031,14 @@ class _SecurityFlow:
 
     def branch(self, node, state):
         condition = self.field(node, "condition")
+        unix_condition = None
+        if condition is not None and condition.type == "macro_invocation":
+            macro = self.text(self.field(condition, "macro"))
+            if state.resolve(macro) == "std::cfg" or (
+                macro == "cfg" and not any("cfg" in frame for frame in state.frames)
+            ):
+                tokens = next((child for child in condition.named_children if child.type == "token_tree"), None)
+                unix_condition = permissions.unix_cfg(self.cfg_key(tokens)[1:-1])
         bound = [
             (
                 self.field(item, "pattern"),
@@ -814,14 +1046,27 @@ class _SecurityFlow:
             )
             for item in self.let_conditions(condition)
         ]
-        if not bound:
-            self.expression(condition, state)
+        condition_value = UNKNOWN if bound else self.expression(condition, state)
         alternatives, values = [], []
         for truth, body in [
             (True, self.field(node, "consequence")),
             (False, self.field(node, "alternative")),
         ]:
+            if condition_value.kind == tls.BOOLEAN and condition_value.literal in {
+                "true",
+                "false",
+            }:
+                if truth != (condition_value.literal == "true"):
+                    continue
             branch = state.copy()
+            if (
+                condition is not None
+                and condition.type == "identifier"
+                and condition_value.kind == tls.BOOLEAN
+            ):
+                branch.assign(self.text(condition), tls.TRUE if truth else tls.FALSE)
+            if unix_condition is not None and truth != unix_condition:
+                branch.conditions |= {("(", "not", "(", "unix", ")", ")")}
             if truth and bound:
                 branch.frames.append({})
                 for pattern, value in bound:
@@ -845,7 +1090,7 @@ class _SecurityFlow:
                 values.append(value)
         if alternatives:
             state.merge(alternatives)
-        return joined(values), bool(alternatives)
+        return sql.join_strings(values), bool(alternatives)
 
     def match(self, node, state):
         subject = self.expression(self.field(node, "value"), state)
@@ -876,7 +1121,7 @@ class _SecurityFlow:
                 values.append(value)
         if alternatives:
             state.merge(alternatives)
-        return joined(values), bool(alternatives)
+        return sql.join_strings(values), bool(alternatives)
 
     def invalidate_path(self, node, state):
         # Invalidating at the escape point also covers a subsequently stored
@@ -885,6 +1130,21 @@ class _SecurityFlow:
             return
         if node.type == "identifier":
             old = state.get(self.text(node))
+            if old.kind in reqwest.REQUESTS:
+                state.assign(self.text(node), Value(kind=old.kind))
+            if old.kind in cookies.TYPES:
+                state.assign(self.text(node), UNKNOWN)
+            if old.kind in {
+                tls.BOOLEAN,
+                tls.PARAMETER,
+                tls.INPUT_LINE,
+                tls.EMPTY_BUFFER,
+            }:
+                state.assign(self.text(node), replace(old, kind=None, literal=None))
+            if old.kind == sensitive.EXPOSED:
+                state.assign(self.text(node), replace(old, kind=None))
+            if sql.mutable_sql_value(old):
+                state.assign(self.text(node), replace(old, kind=None, password_write=None))
             if old.kind == "path":
                 state.assign(
                     self.text(node),
@@ -902,6 +1162,33 @@ class _SecurityFlow:
         elif node.type in {"reference_expression", "parenthesized_expression"}:
             child = self.field(node, "value") or next(iter(node.named_children), None)
             self.invalidate_path(child, state)
+
+    def assign_request_url(self, left, value, state):
+        while left is not None and left.type == "parenthesized_expression":
+            left = next(iter(left.named_children), None)
+        if (
+            left is None
+            or left.type != "unary_expression"
+            or left.children[0].type != "*"
+        ):
+            return
+        call = next(iter(left.named_children), None)
+        callee = self.field(call, "function")
+        if callee is None or callee.type != "field_expression":
+            return
+        receiver = self.field(callee, "value")
+        arguments = self.field(call, "arguments")
+        if (
+            receiver is not None
+            and receiver.type == "identifier"
+            and self.text(self.field(callee, "field")) == "url_mut"
+            and arguments is not None
+            and not arguments.named_children
+        ):
+            name = self.text(receiver)
+            kind = state.get(name).kind
+            if kind in reqwest.REQUESTS:
+                state.assign(name, reqwest.destination(value, kind))
 
     def containment(self, node, truth, state):
         if node is None:
@@ -959,14 +1246,51 @@ class _SecurityFlow:
         ):
             state.assign(self.text(receiver), replace(value, contained=True))
 
+    def deferred_body(self, body, state):
+        effects = []
+        self.deferred_http.append(effects)
+        self.return_values.append([])
+        try:
+            tail, continuing = self.statement(body, state)
+            returned = self.return_values[-1]
+            if continuing:
+                if (
+                    body is not None
+                    and body.type == "block"
+                    and not self.has_tail_expression(body)
+                ):
+                    tail = UNKNOWN
+                returned.append(tail)
+            result = joined(returned)
+        finally:
+            self.return_values.pop()
+            self.deferred_http.pop()
+        return Value(
+            kind="rust_helper_future", pending_http=tuple(effects), awaited=result
+        )
+
     def expression(self, node, state):
         if node is None:
             return UNKNOWN
         kind = node.type
+        if kind == "boolean_literal":
+            return tls.literal(node)
+        if kind == "unary_expression" and node.children[0].type == "!":
+            child = node.named_children[-1]
+            operand = self.expression(child, state)
+            if operand.kind == tls.BOOLEAN:
+                return tls.inverted(operand)
+            return replace(operand, kind=None, api=None, literal=None, canonical=False, contained=False)
+        if kind == "async_block":
+            body = next((c for c in node.named_children if c.type == "block"), None)
+            return self.deferred_body(body, state.copy())
         if kind == "identifier":
             return state.get(self.text(node))
         if kind == "scoped_identifier":
             return Value(api=state.resolve(self.text(node)))
+        if kind == "await_expression":
+            value = self.expression(node.named_children[0], state)
+            return self.await_value(node.children[-1], value, state)
         if kind in {"string_literal", "raw_string_literal"}:
             text = self.text(node)
             first, last = text.find('"'), text.rfind('"')
@@ -990,6 +1314,21 @@ class _SecurityFlow:
             "assignment_expression",
         }:
             return self.statement(node, state)[0]
+        if (
+            kind == "binary_expression"
+            and self.text(self.field(node, "operator")) == "+"
+        ):
+            left = self.expression(self.field(node, "left"), state)
+            right = self.expression(self.field(node, "right"), state)
+            combined = sql.join_strings([left, right])
+            return replace(
+                combined,
+                kind=combined.kind if combined.kind in sql.TEXT_KINDS else None,
+                api=None,
+                literal=None,
+                canonical=False,
+                contained=False,
+            )
         if kind == "array_expression":
             items = tuple(
                 self.expression(child, state) for child in node.named_children
@@ -1005,6 +1344,14 @@ class _SecurityFlow:
                 pattern = self.field(param, "pattern") or param
                 self.bind_pattern(pattern, UNKNOWN, closure)
             body = self.field(node, "body")
+            if params is not None and not params.named_children:
+                future = self.deferred_body(body, closure)
+                is_async = any(token.type == "async" for token in node.children)
+                return replace(
+                    future,
+                    kind="rust_async_closure" if is_async else "rust_closure",
+                    return_sources=future.awaited.sources,
+                )
             self.return_values.append([])
             try:
                 tail, _continuing = self.statement(body, closure)
@@ -1062,6 +1409,27 @@ class _SecurityFlow:
         value = joined(self.expression(child, state) for child in node.named_children)
         api = state.resolve(self.text(self.field(node, "macro")))
         tokens = next((c for c in node.named_children if c.type == "token_tree"), None)
+        if tokens is not None and api in sensitive.LOG_MACROS:
+            if sensitive.logs_secret(api, tokens, state):
+                self.sensitive_finding(
+                    node,
+                    state,
+                    (
+                        "SKY-D251",
+                        "HIGH",
+                        f"{api}! logs the exposed contents of a SecretString. Remove the value from the log.",
+                    ),
+                )
+            if log_formats.logs_request_text(tokens, state):
+                self.sensitive_finding(
+                    node,
+                    state,
+                    (
+                        "SKY-D392",
+                        "MEDIUM",
+                        f"{api}! displays decoded request text directly in a log message. Escape line breaks before writing a text log.",
+                    ),
+                )
         if tokens is not None and api in self._FORMAT_MACROS | self._WRITE_MACROS:
             formatted = self.formatted(
                 node, tokens.children[1:-1], state, writer=api in self._WRITE_MACROS
@@ -1100,9 +1468,11 @@ class _SecurityFlow:
                 and group[0].type == "identifier"
                 and group[1].type == "="
             ):
-                named[self.text(group[0])] = self.token_value(group[2:], state)
+                value = self.format_argument(group[2:], state)
+                named[self.text(group[0])] = sql.format_argument(value, group[2:])
             else:
-                positional.append(self.token_value(group, state))
+                value = self.format_argument(group, state)
+                positional.append(sql.format_argument(value, group))
         parts, literal, index, next_position = [], [], 0, 0
         while index < len(template):
             if template.startswith(("{{", "}}"), index):
@@ -1116,7 +1486,8 @@ class _SecurityFlow:
             end = template.find("}", index + 1)
             if end < 0:
                 break
-            name = template[index + 1 : end].split(":", 1)[0].strip()
+            name, _, format_spec = template[index + 1 : end].partition(":")
+            name = name.strip()
             if not name:
                 value = (
                     positional[next_position]
@@ -1134,6 +1505,10 @@ class _SecurityFlow:
                 value = state.get(name)
             else:
                 value = UNKNOWN
+            if format_spec and value.kind in sql.TEXT_KINDS:
+                value = replace(value, kind=None)
+            if format_spec and value.kind == sensitive.EXPOSED:
+                value = replace(value, kind=None)
             parts.append(("".join(literal), value))
             literal = []
             index = end + 1
@@ -1160,13 +1535,52 @@ class _SecurityFlow:
             )
         return replace(
             inserted,
-            kind="string",
+            kind=sql.formatted_kind(parts, inserted),
+            secret_in_url=transport.exposed_url(parts),
+            interpolated_request_pattern=(
+                bool(parts)
+                and bool(parts[0][0].strip())
+                and bool(tail.strip())
+                and any(v.kind == sql.TEXT and v.request_sources for _, v in parts)
+            ),
             api=None,
             literal=None if parts else template,
             canonical=False,
             contained=False,
             host=host,
         )
+
+    @staticmethod
+    def rendered_string_length(value):
+        return Value(sources=value.sources, cleared=value.cleared | {_D228})
+
+    def format_argument(self, tokens, state):
+        # Macro arguments arrive as flat tokens. Only the entire expression
+        # `known_string.len()` gives a byte count with no input text.
+        if (
+            len(tokens) == 4
+            and tokens[0].type == "identifier"
+            and tokens[1].type == "."
+            and tokens[2].text == b"len"
+            and tokens[3].type == "token_tree"
+            and tokens[3].children[0].type == "("
+            and not any(
+                child.type not in {"line_comment", "block_comment"}
+                for child in tokens[3].named_children
+            )
+        ):
+            receiver = state.get(self.text(tokens[0]))
+            if receiver.kind in sql.TEXT_KINDS and not receiver.items:
+                return self.rendered_string_length(receiver)
+        value = self.token_value(tokens, state)
+        if value.kind in {sensitive.SECRET, sensitive.EXPOSED}:
+            return replace(
+                value,
+                kind=sensitive.EXPOSED
+                if sensitive.exposed_argument(tokens, state)
+                else None,
+            )
+        return value
 
     def token_value(self, tokens, state):
         """Approximate the value of a macro argument from its tokens: names
@@ -1227,7 +1641,7 @@ class _SecurityFlow:
             return replace(value, cleared=value.cleared | {_D228}, host=None)
         return value
 
-    def local_targets(self, callee, method_style):
+    def local_targets(self, callee, method_style, state):
         """Function items of this file a call can reach, and whether its first
         argument is the receiver. Only unambiguous helpers count."""
         enclosing_impl = None
@@ -1252,10 +1666,11 @@ class _SecurityFlow:
                 if impl is not None and impl == enclosing_impl
             ]
         if callee.type == "identifier":
+            binding = state.get(self.text(callee)).local_function
             found = [
                 (node, False)
                 for node, impl in self.local_functions.get(self.text(callee), ())
-                if impl is None
+                if impl is None and node.start_byte == binding
             ]
             return found if len(found) == 1 else []
         if callee.type == "scoped_identifier":
@@ -1273,23 +1688,66 @@ class _SecurityFlow:
     def local_call(self, node, targets, args, state):
         """Request data passed to a local helper whose parameter reaches a sink
         is reported here, at the call that hands it over."""
-        for target, receiver_first in targets:
-            params = self.field(target, "parameters")
-            declared = list(params.named_children) if params is not None else []
-            has_self = any(part.type == "self_parameter" for part in declared)
-            values = args[1:] if receiver_first and has_self else args
-            summary = self.summaries_in.get(target.start_byte, {})
-            name = self.text(self.field(target, "name"))
-            for index, argument in enumerate(values):
-                for rule, via in sorted(summary.get(index, ())):
-                    chain = f"{name}()" + (f" -> {via}" if via else "")
-                    if chain.count("->") > _MAX_CHAIN:
-                        continue  # recursion: the shorter chain is already known
-                    value = argument
-                    if rule == _D216 and argument.host is not None:
-                        value = argument.host
-                    if not self.reaches(rule, value):
-                        continue
+        if len(targets) != 1:
+            return None
+        target, receiver_first = targets[0]
+        params = self.field(target, "parameters")
+        has_self = params is not None and any(
+            part.type == "self_parameter" for part in params.named_children
+        )
+        values = args[1:] if receiver_first and has_self else args
+        if (
+            self.tls_callers is not None
+            and not self.harness_file
+            and _TEST_CFG not in state.conditions
+        ):
+            switches = [
+                (i, arg)
+                for i, arg in enumerate(values)
+                if arg.kind in {tls.BOOLEAN, tls.PARAMETER} and not arg.items
+            ]
+            awaited = node.parent is not None and node.parent.type == "await_expression"
+            if (
+                switches
+                and (awaited or not is_async_function(target))
+                and tls.direct_call_path(node)
+            ):
+                for index, arg in switches:
+                    key = f"{SYMBOLIC}{target.start_byte}#{index}"
+                    self.tls_callers.setdefault(key, set()).add(arg)
+        return self.apply_helper(
+            node,
+            self.text(self.field(target, "name")),
+            target.start_byte,
+            values,
+            state,
+            self.summaries_in.get(target.start_byte, {}),
+            self.http_returns_in.get(target.start_byte),
+            is_async_function(target),
+        )
+
+    def apply_helper(
+        self, node, name, target_key, values, state, sinks, returned, is_async
+    ):
+        effects = []
+        for index, argument in enumerate(values):
+            for rule, via in sorted(sinks.get(index, ())):
+                chain = f"{name}()" + (f" -> {via}" if via else "")
+                if chain.count("->") > _MAX_CHAIN:
+                    continue
+                value = (
+                    argument.host
+                    if rule == _D216 and argument.host is not None
+                    else argument
+                )
+                if not self.reaches(rule, value):
+                    continue
+                if rule == _D216:
+                    if is_async and reqwest.has_dispatch(via):
+                        effects.append((chain, value))
+                    else:
+                        self.helper_http_sink(node, chain, value, state)
+                else:
                     self.record_summary(rule, value, chain)
                     if not value.request_sources or _TEST_CFG in state.conditions:
                         continue
@@ -1300,6 +1758,36 @@ class _SecurityFlow:
                         value,
                         extra={"rust_flow": {"via": chain}},
                     )
+        result = (
+            bind_http_return(returned, target_key, values)
+            if returned is not None
+            else None
+        )
+        if is_async and (effects or result is not None):
+            return Value(
+                kind="rust_helper_future",
+                pending_http=tuple(effects),
+                awaited=result
+                if result is not None
+                else Value(sources=joined(values).sources),
+            )
+        return result
+
+    def helper_http_sink(self, node, via, value, state):
+        self.sink(
+            _D216,
+            _CALL_SITE_MESSAGES[_D216].format(chain=via),
+            node,
+            value,
+            state,
+            via=via,
+            extra={"rust_flow": {"via": via}},
+        )
+
+    def poll_helper(self, node, value, state):
+        for via, destination in value.pending_http:
+            self.helper_http_sink(node, via, destination, state)
+        return value.awaited if value.awaited is not None else UNKNOWN
 
     def url_sink(self, node, value, description, state):
         """The URL of an outbound HTTP request (D216). Only the part that
@@ -1315,6 +1803,110 @@ class _SecurityFlow:
             url,
             state,
             via=description,
+        )
+
+    def await_value(self, node, value, state, operation="await"):
+        if value.kind == sql.VALUE_FUTURE and not value.items:
+            return value.awaited or UNKNOWN
+        if (value.kind or "").startswith(sql.FUTURE) and not value.items:
+            return self.sql_result(
+                node,
+                replace(value, kind=sql.EXECUTED + value.kind[len(sql.FUTURE) :]),
+                state,
+            )
+        if value.kind == "rust_helper_future":
+            return self.poll_helper(node, value, state)
+        if value.kind == "reqwest_future":
+            self.authenticated_http(node, value, state)
+            self.url_sink(node, value, f"reqwest dispatch ({operation})", state)
+            return Value(kind="result_reqwest_async_response")
+        if value.kind == "reqwest_text_future" and not value.items:
+            return Value(kind="result_" + sql.REMOTE_TEXT)
+        return replace(
+            value, kind=None, api=None, literal=None, canonical=False, contained=False
+        )
+
+    def reqwest_result(self, node, result, operation, state):
+        if result.kind == "reqwest_blocking_dispatch":
+            callee = self.field(node, "function")
+            method_name = self.field(callee, "field") or node
+            self.authenticated_http(method_name, result, state)
+            self.url_sink(method_name, result, f"reqwest dispatch ({operation})", state)
+            return Value(kind="result_reqwest_blocking_response")
+        return result
+
+    def tls_setting(self, node, kind, name, args, state):
+        if len(args) != 1:
+            return None
+        setting = tls.setting(kind, name)
+        if setting is None:
+            return None
+        owner, check, disabled = setting
+        switch = args[0]
+        if not switch.items and switch.kind == tls.BOOLEAN:
+            if switch.literal == disabled.literal:
+                self.tls_off(
+                    node, f"{owner}::{name} disables TLS {check} verification.", state
+                )
+            elif switch.literal is None:
+                self.tls_off(
+                    node,
+                    f"{owner}::{name} can disable TLS {check} verification depending on its Boolean input.",
+                    state,
+                )
+        elif (
+            switch.kind == tls.PARAMETER
+            and not switch.items
+            and not self.harness_file
+            and _TEST_CFG not in state.conditions
+            and tls.direct_call_path(node)
+        ):
+            message = f"A local caller supplies a setting that can disable TLS {check} verification in {owner}::{name}."
+            self.tls_parameters.append((switch, disabled, node, message, state))
+        # The native-tls and reqwest setters return their builder. Curl's
+        # setters return Result<(), Error> and leave the handle in place.
+        return UNKNOWN if kind in tls.CURL else Value(kind=kind)
+
+    def authenticated_http(self, node, value, state):
+        if value.secret_in_url and not value.items:
+            self.configuration_finding(
+                "SKY-D391",
+                node,
+                state,
+                "rust_reqwest_url_secret",
+                "An exposed SecretString is included in the request URL. URLs can be logged. Send the secret in an appropriate header or body.",
+                severity="HIGH",
+            )
+        if value.http_transport == transport.AUTHENTICATED and not value.items:
+            self.configuration_finding(
+                "SKY-D356",
+                node,
+                state,
+                "rust_reqwest_http_auth",
+                "The reqwest client was asked to send HTTP authentication to a cleartext HTTP URL. Use HTTPS.",
+            )
+
+    def configuration_finding(
+        self, rule, node, state, evidence, message, *, severity="MEDIUM"
+    ):
+        if self.harness_file or _TEST_CFG in state.conditions:
+            return
+        owner = node.parent
+        while owner is not None and owner.type != "function_item":
+            if owner.type in {"closure_expression", "async_block"}:
+                return
+            owner = owner.parent
+        self.findings.append(
+            {
+                "rule_id": rule,
+                "severity": severity,
+                "category": "danger",
+                "file": self.file,
+                "line": node.start_point[0] + 1,
+                "col": node.start_point[1],
+                "message": message,
+                "metadata": {"security_evidence": {"evidence_kind": evidence}},
+            }
         )
 
     def tls_off(self, node, message, state):
@@ -1338,91 +1930,386 @@ class _SecurityFlow:
             }
         )
 
+    def sensitive_finding(self, node, state, finding):
+        rule, severity, message = finding
+        self.configuration_finding(
+            rule, node, state, "rust_resolved_api", message, severity=severity
+        )
+
     def certificate_verifier(self, node, state):
-        """``impl ServerCertVerifier for X`` whose ``verify_server_cert``
-        returns ``ServerCertVerified::assertion()`` without any check: every
-        certificate, including an attacker's, is accepted."""
+        """Detect native certificate verifiers that always return acceptance."""
         trait = self.field(node, "trait")
         if trait is None or self.harness_item(node):
             return
-        trait_path = state.resolve(self.text(trait)) or ""
-        if self.text(trait).rsplit("::", 1)[-1] != "ServerCertVerifier" or not (
-            trait_path.startswith(("rustls::", "tokio_rustls::"))
-        ):
+        trait_path = state.resolve(self.text(trait))
+        if trait_path not in _CERTIFICATE_VERIFIER_TRAITS:
             return
         body = self.field(node, "body")
         for item in body.named_children if body is not None else ():
-            if item.type != "function_item":
-                continue
-            if self.text(self.field(item, "name")) != "verify_server_cert":
-                continue
-            block = self.field(item, "body")
-            statements = [
-                child
-                for child in (block.named_children if block is not None else ())
-                if child.type not in {"line_comment", "block_comment"}
-            ]
-            if len(statements) != 1:
-                continue
-            only = statements[0]
-            if only.type == "expression_statement" and only.named_children:
-                only = only.named_children[0]
-            if only.type == "return_expression" and only.named_children:
-                only = only.named_children[0]
-            text = re.sub(r"\s+", "", self.text(only))
-            if re.fullmatch(
-                r"Ok\((?:[A-Za-z_][A-Za-z0-9_]*::)*ServerCertVerified::assertion\(\)\)",
-                text,
+            if (
+                item.type != "function_item"
+                or self.text(self.field(item, "name")) != "verify_server_cert"
+                or self.harness_item(item)
             ):
+                continue
+            result = self._certificate_result(
+                item, state, node.parent, frozenset(), self._certificate_bindings(node)
+            )
+            if result == "accepted":
                 type_name = self.text(self.field(node, "type"))
                 self.tls_off(
                     item,
                     f"TLS certificate verification is disabled: {type_name}'s "
-                    "verify_server_cert accepts every certificate "
-                    "(ServerCertVerified::assertion() without checks), so any "
-                    "server can impersonate the peer.",
+                    "verify_server_cert accepts every certificate without checks.",
                     state,
                 )
 
+    def _certificate_bindings(self, node):
+        """Collect names that hide constructor or helper paths in a verifier."""
+        state = State()
+        parameters = self.field(node, "parameters")
+        for parameter in parameters.named_children if parameters is not None else ():
+            self.bind_pattern(self.field(parameter, "pattern"), UNKNOWN, state)
+        type_parameters = self.field(node, "type_parameters")
+        for parameter in (
+            type_parameters.named_children if type_parameters is not None else ()
+        ):
+            name = self.field(parameter, "name")
+            if name is not None:
+                state.bind(self.text(name), UNKNOWN)
+        return set(state.frames[0])
+
+    def _certificate_result(self, function, state, scope, visited, outer_bindings=()):
+        if (
+            function.start_byte in visited
+            or len(visited) >= 4
+            or is_async_function(function)
+        ):
+            return None
+        visited = visited | {function.start_byte}
+        body = self.field(function, "body")
+        if body is None:
+            return None
+        statements = [
+            child
+            for child in body.named_children
+            if child.type not in {"line_comment", "block_comment"}
+        ]
+        if not 1 <= len(statements) <= 8:
+            return None
+        bindings = dict.fromkeys(
+            self._certificate_bindings(function).union(outer_bindings)
+        )
+        for statement in statements[:-1]:
+            if statement.type != "let_declaration":
+                return None
+            pattern = self.field(statement, "pattern")
+            if pattern is None or pattern.type != "identifier":
+                return None
+            result = self._certificate_expression(
+                self.field(statement, "value"), state, scope, bindings, visited
+            )
+            if result is None:
+                return None
+            bindings[self.text(pattern)] = result
+        return self._certificate_expression(
+            statements[-1], state, scope, bindings, visited
+        )
+
+    def _certificate_prelude_ok(self, name, state, scope):
+        if name != "Ok" or any("Ok" in frame for frame in state.frames):
+            return False
+        # An unmodelled glob can import a value named Ok ahead of the prelude.
+        return not any(
+            name == "*"
+            for child, _conditional in self.scope_statements(scope)
+            if child.type == "use_declaration"
+            for name, _path in use_bindings(child, self.text)
+        )
+
+    def _certificate_expression(self, node, state, scope, bindings, visited):
+        while node is not None and node.type in {
+            "expression_statement",
+            "return_expression",
+            "parenthesized_expression",
+        }:
+            node = node.named_children[0] if len(node.named_children) == 1 else None
+        if node is None:
+            return None
+        if node.type == "identifier":
+            return bindings.get(self.text(node))
+        if node.type != "call_expression":
+            return None
+        callee = self.field(node, "function")
+        name = self.text(callee)
+        if name.partition("::")[0] in bindings:
+            return None
+        args = self.argument_nodes(node)
+        api = state.resolve(name)
+        prelude_ok = self._certificate_prelude_ok(name, state, scope)
+        if len(args) == 1 and (
+            prelude_ok or api in {"std::result::Result::Ok", "core::result::Result::Ok"}
+        ):
+            marker = self._certificate_expression(
+                args[0], state, scope, bindings, visited
+            )
+            return "accepted" if marker == "assertion" else None
+        if args:
+            return None
+        if api in _CERTIFICATE_ASSERTIONS:
+            return "assertion"
+        if callee is None or callee.type != "identifier":
+            return None
+        bound = state.get(name).local_function
+        for helper, owner in self.local_functions.get(name, ()):
+            parameters = self.field(helper, "parameters")
+            if (
+                owner is None
+                and helper.parent == scope
+                and helper.start_byte == bound
+                and parameters is not None
+                and not parameters.named_children
+                and all(
+                    attribute in _INERT_ATTRIBUTES and attribute != "cfg_attr"
+                    for attribute, _ in self.attributes(helper)
+                )
+            ):
+                return self._certificate_result(helper, state, scope, visited)
+        return None
+
+    def argument_nodes(self, node):
+        arguments = self.field(node, "arguments")
+        if arguments is None:
+            return []
+        return [
+            child
+            for child in arguments.named_children
+            if child.type not in {"line_comment", "block_comment"}
+        ]
+
     def call(self, node, state):
         callee = self.field(node, "function")
-        args_node = self.field(node, "arguments")
-        arg_nodes = list(args_node.named_children) if args_node is not None else []
+        arg_nodes = self.argument_nodes(node)
+        if callee is not None and callee.type == "generic_function":
+            member = self.field(callee, "function")
+            type_args = self.field(callee, "type_arguments")
+            if (
+                member is not None
+                and member.type == "field_expression"
+                and self.text(self.field(member, "field")) == "parse"
+                and not arg_nodes
+                and type_args is not None
+                and [self.text(c) for c in type_args.named_children] == ["bool"]
+            ):
+                source = self.expression(self.field(member, "value"), state)
+                if source.kind == tls.INPUT_LINE and not source.items:
+                    return Value(kind="result_" + tls.BOOLEAN)
+                return replace(
+                    source,
+                    kind=None,
+                    api=None,
+                    literal=None,
+                    canonical=False,
+                    contained=False,
+                )
+            callee = member or callee
         if callee is not None and callee.type == "field_expression":
             receiver_node = self.field(callee, "value")
             receiver = self.expression(receiver_node, state)
-            args = [self.expression(arg, state) for arg in arg_nodes]
-            self.record_call(node, args)
-            targets = self.local_targets(callee, True)
-            if targets:
-                self.local_call(node, targets, args, state)
             method = self.text(self.field(callee, "field"))
+            buffer = tls.stdin_buffer(receiver, method, arg_nodes, state)
+            args = [self.expression(arg, state) for arg in arg_nodes]
+            if buffer is not None:
+                state.assign(buffer, replace(state.get(buffer), kind=tls.INPUT_LINE))
+            network_buffer = unbounded_input.read_destination(
+                receiver, method, arg_nodes, state
+            )
+            if network_buffer is not None:
+                offset = unbounded_input.target_statement_offset(node)
+                if offset is not None:
+                    state.assign(self.text(network_buffer), Value(kind=unbounded_input.READ_BUFFERS[method], network_read_statement=offset))
+            self.record_call(node, args)
+            targets = self.local_targets(callee, True, state)
+            if targets:
+                returned = self.local_call(node, targets, args, state)
+                if returned is not None:
+                    return returned
             return self.method(node, receiver_node, receiver, method, args, state)
-        if callee is not None and callee.type == "generic_function":
-            # ``Webmention::new::<Url>(..)``: the turbofish is not part of the path.
-            callee = self.field(callee, "function") or callee
         callable_value = self.expression(callee, state)
         args = [self.expression(arg, state) for arg in arg_nodes]
+        if not args and callable_value.kind in {"rust_closure", "rust_async_closure"}:
+            if callable_value.kind == "rust_async_closure":
+                return replace(callable_value, kind="rust_helper_future")
+            result = self.poll_helper(node, callable_value, state)
+            # Closure summaries only prove data origins and reqwest lifecycle.
+            if result.kind and (
+                "reqwest_" in result.kind or result.kind == "rust_helper_future"
+            ):
+                return result
+            return Value(sources=callable_value.return_sources)
         combined = joined(args)
         if callable_value.return_sources:
             combined = joined([combined, Value(sources=callable_value.return_sources)])
         api = state.resolve(self.text(callee))
+        # Easy2::<Handler>::new and its qualified setters select the same
+        # handle API regardless of the response handler type.
+        owner_node = self.field(callee, "path")
+        if owner_node is not None and owner_node.type == "generic_type":
+            owner = state.resolve(self.text(self.field(owner_node, "type")))
+            if sensitive.legacy_encryptor(
+                owner, owner_node, self.text(self.field(callee, "name")), args, state
+            ):
+                return Value(kind="rustcrypto_legacy_encryptor")
+            if self.text(
+                self.field(callee, "name")
+            ) == "with_capacity" and request_patterns.integer_vec(owner_node, state):
+                api = "std::vec::Vec::with_capacity"
+            if owner in {"curl::easy::Easy2", sql.BUILDER}:
+                api = owner + "::" + self.text(self.field(callee, "name"))
+        if (
+            len(args) == 1
+            and args[0].kind == "rust_closure"
+            and api
+            in {
+                "std::thread::spawn",
+                "tokio::task::spawn_blocking",
+                "async_std::task::spawn_blocking",
+            }
+        ):
+            self.poll_helper(node, args[0], state)
+            return UNKNOWN
+        if self.siblings and api in self.siblings.helpers:
+            scope = node.parent
+            while scope is not None and scope.type not in {"source_file", "mod_item"}:
+                scope = scope.parent
+            if scope is not None and scope.type == "source_file":
+                name, key, sinks, returned, is_async = self.siblings.helpers[api]
+                return self.apply_helper(node, name, key, args, state, sinks, returned, is_async) or UNKNOWN
         if api is None:
             self.record_call(node, args)
-            targets = self.local_targets(callee, False)
+            targets = self.local_targets(callee, False, state)
             if targets:
-                self.local_call(node, targets, args, state)
+                returned = self.local_call(node, targets, args, state)
+                if returned is not None:
+                    return returned
         else:
             self.library_calls.add((node.start_byte, node.end_byte))
+        if api:
+            cookie = cookies.constructor(api, arg_nodes, state, self.text)
+            if cookie is not None:
+                return cookie
+        fs_value = self.permission_call(node, callee, api, args, arg_nodes, state)
+        if fs_value is not None:
+            return fs_value
+        if api == "std::string::String::new" and not args:
+            return Value(kind=tls.EMPTY_BUFFER)
+        if api == "std::io::stdin" and not args:
+            return Value(kind=tls.STDIN)
+        if api == "std::fs::exists" and len(args) == 1:
+            return Value(kind="result_" + tls.BOOLEAN)
+        handle = tls.constructor(api, len(args))
+        if handle:
+            return Value(kind=handle)
+        if api and len(args) == 2:
+            owner, _, name = api.rpartition("::")
+            result = self.tls_setting(
+                self.field(callee, "name") or callee,
+                reqwest.TYPES.get(owner, owner),
+                name,
+                args[1:],
+                state,
+            )
+            if result is not None:
+                return result
+        if len(args) == 1:
+            argument = args[0]
+            if (
+                api in request_patterns.REGEX
+                and argument.kind == sql.TEXT
+                and argument.interpolated_request_pattern
+                and not argument.items
+            ):
+                self.sensitive_finding(
+                    node,
+                    state,
+                    (
+                        "SKY-D389",
+                        "MEDIUM",
+                        "Request text is inserted between fixed parts of a regular expression. Escape literal input with regex::escape.",
+                    ),
+                )
+            if (
+                api
+                in {
+                    "std::string::String::with_capacity",
+                    "std::vec::Vec::with_capacity",
+                }
+                and argument.kind == request_patterns.SIZE
+                and not argument.items
+                and (
+                    api.startswith("std::string::")
+                    or (owner_node is not None and owner_node.type == "generic_type")
+                )
+                and request_patterns.unchecked_capacity(node, state)
+            ):
+                self.sensitive_finding(
+                    node,
+                    state,
+                    (
+                        "SKY-D390",
+                        "HIGH",
+                        "A request supplies the allocation capacity directly. Enforce a maximum before allocating.",
+                    ),
+                )
+        if api in {
+            "serde_json::from_reader",
+            "serde_json::from_slice",
+            "serde_json::from_str",
+        } and unbounded_input.unbounded_decode(api, node, args, state):
+            self.sensitive_finding(
+                node,
+                state,
+                (
+                    "SKY-D233",
+                    "MEDIUM",
+                    "An unbounded network input is decoded into a Vec. Limit the stream or the buffer size before parsing JSON.",
+                ),
+            )
+        sensitive_value = sensitive.identifier_call(api, args, state)
+        if sensitive_value is not None:
+            if (
+                (finding := sensitive.exposed_weak_digest(sensitive_value.kind))
+                and self._direct_digest_return(node, sensitive_value.kind, state)
+            ):
+                self.sensitive_finding(node, state, finding)
+            return sensitive_value
+        finding = sensitive.call_finding(api, args, state)
+        if finding:
+            self.sensitive_finding(node, state, finding)
         if api in _ENV_LOOKUPS and self.cargo_build_variable(args):
             return Value(kind="result_string")
         if api in _SOURCES:
             return Value(sources=frozenset({api}), kind="result_string")
+        if api and api.startswith(("reqwest::", "reqwest_middleware::")):
+            result = reqwest.function(api, args)
+            if result is not None:
+                return self.reqwest_result(node, result, api, state)
+        if len(args) == 1 and args[0].kind in {"reqwest_future", "rust_helper_future"}:
+            if api in reqwest.SPAWN:
+                self.await_value(node, args[0], state, api)
+                return UNKNOWN
+            if api == "async_std::task::block_on":
+                return self.await_value(node, args[0], state, api)
+            if api in {"std::boxed::Box::pin", "std::pin::Pin::new"}:
+                return args[0]
         if api in HTTP_FUNCTIONS:
             position = HTTP_FUNCTIONS[api]
             if position < len(args):
                 self.url_sink(node, args[position], api, state)
             return UNKNOWN
+        sql_result = sql.function(api, args, state)
+        if sql_result is not None:
+            return self.sql_result(node, sql_result, state)
         if api in HTTP_CLIENT_CONSTRUCTORS:
             return Value(kind="http_client")
         if api in URL_ENCODERS or api in HTML_ESCAPERS:
@@ -1466,10 +2353,12 @@ class _SecurityFlow:
                 return replace(
                     combined, kind="result_path", canonical=True, contained=False
                 )
+        if api in permissions.FS_CALL_RESULTS:
+            return Value(sources=combined.sources, kind=permissions.FS_CALL_RESULTS[api])
         if api in _PATH_CONSTRUCTORS:
             return replace(combined, kind="path", canonical=False)
         if api == "std::string::String::from":
-            return replace(combined, kind="string")
+            return combined if combined.kind in sql.TEXT_KINDS else replace(combined, kind="string")
         if self.stored_data(self.text(callee), arg_nodes):
             return UNKNOWN
         # Unknown calls may mutate a borrowed path after its guard.
@@ -1497,6 +2386,37 @@ class _SecurityFlow:
             canonical=False,
             contained=False,
         )
+
+    def _direct_digest_return(self, node, digest_type, state):
+        value = node
+        explicit = False
+        while value.parent is not None and value.parent.type in {
+            "parenthesized_expression",
+            "return_expression",
+            "expression_statement",
+        }:
+            value = value.parent
+            explicit |= value.type == "return_expression"
+        if value.type == "expression_statement" and not explicit:
+            return False
+        body = value.parent
+        owner = body.parent if body is not None and body.type == "block" else None
+        if owner is None or owner.type != "function_item":
+            return False
+        tail = next(
+            (
+                child
+                for child in reversed(body.named_children)
+                if child.type not in {"line_comment", "block_comment"}
+            ),
+            None,
+        )
+        if value != tail or not any(
+            child.type == "visibility_modifier" and self.text(child) == "pub"
+            for child in owner.named_children
+        ):
+            return False
+        return state.resolve(self.text(self.field(owner, "return_type"))) == digest_type
 
     def cargo_build_variable(self, args):
         if not self.build_script or len(args) != 1 or args[0].literal is None:
@@ -1711,21 +2631,283 @@ class _SecurityFlow:
                         refuted.add((node.start_byte, self.text(pattern)))
         return frozenset(refuted)
 
-    def method(self, node, receiver_node, receiver, name, args, state):
-        combined = joined([receiver, *args])
-        arguments = self.field(node, "arguments")
-        arg_nodes = list(arguments.named_children) if arguments is not None else []
+    def permission_call(self, node, callee, api, args, arg_nodes, state):
+        if api == permissions.PERMISSIONS + "::set_readonly" and len(args) == 2:
+            self.permission_review(node, api, arg_nodes[1], state)
+            return UNKNOWN
+        if api in permissions.MODE_RECEIVERS and len(args) == 2:
+            if args[0].kind == permissions.MODE_RECEIVERS[api] and not args[0].items:
+                self.permission_review(node, api, arg_nodes[1], state)
+            return UNKNOWN
+        name = self.text(self.field(callee, "name"))
+        if name not in {"from_mode", "set_mode", "mode"}:
+            return None
+        receiver = self.field(callee, "path")
+        explicit_trait = None
         if (
-            name in {"danger_accept_invalid_certs", "danger_accept_invalid_hostnames"}
-            and len(arg_nodes) == 1
-            and self.text(arg_nodes[0]) == "true"
+            receiver is not None
+            and receiver.type == "bracketed_type"
+            and receiver.named_children
         ):
-            self.tls_off(
-                node,
-                f"TLS certificate verification is disabled ({name}(true)): any "
-                "server can impersonate the peer.",
-                state,
+            qualified = receiver.named_children[0]
+            explicit_trait = (
+                state.resolve(self.text(self.field(qualified, "alias"))) or ""
             )
+            receiver = self.field(qualified, "type")
+        fs_type = state.resolve(self.text(receiver))
+        if name == "from_mode" and fs_type == permissions.PERMISSIONS:
+            trait = permissions.UNIX_FS + "PermissionsExt"
+            count = 1
+        else:
+            trait = permissions.MODE_TRAITS.get((fs_type, name))
+            count = 2
+        if not trait or len(args) != count:
+            return None
+        if explicit_trait != trait and (
+            explicit_trait is not None or not permissions.trait_in_scope(state, trait)
+        ):
+            return None
+        self.permission_review(node, f"{trait}::{name}", arg_nodes[-1], state)
+        return Value(kind=permissions.PERMISSIONS) if name == "from_mode" else UNKNOWN
+
+    def permission_review(self, node, api, argument, state):
+        while (
+            argument.type == "parenthesized_expression"
+            and len(argument.named_children) == 1
+        ):
+            argument = argument.named_children[0]
+        literal = self.text(argument)
+        if api == permissions.PERMISSIONS + "::set_readonly":
+            if argument.type != "boolean_literal" or literal != "false":
+                return
+            rule = permissions.READONLY_RULE
+        else:
+            if (
+                argument.type != "integer_literal"
+                or not permissions.ambiguous_mode_literal(literal)
+            ):
+                return
+            rule = permissions.MODE_RULE
+        if any(permissions.unix_cfg(cfg[1:-1]) is False for cfg in state.conditions):
+            return
+        self.findings.append(
+            permissions.review_finding(rule, node, self.file, api, literal)
+        )
+
+    def sql_result(self, node, result, state):
+        if not (result.kind or "").startswith(sql.EXECUTED):
+            return result
+        exposed_password = (
+            result.password_write is not None and result.password_write.complete
+        )
+        if _TEST_CFG in state.conditions or not (
+            result.real_sources or exposed_password
+        ):
+            return UNKNOWN
+        # A closure or async block may be created and discarded without
+        # running its database call. This local rule does not trace callbacks.
+        owner = node.parent
+        while owner is not None and owner.type != "function_item":
+            if owner.type in {"closure_expression", "async_block"}:
+                return UNKNOWN
+            owner = owner.parent
+        api = result.kind[len(sql.EXECUTED) :]
+        if exposed_password:
+            self.sensitive_finding(
+                node,
+                state,
+                (
+                    "SKY-D387",
+                    "HIGH",
+                    "A SQLx write binds an exposed SecretString directly to a password column. Store a password hash.",
+                ),
+            )
+        if not result.real_sources:
+            return UNKNOWN
+        self.sink(
+            _D211,
+            f"Externally supplied text reaches the SQL statement executed by {api}. "
+            "Use a fixed query and bind values separately.",
+            node,
+            Value(sources=result.real_sources),
+            state,
+            via=api,
+            extra={"rust_flow": {"via": api}},
+        )
+        return UNKNOWN
+
+    def method(self, node, receiver_node, receiver, name, args, state):
+        if (
+            receiver.kind == request_patterns.EMPTY_VEC
+            and name in {"reserve", "reserve_exact"}
+            and len(args) == 1
+            and args[0].kind == request_patterns.SIZE
+            and not args[0].items
+            and request_patterns.unchecked_capacity(node, state)
+        ):
+            self.sensitive_finding(
+                node,
+                state,
+                (
+                    "SKY-D390",
+                    "HIGH",
+                    "A request supplies the additional Vec capacity directly. Enforce a maximum before reserving memory.",
+                ),
+            )
+        if (
+            (receiver.kind or "").startswith("rust_fixed_bytes_")
+            and name in {"into", "as_slice", "as_ref"}
+            and not args
+        ):
+            return Value(kind=receiver.kind)
+        if receiver.kind in {"rustcrypto_legacy_encryptor", "sha1::Sha1", "md5::Md5"}:
+            finding = sensitive.crypto_method_finding(receiver, name, args, state)
+            if finding:
+                self.sensitive_finding(node, state, finding)
+        if receiver.kind in {sensitive.SECRET, sensitive.EXPOSED}:
+            result = sensitive.method_result(receiver, name, args, state)
+            if result is not None:
+                return result
+            if (
+                receiver.kind == sensitive.EXPOSED
+                and receiver_node.type == "identifier"
+                and name not in {"len", "is_empty"}
+            ):
+                state.assign(self.text(receiver_node), replace(receiver, kind=None))
+        if sensitive.writes_password(receiver, name, args):
+            self.sensitive_finding(node, state, ("SKY-D387", "HIGH", "A rusqlite write binds an exposed SecretString directly to a password column. Store a password hash."))
+        combined = joined([receiver, *args])
+        sql_result = sql.method(receiver, name, args, state)
+        if (
+            receiver.password_write is not None
+            and sql_result is None
+            and receiver_node.type == "identifier"
+        ):
+            # A method such as Query::try_bind can alter the next bind position.
+            state.assign(
+                self.text(receiver_node), replace(receiver, password_write=None)
+            )
+        if receiver.kind == sql.BUILDER and receiver_node.type == "identifier":
+            if sql_result is None:
+                state.assign(self.text(receiver_node), UNKNOWN)
+            elif sql_result.kind == sql.BUILDER:
+                # A setter returns &mut self. If that reference escapes, subsequent
+                # mutations through the alias could replace the original SQL.
+                standalone = (
+                    node.parent is not None
+                    and node.parent.type == "expression_statement"
+                )
+                state.assign(
+                    self.text(receiver_node), sql_result if standalone else UNKNOWN
+                )
+        if sql_result is not None:
+            return self.sql_result(node, sql_result, state)
+        if receiver.kind in sql.TEXT_KINDS:
+            if name == "len" and not args and not receiver.items:
+                return self.rendered_string_length(receiver)
+            if not args and name in {
+                "as_str",
+                "as_ref",
+                "to_string",
+                "to_owned",
+                "clone",
+            }:
+                return receiver
+            if receiver_node.type == "identifier" and name not in {
+                "len",
+                "is_empty",
+                "parse",
+                "as_bytes",
+            }:
+                state.assign(self.text(receiver_node), replace(receiver, kind=None))
+        arg_nodes = self.argument_nodes(node)
+        if not receiver.items:
+            if receiver.kind in cookies.RECEIVERS or receiver.kind in cookies.TYPES:
+                cookie = cookies.method(
+                    node, receiver_node, receiver, name, args, arg_nodes, state, self
+                )
+                if cookie is not None:
+                    return cookie
+            tls_input = tls.input_method(receiver, receiver_node, name, args, state)
+            if tls_input is not None:
+                return tls_input
+        if not receiver.items:
+            if (
+                receiver.kind == permissions.PERMISSIONS
+                and name == "set_readonly"
+                and len(arg_nodes) == 1
+            ):
+                self.permission_review(
+                    node,
+                    permissions.PERMISSIONS + "::set_readonly",
+                    arg_nodes[0],
+                    state,
+                )
+                return UNKNOWN
+            trait = permissions.MODE_TRAITS.get((receiver.kind, name))
+            if (
+                trait
+                and len(arg_nodes) == 1
+                and permissions.trait_in_scope(state, trait)
+            ):
+                self.permission_review(node, f"{trait}::{name}", arg_nodes[0], state)
+                return receiver if name == "mode" else UNKNOWN
+            if (
+                receiver.kind == permissions.METADATA
+                and name == "permissions"
+                and not args
+            ):
+                return Value(kind=permissions.PERMISSIONS)
+            if (
+                receiver.kind in {permissions.FILE, "path"}
+                and name == "metadata"
+                and not args
+            ):
+                return Value(kind="result_" + permissions.METADATA)
+            if (
+                receiver.kind == permissions.PERMISSIONS
+                and name == "clone"
+                and not args
+            ):
+                return receiver
+            if receiver.kind == permissions.OPTIONS and len(args) == 1:
+                if name in {
+                    "read",
+                    "write",
+                    "append",
+                    "truncate",
+                    "create",
+                    "create_new",
+                }:
+                    return receiver
+                if name == "open":
+                    return Value(kind="result_" + permissions.FILE)
+            if (
+                receiver.kind == permissions.BUILDER
+                and name == "recursive"
+                and len(args) == 1
+            ):
+                return receiver
+        if name in tls.OPTIONS and not receiver.items:
+            method = self.field(self.field(node, "function"), "field") or node
+            result = self.tls_setting(method, receiver.kind, name, args, state)
+            if result is not None:
+                return result
+        if (
+            receiver.kind == tls.NATIVE
+            and len(args) == 1
+            and name
+            in {
+                "add_root_certificate",
+                "disable_built_in_roots",
+                "identity",
+                "max_protocol_version",
+                "min_protocol_version",
+                "request_alpns",
+                "use_sni",
+            }
+        ):
+            return receiver
         if name in {"set_verify", "set_verify_callback"} and arg_nodes:
             mode = state.resolve(self.text(arg_nodes[0])) or ""
             if mode.startswith("openssl::") and mode.endswith("SslVerifyMode::NONE"):
@@ -1741,6 +2923,31 @@ class _SecurityFlow:
             and receiver.kind.startswith(("result_", "option_"))
         ):
             return unwrap(receiver)
+        if receiver.kind and receiver.kind.startswith("reqwest_"):
+            if name == "url_mut" and receiver.kind in reqwest.REQUESTS and not args:
+                # A mutable URL reference can escape. Only a direct replacement
+                # (handled when visiting the assignment) establishes a new host.
+                self.invalidate_path(receiver_node, state)
+                return UNKNOWN
+            result = reqwest.method(receiver, name, args)
+            if result is not None:
+                if (
+                    name == "query"
+                    and receiver.kind in reqwest.REQUEST_BUILDERS
+                    and len(arg_nodes) == 1
+                    and not receiver.items
+                    and transport.query_pairs(arg_nodes[0], state, self.text)
+                ):
+                    result = replace(result, secret_in_url=True)
+                return self.reqwest_result(
+                    node, result, f"reqwest blocking {name}()", state
+                )
+            if (
+                receiver.kind in reqwest.REQUESTS
+                and receiver_node.type == "identifier"
+                and (receiver.http_transport or receiver.secret_in_url)
+            ):
+                state.assign(self.text(receiver_node), replace(receiver, http_transport=None, secret_in_url=False))
         if receiver.kind == "http_client":
             if name in HTTP_VERBS:
                 position = HTTP_VERBS[name]
@@ -1748,8 +2955,19 @@ class _SecurityFlow:
                     self.url_sink(node, args[position], f"client.{name}()", state)
                 return Value(kind="http_request_builder")
             return Value(kind="http_client")
-        if receiver.kind == "http_request" and name in REQUEST_OBJECT_METHODS:
-            return Value(sources=frozenset({request_label(f"request.{name}()")}))
+        if (
+            receiver.kind in {"http_request", "actix_http_request"}
+            and name in REQUEST_OBJECT_METHODS
+        ):
+            raw_query = (
+                receiver.kind == "actix_http_request"
+                and name == "query_string"
+                and not args
+            )
+            return Value(
+                sources=frozenset({request_label(f"request.{name}()")}),
+                kind=sql.TEXT if raw_query else None,
+            )
         if receiver.kind == "path":
             if name == "file_name" and not args:
                 return Value(
@@ -1896,22 +3114,179 @@ class _SecurityFlow:
         return UNKNOWN
 
 
-def scan_danger(root_node, file_path: str, source: bytes) -> list[dict]:
-    if root_node is None:
-        return []
-    flow = _SecurityFlow(root_node, file_path, source)
+def is_async_function(node):
+    return any(
+        token.type == "async"
+        for child in node.named_children
+        if child.type == "function_modifiers"
+        for token in child.children
+    )
+
+
+def analyze_security_flow(root_node, file_path, source, *, siblings=None):
+    flow = _SecurityFlow(root_node, file_path, source, siblings=siblings)
     flow.module(root_node)
     refuted = frozenset()
     for _round in range(_CALLER_ROUNDS):
         # Parameter summaries grow until every local helper chain is known;
         # caller proofs shrink the parameters that count as operator input.
-        proven = flow.refuted_parameters()
-        if proven <= refuted and flow.summaries == flow.summaries_in:
+        # The Cargo pass already selected production modules. Its only rule
+        # requires request data, so it needs no extra filesystem caller proofs.
+        proven = flow.refuted_parameters() if siblings is None else refuted
+        if proven <= refuted and flow.summaries == flow.summaries_in and flow.http_returns == flow.http_returns_in:
             break
         refuted = refuted | proven
-        flow = _SecurityFlow(root_node, file_path, source, refuted, flow.summaries)
+        flow = _SecurityFlow(root_node, file_path, source, refuted, flow.summaries, flow.http_returns, siblings=siblings)
         flow.module(root_node)
+    for switch, disabled, node, message, state in flow.tls_parameters:
+        if any(
+            tls.caller_disables(key, disabled, flow.tls_callers)
+            for key in switch.sources
+        ):
+            flow.tls_off(node, message, state)
+    return flow
+
+
+def scan_danger(root_node, file_path: str, source: bytes) -> list[dict]:
+    if root_node is None:
+        return []
+    flow = analyze_security_flow(root_node, file_path, source)
     return _dedupe_findings(flow.findings)
+
+
+def _module_source_guards(root):
+    """Index cfg on ordinary mod declarations. Unresolved source selection abstains."""
+    if root is None or root.has_error:
+        return None
+    reader = _ScopeAttributes(root.text)
+    guards = {}
+    doc_comment_import = False
+    doctest_calls = set()
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        if node.type in {"source_file", "declaration_list"}:
+            for child, _, conditions, _ in reader.scope_entries(node):
+                if node == root and ("(", "doctest", ")") in conditions:
+                    if child.type == "extern_crate_declaration":
+                        previous = child.prev_named_sibling
+                        doc_comment_import |= (
+                            reader.text(child.child_by_field_name("name"))
+                            == "doc_comment"
+                            and child.child_by_field_name("alias") is None
+                            and reader.cfg_key(previous) == ("#", "[", "macro_use", "]")
+                        )
+                    elif child.type == "expression_statement" and child.named_children:
+                        invocation = child.named_children[0]
+                        if re.fullmatch(
+                            rb'doctest!\s*\(\s*"[^"\\]*\.md"\s*\)', invocation.text
+                        ):
+                            doctest_calls.add(invocation.start_byte)
+                if child.type == "mod_item":
+                    name = child.child_by_field_name("name")
+                    guards[name.start_point[0] + 1, reader.text(name)] = any(
+                        permissions.unix_cfg(cfg[1:-1]) is False for cfg in conditions
+                    )
+        if node.type == "mod_item" and node.parent.type not in {
+            "source_file",
+            "declaration_list",
+        }:
+            return None
+        if (
+            node.type == "macro_definition"
+            and reader.text(node.child_by_field_name("name")) == "doctest"
+        ):
+            return None
+        if node.type in {"attribute", "token_tree"}:
+            tokens = reader.cfg_key(node)
+            pairs = set(pairwise(tokens))
+            if ("path", "=") in pairs or ("include", "!") in pairs or "mod" in tokens:
+                return None
+        if node.type == "macro_invocation":
+            macro = reader.text(node.child_by_field_name("macro")).split("::")[-1]
+            if macro == "include":
+                return None
+            statement = (
+                node.parent if node.parent.type == "expression_statement" else node
+            )
+            # doc-comment's imported Markdown helper embeds documentation in
+            # a rustdoc test. Other item macros can emit module declarations.
+            if statement.parent.type in {"source_file", "declaration_list"} and not (
+                doc_comment_import and node.start_byte in doctest_calls
+            ):
+                return None
+        if node.type != "token_tree":
+            pending.extend(node.named_children)
+    return guards
+
+
+def _conditionally_loaded(module):
+    while module.parent is not None:
+        parent = module.parent
+        if any(
+            item.kind == "mod" and item.target is module and item.cfg
+            for item in parent.items.get(module.path[-1], ())
+        ):
+            return True
+        module = parent
+    return False
+
+
+def drop_non_unix_permission_reviews(findings, project, scope, errors):
+    """Drop only reviews whose every observed Cargo module path excludes Unix."""
+    from skylos.constants import DEFAULT_EXCLUDE_FOLDERS
+
+    rule_ids = (permissions.READONLY_RULE, permissions.MODE_RULE)
+    if (
+        project is None
+        or not project.complete
+        or not project.all_targets_scanned
+        or not project.crates
+        or errors
+        or scope.get("kind")
+        not in ("repository_root", "repository_root_with_exclusions")
+        or scope.get("scan_path") != str(project.root)
+        or scope.get("changed_files_only")
+        or not set(scope.get("excluded_folders", ())).issubset(DEFAULT_EXCLUDE_FOLDERS)
+    ):
+        return findings
+    candidates = {
+        module.file
+        for row in findings
+        if row.get("rule_id") in rule_ids
+        for module in project.modules_of(row["file"])
+        if module.crate.package is not None and _conditionally_loaded(module)
+    }
+    if not candidates:
+        return findings
+    guards = {}
+    non_unix = set()
+    portable = set()
+    pending = [(crate.root, False) for crate in project.crates]
+    while pending:
+        module, excluded = pending.pop()
+        if module is None:
+            return findings
+        if module.file not in guards:
+            file_guards = _module_source_guards(project.source_tree(module.file))
+            if file_guards is None:
+                return findings
+            guards[module.file] = file_guards
+        if module.file in candidates:
+            (non_unix if excluded else portable).add(module.file)
+        for items in module.items.values():
+            for item in items:
+                if item.kind == "mod":
+                    key = (item.line, item.name)
+                    if key not in guards[module.file]:
+                        return findings
+                    pending.append((item.target, excluded or guards[module.file][key]))
+    files = {project.files[path] for path in non_unix - portable}
+    return [
+        row
+        for row in findings
+        if row.get("rule_id") not in rule_ids or row["file"] not in files
+    ]
 
 
 def _dedupe_findings(findings: list[dict]) -> list[dict]:

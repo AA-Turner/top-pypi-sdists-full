@@ -10,6 +10,7 @@ from .task_step_output import TaskStepOutput
 
 class TaskOutput(UniversalBaseModel):
     name: str
+    params: typing.Optional[typing.Dict[str, typing.Any]] = None
     sandbox: typing.Optional[SandboxConfig] = None
     steps: typing.List[TaskStepOutput]
 

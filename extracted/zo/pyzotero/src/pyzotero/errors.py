@@ -44,9 +44,13 @@ class LocalAPIKeyRequiredError(UserNotAuthorisedError):
     """401 - Raised when a local API write has no valid local API key.
 
     Local API keys have no relation to zotero.org API keys. A key that the
-    user grants with "Allow", not "Always Allow", is valid for one write only:
-    the first successful write uses it. Call ``Zotero.authorize_local()`` to
-    get a new key.
+    user grants with "Allow", not "Always Allow", is valid for one write request
+    only: the first write request that sends it uses it, even if the write then
+    fails. Call ``Zotero.authorize_local()`` to get a new key.
+
+    Pyzotero also raises this error before it sends a request if a key from
+    ``Zotero.authorize_local()`` is single-use and the operation can need more
+    than one write request.
     """
 
 
@@ -164,8 +168,8 @@ _LOCAL_API_ERRORS: dict[int, tuple[tuple[str, type[PyZoteroError]], ...]] = {
 _ERROR_HINTS: dict[type[PyZoteroError], str] = {
     LocalAPIKeyRequiredError: (
         "Hint: call Zotero.authorize_local() to obtain a local API key. A key "
-        "granted with 'Allow' rather than 'Always Allow' is single-use, and is "
-        "consumed by the first successful write."
+        "granted with 'Allow' rather than 'Always Allow' is single-use: the "
+        "first write request that sends it consumes it, even if the write fails."
     ),
     ServerIDMismatchError: (
         "Hint: the server_id in use belongs to a different Zotero instance or "

@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, FiniteFloat, model_validator
 
 from probe.generated.records import CommandKind
 from .capture import MAX_PRODUCERS, FieldReasons, Plan, Producer, Refusal, Seal
@@ -54,7 +54,7 @@ class PlanIn(Plan.project(
     "expected_steps", "producers", "reward_max", "max_staleness", "final_step", "is_closed", "capabilities",
     "refusals", "adapter_hooks_missing", "training", "unsupported",
     producers=(list[Producer] | None, Field(default=None, max_length=MAX_PRODUCERS)),
-    reward_max=(float | None, None),
+    reward_max=(FiniteFloat | None, None),
     is_closed=(bool | None, None),
     capabilities=(list[CommandKind] | None, None),
     refusals=(dict[CommandKind, Refusal] | None, None),
@@ -67,7 +67,11 @@ class PlanIn(Plan.project(
     kinds it cannot do (it replaces that producer's map). `adapter_hooks_missing` is also
     about THIS batch's producer: true adds it to the plan row's list (never removed). `training`: what this producer
     says about its per-sample metrics (it replaces that producer's declaration). `unsupported` is what THIS
-    producer's framework cannot give a sample, with why (it replaces that producer's map)."""
+    producer's framework cannot give a sample, with why (it replaces that producer's map). `default_reward_max` is a
+    pass mark that only fills a run with none yet (a job's `PROBE_PASS_MARK`): `reward_max`, a mark in code, always
+    replaces it, so code wins across processes."""
+
+    default_reward_max: FiniteFloat | None = None
 
 
 class SampleBatchIn(BaseModel):

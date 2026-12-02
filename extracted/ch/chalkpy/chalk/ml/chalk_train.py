@@ -115,11 +115,11 @@ def _emit_training_metrics_to_statsd(metrics: Mapping[str, float | int], tags: M
 class Checkpointer(Protocol):
     def checkpoint(
         self,
-        model: Any,
+        model: Any = None,
         additional_files: Optional[List[str]] = None,
         metadata: Optional[Dict[str, Any]] = None,
         run_name: Optional[str] = None,
-        path: Optional[str] = None,
+        path: str | os.PathLike[str] | None = None,
     ) -> RegisterModelArtifactResponse: ...
 
     def last_checkpoint_path(self, run_id: Optional[str] = None) -> Optional[str]: ...
@@ -149,11 +149,11 @@ class ClientCheckpointer:
 
     def checkpoint(
         self,
-        model: Any,
+        model: Any = None,
         additional_files: Optional[List[str]] = None,
         metadata: Optional[Dict[str, Any]] = None,
         run_name: Optional[str] = None,
-        path: Optional[str] = None,
+        path: str | os.PathLike[str] | None = None,
     ) -> RegisterModelArtifactResponse:
         client = self._get_client()
 
@@ -222,12 +222,19 @@ CheckpointClass: Checkpointer = ClientCheckpointer()
 
 
 def checkpoint(
-    model: Any,
+    model: Any = None,
     additional_files: Optional[List[str]] = None,
     metadata: Optional[Dict[str, Any]] = None,
     run_name: Optional[str] = None,
-    path: Optional[str] = None,
+    path: str | os.PathLike[str] | None = None,
 ) -> RegisterModelArtifactResponse:
+    """Save a checkpoint for the current training run.
+
+    When given a model, serialize it and use ``path`` as the optional destination
+    name on the checkpoint volume. To save files such as adapter weights and
+    configuration, omit the model and pass the local source directory as ``path``.
+    The directory's relative file paths are preserved.
+    """
     return CheckpointClass.checkpoint(
         model=model, additional_files=additional_files, metadata=metadata, run_name=run_name, path=path
     )

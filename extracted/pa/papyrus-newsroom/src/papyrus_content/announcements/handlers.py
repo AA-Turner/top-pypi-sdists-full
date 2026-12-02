@@ -52,6 +52,14 @@ class Functions:
     def save(self, proposed: dict, connection_status: str) -> dict:
         return self._call("announcementsSaveSettings", {"settings": proposed}, mutation=True)["settings"]
 
+    def checked(self, proposed: dict, connection_status: str) -> dict:
+        """What ``save`` would store, every rule checked and each rule's ``effectiveFrom`` set, nothing written: the same checks, run over the settings as read (``settings.Snapshot``)."""
+        import time
+
+        from .settings import AnnouncementSettings, Snapshot
+
+        return AnnouncementSettings(Snapshot(self.read()), time.time).checked(proposed, connection_status)
+
     def manual_pause(self, paused: bool, by: str) -> dict:
         return self._call("announcementsPause", {"paused": paused}, mutation=True)["settings"]
 
@@ -144,10 +152,10 @@ def x_services(client: Any, environ: Mapping[str, str] | None = None, *, model: 
 
 
 def build_services(client: Any, environ: Mapping[str, str] | None = None, *, model: bool = False, llm: Any = None, judge: Any = None, guidelines_text: str | None = None,
-                   files: Any = None, functions: Any = None) -> Services:
+                   files: Any = None, functions: Any = None, now: Callable[[], Any] | None = None) -> Services:
     functions = functions or Functions(client)
     x = x_services(client, environ, model=model, llm=llm, judge=judge, guidelines_text=guidelines_text, functions=functions)
-    return Services(client=client, x=x, control=SpendControl(settings=functions, connection=functions.status, ledger=FunctionLedger(functions)), deliveries=Deliveries(client, files))
+    return Services(client=client, x=x, control=SpendControl(settings=functions, connection=functions.status, ledger=FunctionLedger(functions), **({"now": now} if now else {})), deliveries=Deliveries(client, files))
 
 
 def _publication(client: Any) -> str:
@@ -186,6 +194,10 @@ def settings_show(client, arguments: dict, caller: Caller, services: Services) -
 def settings_set(client, arguments: dict, caller: Caller, services: Services) -> Outcome:
     done = _refusal(lambda: operations.update_settings(services, arguments, by=_caller_name(caller)))
     return Outcome({"settings": done["settings"], "released": done["released"]}, _publication(client))
+
+
+def settings_check(client, arguments: dict, caller: Caller, services: Services) -> Outcome:
+    return Outcome({"settings": _refusal(lambda: operations.check_settings(services, arguments))}, _publication(client))
 
 
 def _refusal(action):
@@ -235,13 +247,13 @@ def retry(client, arguments: dict, caller: Caller, services: Services) -> Outcom
 #: operation name -> (function, whether it drafts with a model)
 ANNOUNCEMENT_HANDLERS: dict[str, tuple[Callable[..., Outcome], bool]] = {
     "announcements_dry_run": (dry_run, True), "announcements_pause": (pause, False), "announcements_resume": (resume, False),
-    "announcements_settings_show": (settings_show, False), "announcements_settings_set": (settings_set, False), "announcements_account_status": (account_status, False),
+    "announcements_settings_show": (settings_show, False), "announcements_settings_set": (settings_set, False), "announcements_settings_check": (settings_check, False), "announcements_account_status": (account_status, False),
     "announcements_account_connect": (account_connect, False), "announcements_account_set_app": (account_set_app, False), "announcements_hashtags": (hashtags_of, False), "announcements_blocked": (blocked, False), "announcements_retry": (retry, False),
 }
 
 
 def signed_in_handlers(client_factory: Callable[[], Any] | None = None, environ: Mapping[str, str] | None = None, *, llm: Any = None, judge: Any = None, guidelines_text: str | None = None,
-                       files: Any = None, functions: Any = None) -> dict[str, Handler]:
+                       files: Any = None, functions: Any = None, now: Callable[[], Any] | None = None) -> dict[str, Handler]:
     def factory():
         if client_factory is not None:
             return client_factory()
@@ -252,7 +264,7 @@ def signed_in_handlers(client_factory: Callable[[], Any] | None = None, environ:
     def wrap(function, drafts: bool):
         def handler(arguments: dict, caller: Caller) -> Outcome:
             client = factory()
-            return function(client, arguments, caller, build_services(client, environ, model=drafts, llm=llm, judge=judge, guidelines_text=guidelines_text, files=files, functions=functions))
+            return function(client, arguments, caller, build_services(client, environ, model=drafts, llm=llm, judge=judge, guidelines_text=guidelines_text, files=files, functions=functions, now=now))
         return handler
 
     return {name: wrap(function, drafts) for name, (function, drafts) in ANNOUNCEMENT_HANDLERS.items()}

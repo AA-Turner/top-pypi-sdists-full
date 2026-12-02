@@ -1,6 +1,6 @@
 [project]
 name = "spec-kitty-events"
-version = "11.3.0"
+version = "11.5.0"
 description = "Event log library with Lamport clocks and systematic error tracking"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -29,6 +29,7 @@ dev = [
     "hypothesis>=6.0.0",
     "mypy>=1.0.0",
     "pyyaml>=6.0,<7",
+    "pytest-bdd>=9.0.1,<10",
 ]
 conformance = [
     "jsonschema>=4.21.0,<5.0.0",
@@ -109,6 +110,12 @@ spec_kitty_events = [
     "conformance/fixtures/ledger_append/README.md",
     "conformance/fixtures/ledger_append/valid/*.json",
     "conformance/fixtures/ledger_append/invalid/*.json",
+    "conformance/fixtures/status_append/README.md",
+    "conformance/fixtures/status_append/valid/*.json",
+    "conformance/fixtures/status_append/invalid/*.json",
+    "conformance/status_transition_parity/README.md",
+    "conformance/status_transition_parity/*.json",
+    "conformance/status_transition_parity/cases/*.json",
     "conformance/fixtures/status_diary/replay/*.jsonl",
     "conformance/fixtures/status_diary/replay/*.json",
     "conformance/fixtures/work_observation/valid/*.json",
@@ -146,6 +153,13 @@ target-version = "py310"
 # embedded code fences by default and errors trying to read the dangling
 # links. Not part of this repo's own source or docs.
 extend-exclude = [".agents/"]
+
+[tool.ruff.format]
+# contracts/tools/ is core's contract tooling, imported with its history at cutover (#147, ADR 0002) and
+# formatted to core's own line length. It is kept byte-compatible with core's history rather than
+# reformatted; the lint rules below still cover it.
+# scripts/ci/mission_status_gate_checks.py is core's gate script, ported verbatim for the same reason.
+exclude = ["contracts/tools/**", "scripts/ci/mission_status_gate_checks.py"]
 
 [tool.ruff.lint]
 # Small, deliberate start (issue #12): syntax errors, pyflakes, and the
@@ -192,4 +206,5 @@ dev = [
     "jsonschema>=4.21.0,<5.0.0",
     "ruff>=0.16,<0.17",
     "pyyaml>=6.0,<7",
+    "pytest-bdd>=9.0.1,<10",
 ]

@@ -59,7 +59,6 @@ _CARD_FIELDS: dict[str, tuple[str, ...]] = {
         "workspace_name",
         "repo",
         "code_source_count",
-        "subproject_count",
         "experiment_count",
         "run_count",
         "direct_run_count",
@@ -68,13 +67,6 @@ _CARD_FIELDS: dict[str, tuple[str, ...]] = {
     ),
     EntityType.EXPERIMENT: ("question", "run_count", "active_run_count"),
     EntityType.RUN: ("source", "env_ref", "counts", "origin_session"),
-    EntityType.TRIAL: (
-        "rollout_span_id",
-        "provider",
-        "step_index",
-        "name_customized",
-        "description_customized",
-    ),
     EntityType.ARTIFACT: (
         "shared",
         "version",
@@ -251,14 +243,9 @@ def _entity_projection(kind: str, entity: dict, *, card: bool, document: bool = 
         }
     )
     if kind == EntityType.PROJECT:
-        # Projects are flat (retire subprojects): what a project is part of
-        # rides the card as `part_of` and its parts as `parts` (names and ids,
-        # `_card_part_of`), so the server's compatibility fields are not shown
-        # under the old tree's names -- no `parent_project_id` (one projected
-        # link of many), and the count of its parts as `part_count`.
+        # Projects are flat: a project never has a parent, so the server's
+        # compatibility field is not shown on its card.
         out.pop("parent_project_id", None)
-        if "subproject_count" in out:
-            out["part_count"] = out.pop("subproject_count")
     if kind == EntityType.EXPERIMENT:
         _card_fork(out, entity)
     _card_text(out, entity, "description", _CARD_DESCRIPTION_CHARS)

@@ -12,6 +12,7 @@ from collections import OrderedDict
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from probe.integrations._live import get_outcome, get_pass_mark
 from probe.integrations.miles.samples.mapping import (
     HOST,
     SCHEDULED_STEP_KEY,
@@ -34,6 +35,7 @@ from .sessions import SessionWatcher, wrap_endpoint_tracer
 log = logging.getLogger(__name__)
 
 PASSED, FAILED, ERROR, DROPPED, ABORTED, CANCELED = "passed", "failed", "error", "dropped", "aborted", "canceled"
+UNGRADED = "ungraded"
 #: The spike's refusal for Miles agent rollouts (`SPIKE-W30.md`, M5): their model calls leave from the session server.
 AGENT_REFUSAL = "cancel and retry need an engine abort Miles' session server does not expose; watch works"
 GENERATE_WATCH_REFUSAL = ("a Miles generate rollout sends no turns while it runs; its phase and activity are on its "
@@ -307,9 +309,10 @@ class LiveRollouts:
                 named = _read_named_error(rollout.outputs)
                 self._end(rollout, ERROR, *(named or ("reward_fn", "Miles graded none of this try's samples")))
                 continue
-            reward_max = getattr(args, "probe_reward_max", None)
-            reward_max = float(reward_max) if isinstance(reward_max, (int, float)) and not isinstance(reward_max, bool) else 1.0
-            self._end(rollout, PASSED if min(graded) >= reward_max else FAILED)
+            # Judged like a recorded rollout (`_live.get_outcome`): `--probe-reward-max` (a finite one), else the code's
+            # mark, else `PROBE_PASS_MARK`; with none, `ungraded`, never a guessed 1.0.
+            mark = get_pass_mark(self._writer, getattr(args, "probe_reward_max", None))
+            self._end(rollout, get_outcome(min(graded), reward_max=mark).value)
 
     def end_named(self, samples: Iterable[Any], args: Any, *, is_last_chance: bool = False) -> None:
         """The tries these finished samples name (`metadata["probe_attempt_key"]`) that still wait for their grade."""
@@ -325,7 +328,7 @@ class LiveRollouts:
         with self._lock:
             if rollout.is_ended or rollout.outcome is not None:
                 return
-            if group is not None and outcome in (PASSED, FAILED):
+            if group is not None and outcome in (PASSED, FAILED, UNGRADED):
                 dropped_by = self._dropped.get(group)
                 pending = self._cancels.get(group)
                 if dropped_by is not None and dropped_by != rollout.key:

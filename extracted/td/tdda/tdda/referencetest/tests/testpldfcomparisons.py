@@ -79,6 +79,20 @@ class TestPolarsDataFrameComparisons(ReferenceTestCase):
             PQ_REF4_PATH, CSV_REF4_PATH, engine='polars'
         )
 
+    def testFuzzyNulls(self):
+        # Regression test: fuzzy_nulls treats null and '' as equal in
+        # string columns. (This used to crash for Polars DataFrames.)
+        df = pl.DataFrame({'a': [1, 2, 3], 's': ['x', None, 'z']})
+        ref_df = pl.DataFrame({'a': [1, 2, 3], 's': ['x', '', 'z']})
+        self.assertDataFramesEquivalent(df, ref_df, fuzzy_nulls=True)
+        # Without fuzzy_nulls they differ. (Checked directly, with
+        # create_temporaries=False, so that the expected difference
+        # does not write diff files or print diff commands.)
+        r = PolarsComparison().check_dataframe(
+            df, ref_df, create_temporaries=False
+        )
+        self.assertEqual(r.failures, 1)
+
     def testNoDiffsCSVParquet(self):
         self.assertOnDiskDataFrameCorrect(
             CSV_REF4_PATH, PQ_REF4_PATH, engine='polars'

@@ -1,12 +1,14 @@
 """Abstractions over dataclass fields."""
+
 from __future__ import annotations
 
 import dataclasses
 import enum
 from dataclasses import fields
-from typing import TYPE_CHECKING, Callable, TypeVar, overload
+from typing import TYPE_CHECKING, Any, Callable, TypeVar, overload
 
 from .types import ConfigField, UniversalKey
+from .utils import _field_types
 
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
@@ -24,9 +26,21 @@ MISSING = _MISSINGTYPE.MISSING
 
 @overload
 def field(
+    default: None,
+    description: str | None = None,
+    command_line: tuple[str, ...] | None = None,
+    universal_config: UniversalKey | None = None,
+    default_factory: _MISSINGTYPE = _MISSINGTYPE.MISSING,
+    init: bool = True,
+) -> Any:
+    pass
+
+
+@overload
+def field(
     default: T,
     description: str | None = None,
-    command_line: tuple[str] | None = None,
+    command_line: tuple[str, ...] | None = None,
     universal_config: UniversalKey | None = None,
     default_factory: _MISSINGTYPE = _MISSINGTYPE.MISSING,
     init: bool = True,
@@ -39,7 +53,7 @@ def field(
     *,
     default_factory: Callable[[], T],
     description: str | None = None,
-    command_line: tuple[str] | None = None,
+    command_line: tuple[str, ...] | None = None,
     universal_config: UniversalKey | None = None,
     init: bool = True,
 ) -> T:
@@ -49,7 +63,7 @@ def field(
 def field(  # noqa: PLR0913
     default: T | _MISSINGTYPE = _MISSINGTYPE.MISSING,
     description: str | None = None,
-    command_line: tuple[str] | None = None,
+    command_line: tuple[str, ...] | None = None,
     universal_config: UniversalKey | None = None,
     default_factory: Callable[[], T] | _MISSINGTYPE = _MISSINGTYPE.MISSING,
     init: bool = True,
@@ -80,6 +94,7 @@ def _gather_config_fields(
 ) -> dict[str, ConfigField]:
     # First try PyToolConfig Annotated Fields
     result = {}
+    field_types = _field_types(model)
     for dataclass_field in fields(model):
         if dataclass_field.init:
             if _METADATA_KEY in dataclass_field.metadata:
@@ -88,7 +103,7 @@ def _gather_config_fields(
                 result[dataclass_field.name] = ConfigField(
                     _default=dataclass_field.default,
                 )
-            result[dataclass_field.name]._type = dataclass_field.type
+            result[dataclass_field.name]._type = field_types[dataclass_field.name]
     # Then use pydantic annotated fields
     if hasattr(model, "__pydantic_model__"):
         for pydantic_field in model.__pydantic_model__.__fields__.values():

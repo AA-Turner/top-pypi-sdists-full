@@ -11,19 +11,30 @@ from .knowledge_status import KnowledgeStatus
 
 
 class KnowledgeItemResponse(UniversalBaseModel):
+    body: str = pydantic.Field()
+    """
+    Text content; empty for image, video, audio, document, and HTML resources. Use the content endpoint for files.
+    """
+
+    byte_size: typing.Optional[int] = None
+    created_at: dt.datetime
+    discoverable: typing.Optional[bool] = pydantic.Field(default=None)
+    """
+    Whether the item appears in lists, search, and tag suggestions. Hidden items remain accessible by identifier with the same permissions.
+    """
+
+    format: str
     id: str
+    level: KnowledgeLevel
+    links: typing.List[KnowledgeLinkResponse]
+    metadata: typing.Dict[str, typing.Any]
     slug: str = pydantic.Field()
     """
     Unique lowercase identifier (letters, digits, hyphens). Set at creation and cannot be changed.
     """
 
-    level: KnowledgeLevel
-    format: str
-    body: str
-    metadata: typing.Dict[str, typing.Any]
     status: KnowledgeStatus
-    links: typing.List[KnowledgeLinkResponse]
-    created_at: dt.datetime
+    type: KnowledgeLevel
     updated_at: dt.datetime
     version_id: typing.Optional[str] = None
     version_number: typing.Optional[int] = None

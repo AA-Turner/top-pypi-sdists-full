@@ -1,6 +1,12 @@
 import os
 from pathlib import Path
 
+from skylos.reporting.listing import (
+    POSTGRESQL_SECURITY_REVIEWS,
+    github_feedback_result,
+    is_gate_exempt_review,
+)
+
 _GITHUB_ANNOTATION_LEVELS = {
     "CRITICAL": "error",
     "HIGH": "error",
@@ -46,8 +52,8 @@ def _emit_github_grade_annotation(result):
     assessment = result.get("assessment")
     if isinstance(assessment, dict) and assessment:
         from skylos.reporting.assessment_display import (
-            assessment_notice,
             assessment_coverage_text,
+            assessment_notice,
         )
 
         message = (
@@ -104,6 +110,7 @@ def _github_dead_code_annotation(item, label):
 
 def _github_annotation_items(result):
     annotations = []
+    review_groups = {}
     for error in result.get("analysis_errors", []) or []:
         if not isinstance(error, dict):
             continue
@@ -119,11 +126,25 @@ def _github_annotation_items(result):
 
     for category in _GITHUB_FINDING_CATEGORIES:
         for finding in result.get(category, []) or []:
+            if category == "danger" and is_gate_exempt_review(finding):
+                key = (finding["rule_id"], finding["review_item"]["kind"])
+                review_groups.setdefault(key, []).append(finding)
+                continue
             annotations.append(_github_finding_annotation(finding))
 
     for category, label in _GITHUB_DEAD_CODE_CATEGORIES:
         for item in result.get(category, []) or []:
             annotations.append(_github_dead_code_annotation(item, label))
+    for group in review_groups.values():
+        example = _github_finding_annotation(group[0])
+        count = len(group)
+        locations = "location" if count == 1 else "locations"
+        example["severity"] = "LOW"
+        example["title"] += " (review only)"
+        example["msg"] = f"{count} {locations} for review. {example['msg']}"
+        if group[0]["rule_id"] in POSTGRESQL_SECURITY_REVIEWS:
+            example["msg"] += " The full JSON report lists every location."
+        annotations.append(example)
     return annotations
 
 
@@ -206,6 +227,7 @@ def _emit_github_annotation(annotation):
 def _emit_github_annotations(
     result, *, max_annotations=50, severity_filter=None, root_path=None
 ):
+    result = github_feedback_result(result)
     _emit_github_grade_annotation(result)
     from skylos.reporting.assessment_display import dependency_coverage_lines
 

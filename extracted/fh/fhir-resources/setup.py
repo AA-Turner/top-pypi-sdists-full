@@ -18,7 +18,7 @@ with open("README.rst") as readme_file:
 with open("HISTORY.rst") as history_file:
     history = history_file.read()
 
-requirements = ["fhir-core>=1.1.9"]
+requirements = ["fhir-core>=1.1.12"]
 if PY_VERSION_9_OR_EARLIER:
     requirements.append("eval-type-backport")
 
@@ -76,6 +76,7 @@ setup(
         "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
         "Programming Language :: Python :: 3.14",
+        "Programming Language :: Python :: 3.15",
         "Intended Audience :: Developers",
         "Intended Audience :: Education",
         "Intended Audience :: Healthcare Industry",
@@ -119,13 +120,16 @@ setup(
         "all": (yaml_requirements + xml_requirements),
     },
     url="https://github.com/nazrulworld/fhir.resources",
-    version="8.3.0",
+    version="8.4.0",
     zip_safe=False,
     python_requires=">=3.8",
     project_urls={
-        "CI: Travis": "https://travis-ci.org/github/nazrulworld/fhir.resources",
+        "Homepage": "https://nazrulworld.github.io/fhir.resources/",
+        "Source": "https://github.com/nazrulworld/fhir.resources",
+        "CI: GitHub Actions": "https://github.com/nazrulworld/fhir.resources/actions",
+        "CI: Travis": "https://app.travis-ci.com/github/nazrulworld/fhir.resources",
+        "CI: AppVeyor": "https://ci.appveyor.com/project/nazrulworld/fhir-resources",
         "Coverage: codecov": "https://codecov.io/gh/nazrulworld/fhir.resources",
         "GitHub: issues": "https://github.com/nazrulworld/fhir.resources/issues",
-        "GitHub: repo": "https://github.com/nazrulworld/fhir.resources",
     },
 )

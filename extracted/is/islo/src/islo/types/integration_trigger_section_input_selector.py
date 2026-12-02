@@ -8,16 +8,43 @@ import pydantic
 import typing_extensions
 from ..core.pydantic_utilities import UniversalBaseModel
 from .git_hub_repository_selector_kind import GitHubRepositorySelectorKind
+from .git_lab_project_selector_kind import GitLabProjectSelectorKind
+from .jira_site_selector_kind import JiraSiteSelectorKind
 from .linear_issue_selector_kind import LinearIssueSelectorKind
 from .selector_scope import SelectorScope
+from .sentry_project_selector_kind import SentryProjectSelectorKind
 from .slack_channel_selector_kind import SlackChannelSelectorKind
 
 
 class IntegrationTriggerSectionInputSelector_Github(UniversalBaseModel):
     provider: typing.Literal["github"] = "github"
     kind: typing.Optional[GitHubRepositorySelectorKind] = None
-    scope: typing.Optional[SelectorScope] = None
     repositories: typing.Optional[typing.List[str]] = None
+    scope: typing.Optional[SelectorScope] = None
+
+    model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
+
+
+class IntegrationTriggerSectionInputSelector_Gitlab(UniversalBaseModel):
+    provider: typing.Literal["gitlab"] = "gitlab"
+    kind: typing.Optional[GitLabProjectSelectorKind] = None
+    project_ids: typing.Optional[typing.List[int]] = None
+    projects: typing.Optional[typing.List[str]] = None
+    scope: typing.Optional[SelectorScope] = None
+
+    model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
+
+
+class IntegrationTriggerSectionInputSelector_Jira(UniversalBaseModel):
+    provider: typing.Literal["jira"] = "jira"
+    actors: typing.Optional[typing.List[str]] = None
+    cloud_id: typing.Optional[str] = None
+    issue_types: typing.Optional[typing.List[str]] = None
+    kind: typing.Optional[JiraSiteSelectorKind] = None
+    labels_added: typing.Optional[typing.List[str]] = None
+    projects: typing.Optional[typing.List[str]] = None
+    status_changed_to: typing.Optional[typing.List[str]] = None
+    statuses: typing.Optional[typing.List[str]] = None
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
 
@@ -25,20 +52,30 @@ class IntegrationTriggerSectionInputSelector_Github(UniversalBaseModel):
 class IntegrationTriggerSectionInputSelector_Linear(UniversalBaseModel):
     provider: typing.Literal["linear"] = "linear"
     kind: typing.Optional[LinearIssueSelectorKind] = None
-    scope: typing.Optional[SelectorScope] = None
-    team_ids: typing.Optional[typing.List[str]] = None
-    project_ids: typing.Optional[typing.List[str]] = None
     labels: typing.Optional[typing.List[str]] = None
+    project_ids: typing.Optional[typing.List[str]] = None
+    scope: typing.Optional[SelectorScope] = None
     states: typing.Optional[typing.List[str]] = None
+    team_ids: typing.Optional[typing.List[str]] = None
+
+    model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
+
+
+class IntegrationTriggerSectionInputSelector_Sentry(UniversalBaseModel):
+    provider: typing.Literal["sentry"] = "sentry"
+    kind: typing.Optional[SentryProjectSelectorKind] = None
+    project_ids: typing.Optional[typing.List[str]] = None
+    projects: typing.Optional[typing.List[str]] = None
+    scope: typing.Optional[SelectorScope] = None
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
 
 
 class IntegrationTriggerSectionInputSelector_Slack(UniversalBaseModel):
     provider: typing.Literal["slack"] = "slack"
+    channels: typing.Optional[typing.List[str]] = None
     kind: typing.Optional[SlackChannelSelectorKind] = None
     scope: typing.Optional[SelectorScope] = None
-    channels: typing.Optional[typing.List[str]] = None
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
 
@@ -46,7 +83,10 @@ class IntegrationTriggerSectionInputSelector_Slack(UniversalBaseModel):
 IntegrationTriggerSectionInputSelector = typing_extensions.Annotated[
     typing.Union[
         IntegrationTriggerSectionInputSelector_Github,
+        IntegrationTriggerSectionInputSelector_Gitlab,
+        IntegrationTriggerSectionInputSelector_Jira,
         IntegrationTriggerSectionInputSelector_Linear,
+        IntegrationTriggerSectionInputSelector_Sentry,
         IntegrationTriggerSectionInputSelector_Slack,
     ],
     pydantic.Field(discriminator="provider"),

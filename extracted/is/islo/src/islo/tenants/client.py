@@ -4,7 +4,12 @@ import typing
 
 from ..core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
 from ..core.request_options import RequestOptions
-from ..types.tenant_regions_response import TenantRegionsResponse
+from ..types.identity_preview import IdentityPreview
+from ..types.identity_suggestion_response import IdentitySuggestionResponse
+from ..types.list_page_claimable_identity import ListPageClaimableIdentity
+from ..types.list_page_compute_region_response import ListPageComputeRegionResponse
+from ..types.list_page_identity_suggestion_response import ListPageIdentitySuggestionResponse
+from ..types.list_page_user_identifier_response import ListPageUserIdentifierResponse
 from .raw_client import AsyncRawTenantsClient, RawTenantsClient
 
 
@@ -23,9 +28,258 @@ class TenantsClient:
         """
         return self._raw_client
 
+    def list_claimable_identities(
+        self,
+        *,
+        q: typing.Optional[str] = None,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        sort: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> ListPageClaimableIdentity:
+        """
+        Parameters
+        ----------
+        q : typing.Optional[str]
+
+        limit : typing.Optional[int]
+
+        cursor : typing.Optional[str]
+
+        sort : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        ListPageClaimableIdentity
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.tenants.list_claimable_identities()
+        """
+        _response = self._raw_client.list_claimable_identities(
+            q=q, limit=limit, cursor=cursor, sort=sort, request_options=request_options
+        )
+        return _response.data
+
+    def unlink_identity(self, identity_id: str, *, request_options: typing.Optional[RequestOptions] = None) -> None:
+        """
+        Parameters
+        ----------
+        identity_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        None
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.tenants.unlink_identity(
+            identity_id="identity_id",
+        )
+        """
+        _response = self._raw_client.unlink_identity(identity_id, request_options=request_options)
+        return _response.data
+
+    def claim_identity(
+        self, identity_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> IdentityPreview:
+        """
+        Parameters
+        ----------
+        identity_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        IdentityPreview
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.tenants.claim_identity(
+            identity_id="identity_id",
+        )
+        """
+        _response = self._raw_client.claim_identity(identity_id, request_options=request_options)
+        return _response.data
+
+    def preview_identity(
+        self, identity_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> IdentityPreview:
+        """
+        Parameters
+        ----------
+        identity_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        IdentityPreview
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.tenants.preview_identity(
+            identity_id="identity_id",
+        )
+        """
+        _response = self._raw_client.preview_identity(identity_id, request_options=request_options)
+        return _response.data
+
+    def list_my_identity_suggestions(
+        self,
+        *,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        sort: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> ListPageIdentitySuggestionResponse:
+        """
+        Parameters
+        ----------
+        limit : typing.Optional[int]
+
+        cursor : typing.Optional[str]
+
+        sort : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        ListPageIdentitySuggestionResponse
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.tenants.list_my_identity_suggestions()
+        """
+        _response = self._raw_client.list_my_identity_suggestions(
+            limit=limit, cursor=cursor, sort=sort, request_options=request_options
+        )
+        return _response.data
+
+    def confirm_my_identity_suggestion(
+        self, suggestion_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> IdentitySuggestionResponse:
+        """
+        Parameters
+        ----------
+        suggestion_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        IdentitySuggestionResponse
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.tenants.confirm_my_identity_suggestion(
+            suggestion_id="suggestion_id",
+        )
+        """
+        _response = self._raw_client.confirm_my_identity_suggestion(suggestion_id, request_options=request_options)
+        return _response.data
+
+    def dismiss_my_identity_suggestion(
+        self, suggestion_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> IdentitySuggestionResponse:
+        """
+        Parameters
+        ----------
+        suggestion_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        IdentitySuggestionResponse
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.tenants.dismiss_my_identity_suggestion(
+            suggestion_id="suggestion_id",
+        )
+        """
+        _response = self._raw_client.dismiss_my_identity_suggestion(suggestion_id, request_options=request_options)
+        return _response.data
+
     def list_tenant_compute_regions(
         self, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> TenantRegionsResponse:
+    ) -> ListPageComputeRegionResponse:
         """
         Return the compute regions the authenticated tenant may use, including the API and WebSocket base URLs for each region.
 
@@ -36,7 +290,7 @@ class TenantsClient:
 
         Returns
         -------
-        TenantRegionsResponse
+        ListPageComputeRegionResponse
             Successful Response
 
         Examples
@@ -45,12 +299,60 @@ class TenantsClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
         client.tenants.list_tenant_compute_regions()
         """
         _response = self._raw_client.list_tenant_compute_regions(request_options=request_options)
+        return _response.data
+
+    def list_tenant_user_identifiers(
+        self,
+        user_id: str,
+        *,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        sort: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> ListPageUserIdentifierResponse:
+        """
+        Parameters
+        ----------
+        user_id : str
+
+        limit : typing.Optional[int]
+
+        cursor : typing.Optional[str]
+
+        sort : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        ListPageUserIdentifierResponse
+            Successful Response
+
+        Examples
+        --------
+        from islo import Islo
+        from islo.environment import IsloEnvironment
+
+        client = Islo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+        client.tenants.list_tenant_user_identifiers(
+            user_id="user_id",
+        )
+        """
+        _response = self._raw_client.list_tenant_user_identifiers(
+            user_id, limit=limit, cursor=cursor, sort=sort, request_options=request_options
+        )
         return _response.data
 
 
@@ -69,20 +371,32 @@ class AsyncTenantsClient:
         """
         return self._raw_client
 
-    async def list_tenant_compute_regions(
-        self, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> TenantRegionsResponse:
+    async def list_claimable_identities(
+        self,
+        *,
+        q: typing.Optional[str] = None,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        sort: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> ListPageClaimableIdentity:
         """
-        Return the compute regions the authenticated tenant may use, including the API and WebSocket base URLs for each region.
-
         Parameters
         ----------
+        q : typing.Optional[str]
+
+        limit : typing.Optional[int]
+
+        cursor : typing.Optional[str]
+
+        sort : typing.Optional[str]
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
         Returns
         -------
-        TenantRegionsResponse
+        ListPageClaimableIdentity
             Successful Response
 
         Examples
@@ -93,6 +407,306 @@ class AsyncTenantsClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.tenants.list_claimable_identities()
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.list_claimable_identities(
+            q=q, limit=limit, cursor=cursor, sort=sort, request_options=request_options
+        )
+        return _response.data
+
+    async def unlink_identity(
+        self, identity_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> None:
+        """
+        Parameters
+        ----------
+        identity_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        None
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.tenants.unlink_identity(
+                identity_id="identity_id",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.unlink_identity(identity_id, request_options=request_options)
+        return _response.data
+
+    async def claim_identity(
+        self, identity_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> IdentityPreview:
+        """
+        Parameters
+        ----------
+        identity_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        IdentityPreview
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.tenants.claim_identity(
+                identity_id="identity_id",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.claim_identity(identity_id, request_options=request_options)
+        return _response.data
+
+    async def preview_identity(
+        self, identity_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> IdentityPreview:
+        """
+        Parameters
+        ----------
+        identity_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        IdentityPreview
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.tenants.preview_identity(
+                identity_id="identity_id",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.preview_identity(identity_id, request_options=request_options)
+        return _response.data
+
+    async def list_my_identity_suggestions(
+        self,
+        *,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        sort: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> ListPageIdentitySuggestionResponse:
+        """
+        Parameters
+        ----------
+        limit : typing.Optional[int]
+
+        cursor : typing.Optional[str]
+
+        sort : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        ListPageIdentitySuggestionResponse
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.tenants.list_my_identity_suggestions()
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.list_my_identity_suggestions(
+            limit=limit, cursor=cursor, sort=sort, request_options=request_options
+        )
+        return _response.data
+
+    async def confirm_my_identity_suggestion(
+        self, suggestion_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> IdentitySuggestionResponse:
+        """
+        Parameters
+        ----------
+        suggestion_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        IdentitySuggestionResponse
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.tenants.confirm_my_identity_suggestion(
+                suggestion_id="suggestion_id",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.confirm_my_identity_suggestion(
+            suggestion_id, request_options=request_options
+        )
+        return _response.data
+
+    async def dismiss_my_identity_suggestion(
+        self, suggestion_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> IdentitySuggestionResponse:
+        """
+        Parameters
+        ----------
+        suggestion_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        IdentitySuggestionResponse
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.tenants.dismiss_my_identity_suggestion(
+                suggestion_id="suggestion_id",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.dismiss_my_identity_suggestion(
+            suggestion_id, request_options=request_options
+        )
+        return _response.data
+
+    async def list_tenant_compute_regions(
+        self, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> ListPageComputeRegionResponse:
+        """
+        Return the compute regions the authenticated tenant may use, including the API and WebSocket base URLs for each region.
+
+        Parameters
+        ----------
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        ListPageComputeRegionResponse
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -105,4 +719,59 @@ class AsyncTenantsClient:
         asyncio.run(main())
         """
         _response = await self._raw_client.list_tenant_compute_regions(request_options=request_options)
+        return _response.data
+
+    async def list_tenant_user_identifiers(
+        self,
+        user_id: str,
+        *,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        sort: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> ListPageUserIdentifierResponse:
+        """
+        Parameters
+        ----------
+        user_id : str
+
+        limit : typing.Optional[int]
+
+        cursor : typing.Optional[str]
+
+        sort : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        ListPageUserIdentifierResponse
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from islo import AsyncIslo
+        from islo.environment import IsloEnvironment
+
+        client = AsyncIslo(
+            "2026-09-15",
+            api_key="YOUR_API_KEY",
+            environment=IsloEnvironment.PRODUCTION,
+        )
+
+
+        async def main() -> None:
+            await client.tenants.list_tenant_user_identifiers(
+                user_id="user_id",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.list_tenant_user_identifiers(
+            user_id, limit=limit, cursor=cursor, sort=sort, request_options=request_options
+        )
         return _response.data

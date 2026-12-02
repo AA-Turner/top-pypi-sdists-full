@@ -1,0 +1,127 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  schema-wasm-fixtures:
+    name: Schema WASM fixtures
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Install wasm-bindgen
+        run: cargo install wasm-bindgen-cli --locked --version 0.2.122
+      - name: Build package
+        run: scripts/build-schema-wasm.sh
+      - name: Install fixture parser
+        run: npm install --ignore-scripts --no-audit --no-fund
+        working-directory: npm/@meridian-flow/mars-schema
+      - name: Run fixtures
+        run: node crates/mars-schema-wasm/run-fixtures.mjs
+
+  pr-release-label:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Warn when release label is missing
+        env:
+          LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
+        run: |
+          has_release_label=false
+          while IFS= read -r label; do
+            if [[ "$label" == release:* ]]; then
+              has_release_label=true
+              break
+            fi
+          done < <(jq -r '.[]' <<<"${LABELS_JSON}")
+
+          if [[ "${has_release_label}" == true ]]; then
+            echo "::notice::Release label detected on this PR."
+          else
+            echo "::warning::No release:* label set. Merge to main will cut a prerelease (RC)."
+          fi
+
+  check:
+    name: Check (${{ matrix.rust }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        rust: [stable, nightly]
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.rust }}
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      # `cargo test -p mars-schema` imports the generated hook.ts, which needs Node's type stripping.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Shared preflight
+        if: matrix.rust == 'stable'
+        run: scripts/preflight.sh full
+
+      - name: Build
+        if: matrix.rust != 'stable'
+        run: cargo build
+
+      - name: Test
+        if: matrix.rust != 'stable'
+        run: cargo test
+
+      - name: Clippy
+        if: matrix.rust != 'stable'
+        run: cargo clippy -- -D warnings
+
+      - name: Format check
+        if: matrix.rust != 'stable'
+        run: cargo fmt --check
+
+  check-windows:
+    name: Check (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Build
+        run: cargo build
+
+      - name: Test
+        run: cargo test
+
+      # Root `cargo test` skips the member crates. This one drives the generated OpenCode
+      # TypeScript in the runner's node and Git Bash (block, `if`, timeout kills the tree).
+      - name: Test generated hooks (mars-schema)
+        run: cargo test -p mars-schema
+
+      - name: Clippy
+        run: cargo clippy -- -D warnings
+
+      - name: Format check
+        run: cargo fmt --check

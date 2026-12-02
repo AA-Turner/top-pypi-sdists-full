@@ -10,6 +10,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import CallToolResult, TextContent
 from ..delivery import accounting
+from ..generated.views import RENAMED_TOOL_CALLS
 from ...foundation.token_budget.token_budget import (
     MAX_TOKENS,
     MIN_TOKENS,
@@ -21,6 +22,7 @@ from ...foundation.token_budget.token_budget import (
     serialize,
 )
 from probe.mcp.server.limits import _limiters
+from probe.mcp.server.list_args import get_string_lists, set_string_form, to_one_item_lists
 from probe.mcp.server.tool_runner import _bounded_error_text
 
 
@@ -49,6 +51,8 @@ _RETIRED_TOOLS: dict[str, str] = {
     # 2026-10-08: renamed outright, no alias (Richard's call). A refusal is not
     # an alias: the old name stays unlisted and never runs; its caller is told.
     "search_knowledge": "search",
+    # `samples` (2026-11-30): from the backend's one rename table, which the assistant's history replays too.
+    **RENAMED_TOOL_CALLS,
 }
 
 
@@ -101,11 +105,16 @@ class _RetiringMCP(FastMCP):
         if tool is not None:
             tool.parameters["additionalProperties"] = False
             self._declared_params[tool_name] = frozenset(tool.parameters.get("properties", {}))
+            self._string_lists[tool_name] = get_string_lists(tool.parameters)
+            set_string_form(tool.parameters, self._string_lists[tool_name])
 
     _declared_params: dict[str, frozenset[str]]
+    #: Per tool, the list-of-strings parameters that also take one bare string (`list_args.py`).
+    _string_lists: dict[str, frozenset[str]]
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         self._declared_params = {}
+        self._string_lists = {}
         super().__init__(*args, **kwargs)
 
     async def call_tool(  # type: ignore[override]
@@ -113,6 +122,8 @@ class _RetiringMCP(FastMCP):
     ) -> Any:
         budget = Budget(512)
         try:
+            # First, before the `refs` check and FastMCP's JSON pre-parse ("null" stays the string "null").
+            arguments = to_one_item_lists(arguments, self._string_lists.get(name, frozenset()))
             # Capped as the tool's own `TokenBudget` caps it: an over-ask is the most there is.
             budget = Budget(cap_to_range(arguments.get("token_budget", 2000), MIN_TOKENS, MAX_TOKENS))
             if name == "entity":

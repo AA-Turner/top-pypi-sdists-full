@@ -1,0 +1,3 @@
+from .tracing import Node
+
+def optimize_node(root: Node) -> Node: ...

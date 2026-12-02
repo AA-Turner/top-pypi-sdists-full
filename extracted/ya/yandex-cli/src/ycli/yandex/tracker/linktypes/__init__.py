@@ -1,1 +1,0 @@
-"""Tracker /linktypes resource package."""

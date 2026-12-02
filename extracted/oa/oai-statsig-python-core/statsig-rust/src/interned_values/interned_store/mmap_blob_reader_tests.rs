@@ -79,6 +79,8 @@ fn project_from_bytes(bytes: &[u8]) -> LoadedMmapProject {
     load_v2_file(
         MmapProjectId::for_sdk_key("secret-blob-reader-project"),
         file,
+        MmapDataV2::FORMAT_VERSION,
+        true,
     )
     .unwrap()
 }
@@ -211,7 +213,7 @@ fn add_fixture_to_builder(
     let mut file = tempfile::tempfile().unwrap();
     file.write_all(bytes).unwrap();
     builder
-        .add_file_with_remote_values(id, file, provenance)
+        .add_file_with_remote_values(id, file, provenance, MmapDataV2::FORMAT_VERSION, true)
         .unwrap();
 }
 

@@ -1,0 +1,433 @@
+"""FastAPI application factory: builds adapters and services, keeps them on app.state, starts loops."""
+
+import asyncio
+import logging
+import socket
+import sys
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from muxtower import __version__
+from muxtower.agents.accounts import Accounts
+from muxtower.agents.codex.processes import CodexProcesses
+from muxtower.agents.processes import AgentProcesses
+from muxtower.approval.auto import AutoApprover
+from muxtower.approval.service import ApprovalService
+from muxtower.asr.dictionary import DictionaryStore
+from muxtower.attachments.store import AttachmentStore
+from muxtower.auth.pairing import PairingService
+from muxtower.auth.stream_cookie import StreamCookieSigner
+from muxtower.builders import (
+    build_asr,
+    build_codex,
+    build_codex_shared,
+    build_remote_control,
+    build_summaries,
+    build_token_service,
+)
+from muxtower.chips.project_colours import ProjectColourStore
+from muxtower.chips.project_order import ProjectOrderStore
+from muxtower.chips.service import ChipGroupStore
+from muxtower.concierge.events_repository import SqliteConciergeEvents
+from muxtower.concierge.service import ConciergeService
+from muxtower.concierge.store import FileConciergeStore
+from muxtower.config import Settings
+from muxtower.continuing.carry import CarryOver
+from muxtower.continuing.place import look
+from muxtower.continuing.repository import SqliteJobStore
+from muxtower.continuing.service import Continuer
+from muxtower.diagnostics.service import DiagnosticsService
+from muxtower.inbox.firing import InboxWork
+from muxtower.inbox.schedule import InboxSchedule
+from muxtower.inbox.service import InboxService
+from muxtower.inbox.store import InboxStore
+from muxtower.inbox.tools import InboxTools
+from muxtower.infra.audit import AuditLog
+from muxtower.infra.bus import EventBus
+from muxtower.infra.db import Database
+from muxtower.infra.tmux import TmuxCli
+from muxtower.infra.watchdog import LoopWatchdog
+from muxtower.listen.service import ListenService
+from muxtower.mcp.flag_tools import FlagTools
+from muxtower.mcp.service import McpTools
+from muxtower.net import ClientAddress
+from muxtower.nodes import protocol as node_protocol
+from muxtower.nodes.api import NodeApi
+from muxtower.nodes.client import HubClient
+from muxtower.nodes.direct import DirectAccess, app_origins, tailscale_url, usable
+from muxtower.nodes.directory import HubDirectory
+from muxtower.nodes.hub import Nodes
+from muxtower.nodes.processes import NodeProcesses
+from muxtower.nodes.repository import SqliteNodeRepository
+from muxtower.nodes.source import NodeSource
+from muxtower.nodes.store import HubStore
+from muxtower.nodes.update import Updater
+from muxtower.notify.repository import SqliteShownStore, SqliteSubscriptionRepository
+from muxtower.notify.service import PushService
+from muxtower.notify.webpush_sender import WebPushSender, subject
+from muxtower.origins import OriginPolicy
+from muxtower.playbook.service import PlaybookStore
+from muxtower.recovery.service import RecoveryService
+from muxtower.runtimes.spec import load_runtimes
+from muxtower.search.index import SearchIndex
+from muxtower.search.indexer import Indexer
+from muxtower.search.service import SearchService
+from muxtower.serving import serve
+from muxtower.sessions.archive import SessionArchive
+from muxtower.sessions.archive_repository import SqliteArchiveRepository
+from muxtower.sessions.archiving import Archiver
+from muxtower.sessions.claude_processes import ClaudeProcesses
+from muxtower.sessions.ended_bridges import EndedBridges
+from muxtower.sessions.former_bridges import FormerBridges
+from muxtower.sessions.launcher import Launcher
+from muxtower.sessions.marks import SessionMarks, SqliteMarksRepository
+from muxtower.sessions.monitor import Monitor
+from muxtower.sessions.names import SessionNames
+from muxtower.sessions.placement import Placements
+from muxtower.sessions.ports import SessionSourcePort
+from muxtower.sessions.repository import SqliteSessionRepository
+from muxtower.sessions.service import SessionConfig, SessionService
+from muxtower.sessions.titles import ClaudeTitles
+from muxtower.sessions.transcripts import Transcripts
+from muxtower.sessions.turns import TurnWatcher
+from muxtower.sessions.watches import SessionWatches
+from muxtower.settings.service import SettingsService
+from muxtower.shared.store import SharedStore
+from muxtower.sources.codex.service import CodexSource
+from muxtower.sources.codex.shared import SharedCodexSource
+from muxtower.sources.remote_control.lineage_store import SqliteLineageStore, SqlitePlaceStore
+from muxtower.sources.remote_control.service import RemoteControlSource
+from muxtower.subscriptions.wiring import wire_plan_usage
+from muxtower.teams import placing
+from muxtower.teams.remote_places import RemotePlaces
+from muxtower.teams.renaming import ProjectRenames
+from muxtower.teams.repository import SqliteTaskRepository, SqliteTeamRepository
+from muxtower.teams.service import TeamService
+from muxtower.teams.tasks import TaskService
+from muxtower.terminal.images import ImageDrop
+from muxtower.terminal.ports import TmuxPort
+from muxtower.terminal.service import TerminalService
+from muxtower.triggers.modes import StartModes
+from muxtower.triggers.service import TriggerService
+from muxtower.triggers.store import TriggerStore
+from muxtower.tts.service import TtsService
+from muxtower.updates.wiring import wire_update_check
+from muxtower.usage.sampler import UsageSampler
+from muxtower.writes.tracker import WriteTracker, Writing
+
+logger = logging.getLogger("muxtower")
+
+
+async def _indexing(indexer: Indexer) -> None:
+    """The search index's own thread (low priority), for as long as the daemon runs."""
+    indexer.start()
+    try:
+        await asyncio.Event().wait()
+    finally:
+        indexer.stop()
+
+
+def _log_crash(task: asyncio.Task[None]) -> None:
+    if not task.cancelled() and task.exception() is not None:
+        logger.error("background task %s crashed", task.get_name(), exc_info=task.exception())
+
+
+def create_app(
+    settings: Settings,
+    tmux: TmuxPort | None = None,
+    run_loops: bool = True,
+    remote_control: RemoteControlSource | None = None,
+    codex: CodexSource | None = None,
+    codex_shared: SharedCodexSource | None = None,
+) -> FastAPI:
+    db = Database(settings.db_path)
+    tokens = build_token_service(settings, db)  # migrates the database first
+    runtimes = load_runtimes(settings.config_dir / "runtimes")
+    modes = {name: [m.id for m in rt.config.permission_modes] for name, rt in runtimes.items()}
+    # The app's changes, before anything reads them.
+    feature_settings = SettingsService(settings, db, modes=lambda: modes)
+    daemon_name = settings.name or socket.gethostname()
+    bus = EventBus()
+    sessions = SessionService(
+        SqliteSessionRepository(db),
+        tmux or TmuxCli(),
+        runtimes,
+        SessionConfig(settings.tmux_socket, settings.adopt_sockets, settings.local_url, settings.state_dir),
+    )
+    remote_control = remote_control or build_remote_control(settings)
+    codex = codex or build_codex(settings)
+    codex_shared = codex_shared or build_codex_shared(settings)
+    sources: list[SessionSourcePort] = [s for s in (remote_control, codex, codex_shared) if s is not None]
+    # Links panes to their agent's session: Remote Control, transcript, name (one plugin per agent).
+    processes = AgentProcesses([ClaudeProcesses(), CodexProcesses(shared=codex_shared is not None)])
+    monitor = Monitor(sessions, processes)
+    approvals = ApprovalService(sessions)
+    attachments = AttachmentStore(settings.state_dir / "attachments", lambda: settings.attachments.max_mb * 1024 * 1024)
+    terminal = TerminalService(sessions, monitor, ImageDrop(settings.state_dir / "images"), attachments)
+    summaries = build_summaries(settings, db)
+    summaries.language = lambda: settings.listen.language  # glasses and Read aloud speak the same language
+    marks = SessionMarks(SqliteMarksRepository(db))
+    transcripts = Transcripts()
+    archive = SessionArchive(SqliteArchiveRepository(db), transcripts, lambda: settings.archive.hide_after_days)
+    dictionary_store = DictionaryStore(db)  # the voice dictionary: kept on this daemon (the hub)
+    asr = build_asr(settings)
+    asr.dictionary = dictionary_store.load  # read at each transcription: an edit applies at once
+    if remote_control is not None:
+        remote_control.archived = archive  # its archived forks, told apart once (`_place_archived`)
+        remote_control.lineages = SqliteLineageStore(db)  # where its sessions came from: worked out once, kept
+        remote_control.places = SqlitePlaceStore(db)  # where each last ran
+    audit = AuditLog(db)
+    # Daemons joined to this one (nodes): their sessions are one more source.
+    nodes = Nodes(SqliteNodeRepository(db), bus)
+    node_sessions = NodeSource(nodes)
+    node_processes = NodeProcesses(nodes)  # where the Remote Control sessions listed here run, if on a node
+    processes.plugins.append(node_processes)
+    directory = HubDirectory(
+        sessions, terminal, approvals, sources, summaries, daemon_name, processes,
+        marks, transcripts, archive, Accounts(), nodes=node_sessions, node_processes=node_processes,
+    )  # fmt: skip
+    shared = SharedStore(settings.state_dir / "shared", lambda: settings.attachments.max_mb * 1024 * 1024)
+    directory.shared = shared  # files agents share (`share_file`), kept here for this daemon's sessions
+    launcher = Launcher(directory, [codex] if codex else [], node_sessions)
+    archiver = Archiver(directory, archive)
+    placements = Placements(directory, marks)
+    # This daemon as a node of a hub, once it joined one (`muxtower pair --join`).
+    recovery = RecoveryService(
+        sessions, settings.recovery, lambda sid: isinstance(directory.source_of(sid), NodeSource),
+        node_sessions.recover, archive, processes,
+    )  # fmt: skip
+    recovery.node_online = node_sessions.online
+    recovery.ask_node_resume = node_sessions.resume_archived
+    usage = UsageSampler(
+        daemon_name, settings.usage, lambda: list(monitor.timings),
+        lambda sid: session.name if (session := directory.find(sid)) else None,
+    )  # fmt: skip
+    node_api = NodeApi(directory, launcher, archiver, placements, audit, processes)
+    node_api.usage_now = lambda: usage.current
+    node_api.recover = recovery.recover
+    node_api.resume_archived = recovery.resume
+    node_api.settings = feature_settings
+    node_api.tokens = tokens
+    direct_url = usable(settings.public_url) or tailscale_url(settings.port)  # where the app reaches it itself
+    hub_store = HubStore(settings.state_dir / "hub.json")
+    hub = HubClient(
+        hub_store, settings.hub.headers, node_api, monitor, bus,
+        lambda: node_protocol.Hello(
+            protocol=node_protocol.PROTOCOL, oldest=node_protocol.OLDEST, name=daemon_name, version=__version__,
+            runtimes=launcher.runtimes(), platform=sys.platform, url=direct_url,
+            default_folder=settings.sessions.folder(),
+        ),
+        Updater(settings.hub.update),
+    )  # fmt: skip
+    # Each project's colour: given on the hub as it lists a project's session the first time; a node asks it.
+    project_colours = ProjectColourStore(db)
+    directory.listed = lambda found: None if hub_store.load() else project_colours.see_sessions(found)
+    concierge: ConciergeService | None = None
+    if settings.concierge.enabled:
+        store = FileConciergeStore(settings.state_dir / "concierge.json", settings.state_dir / "concierge")
+        mcp_url = f"{settings.local_url}/v1/mcp"
+        events = SqliteConciergeEvents(db)
+        concierge = ConciergeService(settings.concierge, sessions, directory, tokens, store, events, mcp_url)
+    sender = WebPushSender(settings.state_dir, subject(settings.push_contact, settings.public_url))
+    push = PushService(
+        SqliteSubscriptionRepository(db), sender, directory, daemon_name, tokens.exists, SqliteShownStore(db)
+    )
+    plan_reader, plan_book = wire_plan_usage(
+        settings, daemon_name, hub, nodes, node_api, feature_settings, push, remote_control
+    )
+    update_check = wire_update_check(settings, db, hub_store, feature_settings)
+    monitor.after_tick = directory.deliver_held  # the owner's messages held for a dialog go in after it
+
+    teams = TeamService(directory, SqliteTeamRepository(db), transcript_of=directory.local.transcript_of)
+    remote_places = RemotePlaces(teams, nodes)  # projects of sessions whose folder is on another machine
+    writes = WriteTracker(lambda: settings.writes.window_minutes, teams.checkouts)
+    nodes.screen_feed = monitor.screen_feed  # one numbering of screens, for the stream's patches
+    names = SessionNames(db)  # every name a session went by: the rename dialog's suggestions
+    sessions.names = directory.name_store = names
+    teams.taken_over = names.inherit
+    watches = SessionWatches(directory)  # sessions watching sessions (MCP watch_session)
+
+    def gone(session_id: str) -> None:
+        writes.forget(session_id)
+        watches.forget(session_id)
+
+    sessions.gone = gone
+    sessions.launch_defaults = lambda runtime: settings.launch.of(runtime)  # read each time: settings change
+    sessions.default_folder = lambda: settings.sessions.folder()
+    directory.writing = Writing(writes, lambda sid: r.name if (r := sessions.repo.get(sid)) else None).of
+    team_tasks = TaskService(teams, directory, SqliteTaskRepository(db))
+    titles = directory.titles = ClaudeTitles(directory)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        tasks: list[asyncio.Task[None]] = []
+        watchdog = LoopWatchdog()
+        if run_loops:
+            watchdog.start(asyncio.get_running_loop())  # a blocked loop is logged with what blocks it
+            loops = {
+                "monitor": monitor.run_loop(bus, settings.tick_seconds),
+                "push": push.run_loop(bus),
+                "turns": TurnWatcher(directory.turn_finished).run_loop(bus, directory.list),
+                "transcripts": transcripts.run_loop(bus, directory.transcript_paths),
+                "auto-approve": AutoApprover(approvals, audit).run_loop(bus),
+                "team-tasks": team_tasks.run_loop(bus),
+                "team-places": placing.run_loop(teams, bus),
+                "remote-places": remote_places.run_loop(bus),
+                "watches": watches.run_loop(bus),
+                "titles": titles.run_loop(bus),
+                "usage": usage.run_loop(),
+                "recovery": recovery.run_loop(bus),
+                "search-index": _indexing(indexer),
+                "listen": listen.run_loop(bus),
+                "attachments": attachments.run_loop(),
+                "shared": shared.run_loop(),
+                "inbox": inbox_schedule.run_loop(),
+                "plan-usage": plan_reader.run_loop(),
+                "update-check": update_check.run_loop(),
+            }
+            if summaries.available:
+
+                def reply_of(session_id: str) -> str | None:
+                    session = directory.find(session_id)
+                    return session.last_message if session else None
+
+                loops["summaries"] = summaries.run_loop(bus, reply_of, settings.summaries.eager)
+            if concierge is not None:
+                loops["concierge"] = concierge.run_loop(bus)
+            if remote_control is not None:
+                loops["remote-control"] = remote_control.run_loop(bus, settings.remote_control.poll_seconds)
+                loops["ended-bridges"] = EndedBridges(
+                    directory, archiver, processes.ended_bridges, node_sessions.ended_bridges,
+                    lambda: {name for name, node in nodes.all().items() if node.online},
+                ).run_loop()  # fmt: skip
+                loops["former-bridges"] = FormerBridges(
+                    directory, remote_control.firsts, processes.carries, lambda: bus.publish("sessions", None),
+                    node_sessions.carrying,
+                ).run_loop()  # fmt: skip
+            if codex is not None:
+                loops["codex"] = codex.run_loop(bus)
+            if codex_shared is not None:
+                loops["codex-shared"] = codex_shared.run_loop(bus)
+            loops["hub"] = hub.run_loop()
+            for name, coro in loops.items():
+                task = asyncio.create_task(coro, name=name)
+                task.add_done_callback(_log_crash)
+                tasks.append(task)
+        yield
+        watchdog.stop()
+        for task in tasks:
+            task.cancel()
+        for source in (codex, codex_shared):
+            if source is not None:
+                source.port.close()
+
+    app = FastAPI(title="muxtower", version="1", lifespan=lifespan)  # the API's (/v1): a release leaves the contract be
+    joined = hub_store.load()
+    allowed_origins = app_origins(settings.cors.allowed_origins, joined.url if joined else None)
+    teams.changed = lambda: bus.publish("sessions", None)
+    team_tasks.changed = lambda: bus.publish("sessions", None)  # the team diagram follows (activity)
+    mcp = McpTools(
+        directory, launcher, concierge, daemon_name, lambda: list(nodes.all()), teams, team_tasks, archiver,
+        forward=hub.team_tool, watches=watches,
+    )  # fmt: skip
+    mcp.session_tools.may_escalate = lambda: settings.launch.agents_may_escalate
+    mcp.session_tools.agent_started = lambda: settings.notify.agent_started
+    mcp.session_tools.audit = audit
+    mcp.share.audit = audit
+    mcp.share.changed = lambda _: bus.publish("sessions", None)  # unread now, as after a finished reply
+    mcp.session_tools.resume_archived = recovery.resume
+    tts = TtsService(lambda: settings.tts, settings.state_dir)
+    listen = ListenService(
+        directory, lambda: summaries.summarizer, lambda: settings.listen.rounds, lambda: settings.listen.max_per_day,
+        lambda: settings.listen.language, lambda: settings.listen.prompt,
+    )  # fmt: skip
+    listen.tts = tts  # a summary's voice made with it, ready when the phone asks
+    search_index = SearchIndex(settings.state_dir / "search.db")  # its own file: never locks muxtower.db
+
+    def full_text() -> bool:  # auto: on, except on a node (turned on there from its settings)
+        chosen = settings.search.full_text
+        return chosen == "on" or (chosen == "auto" and hub_store.load() is None)
+
+    indexer = Indexer(search_index, directory, archive, full_text)
+    search = SearchService(search_index, directory, full_text, node_sessions)
+    search.indexer = indexer
+    node_api.search = search.local
+    node_api.search_status = lambda: search.status().model_dump(mode="json")
+    playbook = PlaybookStore(db)  # the owner's team playbook: kept here when this daemon is the hub
+    triggers = TriggerStore(db)  # outside events that reach an agent (`triggers/`): kept on the hub
+    chip_groups, project_order = ChipGroupStore(db), ProjectOrderStore(db)
+    # The owner's Inbox: kept on the hub, its due dates acted on by the hub's own loop (`inbox/`).
+    inbox_store = InboxStore(db)
+    inbox = InboxService(db, inbox_store, lambda: settings.inbox, teams, directory, team_tasks, audit)
+    inbox_work = InboxWork(inbox)
+    inbox_work.notify = push.notify_inbox
+    inbox_work.concierge = lambda: concierge.session_id if concierge is not None else None
+    inbox_schedule = InboxSchedule(inbox_work, lambda: hub_store.load() is None)
+
+    def inbox_changed() -> None:
+        inbox_schedule.wake()
+        bus.publish("inbox", None)
+
+    inbox.changed = inbox_changed
+    flags = FlagTools(directory, lambda: bus.publish("sessions", None))
+    mcp.concierge_tools = {t.name: t for t in [*InboxTools(inbox).tools(), *flags.tools()]}
+    mcp.is_node = lambda: hub_store.load() is not None
+    teams.renames = ProjectRenames(
+        db,
+        {"chip-groups": chip_groups, "project-order": project_order, "project-colours": project_colours,
+         "playbook": playbook, "triggers": triggers, "inbox": inbox},
+        lambda topic: bus.publish(topic, None),
+    )  # fmt: skip
+    continuer = Continuer(
+        directory, remote_control, launcher, SqliteJobStore(db),
+        lambda node, remote_id, agent_id: (
+            look(processes, remote_id, agent_id) if node is None
+            else node_sessions.claude_conversation(node, remote_id, agent_id)
+        ),
+        audit,
+    )  # fmt: skip
+    continuer.is_node = lambda machine: machine in nodes.all()
+    continuer.online = node_sessions.online
+    continuer.carry = CarryOver(sessions.repo, marks, teams, chip_groups, lambda topic: bus.publish(topic, None))
+    continuer.changed = lambda: bus.publish("sessions", None)
+    directory.continuing = continuer.offer
+    trigger_service = TriggerService(
+        triggers, team_tasks, mcp.session_tools.start_as,
+        lambda sid: (s := directory.find(sid)) is not None and s.archived_at is None, push.notify_trigger,
+    )  # fmt: skip
+    start_modes = StartModes(
+        lambda: {name: rt.config for name, rt in sessions.runtimes.items()}, lambda: settings.triggers.start_mode,
+        lambda runtime: settings.launch.of(runtime)[0], lambda: settings.launch.agents_may_escalate,
+    )  # fmt: skip
+    trigger_service.modes = start_modes
+    if (team_tools := getattr(mcp, "team_tools", None)) is not None:
+        team_tools.playbook = playbook
+        team_tools.machines = lambda: [
+            (daemon_name, settings.sessions.folder()),
+            *((n.name, n.default_folder) for n in nodes.infos()),
+        ]
+    state = dict(
+        settings=settings, daemon_name=daemon_name, tokens=tokens, origins=OriginPolicy(allowed_origins), bus=bus,
+        sessions=sessions, monitor=monitor, directory=directory, remote_control=remote_control,
+        placements=placements, archiver=archiver, launcher=launcher, nodes=nodes, hub=hub, summaries=summaries,
+        concierge=concierge, teams=teams, remote_places=remote_places, team_tasks=team_tasks, usage=usage,
+        plan_book=plan_book, plan_reader=plan_reader, recovery=recovery, writes=writes, continuer=continuer,
+        watches=watches, update_check=update_check,
+        direct=DirectAccess(nodes, node_sessions.call), feature_settings=feature_settings,
+        chip_groups=chip_groups, project_order=project_order, playbook=playbook,
+        project_colours=project_colours, inbox=inbox, inbox_work=inbox_work, inbox_schedule=inbox_schedule,
+        search=search, indexer=indexer, listen=listen, tts=tts,
+        triggers=triggers, trigger_service=trigger_service,
+        node_sessions=node_sessions, mcp=mcp, asr=asr, asr_dictionary=dictionary_store,
+        diagnostics=DiagnosticsService(settings.state_dir / "diagnostics"),
+        terminal=terminal, approvals=approvals, audit=audit, push=push,
+        pairing=PairingService(db, tokens, settings.pairing, daemon_name),
+        stream_cookies=StreamCookieSigner(settings.state_dir), client_address=ClientAddress(settings.trusted_proxies),
+    )  # fmt: skip
+    for key, value in state.items():
+        setattr(app.state, key, value)
+
+    serve(app, settings, allowed_origins, daemon_name)
+    return app

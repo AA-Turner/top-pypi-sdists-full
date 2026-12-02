@@ -1,0 +1,100 @@
+id: calibrate-on-training-rows
+language: python
+severity: error
+message: This conformalizes on the training rows, where the model's errors are smaller than on new rows. A RandomForestRegressor conformalized this way covered 0.468 of the test rows at confidence_level=0.9, against 0.907 with rows held out, and a classifier covered 0.467 against 0.906. Conformalize on rows the model was not fitted on, as train_conformalize_test_split gives them, or use a cross conformal class and fit_conformalize.
+rule:
+  any:
+    - pattern: $M.conformalize($X, $$$A1)
+    - pattern: $M.conformalize($X)
+constraints:
+  X: { regex: '(?i)(^|[^a-z])(train|trn|tr|fit)([^a-z]|$)|(?i)training', not: { regex: '(?i)conf|calib|(^|_)cal(_|$)|val|hold|test|res|=|\[' } }
+---
+id: calibrate-on-training-rows
+language: python
+severity: error
+message: This conformalizes on $X, the rows a model was fitted on above, where its errors are smaller than on new rows. A RandomForestRegressor conformalized on its training rows covered 0.468 of the test rows at confidence_level=0.9, against 0.907 with rows held out, and a search fitted on the conformalization rows covered 0.679. Conformalize on rows that no fit and no search has seen.
+rule:
+  pattern: $M.conformalize($X, $$$A1)
+  any:
+    - has: { stopBy: end, matches: fit-on-the-rows }
+    - inside:
+        stopBy: end
+        kind: expression_statement
+        follows:
+          stopBy: end
+          kind: expression_statement
+          all:
+            - has: { stopBy: end, matches: fit-on-the-rows }
+            - not:
+                precedes:
+                  stopBy: end
+                  kind: expression_statement
+                  all:
+                    - has: { any: [{ kind: assignment }, { kind: augmented_assignment }], has: { field: left, any: [{ pattern: $X }, { has: { stopBy: end, pattern: $X } }] } }
+                    - precedes: { stopBy: end, kind: expression_statement, has: { stopBy: end, pattern: '$M.conformalize($X, $$$A2)' } }
+utils:
+  fit-on-the-rows:
+    kind: call
+    all:
+      - has: { field: function, kind: attribute, has: { field: attribute, regex: '^fit$' } }
+      - has: { field: arguments, has: { nthChild: 1, pattern: $X } }
+      - has: { field: arguments, has: { nthChild: 2, not: { kind: keyword_argument } } }
+constraints:
+  X: { kind: identifier, not: { regex: '(?i)(^|[^a-z])(train|trn|tr|fit)([^a-z]|$)|(?i)training' } }
+  M: { not: { regex: '^(self|cls)$' } }
+---
+id: calibrate-on-training-rows
+language: python
+severity: error
+message: This calibrates the risk controller on the training rows, where the model looks better than it is. A BinaryClassificationController with a target precision of 0.85 that was calibrated this way gave a precision of 0.638 on test rows, below the target in 30 of 30 runs. Calibrate on rows the model was not fitted on.
+rule:
+  pattern: $C.calibrate($X, $$$A1)
+  inside:
+    kind: module
+    stopBy: end
+    has: { stopBy: end, kind: identifier, regex: '^(BinaryClassificationController|MultiLabelClassificationController|MultiClassificationLTTController|SemanticSegmentationController)$' }
+constraints:
+  X: { regex: '(?i)(^|[^a-z])(train|trn|tr|fit)([^a-z]|$)|(?i)training', not: { regex: '(?i)conf|calib|(^|_)cal(_|$)|val|hold|test|res|=|\[' } }
+---
+id: calibrate-on-training-rows
+language: python
+severity: error
+message: With cv="prefit" this fits the calibrator on the rows given here, and these are the training rows, where the estimator's probabilities are too sure. On test rows a TopLabelCalibrator fitted this way had a top-label calibration error of 0.178, against 0.085 fitted on held-out rows and 0.124 with no calibration at all, and a VennAbersCalibrator had 0.128 against 0.061. Fit the calibrator on rows the estimator was not fitted on.
+rule:
+  pattern: $C.fit($X, $$$A1)
+  has:
+    field: function
+    has:
+      field: object
+      any:
+        - matches: prefit-calibrator
+        - pattern: $M
+          kind: identifier
+          all:
+            - inside:
+                kind: module
+                stopBy: end
+                has:
+                  stopBy: end
+                  kind: assignment
+                  all:
+                    - has: { field: left, pattern: $M }
+                    - has: { field: right, matches: prefit-calibrator }
+            - not:
+                inside:
+                  kind: module
+                  stopBy: end
+                  has:
+                    stopBy: end
+                    kind: assignment
+                    all:
+                      - has: { field: left, pattern: $M }
+                      - not: { has: { field: right, matches: prefit-calibrator } }
+constraints:
+  X: { regex: '(?i)(^|[^a-z])(train|trn|tr|fit)([^a-z]|$)|(?i)training', not: { regex: '(?i)conf|calib|(^|_)cal(_|$)|val|hold|test|res|=|\[' } }
+utils:
+  prefit-calibrator:
+    kind: call
+    all:
+      - has: { field: function, regex: '(^|\.)(TopLabelCalibrator|VennAbersCalibrator)$' }
+      - has: { field: arguments, has: { kind: keyword_argument, regex: '^cv\s*=\s*["'']prefit["'']$' } }

@@ -34,12 +34,14 @@ if TYPE_CHECKING:
     from .store import InMemoryIndex
 
 __all__ = [
+    "BoundedListingPrefetch",
     "FetchPort",
     "MetadataArtifactHints",
     "MetadataPrefetchAdmission",
     "MetadataPrefetchDeferral",
     "MetadataPrefetchHints",
     "PrefetchSettings",
+    "RequiredWheelPrefetch",
     "Waitable",
 ]
 
@@ -47,23 +49,29 @@ __all__ = [
 class PrefetchSettings:
     """Version windows to prefetch; None leaves the caller's default in place."""
 
-    __slots__ = ("lookahead_versions", "metadata_versions")
+    __slots__ = ("lookahead_versions", "metadata_versions", "root_metadata_versions")
 
     def __init__(
         self,
         *,
         metadata_versions: int | None = None,
         lookahead_versions: int | None = None,
+        root_metadata_versions: int | None = None,
     ) -> None:
-        """Set listing and initial lookahead windows; zero disables that prefetch."""
+        """Set the listing, root and lookahead windows. Zero disables a window."""
         if metadata_versions is not None and metadata_versions < 0:
             msg = "metadata_versions must be non-negative"
             raise ValueError(msg)
         if lookahead_versions is not None and lookahead_versions < 0:
             msg = "lookahead_versions must be non-negative"
             raise ValueError(msg)
+        if root_metadata_versions is not None and root_metadata_versions < 0:
+            msg = "root_metadata_versions must be non-negative"
+            raise ValueError(msg)
+
         self.metadata_versions = metadata_versions
         self.lookahead_versions = lookahead_versions
+        self.root_metadata_versions = root_metadata_versions
 
 
 @runtime_checkable
@@ -89,6 +97,17 @@ class MetadataPrefetchAdmission(Protocol):
 
 
 @runtime_checkable
+class BoundedListingPrefetch(Protocol):
+    """Optional prefetch of sidecars for a newly discovered dependency."""
+
+    def prefetch_listing(
+        self, package: str, version_filter: Callable[[str], bool]
+    ) -> None:
+        """Request a listing and constrain its speculative metadata guesses."""
+        ...
+
+
+@runtime_checkable
 class MetadataPrefetchHints(Protocol):
     """Optional version filters for listing-arrival metadata guesses."""
 
@@ -96,6 +115,17 @@ class MetadataPrefetchHints(Protocol):
         self, filters: Mapping[str, Callable[[str], bool]]
     ) -> None:
         """Replace the speculative filters without restricting required fetches."""
+        ...
+
+
+@runtime_checkable
+class RequiredWheelPrefetch(Protocol):
+    """Optional overlap of range reads for mandatory wheel artifacts."""
+
+    def prefetch_required_wheel(
+        self, package: str, version: str, url: str, hashes: tuple[tuple[str, str], ...]
+    ) -> None:
+        """Offer the sole wheel for a root to be read alongside demand."""
         ...
 
 
@@ -230,6 +260,12 @@ class FetchPort(Protocol):
         version: str,
         url: str,
         sdist_hashes: tuple[tuple[str, str], ...],
+        *,
+        cache_built_metadata: bool = False,
     ) -> WheelMetadata:
-        """Return the built metadata, propagating build and integrity errors."""
+        """Return built metadata, propagating build and integrity errors.
+
+        The caller can permit persistent reuse of validated metadata with
+        ``cache_built_metadata``.
+        """
         ...

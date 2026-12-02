@@ -1,0 +1,88 @@
+id: effects-keyword-with-formula
+language: python
+severity: error
+message: In linearmodels, PanelOLS.from_formula has no entity_effects argument and raises TypeError, because the formula holds the effects. Write EntityEffects as a term of the formula in place of entity_effects=True, as in "y ~ 1 + x + EntityEffects".
+rule:
+  kind: call
+  all:
+    - pattern: $C($$$ARGS)
+    - matches: { lm-from-formula: { CLASS: { matches: lm-class } } }
+    - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, pattern: $K, regex: '^entity_effects$' } } }
+    - { has: { field: arguments, has: { kind: keyword_argument, regex: '^entity_effects\s*=\s*True$' } } }
+    - { not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^time_effects$' } } } } }
+    - { has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, kind: string, all: [{ not: { has: { kind: interpolation } } }, { not: { regex: '\b(EntityEffects|FixedEffects)\b' } }] } } }
+    - not: { matches: expected-to-raise }
+rewriters:
+  - id: term
+    rule: { kind: string, pattern: $S, nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } } }
+    transform:
+      WITH: { replace: { source: $S, replace: '(["'']+)$', by: ' + EntityEffects$1' } }
+    fix: "$WITH, "
+  - id: drop
+    rule: { kind: keyword_argument, has: { field: name, regex: ^entity_effects$ } }
+    fix: ""
+  - id: keep
+    rule: { pattern: $ARG, not: { any: [{ kind: comment }, { kind: line_continuation }] } }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [term, drop, keep], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: $C($REST)
+metadata: { fix: unsafe }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(PanelOLS)$' }] }
+---
+id: effects-keyword-with-formula
+language: python
+severity: error
+message: In linearmodels, PanelOLS.from_formula has no time_effects argument and raises TypeError, because the formula holds the effects. Write TimeEffects as a term of the formula in place of time_effects=True, as in "y ~ 1 + x + TimeEffects".
+rule:
+  kind: call
+  all:
+    - pattern: $C($$$ARGS)
+    - matches: { lm-from-formula: { CLASS: { matches: lm-class } } }
+    - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, pattern: $K, regex: '^time_effects$' } } }
+    - { has: { field: arguments, has: { kind: keyword_argument, regex: '^time_effects\s*=\s*True$' } } }
+    - { not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^entity_effects$' } } } } }
+    - { has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, kind: string, all: [{ not: { has: { kind: interpolation } } }, { not: { regex: '\b(TimeEffects)\b' } }] } } }
+    - not: { matches: expected-to-raise }
+rewriters:
+  - id: term
+    rule: { kind: string, pattern: $S, nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } } }
+    transform:
+      WITH: { replace: { source: $S, replace: '(["'']+)$', by: ' + TimeEffects$1' } }
+    fix: "$WITH, "
+  - id: drop
+    rule: { kind: keyword_argument, has: { field: name, regex: ^time_effects$ } }
+    fix: ""
+  - id: keep
+    rule: { pattern: $ARG, not: { any: [{ kind: comment }, { kind: line_continuation }] } }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [term, drop, keep], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: $C($REST)
+metadata: { fix: unsafe }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(PanelOLS)$' }] }
+---
+id: effects-keyword-with-formula
+language: python
+severity: error
+message: In linearmodels, PanelOLS.from_formula has no $K argument and raises TypeError. The formula holds the effects, so write EntityEffects or TimeEffects as a term, as in "y ~ 1 + x + EntityEffects".
+rule:
+  kind: call
+  all:
+    - matches: { lm-from-formula: { CLASS: { matches: lm-class } } }
+    - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, pattern: $K, regex: '^(entity_effects|time_effects)$' } } }
+    - not:
+        any:
+          - all: [{ has: { field: arguments, has: { kind: keyword_argument, regex: '^entity_effects\s*=\s*True$' } } }, { not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^time_effects$' } } } } }, { has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, kind: string, all: [{ not: { has: { kind: interpolation } } }, { not: { regex: '\b(EntityEffects|FixedEffects)\b' } }] } } }]
+          - all: [{ has: { field: arguments, has: { kind: keyword_argument, regex: '^time_effects\s*=\s*True$' } } }, { not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^entity_effects$' } } } } }, { has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, kind: string, all: [{ not: { has: { kind: interpolation } } }, { not: { regex: '\b(TimeEffects)\b' } }] } } }]
+    - not: { matches: expected-to-raise }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(PanelOLS)$' }] }

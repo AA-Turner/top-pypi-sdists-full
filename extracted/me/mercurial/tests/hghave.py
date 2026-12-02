@@ -714,6 +714,30 @@ def has_defaultcacertsloaded():
     return len(ctx.get_ca_certs()) > 0
 
 
+@check("tls1.0", "TLS 1.0 protocol support")
+def has_tls1_0():
+    from mercurial import sslutil
+
+    # If ssl is not compiled with the option, bail out immediately
+    if b'tls1.0' not in sslutil.supportedprotocols:
+        return False
+
+    # If openssl reports no ciphers, the protocol version is blocked by security policies
+    return matchoutput("openssl ciphers -s -tls1", br"\S")
+
+
+@check("tls1.1", "TLS 1.1 protocol support")
+def has_tls1_1():
+    from mercurial import sslutil
+
+    # If ssl is not compiled with the option, bail out immediately
+    if b'tls1.1' not in sslutil.supportedprotocols:
+        return False
+
+    # If openssl reports no ciphers, the protocol version is blocked by security policies
+    return matchoutput("openssl ciphers -s -tls1_1", br"\S")
+
+
 @check("tls1.2", "TLS 1.2 protocol support")
 def has_tls1_2():
     from mercurial import sslutil
@@ -911,7 +935,22 @@ def has_demandimport():
 @checkvers(
     "py",
     "Python >= %s",
-    ('3.6', '3.7', '3.8', '3.9', '3.10', '3.11', '3.12', '3.13'),
+    (
+        '3.6',
+        '3.7',
+        '3.8',
+        '3.9',
+        '3.10',
+        '3.11',
+        '3.12',
+        '3.13',
+        '3.14',
+        '3.15',
+        '3.16',
+        '3.17',
+        '3.18',
+        '3.19',
+    ),
 )
 def has_python_range(v):
     major, minor = v.split('.')[0:2]
@@ -977,15 +1016,15 @@ def has_dev_full():
     return os.path.exists('/dev/full')
 
 
-@check("ensurepip", "ensurepip module")
+@check("ensurepip", "ensurepip module bundling pip >= 22.1")
 def has_ensurepip():
     try:
         import ensurepip
-
-        del ensurepip
-        return True
     except ImportError:
         return False
+    # pip < 22.1 does not support `--config-settings`
+    major, minor = ensurepip.version().split(".")[0:2]
+    return (int(major), int(minor)) >= (22, 1)
 
 
 @check("virtualenv", "virtualenv support")
@@ -1151,6 +1190,13 @@ def has_lzma():
         return True
     except ImportError:
         return False
+
+
+@check(name="zlib-ng", desc="zlib module is zlib-ng")
+def has_zlib_ng():
+    import zlib
+
+    return zlib.ZLIB_RUNTIME_VERSION.endswith(".zlib-ng")
 
 
 @check("bash", "bash shell")

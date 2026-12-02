@@ -1,7 +1,8 @@
 import json
 import os
-from urllib.parse import parse_qs
-from urllib.parse import urlparse
+import socket
+from unittest import mock
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 import responses
@@ -9,27 +10,21 @@ from freezegun import freeze_time
 from jwkest import BadSignature
 from jwkest.jwk import SYMKey
 
-from oic.oauth2.message import MissingSigningKey
-from oic.oauth2.message import WrongSigningAlgorithm
-from oic.oic import DEF_SIGN_ALG
-from oic.oic import Server
-from oic.oic import response_types_to_grant_types
-from oic.oic.consumer import IGNORE
-from oic.oic.consumer import Consumer
-from oic.oic.consumer import clean_response
-from oic.oic.message import AccessTokenRequest
-from oic.oic.message import AccessTokenResponse
-from oic.oic.message import AuthorizationResponse
-from oic.oic.message import IdToken
-from oic.oic.message import OpenIDSchema
-from oic.oic.message import ProviderConfigurationResponse
-from oic.oic.message import RegistrationResponse
+from oic.oauth2.message import MissingSigningKey, WrongSigningAlgorithm
+from oic.oic import DEF_SIGN_ALG, Server, response_types_to_grant_types
+from oic.oic.consumer import IGNORE, Consumer, clean_response
+from oic.oic.message import (
+    AccessTokenRequest,
+    AccessTokenResponse,
+    AuthorizationResponse,
+    IdToken,
+    OpenIDSchema,
+    ProviderConfigurationResponse,
+    RegistrationResponse,
+)
 from oic.utils.authn.client import CLIENT_AUTHN_METHOD
-from oic.utils.keyio import KeyBundle
-from oic.utils.keyio import KeyJar
-from oic.utils.keyio import keybundle_from_local_file
-from oic.utils.sdb import DictSessionBackend
-from oic.utils.sdb import session_get
+from oic.utils.keyio import KeyBundle, KeyJar, keybundle_from_local_file
+from oic.utils.sdb import DictSessionBackend, session_get
 from oic.utils.time_util import utc_time_sans_frac
 
 __author__ = "rohe0002"
@@ -38,9 +33,7 @@ KC_SYM_VS = KeyBundle({"kty": "oct", "key": "abcdefghijklmnop", "use": "ver"})
 KC_SYM_S = KeyBundle({"kty": "oct", "key": "abcdefghijklmnop", "use": "sig"})
 
 BASE_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "data/keys"))
-KC_RSA = keybundle_from_local_file(
-    os.path.join(BASE_PATH, "rsa.key"), "rsa", ["ver", "sig"]
-)
+KC_RSA = keybundle_from_local_file(os.path.join(BASE_PATH, "rsa.key"), "rsa", ["ver", "sig"])
 
 SRVKEYS = KeyJar()
 SRVKEYS[""] = [KC_RSA]
@@ -136,12 +129,8 @@ class TestOICConsumer:
             "client_authn_method": CLIENT_AUTHN_METHOD,
         }
 
-        self.consumer = Consumer(
-            DictSessionBackend(), CONFIG, client_config, SERVER_INFO
-        )
-        self.consumer.behaviour = {
-            "request_object_signing_alg": DEF_SIGN_ALG["openid_request_object"]
-        }
+        self.consumer = Consumer(DictSessionBackend(), CONFIG, client_config, SERVER_INFO)
+        self.consumer.behaviour = {"request_object_signing_alg": DEF_SIGN_ALG["openid_request_object"]}
         self.consumer.keyjar = CLIKEYS
         self.consumer.redirect_uris = ["https://example.com/cb"]
         self.consumer.authorization_endpoint = "https://example.com/authorization"
@@ -149,9 +138,7 @@ class TestOICConsumer:
         self.consumer.userinfo_endpoint = "https://example.com/userinfo"  # type: ignore
         self.consumer.client_secret = "hemlig"
         self.consumer.secret_type = "basic"
-        self.consumer.provider_info = ProviderConfigurationResponse(
-            issuer="https://example.com"
-        )  # abs min
+        self.consumer.provider_info = ProviderConfigurationResponse(issuer="https://example.com")  # abs min
 
     def test_backup_keys(self):
         keys = self.consumer.__dict__.keys()
@@ -162,17 +149,17 @@ class TestOICConsumer:
     def test_backup_restore(self):
         authz_org_url = "http://example.org/authorization"
 
-        _dict = sorted(list(self.consumer.__dict__.items()))
+        _dict = sorted(self.consumer.__dict__.items())
 
         self.consumer._backup("sid")
         self.consumer.restore("sid")
-        assert sorted(_dict) == sorted(list(self.consumer.__dict__.items()))
+        assert sorted(_dict) == sorted(self.consumer.__dict__.items())
 
         self.consumer.authorization_endpoint = authz_org_url
-        assert _dict != sorted(list(self.consumer.__dict__.items()))
+        assert _dict != sorted(self.consumer.__dict__.items())
 
         self.consumer.restore("sid")
-        assert _dict == sorted(list(self.consumer.__dict__.items()))
+        assert _dict == sorted(self.consumer.__dict__.items())
 
     def test_backup_restore_update(self):
         authz_org_url = "http://example.org/authorization"
@@ -199,7 +186,7 @@ class TestOICConsumer:
     def test_begin(self):
         srv = Server()
         srv.keyjar = SRVKEYS
-        sid, location = self.consumer.begin("openid", "code")
+        sid, location = self.consumer.begin("openid", "code", prompt="login")
         authreq = srv.parse_authorization_request(url=location)
         assert _eq(
             list(authreq.keys()),
@@ -211,12 +198,22 @@ class TestOICConsumer:
                 "client_id",
                 "scope",
                 "redirect_uri",
+                "prompt",
             ],
         )
 
         assert authreq["state"] == sid
         assert authreq["scope"] == self.consumer.consumer_config["scope"]
         assert authreq["client_id"] == self.consumer.client_id
+        assert authreq["prompt"] == ["login"]
+
+    def test_no_prompt_value(self):
+        srv = Server()
+        srv.keyjar = SRVKEYS
+        sid, location = self.consumer.begin("openid", "code")
+        authreq = srv.parse_authorization_request(url=location)
+
+        assert "prompt" not in authreq
 
     def test_begin_file(self, tmpdir):
         path = tmpdir.strpath
@@ -228,9 +225,7 @@ class TestOICConsumer:
         srv = Server()
         srv.keyjar = SRVKEYS
 
-        sid, location = self.consumer.begin(
-            "openid", "code", path="http://localhost:8087"
-        )
+        sid, location = self.consumer.begin("openid", "code", path="http://localhost:8087")
 
         with responses.RequestsMock() as rsps:
             p = urlparse(self.consumer.request_uri)
@@ -294,14 +289,10 @@ class TestOICConsumer:
                     "scope": "openid",
                 },
             )
-            result = self.consumer.do_authorization_request(
-                state=_state, request_args=args
-            )
+            result = self.consumer.do_authorization_request(state=_state, request_args=args)
             parsed = urlparse(result.headers["location"])
 
-            self.consumer.parse_response(
-                AuthorizationResponse, info=parsed.query, sformat="urlencoded"
-            )
+            self.consumer.parse_response(AuthorizationResponse, info=parsed.query, sformat="urlencoded")
 
             resp = self.consumer.complete(_state)
         assert isinstance(resp, AccessTokenResponse)
@@ -338,14 +329,10 @@ class TestOICConsumer:
                     "session_state": _session_state,
                 },
             )
-            result = self.consumer.do_authorization_request(
-                state=_state, request_args=args
-            )
+            result = self.consumer.do_authorization_request(state=_state, request_args=args)
             parsed = urlparse(result.headers["location"])
 
-            self.consumer.parse_response(
-                AuthorizationResponse, info=parsed.query, sformat="urlencoded"
-            )
+            self.consumer.parse_response(AuthorizationResponse, info=parsed.query, sformat="urlencoded")
 
             resp = self.consumer.complete(_state, session_state=_session_state)
 
@@ -354,9 +341,7 @@ class TestOICConsumer:
             resp.keys(),
             ["token_type", "state", "access_token", "scope", "session_state"],
         )
-        assert (
-            _session_state in self.consumer.sdb
-        )  # Consumer has been saved using 'session_state'
+        assert _session_state in self.consumer.sdb  # Consumer has been saved using 'session_state'
         assert resp["state"] == _state
         assert resp["session_state"] == _session_state
 
@@ -376,9 +361,7 @@ class TestOICConsumer:
                 status=302,
                 headers={"location": location},
             )
-            result = self.consumer.do_authorization_request(
-                state=_state, request_args=args
-            )
+            result = self.consumer.do_authorization_request(state=_state, request_args=args)
         self.consumer._backup(_state)
 
         part = self.consumer.parse_authz(query=result.headers["location"])
@@ -401,9 +384,7 @@ class TestOICConsumer:
             "redirect_uri": "https://example.com/cb",
         }
 
-        location = (
-            "https://example.com/cb?access_token=token&token_type=bearer&state=statxxx"
-        )
+        location = "https://example.com/cb?access_token=token&token_type=bearer&state=statxxx"
         with responses.RequestsMock() as rsps:
             rsps.add(
                 responses.GET,
@@ -411,9 +392,7 @@ class TestOICConsumer:
                 status=302,
                 headers={"location": location},
             )
-            result = self.consumer.do_authorization_request(
-                state=_state, request_args=args
-            )
+            result = self.consumer.do_authorization_request(state=_state, request_args=args)
 
         part = self.consumer.parse_authz(query=result.headers["location"])
         assert isinstance(part, tuple)
@@ -454,14 +433,10 @@ class TestOICConsumer:
                     "scope": "openid",
                 },
             )
-            result = self.consumer.do_authorization_request(
-                state=_state, request_args=args
-            )
+            result = self.consumer.do_authorization_request(state=_state, request_args=args)
             parsed = urlparse(result.headers["location"])
 
-            self.consumer.parse_response(
-                AuthorizationResponse, info=parsed.query, sformat="urlencoded"
-            )
+            self.consumer.parse_response(AuthorizationResponse, info=parsed.query, sformat="urlencoded")
 
             resp = self.consumer.complete(_state)
         assert isinstance(resp, AccessTokenResponse)
@@ -491,9 +466,7 @@ class TestOICConsumer:
                 status=302,
                 headers={"location": location},
             )
-            result = self.consumer.do_authorization_request(
-                state=_state, request_args=args
-            )
+            result = self.consumer.do_authorization_request(state=_state, request_args=args)
         self.consumer._backup("state0")
 
         parsed = urlparse(result.headers["location"])
@@ -514,9 +487,7 @@ class TestOICConsumer:
     def test_complete_auth_token_idtoken(self):
         _state = "state0"
         self.consumer.consumer_config["response_type"] = ["id_token", "token"]
-        self.consumer.registration_response = RegistrationResponse(
-            id_token_signed_response_alg="HS256"
-        )
+        self.consumer.registration_response = RegistrationResponse(id_token_signed_response_alg="HS256")
         self.consumer.authz_req = {}  # Store AuthzReq with state as key
 
         args = {
@@ -534,8 +505,7 @@ class TestOICConsumer:
             nonce="nonce",
         )
         location = (
-            "https://example.com/cb?state=state0&access_token=token&token_type=bearer&"
-            "scope=openid&id_token={}".format(
+            "https://example.com/cb?state=state0&access_token=token&token_type=bearer&scope=openid&id_token={}".format(
                 token.to_jwt(key=[SYMKey(key="hemlig")], algorithm="HS256")
             )
         )
@@ -546,9 +516,7 @@ class TestOICConsumer:
                 status=302,
                 headers={"location": location},
             )
-            result = self.consumer.do_authorization_request(
-                state=_state, request_args=args
-            )
+            result = self.consumer.do_authorization_request(state=_state, request_args=args)
             query = parse_qs(urlparse(result.request.url).query)
             assert query["client_id"] == ["client_1"]
             assert query["scope"] == ["openid"]
@@ -584,9 +552,7 @@ class TestOICConsumer:
     def test_complete_auth_token_idtoken_no_alg_config(self):
         _state = "state0"
         self.consumer.consumer_config["response_type"] = ["id_token", "token"]
-        self.consumer.provider_info = ProviderConfigurationResponse(
-            issuer="https://example.com"
-        )  # abs min
+        self.consumer.provider_info = ProviderConfigurationResponse(issuer="https://example.com")  # abs min
         self.consumer.authz_req = {}  # Store AuthzReq with state as key
 
         args = {
@@ -604,8 +570,7 @@ class TestOICConsumer:
             nonce="nonce",
         )
         location = (
-            "https://example.com/cb?state=state0&access_token=token&token_type=bearer&"
-            "scope=openid&id_token={}".format(
+            "https://example.com/cb?state=state0&access_token=token&token_type=bearer&scope=openid&id_token={}".format(
                 token.to_jwt(key=[SYMKey(key="hemlig")], algorithm="HS256")
             )
         )
@@ -616,9 +581,7 @@ class TestOICConsumer:
                 status=302,
                 headers={"location": location},
             )
-            result = self.consumer.do_authorization_request(
-                state=_state, request_args=args
-            )
+            result = self.consumer.do_authorization_request(state=_state, request_args=args)
             query = parse_qs(urlparse(result.request.url).query)
             assert query["client_id"] == ["client_1"]
             assert query["scope"] == ["openid"]
@@ -654,12 +617,8 @@ class TestOICConsumer:
     def test_complete_auth_token_idtoken_none_cipher_code(self):
         _state = "state0"
         self.consumer.consumer_config["response_type"] = ["code"]
-        self.consumer.registration_response = RegistrationResponse(
-            id_token_signed_response_alg="none"
-        )
-        self.consumer.provider_info = ProviderConfigurationResponse(
-            issuer="https://example.com"
-        )  # abs min
+        self.consumer.registration_response = RegistrationResponse(id_token_signed_response_alg="none")
+        self.consumer.provider_info = ProviderConfigurationResponse(issuer="https://example.com")  # abs min
         self.consumer.authz_req = {}  # Store AuthzReq with state as key
         self.consumer.sdb[_state] = {"redirect_uris": []}
 
@@ -680,8 +639,7 @@ class TestOICConsumer:
         )
         # Downgrade the algorithm to `none`
         location = (
-            "https://example.com/cb?state=state0&access_token=token&token_type=bearer&"
-            "scope=openid&id_token={}".format(
+            "https://example.com/cb?state=state0&access_token=token&token_type=bearer&scope=openid&id_token={}".format(
                 token.to_jwt(key=KC_RSA.keys(), algorithm="none")
             )
         )
@@ -692,9 +650,7 @@ class TestOICConsumer:
                 status=302,
                 headers={"location": location},
             )
-            result = self.consumer.do_authorization_request(
-                state=_state, request_args=args
-            )
+            result = self.consumer.do_authorization_request(state=_state, request_args=args)
             query = parse_qs(urlparse(result.request.url).query)
             assert query["client_id"] == ["client_1"]
             assert query["scope"] == ["openid"]
@@ -714,20 +670,14 @@ class TestOICConsumer:
 
         assert isinstance(auth, AuthorizationResponse)
         assert isinstance(atr, AccessTokenResponse)
-        assert _eq(
-            atr.keys(), ["access_token", "id_token", "token_type", "state", "scope"]
-        )
+        assert _eq(atr.keys(), ["access_token", "id_token", "token_type", "state", "scope"])
         assert isinstance(idt, IdToken)
 
     def test_complete_auth_token_idtoken_none_cipher_token(self):
         _state = "state0"
         self.consumer.consumer_config["response_type"] = ["token"]
-        self.consumer.registration_response = RegistrationResponse(
-            id_token_signed_response_alg="none"
-        )
-        self.consumer.provider_info = ProviderConfigurationResponse(
-            issuer="https://example.com"
-        )  # abs min
+        self.consumer.registration_response = RegistrationResponse(id_token_signed_response_alg="none")
+        self.consumer.provider_info = ProviderConfigurationResponse(issuer="https://example.com")  # abs min
         self.consumer.authz_req = {}  # Store AuthzReq with state as key
         self.consumer.sdb[_state] = {"redirect_uris": []}
 
@@ -747,8 +697,7 @@ class TestOICConsumer:
         )
         # Downgrade the algorithm to `none`
         location = (
-            "https://example.com/cb?state=state0&access_token=token&token_type=bearer&"
-            "scope=openid&id_token={}".format(
+            "https://example.com/cb?state=state0&access_token=token&token_type=bearer&scope=openid&id_token={}".format(
                 token.to_jwt(key=KC_RSA.keys(), algorithm="none")
             )
         )
@@ -759,9 +708,7 @@ class TestOICConsumer:
                 status=302,
                 headers={"location": location},
             )
-            result = self.consumer.do_authorization_request(
-                state=_state, request_args=args
-            )
+            result = self.consumer.do_authorization_request(state=_state, request_args=args)
             query = parse_qs(urlparse(result.request.url).query)
             assert query["client_id"] == ["client_1"]
             assert query["scope"] == ["openid"]
@@ -779,9 +726,7 @@ class TestOICConsumer:
     def test_complete_auth_token_idtoken_cipher_downgrade(self):
         _state = "state0"
         self.consumer.consumer_config["response_type"] = ["id_token", "token"]
-        self.consumer.provider_info = ProviderConfigurationResponse(
-            issuer="https://example.com"
-        )  # abs min
+        self.consumer.provider_info = ProviderConfigurationResponse(issuer="https://example.com")  # abs min
         self.consumer.authz_req = {}  # Store AuthzReq with state as key
 
         args = {
@@ -800,8 +745,7 @@ class TestOICConsumer:
         )
         # Downgrade the algorithm to `none`
         location = (
-            "https://example.com/cb?state=state0&access_token=token&token_type=bearer&"
-            "scope=openid&id_token={}".format(
+            "https://example.com/cb?state=state0&access_token=token&token_type=bearer&scope=openid&id_token={}".format(
                 token.to_jwt(key=KC_RSA.keys(), algorithm="none")
             )
         )
@@ -812,9 +756,7 @@ class TestOICConsumer:
                 status=302,
                 headers={"location": location},
             )
-            result = self.consumer.do_authorization_request(
-                state=_state, request_args=args
-            )
+            result = self.consumer.do_authorization_request(state=_state, request_args=args)
             query = parse_qs(urlparse(result.request.url).query)
             assert query["client_id"] == ["client_1"]
             assert query["scope"] == ["openid"]
@@ -870,14 +812,10 @@ class TestOICConsumer:
                 },
             )
 
-            result = self.consumer.do_authorization_request(
-                state=_state, request_args=args
-            )
+            result = self.consumer.do_authorization_request(state=_state, request_args=args)
             parsed = urlparse(result.headers["location"])
 
-            self.consumer.parse_response(
-                AuthorizationResponse, info=parsed.query, sformat="urlencoded"
-            )
+            self.consumer.parse_response(AuthorizationResponse, info=parsed.query, sformat="urlencoded")
 
             self.consumer.complete(_state)
 
@@ -928,13 +866,9 @@ class TestOICConsumer:
                 },
             )
             self.consumer.begin("openid", "code")
-            result = self.consumer.do_authorization_request(
-                state=_state, request_args=args
-            )
+            result = self.consumer.do_authorization_request(state=_state, request_args=args)
             parsed = urlparse(result.headers["location"])
-            self.consumer.parse_response(
-                AuthorizationResponse, info=parsed.query, sformat="urlencoded"
-            )
+            self.consumer.parse_response(AuthorizationResponse, info=parsed.query, sformat="urlencoded")
 
             self.consumer.complete(_state)
 
@@ -983,13 +917,9 @@ class TestOICConsumer:
                 },
             )
 
-            result = self.consumer.do_authorization_request(
-                state=_state, request_args=args
-            )
+            result = self.consumer.do_authorization_request(state=_state, request_args=args)
             parsed = urlparse(result.headers["location"])
-            self.consumer.parse_response(
-                AuthorizationResponse, info=parsed.query, sformat="urlencoded"
-            )
+            self.consumer.parse_response(AuthorizationResponse, info=parsed.query, sformat="urlencoded")
             response = self.consumer.complete(_state)
             result = self.consumer.get_userinfo_claims(
                 response["access_token"],
@@ -1038,12 +968,13 @@ class TestOICConsumer:
             "links": [
                 {
                     "rel": "http://openid.net/specs/connect/1.0/issuer",
-                    "href": "https://localhost:8088/",
+                    "href": "https://op.example.com/",
                 }
             ],
         }
         principal = "foo@example.com"
-        with responses.RequestsMock() as rsps:
+        public_address = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", 443))]
+        with responses.RequestsMock() as rsps, mock.patch("socket.getaddrinfo", return_value=public_address):
             rsps.add(
                 responses.GET,
                 "https://example.com/.well-known/webfinger"
@@ -1051,7 +982,7 @@ class TestOICConsumer:
                 json=webfinger,
             )
             res = c.discover(principal)
-        assert res == "https://localhost:8088/"
+        assert res == "https://op.example.com/"
 
     def test_client_register(self):
         c = Consumer(None, None)
@@ -1197,9 +1128,7 @@ class TestOICConsumer:
                 status=302,
                 headers={"location": location},
             )
-            result = self.consumer.do_authorization_request(
-                state=_state, request_args=args
-            )
+            result = self.consumer.do_authorization_request(state=_state, request_args=args)
         self.consumer._backup("state0")
 
         assert result.status_code == 302

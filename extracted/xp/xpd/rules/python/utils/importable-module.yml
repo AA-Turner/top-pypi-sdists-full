@@ -1,0 +1,11 @@
+id: importable-module
+language: python
+rule:
+  kind: module
+  has:
+    any:
+      - kind: function_definition
+      - kind: class_definition
+      - kind: decorated_definition
+  not:
+    has: { matches: cell-marker }

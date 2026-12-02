@@ -1,28 +1,88 @@
+import contextlib
 import logging
 import os
 import re
-import re as regex_module
 import sys
 
+from mkdocs.commands.build import get_context
 from mkdocs.config import config_options
 from mkdocs.exceptions import PluginError
-from mkdocs.plugins import BasePlugin
-from mkdocs.structure.files import File
+from mkdocs.plugins import BasePlugin, CombinedEvent, event_priority
+from mkdocs.structure.files import File, InclusionLevel
 from mkdocs.structure.pages import Page
 from mkdocs.utils import copy_file, get_relative_url, write_file
 
 from mkdocs_print_site_plugin.renderer import Renderer
 from mkdocs_print_site_plugin.urls import is_external
-from mkdocs_print_site_plugin.utils import get_theme_name
+from mkdocs_print_site_plugin.utils import (
+    get_i18n_locale_dir,
+    get_i18n_plugin,
+    get_print_page_alternates,
+    get_theme_css,
+    get_theme_name,
+    prepend_once,
+)
 
 logger = logging.getLogger("mkdocs.plugins")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+LAZY_LOADING = re.compile(r"(<img\b[^>]*?)\s+loading=\"lazy\"", flags=re.IGNORECASE)
+
+
+def remove_lazy_loading(html: str) -> str:
+    """
+    Load all images right away, so they are there when printing.
+    """
+    return LAZY_LOADING.sub(r"\1", html)
+
+
+# The print page has its own table of contents, so hide the site navigation of mkdocs-material
+# (left sidebar, tabs, search) and the MkDocs theme (top bar). It is part of the page content,
+# so it only applies to the print page, and also with 'include_css: false'.
+HIDE_NAVIGATION_STYLE = "<style>.md-sidebar--primary, .md-tabs, .md-search, .navbar { display: none !important; }</style>"
+
+
+def get_blog_structure(config) -> tuple[dict[int, list], set[int]]:
+    """
+    Return the posts of each mkdocs-material blog, and the blog views to leave out of the print page.
+
+    The blog renders its list of posts in a template, so the blog page itself only has its own content.
+    Its posts are not in the navigation. The archive, category and pagination views only list posts.
+
+    Pages are keyed by `id()`, because MkDocs pages are not hashable.
+    """
+    page_children: dict[int, list] = {}
+    skipped_pages: set[int] = set()
+    for name, plugin in config["plugins"].items():
+        blog = getattr(plugin, "blog", None)
+        if name.split(" #")[0] not in ("blog", "material/blog") or blog is None:
+            continue
+        page_children[id(blog)] = list(blog.posts)
+        views = [blog]
+        while views:
+            view = views.pop()
+            skipped_pages.update(id(page) for page in view.pages)
+            if view is not blog:
+                skipped_pages.add(id(view))
+            views.extend(view.views)
+        skipped_pages.discard(id(blog))
+    return page_children, skipped_pages
+
 
 class PrintSitePlugin(BasePlugin):
     """
     MkDocs Plugin class for combining all site pages into a single page.
+
+    State is built up over the events of a build:
+
+    - on_config: template paths, assets added to 'extra_css'
+    - on_files: the print page and its renderer
+    - on_nav: the navigation, which determines the pages and their order
+    - on_page_context: the final HTML of each page, saved as `page.html`
+    - on_post_build: the print page is rendered and written
+
+    mkdocs-static-i18n runs on_files to on_post_build again for each language, with the same config.
     """
 
     config_scheme = (
@@ -47,116 +107,113 @@ class PrintSitePlugin(BasePlugin):
     )
 
     def on_config(self, config, **kwargs):
-        """
-        Event trigger on config.
-
-        See https://www.mkdocs.org/user-guide/plugins/#on_config.
-        """
         if not self.config.get("enabled"):
             return config
-        # Check valid table of contents depth
-        assert self.config.get("toc_depth") >= 1
-        assert self.config.get("toc_depth") <= 6
-        assert self.config.get("enumerate_headings_depth") >= 1
-        assert self.config.get("enumerate_headings_depth") <= 6
 
-        # If the user does not specify a value for the item
+        for option in ("toc_depth", "enumerate_headings_depth"):
+            if not 1 <= self.config.get(option) <= 6:
+                raise PluginError(f"[mkdocs-print-site] '{option}' should be between 1 and 6")
+
         if self.config.get("toc_title") is None:
-            self.config["toc_title"] = config.get(
-                "mdx_configs", {}).get("toc", {}).get("title", "Table of Contents")
+            self.config["toc_title"] = config.get("mdx_configs", {}).get("toc", {}).get("title", "Table of Contents")
 
-        # Because other plugins can alter the navigation
-        # (and thus which pages should be in the print page)
-        # it is important 'print-site' is defined last in the 'plugins'
-        plugins = config.get("plugins")
-        print_site_position = [*dict(plugins)].index("print-site")
+        self._warn_about_config(config)
 
-        # Offset begins at 1 due to indexing starting at 0
-        position_offset = 1
-
-        # Check if 'hooks' is defined in the 'plugins' section
-        if isinstance(config.get("hooks"), dict):
-            position_offset += len(config.get("hooks"))
-
-        if print_site_position != len(plugins) - position_offset:
-            msg = "[mkdocs-print-site] 'print-site' should be defined as the *last* plugin, "
-            msg += "to ensure the print page has any changes other plugins make. "
-            msg += "Please update the 'plugins:' section in your mkdocs.yml"
-            logger.warning(msg)
-
-        if "--dirtyreload" in sys.argv:
-            msg = "[mkdocs-print-site] Note the 'print-site' page does render all pages "
-            msg += "when using the --dirtyreload option."
-            logger.warning(msg)
-
-        # Get abs path to cover_page_template
         self.cover_page_template_path = ""
         if self.config.get("add_cover_page"):
-            if self.config.get("cover_page_template") == "":
-                self.cover_page_template_path = os.path.join(HERE, "templates", "cover_page.tpl")
-            else:
-                self.cover_page_template_path = os.path.join(
-                    os.path.dirname(config.get("config_file_path")),
-                    self.config.get("cover_page_template"),
-                )
-            if not os.path.exists(self.cover_page_template_path):
-                msg = "[print-site-plugin]: Path specified in 'cover_page_template' not found."
-                msg += "\nMake sure to use the URL relative to your mkdocs.yml file."
-                logger.warning(msg)
-                raise FileNotFoundError("File not found: %s" % self.cover_page_template_path)
-
-        # Get abs path to print_site_banner_template
+            self.cover_page_template_path = self._template_path(config, "cover_page_template", "cover_page.tpl")
         self.banner_template_path = ""
         if self.config.get("add_print_site_banner"):
-            if self.config.get("print_site_banner_template") == "":
-                self.banner_template_path = os.path.join(HERE, "templates", "print_site_banner.tpl")
-            else:
-                self.banner_template_path = os.path.join(
-                    os.path.dirname(config.get("config_file_path")),
-                    self.config.get("print_site_banner_template"),
-                )
-            if not os.path.exists(self.banner_template_path):
-                msg = "[print-site-plugin]: Path specified in 'print_site_banner_template' not found."
-                msg += "\nMake sure to use the URL relative to your mkdocs.yml file."
-                logger.warning(msg)
-                raise FileNotFoundError("File not found: %s" % self.banner_template_path)
+            self.banner_template_path = self._template_path(config, "print_site_banner_template", "print_site_banner.tpl")
 
-        # Add pointer to print-site javascript
-        config["extra_javascript"] = ["js/print-site.js"] + config["extra_javascript"]
-
-        # Add pointer to theme specific css files
         if self.config.get("include_css"):
-            file = "print-site-%s.css" % get_theme_name(config)
-            if file in os.listdir(os.path.join(HERE, "css")):
-                config["extra_css"] = ["css/%s" % file] + config["extra_css"]
+            theme_css = get_theme_css(config)
+            if theme_css:
+                prepend_once(config["extra_css"], [f"css/{theme_css[0]}"])
             else:
-                msg = f"[mkdocs-print-site] Theme '{get_theme_name(config)}' not yet supported\n"
-                msg += "which means print margins and page breaks might be off. Feel free to open an issue!"
-                logger.warning(msg)
+                logger.warning(
+                    f"[mkdocs-print-site] Theme '{get_theme_name(config)}' not yet supported\n"
+                    "which means print margins and page breaks might be off. Feel free to open an issue!\n"
+                    "For a custom theme, set the 'include_css: false' option and add your own CSS "
+                    "using 'extra_css' in mkdocs.yml."
+                )
+            prepend_once(config["extra_css"], ["css/print-site.css"])
 
-            # Add pointer to print-site css files
-            config["extra_css"] = ["css/print-site.css"] + config["extra_css"]
+        return config
 
-            # Enumeration CSS files
-            self.enum_css_files = []
+    def _warn_about_config(self, config) -> None:
+        # Other plugins can alter the navigation and pages, so 'print-site' should be the last plugin.
+        # Hooks are added to the end of the plugins. mkdocs-material's group plugin adds the plugins
+        # it enables after all others, and its projects plugin adds itself to each sub-project.
+        grouped = [
+            id(grouped_plugin)
+            for name, plugin in config["plugins"].items()
+            if name.split(" #")[0] in ("group", "material/group")
+            for grouped_plugin in getattr(plugin, "plugins", {}).values()
+        ]
+        plugin_names = [
+            name.split(" #")[0]
+            for name, plugin in config["plugins"].items()
+            if id(plugin) not in grouped and name.split(" #")[0] != "material/projects"
+        ]
+        hooks = config.get("hooks")
+        hook_count = len(hooks) if isinstance(hooks, dict) else 0
+        # 'print-site' is not in the list when the group plugin enables it, which also puts it last
+        if "print-site" in plugin_names and plugin_names.index("print-site") != len(plugin_names) - 1 - hook_count:
+            logger.warning(
+                "[mkdocs-print-site] 'print-site' should be defined as the *last* plugin, "
+                "to ensure the print page has any changes other plugins make. "
+                "Please update the 'plugins:' section in your mkdocs.yml"
+            )
 
-            config["extra_css"] = self.enum_css_files + config["extra_css"]
+        if "--dirty" in sys.argv or "--dirtyreload" in sys.argv:
+            logger.warning(
+                "[mkdocs-print-site] The print page only includes the pages that changed "
+                "when using the --dirty option."
+            )
 
-        # Create MkDocs Page and File instances
-        self.print_file = File(
-            path=self.config.get("print_page_basename") + ".md",
-            src_dir="",
-            dest_dir=config["site_dir"],
-            use_directory_urls=config.get("use_directory_urls"),
+    def _template_path(self, config, option: str, default_template: str) -> str:
+        """
+        Return the absolute path of a template set in `option`, relative to mkdocs.yml.
+        """
+        if self.config.get(option) == "":
+            return os.path.join(HERE, "templates", default_template)
+        path = os.path.join(os.path.dirname(config["config_file_path"]), self.config.get(option))
+        if not os.path.exists(path):
+            raise PluginError(
+                f"[mkdocs-print-site] Path specified in '{option}' not found: {path}\n"
+                "Make sure to use a path relative to your mkdocs.yml file."
+            )
+        return path
+
+    # Run after mkdocs-static-i18n (priority -100), which replaces the files with those of the current language
+    @event_priority(-110)
+    def on_files(self, files, config, **kwargs):
+        """
+        Create the print page.
+
+        This happens here instead of in on_config, so that other plugins
+        (like mkdocs-static-i18n) have finished changing the config.
+
+        The print page is added to the files, so links to it in Markdown resolve. It is 'excluded',
+        so MkDocs does not read or build it: the plugin writes it in on_post_build.
+        """
+        if not self.config.get("enabled"):
+            return files
+
+        self.print_file = File.generated(
+            config, self.config.get("print_page_basename") + ".md", content="", inclusion=InclusionLevel.EXCLUDED
         )
-        self.print_page = Page(
-            title=self.config.get("print_page_title"),
-            file=self.print_file,
-            config=config,
-        )
+        # mkdocs-static-i18n builds each language again with the same config,
+        # writing the pages of non-default languages to a '<locale>/' subfolder.
+        # The source path stays the same, so a link to 'print_page.md' finds the print page of each language.
+        i18n_locale_dir = get_i18n_locale_dir(config)
+        if i18n_locale_dir:
+            self.print_file.dest_uri = f"{i18n_locale_dir}/{self.print_file.dest_uri}"
+        files.append(self.print_file)
+        self.print_page = Page(title=self.config.get("print_page_title"), file=self.print_file, config=config)
         self.print_page.edit_url = None
 
-        # Save instance of the print page renderer
         self.renderer = Renderer(
             plugin_config=self.config,
             mkdocs_config=config,
@@ -165,284 +222,153 @@ class PrintSitePlugin(BasePlugin):
             print_page=self.print_page,
         )
 
-        # Tracker
-        # to see if context has been extracted from
-        # template context
-        self.context = {}
+        return files
 
-        return config
+    def _on_nav(self, nav, config, files):
+        # The navigation determines which pages are in the print page, and in what order
+        self.nav = nav
+        self.files = files
 
-    def on_nav(self, nav, config, files, **kwargs):
-        """
-        The nav event is called after the site navigation is created.
-
-        Can be used to alter the site navigation.
-        See https://www.mkdocs.org/user-guide/plugins/#on_nav.
-        """
-        if not self.config.get("enabled"):
-            return nav
-
-        # Save the (order of) pages and sections in the navigation before adding the print page
-        self.renderer.items = nav.items
-
-        # Optionally add the print page to the site navigation
         if self.config.get("add_to_navigation"):
             nav.items.append(self.print_page)
             nav.pages.append(self.print_page)
 
         return nav
 
-    def on_page_content(self, html, page, config, files, **kwargs):
-        """
-        The page_content event is called after the Markdown text is rendered to HTML.
+    def _on_nav_default(self, nav, config, files, **kwargs):
+        if not self.config.get("enabled") or get_i18n_plugin(config):
+            return nav
+        return self._on_nav(nav, config, files)
 
-        (but before being passed to a template) and can be used to alter the HTML body of the page.
-        See https://www.mkdocs.org/user-guide/plugins/#on_page_content.
-        """
+    # mkdocs-static-i18n (priority -100) replaces and translates the navigation
+    @event_priority(-110)
+    def _on_nav_after_i18n(self, nav, config, files, **kwargs):
+        i18n = get_i18n_plugin(config)
+        if not self.config.get("enabled") or not i18n:
+            return nav
+        nav_translations = i18n.current_language_config.nav_translations or {}
+        self.print_page.title = nav_translations.get(self.print_page.title, self.print_page.title)
+        return self._on_nav(nav, config, files)
+
+    on_nav = CombinedEvent(_on_nav_default, _on_nav_after_i18n)
+
+    # Run after other plugins (like mkdocs-material's blog and projects plugins) add filters to the environment
+    @event_priority(-100)
+    def on_env(self, env, config, files, **kwargs):
+        # The print page is rendered with the same template environment as the other pages
+        self.env = env
+        return env
+
+    def on_page_content(self, html, page, config, files, **kwargs):
         if not self.config.get("enabled"):
             return html
 
-        # Save each page HTML *before* a template is applied inside the page class
-        if page != self.print_page:
-            page.html = html
-
         # Link to the PDF version of the entire site on a page.
-        if self.config.get("path_to_pdf") != "":
-            pdf_url = self.config.get("path_to_pdf")
-            if is_external(pdf_url):
-                page.url_to_pdf = pdf_url
-            else:
-                page.url_to_pdf = get_relative_url(pdf_url, page.file.url)
+        pdf_url = self.config.get("path_to_pdf")
+        if pdf_url:
+            page.url_to_pdf = pdf_url if is_external(pdf_url) else get_relative_url(pdf_url, page.file.url)
 
         return html
 
     def on_page_context(self, context, page, config, nav, **kwargs):
-        """
-        The page_context event is called after the context for a page is created.
-
-        It can be used to alter the context for that specific page only.
-        See https://www.mkdocs.org/user-guide/plugins/#on_page_context.
-        """
         if not self.config.get("enabled"):
-            return
+            return context
 
-        # Save relative link to print page
-        # This can be used to customize a theme and add a print button to each page
+        # Save the HTML of each page for the print page. Plugins can still change page content
+        # after on_page_content: mkdocs-material's tags plugin fills in tag listings,
+        # and mkdocs-autorefs resolves cross-references, during on_env.
+        # See https://github.com/timvink/mkdocs-print-site-plugin/issues/130
+        page.html = page.content
+
+        # Relative link to the print page, to add a print button to a theme
         page.url_to_print_page = self.print_file.url_relative_to(page.file)
 
-    def on_template_context(self, context, template_name, config, **kwargs):
-        """
-        The template_context event is called immediately after the context is created
-        for the subject template and can be used to alter the context for that specific template only.
+        return context
 
-        See https://www.mkdocs.org/dev-guide/plugins/#on_template_context
-        """
-        if not self.config.get("enabled"):
-            return
-
-        # Save the page context
-        # We'll use the same context of the last rendered page
-        # And apply it to the print page as well (in on_post_build event)
-
-        # Note a theme can have multiple templates
-        # Found a bug where in the mkdocs theme,
-        # the "sitemap.xml" static template
-        # has incorrect 'extra_css' and 'extra_js' paths
-        # leading to breaking the print page
-        # at random (when sitemap.xml was rendered last)
-        # we're assuming here all templates have a 404.html template
-        # print(f"\nName: {template_name}\nContext: {context.get('extra_css')}")
-        if template_name == "404.html":
-            self.context = context
-            # Make sure paths are OK
-            if config.get("extra_css"):
-                self.context["extra_css"] = [
-                    get_relative_url(f, self.print_page.file.url) for f in config.get("extra_css")
-                ]
-            if config.get("extra_javascript"):
-                self.context["extra_javascript"] = [
-                    get_relative_url(str(f), self.print_page.file.url) for f in config.get("extra_javascript")
-                ]
-
+    # Run before mkdocs-material's privacy plugin (priority 50) finishes downloading external assets
+    @event_priority(60)
     def on_post_build(self, config, **kwargs):
-        """
-        The post_build event does not alter any variables. Use this event to call post-build scripts.
-
-        See https://www.mkdocs.org/user-guide/plugins/#on_post_build.
-        """
         if not self.config.get("enabled"):
             return
 
-        if len(self.context) == 0:
-            msg = "Could not find a template context.\n"
-            msg += "Report an issue at https://github.com/timvink/mkdocs-print-site-plugin\n"
-            msg += f"And mention the template you're using: {get_theme_name(config)}"
-            raise PluginError(msg)
+        self._copy_assets(config)
 
-        # Add print-site.js
-        js_output_base_path = os.path.join(config["site_dir"], "js")
-        js_file_path = os.path.join(js_output_base_path, "print-site.js")
-        copy_file(os.path.join(os.path.join(HERE, "js"), "print-site.js"), js_file_path)
-
-        if self.config.get("include_css"):
-            # Add print-site.css
-            css_output_base_path = os.path.join(config["site_dir"], "css")
-            css_file_path = os.path.join(css_output_base_path, "print-site.css")
-            copy_file(os.path.join(os.path.join(HERE, "css"), "print-site.css"), css_file_path)
-
-            # Add enumeration css
-            for f in self.enum_css_files:
-                f = f.replace("/", os.sep)
-                css_file_path = os.path.join(config["site_dir"], f)
-                copy_file(os.path.join(HERE, f), css_file_path)
-
-            # Add theme CSS file
-            css_file = "print-site-%s.css" % get_theme_name(config)
-            if css_file in os.listdir(os.path.join(HERE, "css")):
-                css_file_path = os.path.join(css_output_base_path, css_file)
-                copy_file(os.path.join(os.path.join(HERE, "css"), css_file), css_file_path)
-
-        # Combine the HTML of all pages present in the navigation
-        self.print_page.content, self.print_page.toc = self.renderer.write_combined()
-
-        # Get the info for MkDocs to be able to apply a theme template on our print page
-        env = config["theme"].get_env()
-        # env.list_templates()
-        template = env.get_template("main.html")
-        self.context["page"] = self.print_page
-        # Render the theme template for the print page
-        html = template.render(self.context)
-
-        # Remove lazy loading attributes from images
-        # https://regex101.com/r/HVpKPs/1
-        html = re.sub(r"(\<img.+)(loading=\"lazy\")", r"\1", html)
-
-        # Compatiblity with mkdocs-chart-plugin
-        # As this plugin adds some javascript to every page
-        # It should be included in the print site also
-        if config.get("plugins", {}).get("charts"):
-            html = config.get("plugins", {}).get("charts").add_javascript_variables(html, self.print_page, config)
-
-        # Compatibility with mkdocs-drawio
-        # As this plugin adds renderer html for every drawio diagram
-        # referenced in your markdown files. This rendering happens
-        # in the on_post_page event, which is skipped by this plugin
-        # therefore we need to manual execute the drawio plugin renderer here.
-        if config.get("plugins", {}).get("drawio"):
-            html = config.get("plugins", {}).get("drawio").render_drawio_diagrams(html, self.print_page)
-
-        # Compatibility with mkdocs-autorefs
-        # As this plugin processes cross-references in the on_env event, 
-        # which happens after the print page is generated, it's necessary to 
-        # manually execute the autorefs fix_refs function here.
-        autorefs_plugin = config.get("plugins", {}).get("mkdocs-autorefs") or config.get("plugins", {}).get("autorefs")
-        if autorefs_plugin:
-            from mkdocs_autorefs._internal.references import fix_refs
-            
-            # First, extract all available anchors from the HTML
-            anchor_pattern = r'(?:id="([^"]+)"|name="([^"]+)")'
-            anchor_matches = regex_module.findall(anchor_pattern, html, regex_module.IGNORECASE)
-            available_anchors = set()
-            for match in anchor_matches:
-                # Each match is a tuple (id_value, name_value), one is empty
-                anchor = match[0] or match[1]
-                if anchor:
-                    available_anchors.add(anchor)
-            
-            # Create custom url_mapper that converts cross-references to internal anchors
-            def print_page_url_mapper(identifier, from_url=None):
-                """
-                Custom URL mapper for print page that converts all cross-references 
-                to internal anchors in the same page instead of external URLs.
-                """
-                try:
-                    # Get the original URL from autorefs
-                    original_url, title = autorefs_plugin.get_item_url(identifier, from_url)
-                    
-                    # Check if identifier directly exists as anchor
-                    if identifier in available_anchors:
-                        return f"#{identifier}", title
-                    
-                    # Extract anchor part from URL if it exists
-                    if '#' in original_url:
-                        anchor = original_url.split('#')[-1]
-                        
-                        # Check if this anchor actually exists in the HTML
-                        if anchor in available_anchors:
-                            return f"#{anchor}", title
-                        else:
-                            # Try to find a similar anchor (case-insensitive, partial match)
-                            anchor_lower = anchor.lower()
-                            for available_anchor in available_anchors:
-                                if (available_anchor.lower() == anchor_lower or 
-                                    anchor_lower in available_anchor.lower() or 
-                                    available_anchor.lower() in anchor_lower):
-                                    return f"#{available_anchor}", title
-                            
-                            return f"#{anchor}", title  # Return original anchor anyway
-                    else:
-                        # If no anchor in original URL, try fuzzy matching with identifier
-                        identifier_lower = identifier.lower()
-                        for available_anchor in available_anchors:
-                            if (available_anchor.lower() == identifier_lower or 
-                                identifier_lower in available_anchor.lower() or 
-                                available_anchor.lower() in identifier_lower):
-                                return f"#{available_anchor}", title
-                        
-                        return f"#{identifier}", title  # Return anyway, might work
-                        
-                except Exception:
-                    # Fallback: check if identifier exists as anchor or find fuzzy match
-                    if identifier in available_anchors:
-                        return f"#{identifier}", identifier
-                    else:
-                        # Try fuzzy matching as fallback
-                        identifier_lower = identifier.lower()
-                        for available_anchor in available_anchors:
-                            if (available_anchor.lower() == identifier_lower or 
-                                identifier_lower in available_anchor.lower()):
-                                return f"#{available_anchor}", identifier
-                        return f"#{identifier}", identifier  # Return anyway as last fallback
-            
-            # Apply cross-references to the HTML
-            html, unmapped = fix_refs(
-                html,
-                print_page_url_mapper,
-                link_titles=autorefs_plugin._link_titles,
-                strip_title_tags=autorefs_plugin._strip_title_tags,
-                _legacy_refs=autorefs_plugin.legacy_refs,
-            )
-            if unmapped:
-                logger.warning(f"[mkdocs-print-site] Unmapped autorefs: {[ref for ref, _ in unmapped]}")
-
-        # Compatibility with https://github.com/g-provost/lightgallery-markdown
-        # This plugin insert link hrefs with double dashes, f.e.
-        # <link href="//assets/css/somecss.css">
-        # Details https://github.com/timvink/mkdocs-print-site-plugin/issues/68
-        htmls = html.split("</head>")
-        base_url = "../" if config.get("use_directory_urls") else ""
-        htmls[0] = htmls[0].replace('href="//', f'href="{base_url}')
-        htmls[0] = htmls[0].replace('src="//', f'src="{base_url}')
-        html = "</head>".join(htmls)
-
-        # Determine calls to required javascript functions
-        js_calls = "remove_material_navigation();"
-        js_calls += "remove_mkdocs_theme_navigation();"
-        if self.config.get("add_table_of_contents"):
-            js_calls += "generate_toc();"
-
-        # Inject JS into print page
-        print_site_js = (
-            """
-        <script type="text/javascript">
-        document.addEventListener('DOMContentLoaded', function () {
-            %s
-        })
-        </script>
-        """
-            % js_calls
+        page_children, skipped_pages = get_blog_structure(config)
+        content, self.print_page.toc = self.renderer.write_combined(
+            self.nav.items, page_children=page_children, skipped_pages=skipped_pages
         )
-        html = html.replace("</head>", print_site_js + "</head>")
+        self.print_page.content = content + HIDE_NAVIGATION_STYLE
 
-        # Write the print_page file to the output folder
+        # Build the template context the same way MkDocs does for a regular page
+        # See https://github.com/timvink/mkdocs-print-site-plugin/issues/73
+        context = get_context(self.nav, self.files, config, self.print_page)
+        context = config.plugins.on_template_context(context, template_name="main.html", config=config)
+        template = self.env.get_template("main.html")
+        with self._print_page_alternates(config):
+            html = template.render(context)
+
+        html = remove_lazy_loading(html)
+        html = self._apply_plugin_compatibility(html, config)
+
         write_file(html.encode("utf-8", errors="xmlcharrefreplace"), self.print_page.file.abs_dest_path)
+
+    def _copy_assets(self, config) -> None:
+        if not self.config.get("include_css"):
+            return
+        assets = {"css/print-site.css": os.path.join(HERE, "css", "print-site.css")}
+        theme_css = get_theme_css(config)
+        if theme_css:
+            name, source = theme_css
+            assets[f"css/{name}"] = source
+        for destination, source in assets.items():
+            copy_file(source, os.path.join(config["site_dir"], destination))
+
+    @contextlib.contextmanager
+    def _print_page_alternates(self, config):
+        """
+        Point the mkdocs-material language selector to the print page of each language.
+
+        mkdocs-static-i18n points it to the last rendered page. It sets 'alternate'
+        as an attribute of 'config.extra', which jinja reads before the dict item.
+        """
+        i18n = get_i18n_plugin(config)
+        alternates = getattr(i18n, "extra_alternate", None)
+        if not alternates:
+            yield
+            return
+
+        page_alternates = config.extra.__dict__.get("alternate")
+        print_page_url = self.print_file.url.removeprefix(get_i18n_locale_dir(config) + "/")
+        locales = {lang.locale for lang in i18n.config.languages if lang.build and not lang.fixed_link}
+        config.extra.alternate = get_print_page_alternates(alternates, print_page_url, locales)
+        try:
+            yield
+        finally:
+            if page_alternates is None:
+                del config.extra.alternate
+            else:
+                config.extra.alternate = page_alternates
+
+    def _apply_plugin_compatibility(self, html: str, config) -> str:
+        """
+        Run the parts of other plugins that work on the final HTML of a page.
+
+        MkDocs does not run the on_post_page event for the print page, because it is not a regular page.
+        """
+        plugins = config["plugins"]
+
+        # mkdocs-charts-plugin adds javascript to every page
+        if plugins.get("charts"):
+            html = plugins["charts"].add_javascript_variables(html, self.print_page, config)
+
+        # mkdocs-drawio renders the diagrams in on_post_page
+        if plugins.get("drawio"):
+            html = plugins["drawio"].render_drawio_diagrams(html, self.print_page)
+
+        # mkdocs-material's privacy plugin replaces external assets with local copies in on_post_page
+        # See https://github.com/timvink/mkdocs-print-site-plugin/issues/101
+        for name, plugin in plugins.items():
+            if name.split(" #")[0] in ("privacy", "material/privacy"):
+                html = plugin.on_post_page(html, page=self.print_page, config=config) or html
+
+        return html

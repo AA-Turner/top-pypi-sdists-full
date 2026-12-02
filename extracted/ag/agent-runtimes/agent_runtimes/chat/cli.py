@@ -426,7 +426,7 @@ def _start_agent_runtime_server(
     # files of ~/.datalayer/sessions, unless the environment names the store.
     import os as _os
 
-    from agent_runtimes.apps.session_store import STORE_VARIABLE
+    from agent_runtimes.agents.session_store import STORE_VARIABLE
 
     _os.environ.setdefault(STORE_VARIABLE, "file")
 
@@ -951,7 +951,8 @@ def _session_named(
             and (not place or row.where == place)
             and (
                 not agent_id
-                or agent_id in (row.agent, row.app_uid, row.app_uid[len("agent:") :])
+                or agent_id
+                in (row.agent, row.agentspec_uid, row.agentspec_uid[len("agent:") :])
             )
         ]
         if not candidates:
@@ -983,7 +984,7 @@ def _prompt_session(
     the most recent one ``--continue`` finds: its plan, its agent started
     where it lives. What ``--prompt`` cannot go on with is refused in one
     sentence (exit 2): ``--resume`` with no uid (the picker asks), and an
-    application's session or a team run's seat (their application or run is
+    agent's session or a team run's seat (their agent or run is
     started by ``agent --resume <uid>`` without ``--prompt``).
     """
     from agent_runtimes.agent.paused import resume_plan
@@ -996,8 +997,8 @@ def _prompt_session(
     plan = resume_plan(
         _session_named(uid, continue_last, agent_id, local=local, cloud=cloud)
     )
-    if plan.team_run or plan.application:
-        what = "a team run's seat" if plan.team_run else "an application's session"
+    if plan.team_run or plan.agentspec_uid:
+        what = "a team run's seat" if plan.team_run else "an agent's session"
         _say(
             f"Session {plan.uid} is {what}: --prompt goes on with an agent's session only; "
             f"`agent --resume {plan.uid}` without --prompt starts what it is a session of."
@@ -1689,17 +1690,17 @@ def main_callback(
         if plan.session_store:
             # Kept in files on this machine: its server reads them there.
             os.environ["AGENT_RUNTIMES_SESSION_STORE"] = plan.session_store
-        if plan.application:
-            # An application's session: its application is started, as
-            # `agent apps run` starts it, and the session resumed on it.
-            from agent_runtimes.commands.apps import (
+        if plan.agentspec_uid:
+            # An agent's session: its agent is started, as
+            # `agent specs run` starts it, and the session resumed on it.
+            from agent_runtimes.commands.agentspecs import (
                 ResumeRefused,
-                resume_application_session,
+                resume_agent_session,
             )
 
             try:
-                resume_application_session(
-                    plan.application,
+                resume_agent_session(
+                    plan.agentspec_uid,
                     plan.uid,
                     cloud=plan.cloud,
                     deployment_uid=plan.deployment,

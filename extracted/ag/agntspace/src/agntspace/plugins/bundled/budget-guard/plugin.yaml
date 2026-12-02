@@ -1,0 +1,9 @@
+name: budget-guard
+version: "0.1.0"
+title: "Budget Guard"
+description: "Sample plugin demonstrating the hook bus. Vetoes expensive tools after a configurable per-process call budget is exceeded."
+author: "AgntSpace"
+license: MIT
+provides:
+  hooks:
+    - before_tool_call

@@ -1,0 +1,152 @@
+Metadata-Version: 2.5
+Name: attn_gym
+Version: 0.0.20
+Summary: Helpful tools and examples for working with flex-attention
+Author-email: Driss Guessous <drisspguessous@gmail.com>
+License-File: LICENSE
+Classifier: License :: OSI Approved :: BSD License
+Classifier: Operating System :: OS Independent
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Requires-Python: >=3.10
+Requires-Dist: torch
+Provides-Extra: cudnn
+Requires-Dist: apache-tvm-ffi>=0.1.11; extra == 'cudnn'
+Requires-Dist: cuda-python>=13.0; (sys_platform == 'linux') and extra == 'cudnn'
+Requires-Dist: nvidia-cutlass-dsl[cu13]>=4.7.0; (sys_platform == 'linux') and extra == 'cudnn'
+Requires-Dist: packaging; extra == 'cudnn'
+Provides-Extra: dev
+Requires-Dist: jsonargparse[signatures]; extra == 'dev'
+Requires-Dist: prek; extra == 'dev'
+Requires-Dist: pytest-xdist; extra == 'dev'
+Requires-Dist: pytest<9.2; extra == 'dev'
+Requires-Dist: ruff; extra == 'dev'
+Requires-Dist: typer; extra == 'dev'
+Provides-Extra: docs
+Requires-Dist: mkdocs-macros-plugin; extra == 'docs'
+Requires-Dist: mkdocs-material; extra == 'docs'
+Requires-Dist: mkdocs-redirects; extra == 'docs'
+Requires-Dist: mkdocstrings[python]; extra == 'docs'
+Provides-Extra: linear
+Requires-Dist: apache-tvm-ffi>=0.1.11; extra == 'linear'
+Requires-Dist: nvidia-cutlass-dsl[cu13]>=4.6.2; (sys_platform == 'linux') and extra == 'linear'
+Requires-Dist: packaging; extra == 'linear'
+Provides-Extra: tests
+Requires-Dist: flash-attn-4[cu13]>=4.0.0b39; (sys_platform == 'linux' and platform_machine == 'x86_64') and extra == 'tests'
+Requires-Dist: jsonargparse[signatures]; extra == 'tests'
+Requires-Dist: perfetto; extra == 'tests'
+Requires-Dist: pytest-xdist; extra == 'tests'
+Requires-Dist: pytest<9.2; extra == 'tests'
+Requires-Dist: typer; extra == 'tests'
+Provides-Extra: viz
+Requires-Dist: jsonargparse[signatures]; extra == 'viz'
+Requires-Dist: marimo; extra == 'viz'
+Requires-Dist: matplotlib; extra == 'viz'
+Requires-Dist: tabulate; extra == 'viz'
+Description-Content-Type: text/markdown
+
+# Attention Gym
+
+Attention Gym is a collection of kernels, guides, and examples for
+[FlexAttention](https://pytorch.org/docs/main/nn.attention.flex_attention.html#module-torch.nn.attention.flex_attention)
+and other novel attention variants.
+
+[**📚 Docs**](https://meta-pytorch.github.io/attention-gym/) |
+[**🎯 Features**](#-features) |
+[**🚀 Getting Started**](#-getting-started) |
+[**💻 Usage**](#-usage) |
+[**🛠️ Dev**](#️-dev) |
+[**🤝 Contributing**](#-contributing) |
+[**⚖️ License**](#️-license)
+
+## 📖 Overview
+
+Attention Gym began as a library of examples showing the many ways to express attention variants with the
+FlexAttention API. It is growing into a broader playground for attention, with the addition of sparse attention kernels, linear attention APIs for training and inference as well as showcasing how to use FlexAttention and friends in real workloads.
+
+![Two new Flexys—Sparse Attention and Linear Attention—enter Attention Gym while the original Flexys train](docs/assets/hero-friends.jpg)
+
+## 🎯 Features
+
+- FlexAttention masks and score modifications
+- Sparse attention patterns
+- APIs and kernels for efficient GDN and KDA
+- Utility functions for creating and combining attention masks
+- Examples of how to use FlexAttention in real-world scenarios
+
+## 🚀 Getting Started
+
+### Prerequisites
+
+- PyTorch (version 2.5 or higher)
+
+### Installation
+
+Install the official wheel from [PyPI](https://pypi.org/project/attn-gym/#files):
+
+```bash
+pip install attn-gym
+```
+
+The base package intentionally keeps its runtime dependency surface small: it depends only on
+PyTorch (unpinned). Optional features live behind extras, so install only what you need:
+
+```bash
+pip install "attn-gym[linear]"  # Linear-attention APIs and kernels
+pip install "attn-gym[viz]"     # Visualization and example dependencies
+```
+
+> [!WARNING]
+> Attention Gym is under active development. We reserve the right to make
+> backward-incompatible changes between releases. If you depend on a particular API or kernel
+> behavior, hard-pin the version you test, for example:
+> `pip install "attn-gym[linear]==X.Y.Z"`.
+
+## 💻 Usage
+
+Attention Gym supports three complementary workflows:
+
+1. **Compose FlexAttention building blocks.** Import
+   [`mask_mod`](attn_gym/masks) and [`score_mod`](attn_gym/mods) functions and pass them directly
+   to PyTorch's FlexAttention APIs.
+2. **Use sparse and linear-attention APIs and kernels.** Build with
+   [`gather_attn`](attn_gym/sparse/gather_attn), GDN and KDA chunk, recurrent, and
+   decode paths, and short-convolution primitives. See the
+   [compressed sparse attention](examples/sparse/compressed_sparse_attention.py) and
+   [delta-rule (KDA/GDN) training](examples/linear/delta_rule_training.py) for working examples.
+3. **Run real workloads and benchmarks.** The [`examples/`](examples) directory covers paged,
+   ring, and variable sparse attention, CUDA Graphs, determinism, compilation, and profiling. Most
+   of this should serve as inspiration for fun things you might build from our building blocks :)
+
+## 🛠️ Dev
+
+Install dev requirements
+```bash
+pip install -e ".[dev]"
+```
+
+Install and run the repository hooks:
+
+```bash
+prek install
+prek run --all-files
+```
+
+## 🤝 Contributing
+We welcome contributions to Attention Gym, especially new Masks or score mods! Here's how you can contribute:
+
+### Contributing Mods
+
+1. Create a new file in the [attn_gym/masks/](attn_gym/masks) for mask_mods or [attn_gym/mods/](attn_gym/mods) for score_mods.
+2. Implement your function, and add a simple main function that showcases your new function.
+3. Update the `attn_gym/*/__init__.py` file to include your new function.
+4. Optionally, add an end-to-end example using your new function in the [examples/](examples/) directory.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for more details.
+
+## ⚖️ License
+
+Attention Gym-authored code is released under the BSD 3-Clause License. Vendored third-party
+components retain the licenses and notices included alongside their source.

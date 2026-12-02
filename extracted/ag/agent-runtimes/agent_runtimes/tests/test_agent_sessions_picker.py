@@ -34,7 +34,7 @@ from agent_runtimes.agent.transfer import (
     TransferRefused,
     places,
 )
-from agent_runtimes.apps.session_store import INDEX_FILE, FileSessionStore
+from agent_runtimes.agents.session_store import INDEX_FILE, FileSessionStore
 from agent_runtimes.utils.ulid import is_ulid, new_ulid
 
 NOW = datetime(2026, 11, 11, 12, 0, tzinfo=timezone.utc)
@@ -51,7 +51,7 @@ def _kept(
             "kind": "session",
             "summary": "A session started",
             "payload": {
-                "app": agent,
+                "agentspec": agent,
                 "state": "open",
                 "agent": agent,
                 "title": f"Title of {uid}",
@@ -70,7 +70,7 @@ def _kept(
     ]
     if state != "open":
         entries.append({"kind": state, "summary": state, "payload": {"state": state}})
-    asyncio.run(store.append(uid, entries, app_uid=f"agent:{agent}", opened_by=""))
+    asyncio.run(store.append(uid, entries, agentspec_uid=f"agent:{agent}", opened_by=""))
 
 
 class Record:
@@ -91,7 +91,7 @@ class Record:
             self.entries.setdefault(body["session_uid"], []).append(
                 {
                     **entry,
-                    "app_uid": body["app_uid"],
+                    "agentspec_uid": body["agentspec_uid"],
                     "session_uid": body["session_uid"],
                     "version": body["version"],
                     "opened_by": "ada",
@@ -163,7 +163,7 @@ def test_a_local_session_is_a_folder_named_by_its_uid_with_an_index(
 def test_the_default_place_is_the_home_folder_and_a_variable_names_another(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from agent_runtimes.apps import session_store
+    from agent_runtimes.agents import session_store
 
     assert (
         session_store.DEFAULT_SESSIONS_PATH == Path.home() / ".datalayer" / "sessions"
@@ -194,8 +194,8 @@ def _rows(files: FileSessionStore) -> List[Paused]:
             "deployments": [
                 {
                     "uid": "dep-1",
-                    "app_uid": "app-1",
-                    "app_name": "Exchange Desk",
+                    "agentspec_uid": "app-1",
+                    "agentspec_name": "Exchange Desk",
                     "slug": "desk",
                     "target": "hosted",
                 }
@@ -203,7 +203,7 @@ def _rows(files: FileSessionStore) -> List[Paused]:
             "sessions": [
                 {
                     "uid": "cloud-agent",
-                    "app_uid": "agent:marketer",
+                    "agentspec_uid": "agent:marketer",
                     "state": "paused",
                     "agent": "default",
                     "title": "The autumn campaign",
@@ -212,7 +212,7 @@ def _rows(files: FileSessionStore) -> List[Paused]:
                 },
                 {
                     "uid": "cloud-deployed",
-                    "app_uid": "app-1",
+                    "agentspec_uid": "app-1",
                     "deployment_uid": "dep-1",
                     "state": "open",
                     "agent": "desk",
@@ -278,7 +278,7 @@ def test_two_groups_every_state_and_a_filter(files: FileSessionStore) -> None:
     line = picker.row_line(groups["cloud"][0], NOW)
     assert (
         line
-        == "cloud-agent  paused  agent  default  4 turns  3 hours ago  — The autumn campaign"
+        == "cloud-agent  paused  runtime  default  4 turns  3 hours ago  — The autumn campaign"
     )
     # Typing filters; a number chooses a row; arrows move.
     model.type("autumn")
@@ -393,10 +393,10 @@ def test_the_picker_in_a_terminal_answers_the_key_pressed(
 
 def _many(here: int, there: int) -> List[Paused]:
     return [
-        Paused(f"here-{n}", "agent", "chat-agent", "T", ON_THIS_MACHINE, "file", "")
+        Paused(f"here-{n}", "runtime-agent", "chat-agent", "T", ON_THIS_MACHINE, "file", "")
         for n in range(here)
     ] + [
-        Paused(f"there-{n}", "agent", "chat-agent", "T", ON_DATALAYER, "record", "")
+        Paused(f"there-{n}", "runtime-agent", "chat-agent", "T", ON_DATALAYER, "record", "")
         for n in range(there)
     ]
 
@@ -504,23 +504,23 @@ def test_what_resumes_and_what_starts_over() -> None:
 
     agent = Paused(
         "01M7AGENT",
-        "agent",
+        "runtime-agent",
         "default",
         "T",
         "cloud",
         "record",
         "",
-        app_uid="agent:marketer",
+        agentspec_uid="agent:marketer",
     )
     assert resume_command(agent) == ["--resume", "01M7AGENT"]
     assert start_over_command(
-        Paused("u", "agent", "chat-agent", "T", "local", "file", "")
+        Paused("u", "runtime-agent", "chat-agent", "T", "local", "file", "")
     ) == ["-a", "chat-agent", "--local"]
     assert start_over_command(
         Paused(
-            "u", "application", "decide", "T", "cloud", "record", "", app_uid="decide"
+            "u", "agent", "decide", "T", "cloud", "record", "", agentspec_uid="decide"
         )
-    ) == ["apps", "run", "decide", "--cloud"]
+    ) == ["specs", "run", "decide", "--cloud"]
 
 
 def test_resume_alone_opens_the_picker_and_a_uid_names_a_session() -> None:
@@ -560,7 +560,7 @@ def test_a_uid_stays_the_same_from_this_machine_to_datalayer_and_back(
     assert there[1]["payload"]["asked"] == "My name is Ada."
     assert "sk-secret" not in json.dumps(there) and done.redactions == 1
     assert there[-1]["payload"]["transferred_from"] == "local"
-    assert record.writes[0]["app_uid"] == "agent:chat-agent"
+    assert record.writes[0]["agentspec_uid"] == "agent:chat-agent"
     # Ended here, saying where it went: not resumed twice.
     here = asyncio.run(ThisMachine(files).entries(uid))
     assert here[-1]["kind"] == "ended"
@@ -573,7 +573,7 @@ def test_a_uid_stays_the_same_from_this_machine_to_datalayer_and_back(
         record.write(
             "the-token",
             {
-                "app_uid": "agent:chat-agent",
+                "agentspec_uid": "agent:chat-agent",
                 "session_uid": uid,
                 "version": 0,
                 "entries": [
@@ -637,7 +637,7 @@ def test_a_transfer_is_refused_in_a_sentence(files: FileSessionStore) -> None:
         {
             "kind": "session",
             "payload": {"state": "open"},
-            "app_uid": "agent:chat-agent",
+            "agentspec_uid": "agent:chat-agent",
         }
     ]
     with pytest.raises(
@@ -650,7 +650,7 @@ def test_a_transfer_is_refused_in_a_sentence(files: FileSessionStore) -> None:
         {
             "kind": "session",
             "payload": {"state": "open", "agent": "desk"},
-            "app_uid": "app-1",
+            "agentspec_uid": "app-1",
             "deployment_uid": "dep-1",
         },
         {"kind": "paused", "payload": {"state": "paused"}},
@@ -684,7 +684,7 @@ def test_agent_sessions_transfer_asks_unless_yes(
 
 
 def test_a_new_sessions_uid_is_a_ulid_wherever_it_is_minted() -> None:
-    from agent_runtimes.apps.sessions import SESSION_UID, new_session_uid
+    from agent_runtimes.agents.sessions import SESSION_UID, new_session_uid
     from agent_runtimes.transports.clients.ag_ui_client import AGUIConversation
 
     first, second = new_session_uid(), new_session_uid()
@@ -696,12 +696,12 @@ def test_a_new_sessions_uid_is_a_ulid_wherever_it_is_minted() -> None:
     assert is_ulid(conversation.thread_id)
     conversation.clear()
     assert is_ulid(conversation.thread_id)
-    # An application's session opened in this process (a terminal, a test),
+    # An agent's session opened in this process (a terminal, a test),
     # named by nobody.
-    from agent_runtimes.apps import AppHost, Application
-    from agent_runtimes.apps.session import MemoryChannel
+    from agent_runtimes.agents import AgentspecHost, Agent
+    from agent_runtimes.agents.session import MemoryChannel
 
-    host = AppHost(Application(id="desk", agent="chat-agent"), MemoryChannel())
+    host = AgentspecHost(Agent(id="desk", extends="chat-agent"), MemoryChannel())
     try:
         assert is_ulid(host._session().uid)
     finally:
@@ -715,7 +715,7 @@ def test_a_new_sessions_uid_is_a_ulid_wherever_it_is_minted() -> None:
     ):
         assert SESSION_UID.match(uid)
     assert not is_ulid("f857341d" * 4)
-    source = Path(__file__).parents[1].joinpath("apps", "sessions.py").read_text()
+    source = Path(__file__).parents[1].joinpath("agents", "sessions.py").read_text()
     # A session opened, a clone and an import each mint one.
     assert source.count("new_session_uid()") >= 4
 
@@ -729,7 +729,7 @@ def test_a_session_is_deleted_where_it_is_kept(
     import httpx
 
     from agent_runtimes.agent.paused import ON_DATALAYER, ON_THIS_MACHINE
-    from agent_runtimes.apps import session_store
+    from agent_runtimes.agents import session_store
     from agent_runtimes.commands import sessions as command
 
     monkeypatch.setenv(session_store.SESSIONS_PATH_VARIABLE, str(files.root))
@@ -776,7 +776,7 @@ def test_a_session_is_deleted_where_it_is_kept(
         said = command.delete_session("cloud-1", "the-token", ON_DATALAYER)
         assert said == "Deleted cloud-1 from your Datalayer account's record."
         assert asked == [
-            ("DELETE", "/api/ai-agents/v1/apps/sessions/cloud-1", "Bearer the-token")
+            ("DELETE", "/api/ai-agents/v1/agents/sessions/cloud-1", "Bearer the-token")
         ]
         # Its refusals, in ai-agents' sentence.
         with pytest.raises(command.SessionsRefused, match="Pause it or end it first"):
@@ -809,10 +809,10 @@ def test_delete_without_a_uid_goes_through_every_session_and_asks_each() -> None
     from agent_runtimes.commands import sessions as command
 
     rows = [
-        Paused("01-a", "agent", "chat-agent", "A", ON_THIS_MACHINE, "file", ""),
-        Paused("01-b", "agent", "chat-agent", "B", ON_DATALAYER, "record", ""),
-        Paused("01-c", "agent", "chat-agent", "C", ON_DATALAYER, "record", ""),
-        Paused("01-d", "agent", "chat-agent", "D", ON_THIS_MACHINE, "file", ""),
+        Paused("01-a", "runtime-agent", "chat-agent", "A", ON_THIS_MACHINE, "file", ""),
+        Paused("01-b", "runtime-agent", "chat-agent", "B", ON_DATALAYER, "record", ""),
+        Paused("01-c", "runtime-agent", "chat-agent", "C", ON_DATALAYER, "record", ""),
+        Paused("01-d", "runtime-agent", "chat-agent", "D", ON_THIS_MACHINE, "file", ""),
     ]
     answers = {
         "01-a": command.DELETE_YES,
@@ -853,7 +853,7 @@ def test_stop_ends_the_walk_and_deletes_nothing_more() -> None:
     from agent_runtimes.commands import sessions as command
 
     rows = [
-        Paused(f"01-{n}", "agent", "chat-agent", "T", ON_THIS_MACHINE, "file", "")
+        Paused(f"01-{n}", "runtime-agent", "chat-agent", "T", ON_THIS_MACHINE, "file", "")
         for n in range(3)
     ]
     replies = iter([command.DELETE_YES, command.DELETE_STOP, command.DELETE_YES])

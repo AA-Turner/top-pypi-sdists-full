@@ -1292,7 +1292,7 @@ async fn aborted_partial_batch_reports_completed_files_and_only_id_list_cancella
             },
             None,
             false,
-            true,
+            crate::networking::ReadKind::Specs,
             0,
         );
         tokio::pin!(request);

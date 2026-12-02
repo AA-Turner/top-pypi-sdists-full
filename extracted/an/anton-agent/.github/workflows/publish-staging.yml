@@ -1,0 +1,120 @@
+name: Staging pre-release and publish to PyPI
+
+# On every push to staging: run the tests, cut a PEP 440 rc pre-release
+# (2.YY.M.DD.SEQrcN) and publish it to PyPI (ENG-1159). Resolvers skip
+# pre-releases unless a specifier names one, so prod installs never pick these up.
+#
+# The publish job stays in this top-level file: PyPI Trusted Publishing matches
+# the OIDC claim on this filename. The build pins SETUPTOOLS_SCM_PRETEND_VERSION
+# to the version just minted so a re-run on an already-tagged head does not
+# describe to the older tag.
+#
+# run-tree-ok: PyPI Trusted Publishing binds to this top-level workflow file.
+
+on:
+  push:
+    branches: [staging]
+  workflow_dispatch:
+
+concurrency:
+  group: staging-prerelease-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  unit-tests:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+
+  release:
+    needs: unit-tests
+    # workflow_dispatch can be pointed at any ref; only staging mints rc tags.
+    if: github.ref == 'refs/heads/staging'
+    permissions:
+      contents: write  # tag push + release creation
+    uses: mindsdb/github-actions/.github/workflows/calver-release.yml@main
+    with:
+      calver-major: "2"
+      prerelease: true
+      runs-on: ubuntu-latest
+
+  # The worker image staging scratchpad-controller and the PR environments pull
+  # as minds-anton-scratchpad:staging (ENG-2129).
+  scratchpad-image:
+    needs: release
+    permissions:
+      contents: read
+      id-token: write # the build's ECR role, assumed over OIDC
+    uses: ./.github/workflows/scratchpad-dev-build.yml
+    with:
+      environment: staging
+      version: ${{ needs.release.outputs.version }}
+
+  publish:
+    name: Build and publish pre-release to PyPI
+    needs: release
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write  # required for trusted publisher (OIDC)
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+          fetch-depth: 0  # hatch-vcs needs tags to derive version
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.30"
+          python-version: "3.12"
+
+      - name: Build package
+        env:
+          # A re-run or re-dispatch on an already-tagged head leaves two CalVer
+          # tags on one commit and `git describe` resolves the older one; build
+          # exactly the version the release job minted.
+          SETUPTOOLS_SCM_PRETEND_VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          python scripts/release_contract.py --check
+          uv build
+          python scripts/release_contract.py --check --dist-dir dist
+
+      - name: Verify the wheel with its reviewed dependencies
+        run: |
+          uv venv --python 3.12 /tmp/anton-release
+          uv pip install --python /tmp/anton-release/bin/python --require-hashes --no-deps --only-binary :all: -r anton/release-requirements.txt
+          uv pip install --python /tmp/anton-release/bin/python --no-deps dist/*.whl
+          uv pip check --python /tmp/anton-release/bin/python
+          cd /tmp && /tmp/anton-release/bin/anton --help > /dev/null
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        # Trusted publisher (OIDC) — publish-staging.yml must be registered at
+        # the anton-agent PyPI project's publishing settings (environment: pypi).
+
+  notify:
+    # Alert the eng channel if ANY job in the staging release/publish pipeline
+    # fails.
+    # One job covers both outcomes: a `uses:` job cannot branch on status, so
+    # the aggregate result picks the failed or recovered message, and a
+    # cancelled run stays silent.
+    needs: [unit-tests, release, scratchpad-image, publish]
+    if: ${{ github.ref == 'refs/heads/staging' && !cancelled() && !contains(needs.*.result, 'cancelled') }}
+    permissions:
+      contents: read
+      actions: read  # the prior-run lookup behind the recovery message
+    uses: mindsdb/github-actions/.github/workflows/notify-main-failure.yml@main
+    with:
+      env-name: "staging prerelease"
+      status: ${{ contains(needs.*.result, 'failure') && 'failed' || 'recovered' }}
+      # This publisher only ever runs on staging, so the alert is always
+      # freeze-scoped: reserve release-blocking escalation for the freeze
+      # window rather than paging the eng channel on every midweek failure.
+      # Preserves the policy the shared CI notify applied via
+      # `freeze-scoped: ${{ github.ref_name == 'staging' }}` before this
+      # pipeline took ownership of the alert.
+      freeze-scoped: true
+      runs-on: ubuntu-latest
+    secrets: inherit

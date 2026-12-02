@@ -290,8 +290,9 @@ class filelog(repository.ifilestorage):
         for d in deltas_iter:
             if d.flags & revlog_constants.REVIDX_HASMETA:
                 d.flags &= ~revlog_constants.REVIDX_HASMETA
-                if d.p1 == self.nullid and d.p2 != self.nullid:
-                    d.p1, d.p2 = d.p2, d.p1
+                # same translation as `addrevision`
+                if d.p2 == self.nullid:
+                    d.p1, d.p2 = self.nullid, d.p1
             d.has_filelog_hasmeta_flag = False
             yield d
 
@@ -380,11 +381,9 @@ class filelog(repository.ifilestorage):
         2-tuple of the source filename and node.
         """
         rev = self.rev(node)
-        if (
-            self._revlog._format_flags & revlog.FLAG_FILELOG_META
-            and not self.has_meta(node)
-        ):
-            return None
+        if self._revlog._format_flags & revlog_constants.FLAG_FILELOG_META:
+            if not self.has_meta(node):
+                return None
         elif self.parentrevs(rev)[0] != nullrev:
             # When creating a copy or move we set filelog parents to null,
             # because contents are probably unrelated and making a delta

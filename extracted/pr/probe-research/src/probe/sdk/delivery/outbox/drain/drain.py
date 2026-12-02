@@ -32,6 +32,7 @@ def drain(
     priority_runs: "set | frozenset | None" = None,
     set_best_effort_aside: bool = False,
     senders: "SenderClients | None" = None,
+    should_take_unreported: bool = False,
     _include_receipts: bool = True,
 ) -> DrainReport:
     """Deliver queued ops, FIFO within each run and runs round-robin (plan 1.6); one pass per
@@ -45,7 +46,8 @@ def drain(
     ``priority_runs``: runs a `finish()` is waiting on (R2): their lanes go first.
     ``set_best_effort_aside``: the worker's passes only (it lets held writes out again): a failing
     best-effort write leaves its run's line at once instead of holding it (`outbox/held`).
-    ``senders``: the worker's `SenderClients`, kept across passes (I13); without one a pass builds
+    ``should_take_unreported``: the worker's passes only (D1): count and clear the waiting room's and torn
+    files' dead letters, since only the worker sends `outbox.drained`. ``senders``: the worker's `SenderClients`, kept across passes (I13); without one a pass builds
     its own and closes them at its end. ``client_factory``: tests. ``on_error`` may raise to keep
     the op as it was; ``on_delivered`` runs after a delivery is durable and cannot fail it.
     DESIGN.md has the full contract."""
@@ -69,6 +71,7 @@ def drain(
                 priority_runs=priority_runs,
                 set_best_effort_aside=set_best_effort_aside,
                 senders=senders,
+                should_take_unreported=should_take_unreported,
             )
     options = DrainOptions(
         run_ref=run_ref,
@@ -85,6 +88,7 @@ def drain(
         priority_runs=priority_runs,
         set_best_effort_aside=set_best_effort_aside,
         senders=senders,
+        should_take_unreported=should_take_unreported,
     )
     return DrainPass(journal, options).run()
 
@@ -107,6 +111,7 @@ def _drain_namespaces(
     priority_runs=None,
     set_best_effort_aside=False,
     senders=None,
+    should_take_unreported=False,
 ) -> DrainReport:
     """One pass per namespace (the root queue and its credential queues), reports summed."""
     combined = DrainReport()
@@ -139,6 +144,7 @@ def _drain_namespaces(
             priority_runs=priority_runs,
             set_best_effort_aside=set_best_effort_aside,
             senders=senders,
+            should_take_unreported=should_take_unreported,
             _include_receipts=False,
         )
         _add_part_report(combined, part)
@@ -177,6 +183,7 @@ def _add_part_report(combined: DrainReport, part: DrainReport) -> None:
     combined.coalesced += part.coalesced
     combined.skipped += part.skipped
     combined.dead_letter_records.extend(part.dead_letter_records)
+    combined.retried_letter_records.extend(part.retried_letter_records)
     combined.progressed_runs |= part.progressed_runs
     combined.busy_runs |= part.busy_runs
     for reason, counts in part.set_aside.items():
@@ -220,6 +227,7 @@ class DrainOptions:
     priority_runs: "set | frozenset | None" = None
     set_best_effort_aside: bool = False
     senders: "SenderClients | None" = None
+    should_take_unreported: bool = False
 
 
 if TYPE_CHECKING:
@@ -447,6 +455,13 @@ class DrainPass(_DrainPassParts):
             # this pass cleared the list (clear_auth_block) and writing back the one read at
             # the start undid it (#2041 re-review).
             previous = Journal.read_status(journal.dir, include_receipts=False, keep_idle_refusals=True) or {}
+            # D1: the waiting room's and torn files' dead letters (any process) join the report
+            # of the worker's pass, the one that sends `outbox.drained`; taken under this lock so
+            # each counts once. Any other drain leaves them flagged for it.
+            if self.options.should_take_unreported:
+                unreported = journal.take_unreported_dead_letters()
+                report.dead_lettered += len(unreported)
+                report.dead_letter_records.extend(unreported)
             on_disk = previous.get(StatusField.REFUSED_FINGERPRINTS) or {}
             if not isinstance(on_disk, dict):
                 on_disk = {}
@@ -467,7 +482,7 @@ class DrainPass(_DrainPassParts):
                     **{fp: at for fp, at in self.refused_now.items() if fp not in cleared},
                 },
                 last_error=(report.errors[-1] if report.errors else self.held_note),
-                new_dead_letters=report.dead_letter_records,
+                new_dead_letters=report.dead_letter_records + report.retried_letter_records,
             )
 from probe.sdk.delivery.journal.item_locks import _try_lock  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.journal import Journal  # noqa: E402 -- pieces need each other; the front door loads this one first

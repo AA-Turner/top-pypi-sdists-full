@@ -6,14 +6,12 @@ use super::remote_config_value_hydrator::RemoteConfigValueHydrator;
 #[cfg(test)]
 use super::response_format::{SpecsResponseFormat, get_specs_response_format};
 use crate::data_store_interface::ENABLE_DCS_ZSTD_DATASTORE_FLAG;
-use crate::networking::HttpMethod;
-use crate::networking::retry::{
-    PrimaryOutcome, RefreshFailureTracker, RetryPolicy, retryable_network_error,
-};
+use crate::networking::retry::{PrimaryOutcome, RefreshFailureTracker, RetryPolicy};
 use crate::networking::{
     DEFAULT_CDN_SPECS_URL, NetworkClient, NetworkError, RequestArgs, ResponseData, api_from_url,
     config_specs_url,
 };
+use crate::networking::{HttpMethod, ReadKind};
 use crate::observability::ops_stats::{OPS_STATS, OpsStatsForInstance};
 use crate::observability::sdk_errors_observer::ErrorBoundaryEvent;
 use crate::sdk_diagnostics::diagnostics::ContextType;
@@ -141,28 +139,6 @@ impl StatsigHttpSpecsAdapter {
         }
     }
 
-    fn network_retry_limit(&self, error: &NetworkError) -> Option<u32> {
-        // A successful status with a failed body read had no primary retry before this policy.
-        retryable_network_error(error).then_some(
-            if error
-                .status_code()
-                .is_some_and(|status| (200..300).contains(&status))
-            {
-                self.foreground_retry_policy.attempts
-            } else {
-                u32::MAX
-            },
-        )
-    }
-
-    fn retry_limit(&self, error: &StatsigErr) -> Option<u32> {
-        match error {
-            StatsigErr::NetworkError(error) => self.network_retry_limit(error),
-            StatsigErr::SerializationError(_) => Some(self.foreground_retry_policy.attempts),
-            _ => None,
-        }
-    }
-
     #[must_use]
     pub fn new(
         sdk_key: &str,
@@ -279,7 +255,12 @@ impl StatsigHttpSpecsAdapter {
                                 .map_err(|(error, _)| error)
                             }
                         },
-                        |error| self.network_retry_limit(error),
+                        |error| {
+                            self.network.network_retry_decision(
+                                error,
+                                self.foreground_retry_policy.attempts,
+                            )
+                        },
                         |_| false,
                         || NetworkError::ShutdownError(self.specs_url.clone()),
                     )
@@ -305,7 +286,14 @@ impl StatsigHttpSpecsAdapter {
         let requested_deltas = request_args.deltas_enabled;
         let response = self
             .network
-            .request_once(HttpMethod::GET, request_args, None, false, true, index)
+            .request_once(
+                HttpMethod::GET,
+                request_args,
+                None,
+                false,
+                ReadKind::Specs,
+                index,
+            )
             .await
             .map_err(|error| (error, requested_deltas))?;
         Ok(NetworkResponse {
@@ -357,7 +345,10 @@ impl StatsigHttpSpecsAdapter {
                                 Ok(response)
                             }
                         },
-                        |error| self.retry_limit(error),
+                        |error| {
+                            self.network
+                                .read_retry_decision(error, self.foreground_retry_policy.attempts)
+                        },
                         |_| false,
                         || {
                             StatsigErr::NetworkError(NetworkError::ShutdownError(
@@ -547,7 +538,10 @@ impl StatsigHttpSpecsAdapter {
                         }
                     }
                 },
-                |error| self.retry_limit(error),
+                |error| {
+                    self.network
+                        .read_retry_decision(error, self.foreground_retry_policy.attempts)
+                },
                 |outcome| {
                     let eligible = self
                         .background_sync_failure_count

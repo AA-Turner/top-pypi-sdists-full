@@ -1,0 +1,929 @@
+"""
+Configuration utilities for the pyramids package.
+
+This module exposes helpers to:
+- Configure application logging with colored console output.
+- Load package configuration from YAML.
+- Initialize GDAL/OGR (errors routed to Python logging).
+- Discover and export environment variables (e.g., GDAL_DRIVER_PATH) across platforms.
+
+Logging is **opt-in**. Importing pyramids runs `Config()` with no `level`, which
+attaches a `logging.NullHandler` to the `"pyramids"` logger and nothing else — the
+root logger is never touched, no handler is installed on it, and nothing is printed.
+In that state pyramids' records propagate normally, so `logging.basicConfig()` (or
+any other host configuration) picks them up.
+
+Passing an explicit level (`Config(level="INFO")`) instead hands the namespace to
+pyramids: it installs the coloured console handler, the optional file handler, and
+sets `propagate = False` on the `"pyramids"` logger so records are not *also*
+emitted by the host's root handlers. Choose one or the other — either configure
+logging yourself and leave `level` unset, or let pyramids own its namespace.
+
+Examples:
+- Set up logging and route GDAL errors into Python logging
+
+    ```python
+
+    >>> from pyramids.base.config import Config
+    >>> cfg = Config(level="DEBUG")  # doctest: +SKIP
+    >>> # - Creates a colored console handler and optionally a file handler
+    >>> # - Installs a GDAL error handler that forwards messages to logging
+
+    ```
+
+- Load configuration values from the default config.yaml
+
+    ```python
+
+    >>> from pyramids.base.config import Config
+    >>> cfg = Config(level="WARNING")  # doctest: +SKIP
+    >>> settings = cfg.settings  # doctest: +SKIP
+    >>> isinstance(settings, dict)  # doctest: +SKIP
+    True
+
+    ```
+
+See Also:
+- Config: Main entry point to configure logging and GDAL.
+- LoggerManager: Internal helper that performs logging configuration.
+- ColorFormatter: Adds ANSI colors to console logs.
+"""
+
+from __future__ import annotations
+
+import copy as _copy
+import logging
+import os
+import site
+import sys
+import threading
+from pathlib import Path
+from typing import Any, cast
+
+import yaml
+from osgeo import gdal, ogr
+
+from pyramids import __path__ as root_path
+from pyramids.base._bootstrap import gdal_env_is_host_managed
+from pyramids.base._gdal_plugins import companion_plugin_dirs, compose_driver_path
+from pyramids.base.remote import redact_credentials
+
+PACKAGE_LOGGER_NAME = "pyramids"
+"""Logger namespace pyramids configures. Never the root logger — a library that
+adds handlers to root hijacks logging for the whole host application."""
+
+_GDAL_LOGGER_NAME = f"{__name__}.gdal"
+
+_OWNED_HANDLER_FLAG = "_pyramids_owned"
+"""Marks a handler pyramids installed, so it never reconfigures a host's own."""
+
+_NOISY_THIRD_PARTY_LOGGERS = (
+    "fiona",
+    "rasterio",
+    "shapely",
+    "matplotlib",
+    "urllib3",
+    "osgeo",
+)
+"""Third-party loggers pinned to WARNING when a caller opts into pyramids logging."""
+
+_gdal_error_handler_lock = threading.Lock()
+"""Serialises installation of the GDAL error handler.
+
+`gdal.SetErrorHandler` is itself idempotent, so this only stops two threads
+racing through `_set_error_handler` from interleaving inside GDAL.
+"""
+
+
+def _gdal_error_handler(err_class, err_num, err_msg):
+    """Route a GDAL error onto the `pyramids.base.config.gdal` logger.
+
+    Module-level (not a closure) so it is a stable, importable object: the
+    once-only install guard needs a single identity, and tests can invoke it
+    directly instead of fishing it out of a patched `gdal.PushErrorHandler`.
+
+    GDAL quotes the offending path in its message, and a `/vsicurl?` source
+    carries its credentials there (see
+    :func:`pyramids.stac._vrt._embed_source_options`), so the text is scrubbed
+    by :func:`~pyramids.base.remote.redact_credentials` first.
+
+    Note:
+        With `gdal.UseExceptions()` active — which pyramids enables at import —
+        GDAL routes *warnings* neither to a Python exception nor to a handler
+        installed with `gdal.SetErrorHandler`; it prints them to stderr. So this
+        handler covers the paths that reach it (a caller who disables
+        exceptions, and errors raised through the bindings) but is not what
+        keeps a credential out of a failed VRT source open — that is
+        `pyramids.stac._vrt._build_vrt`, which *pushes* a redacting handler for
+        the duration of the build.
+
+    Args:
+        err_class (int): GDAL error class (`gdal.CE_*`).
+        err_num (int): GDAL error number.
+        err_msg (str): The message text.
+    """
+    log = logging.getLogger(_GDAL_LOGGER_NAME)
+    if isinstance(err_msg, str):
+        err_msg = redact_credentials(err_msg)
+    try:
+        # Anything below CE_Warning -- CE_None (0) and CE_Debug (1) -- goes to stdout
+        # rather than the logger. That is why there is no CE_Debug branch below: it
+        # would be unreachable, since this test already swallows the class.
+        if err_class is not None and err_class < getattr(gdal, "CE_Warning", 2):
+            print(f"GDAL error (class {err_class}, number {err_num}): {err_msg}")
+        elif err_class == gdal.CE_Warning:
+            log.warning(f"GDAL[{err_num}] {err_msg}")
+        elif err_class == gdal.CE_Failure:
+            log.error(f"GDAL[{err_num}] {err_msg}")
+        elif err_class == gdal.CE_Fatal:
+            log.critical(f"GDAL[{err_num}] {err_msg}")
+        else:
+            log.error(f"GDAL(class={err_class}, code={err_num}) {err_msg}")
+    except Exception:
+        # Fallback to error level if mapping fails for any reason
+        log.error(f"GDAL(class={err_class}, code={err_num}) {err_msg}")
+
+
+class ColorFormatter(logging.Formatter):
+    """Formatter that adds ANSI colors to the log level name for console output.
+
+    This formatter wraps the levelname (e.g., INFO, WARNING) with an ANSI color
+    escape sequence appropriate for the record's level. It is intended for
+    console handlers and leaves the message text untouched.
+
+    Examples:
+    - Demonstrate how the formatter colors the levelname
+
+        ```python
+        >>> import logging
+        >>> from pyramids.base.config import ColorFormatter  # doctest: +SKIP
+        >>> logger = logging.getLogger("example.color")
+        >>> handler = logging.StreamHandler()
+        >>> handler.setFormatter(ColorFormatter("%(levelname)s - %(message)s"))
+        >>> logger.addHandler(handler)
+        >>> logger.setLevel(logging.INFO)
+        >>> logger.info("hello")  # doctest: +SKIP
+        INFO - hello
+
+        ```
+
+    See Also:
+        - Config.setup_logging: Uses this formatter for console logging.
+    """
+
+    RESET = "\x1b[0m"
+    LEVEL_COLORS = {
+        logging.DEBUG: "\x1b[36m",  # Cyan
+        logging.INFO: "\x1b[32m",  # Green
+        logging.WARNING: "\x1b[33m",  # Yellow
+        logging.ERROR: "\x1b[31m",  # Red
+        logging.CRITICAL: "\x1b[35m",  # Magenta
+    }
+
+    def format(self, record: logging.LogRecord) -> str:
+        """Format a log record by applying a color to its level name.
+
+        Args:
+            record (logging.LogRecord): The log record to format.
+
+        Returns:
+            str: The formatted message where the levelname is wrapped in an ANSI
+                color escape sequence suitable for consoles.
+
+        Raises:
+            None: This method does not raise exceptions on its own.
+
+        Examples:
+        - Use the formatter with a logger to colorize level names
+
+            ```python
+
+            >>> import logging
+            >>> from pyramids.base.config import ColorFormatter
+            >>> handler = logging.StreamHandler()
+            >>> handler.setFormatter(ColorFormatter('%(levelname)s - %(message)s'))
+            >>> logger = logging.getLogger('example.color.format')
+            >>> _ = [logger.removeHandler(h) for h in list(logger.handlers)]
+            >>> logger.addHandler(handler)
+            >>> logger.setLevel(logging.WARNING)
+            >>> logger.warning('warn')  # doctest: +SKIP
+
+            ```
+        """
+        colored = _copy.copy(record)
+        color = self.LEVEL_COLORS.get(record.levelno, "")
+        colored.levelname = f"{color}{record.levelname}{self.RESET}"
+        return super().format(colored)
+
+
+class LoggerManager:
+    """Encapsulates logging setup and GDAL error handler installation for Pyramids.
+
+    This helper centralizes all logging-related concerns so that the public
+    configuration class can remain small. It configures a colored console handler,
+    an optional file handler, and redirects GDAL errors to the logging subsystem.
+
+    Everything it configures lives under the :data:`PACKAGE_LOGGER_NAME`
+    (`"pyramids"`) namespace. The root logger is never modified: a library that
+    adds a handler to root, or calls `root.setLevel(...)`, silently reconfigures
+    logging for the entire host application.
+
+    Handler installation is **opt-in**. With `level=None` (the default, and what
+    the package import uses) the manager only attaches a `logging.NullHandler`
+    and installs the GDAL error bridge; nothing is printed and no level is
+    changed. Pass an explicit level to get the coloured console handler.
+
+    Examples:
+    - Basic usage to configure logging and register the GDAL error handler
+
+        ```python
+
+        >>> from pyramids.base.config import LoggerManager
+        >>> _ = LoggerManager(level="INFO")  # doctest: +SKIP
+        >>> # - Creates a console handler with colorized levels
+        >>> # - Optionally creates a file handler when log_file is provided
+        >>> # - Installs a GDAL error handler that forwards messages to logging
+
+        ```
+
+    See Also:
+        - ColorFormatter: Used by the console handler for colored levels.
+        - Config.setup_logging: Public API that delegates to this class.
+    """
+
+    FMT = "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
+    DATE_FMT = "%Y-%m-%d %H:%M:%S"
+    LEVELS = ["FATAL", 'CRITICAL', 'ERROR', 'WARNING', 'INFO', 'DEBUG']
+
+    def __init__(
+        self,
+        level: int | str | None = None,
+        log_file: str | Path | None = None,
+        quiet_third_party: bool = False,
+    ):
+        """Create a LoggerManager and configure logging.
+
+        Args:
+            level (int | str | None, optional): Logging level as an int (e.g., logging.INFO)
+                or as a case-insensitive string ("DEBUG", "INFO", ...). `None` — the default —
+                installs no handlers and changes no level, leaving log configuration entirely
+                to the host application.
+            log_file (str | pathlib.Path | None, optional): Optional path to a log file to
+                also write logs to. Ignored when `level` is None. Defaults to None.
+            quiet_third_party (bool, optional): Pin the loggers in
+                :data:`_NOISY_THIRD_PARTY_LOGGERS` to WARNING. Off by default: those are
+                other libraries' loggers, and silently reverting a host that deliberately
+                set, say, matplotlib to DEBUG is not pyramids' call to make. Ignored when
+                `level` is None.
+
+        Raises:
+            ValueError: If an invalid level string is provided (e.g., "VERBOS").
+
+        Examples:
+        - Configure logging at DEBUG level and write to a file
+
+            ```python
+
+            >>> from pyramids.base.config import LoggerManager
+            >>> _ = LoggerManager(level="DEBUG", log_file="pyramids.log")  # doctest: +SKIP
+
+            ```
+        """
+        self._setup_logging(
+            level=level, log_file=log_file, quiet_third_party=quiet_third_party
+        )
+        self._set_error_handler()
+
+    def _normalize_level(self, level: int | str) -> int:
+        """Coerce a level name (case-insensitive) or int to a logging level int."""
+        if isinstance(level, str):
+            if level.upper() not in self.LEVELS:
+                raise ValueError(f"Invalid log level: {level}")
+            level = getattr(logging, level.upper(), logging.INFO)
+        return level
+
+    @staticmethod
+    def _existing_handlers(
+        package_logger: logging.Logger,
+    ) -> tuple[logging.Handler | None, set[Path]]:
+        """Return pyramids' own console handler (if any) and its file-handler paths.
+
+        Only handlers pyramids installed are considered. A host is entitled to
+        attach its own handler to the `"pyramids"` logger -- that is the canonical
+        way to customise a library's output -- and reconfiguring its level or
+        swapping its formatter for the coloured console one would silently undo
+        that.
+        """
+        console_handler: logging.Handler | None = None
+        file_paths: set[Path] = set()
+        for h in package_logger.handlers:
+            if not getattr(h, _OWNED_HANDLER_FLAG, False):
+                continue
+            if isinstance(h, logging.StreamHandler) and not isinstance(
+                h, logging.FileHandler
+            ):
+                console_handler = h
+            if isinstance(h, logging.FileHandler):
+                try:
+                    file_paths.add(Path(h.baseFilename))
+                except Exception:
+                    pass  # nosec B110
+        return console_handler, file_paths
+
+    def _ensure_console_handler(
+        self,
+        package_logger: logging.Logger,
+        console_handler: logging.Handler | None,
+        level: int,
+    ) -> None:
+        """Add a coloured console handler, or update the existing one's level/format."""
+        if console_handler is None:
+            console_handler = logging.StreamHandler()
+            setattr(console_handler, _OWNED_HANDLER_FLAG, True)
+            console_handler.setLevel(level)
+            console_handler.setFormatter(
+                ColorFormatter(fmt=self.FMT, datefmt=self.DATE_FMT)
+            )
+            package_logger.addHandler(console_handler)
+        else:
+            console_handler.setLevel(level)
+            if not isinstance(console_handler.formatter, ColorFormatter):
+                console_handler.setFormatter(
+                    ColorFormatter(fmt=self.FMT, datefmt=self.DATE_FMT)
+                )
+
+    def _ensure_file_handler(
+        self,
+        package_logger: logging.Logger,
+        log_file: str | Path | None,
+        level: int,
+        existing_paths: set[Path],
+    ) -> None:
+        """Add a file handler for ``log_file`` if requested and not already present."""
+        if log_file is not None:
+            log_file_path = Path(log_file)
+            if log_file_path not in existing_paths:
+                fh = logging.FileHandler(log_file_path, encoding="utf-8")
+                setattr(fh, _OWNED_HANDLER_FLAG, True)
+                fh.setLevel(level)
+                fh.setFormatter(logging.Formatter(fmt=self.FMT, datefmt=self.DATE_FMT))
+                package_logger.addHandler(fh)
+
+    def _setup_logging(
+        self,
+        level: int | str | None = None,
+        log_file: str | Path | None = None,
+        quiet_third_party: bool = False,
+    ) -> None:
+        """Configure the `"pyramids"` logger, or leave logging alone when `level` is None.
+
+        Args:
+            level (int | str | None, optional): Logging level as an int or one of
+                "FATAL", "CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG" (case-insensitive).
+                `None` (default) installs only a `NullHandler`: no level change, no console
+                handler, no output — the host application keeps full control of logging.
+            log_file (str | pathlib.Path | None, optional): Optional path to a log file to
+                write logs to in addition to console output. If None, no file is used.
+            quiet_third_party (bool, optional): Pin the loggers in
+                :data:`_NOISY_THIRD_PARTY_LOGGERS` to WARNING. Off by default.
+
+        Returns:
+            None: This method configures the `"pyramids"` logger in-place. The root
+                logger is never modified. When it installs a handler it also sets
+                `propagate = False` on that logger, so records are not emitted a
+                second time by a host that configured root logging.
+
+        Raises:
+            ValueError: If an invalid level string is provided.
+            OSError: If the file handler cannot be created (e.g., invalid path or permissions).
+
+        Examples:
+        - Configure only console logging at WARNING level
+            ```python
+            >>> from pyramids.base.config import LoggerManager
+            >>> _ = LoggerManager(level="WARNING")  # doctest: +SKIP
+
+            ```
+
+        - Configure console and file logging
+            ```python
+            >>> from pyramids.base.config import LoggerManager
+            >>> _ = LoggerManager(level="INFO", log_file="pyramids.log")  # doctest: +SKIP
+
+            ```
+
+        See Also:
+            ColorFormatter: Colorizes level names for console output.
+        """
+        package_logger = logging.getLogger(PACKAGE_LOGGER_NAME)
+        # A NullHandler on the package root keeps the "No handlers could be found"
+        # warning away without emitting anything or claiming a format.
+        if not any(isinstance(h, logging.NullHandler) for h in package_logger.handlers):
+            package_logger.addHandler(logging.NullHandler())
+
+        if level is None:
+            # Handing the namespace back: drop the handlers pyramids installed and
+            # restore propagation, so `Config()` after a `Config(level=...)` returns
+            # to "the host owns logging" rather than leaving the opt-in state stuck
+            # for the life of the process.
+            owned = [
+                handler
+                for handler in package_logger.handlers
+                if getattr(handler, _OWNED_HANDLER_FLAG, False)
+            ]
+            for handler in owned:
+                package_logger.removeHandler(handler)
+                handler.close()
+            package_logger.propagate = True
+        else:
+            level = self._normalize_level(level)
+            package_logger.setLevel(level)
+
+            console_handler, file_handler_exists_for = self._existing_handlers(
+                package_logger
+            )
+            self._ensure_console_handler(package_logger, console_handler, level)
+            self._ensure_file_handler(
+                package_logger, log_file, level, file_handler_exists_for
+            )
+            # pyramids now owns a handler for this namespace, so stop the records
+            # from also reaching the host's root handlers -- otherwise every
+            # pyramids line is formatted twice for the (very common) application
+            # that called `logging.basicConfig()`. Reversible: `Config()` with no
+            # level restores propagation (see the branch above), so a downstream
+            # test suite is not stuck with `caplog` capturing nothing.
+            package_logger.propagate = False
+
+            if quiet_third_party:
+                for noisy in _NOISY_THIRD_PARTY_LOGGERS:
+                    logging.getLogger(noisy).setLevel(logging.WARNING)
+
+            # Announce configuration via the module logger so tests can assert on it.
+            # DEBUG, not INFO: an INFO line here is printed by every caller that opts
+            # into logging, and used to be printed by a bare `import pyramids`.
+            logging.getLogger(__name__).debug("Logging is configured.")
+
+    @staticmethod
+    def _set_error_handler() -> None:
+        """Install the GDAL→logging error bridge for the whole process.
+
+        The handler maps GDAL error classes to Python logging levels. Messages below
+        CE_Warning are printed to stdout to preserve expected behaviors in some
+        GDAL workflows and tests.
+
+        Uses `gdal.SetErrorHandler`, not `gdal.PushErrorHandler`. The push variant
+        maps to `CPLPushErrorHandlerEx`, which pushes onto GDAL's **per-thread**
+        error context: it stacks on repeated calls (so every `Config()` made GDAL
+        log each error one more time), and it only ever covers the installing
+        thread — a worker thread's warnings fall straight through to GDAL's default
+        stderr handler, bypassing the `pyramids.base.config.gdal` logger. Verified
+        empirically: with a pushed handler, an error raised on a second thread is
+        not delivered to it.
+
+        `SetErrorHandler` replaces rather than stacks and is process-wide, so it is
+        naturally idempotent and covers every thread. The lock only keeps two
+        racing installers from interleaving inside GDAL.
+        """
+        with _gdal_error_handler_lock:
+            gdal.SetErrorHandler(_gdal_error_handler)
+
+
+class Config:
+    """High-level configuration entry point for logging and GDAL environment.
+
+    This class orchestrates:
+    - Loading user/package configuration from YAML.
+    - Configuring Python logging (console with colors, optional file).
+    - Initializing GDAL/OGR and discovering GDAL-related environment variables.
+
+    Args:
+        level (int | str | None, optional): Logging level. `None` (default) leaves logging
+            configuration to the host application — see the module docstring.
+        log_file (str | pathlib.Path | None, optional): Optional path to a file for logs.
+        config_file (str, optional): YAML filename to read from the package's base folder.
+            Defaults to "config.yaml".
+
+    Attributes:
+        config (dict): Parsed configuration values from YAML.
+        logger (logging.Logger): Module logger configured by setup_logging().
+
+    Examples:
+    - Create a configuration with console logging
+
+        ```python
+
+        >>> from pyramids.base.config import Config  # doctest: +SKIP
+        >>> cfg = Config(level="INFO")  # doctest: +SKIP
+        >>> print(cfg.settings)  # doctest: +SKIP
+        {'gdal': {'GDAL_CACHEMAX': '512',
+          'GDAL_PAM_ENABLED': 'YES',
+          'GDAL_VRT_ENABLE_PYTHON': 'YES',
+          'GDAL_TIFF_INTERNAL_MASK': 'NO'},
+         'ogr': {'OGR_SRS_PARSER': 'strict'},
+         'logging': {'level': 'DEBUG',
+          'format': '%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+          'file': 'pyramids.log'}}
+
+        ````
+
+    See Also:
+        - LoggerManager: Implements logging configuration details.
+        - Config.initialize_gdal: Applies GDAL/OGR options and registers drivers.
+    """
+
+    def __init__(
+        self,
+        level: int | str | None = None,
+        log_file: str | Path | None = None,
+        config_file="config.yaml",
+        quiet_third_party: bool = False,
+        manage_gdal_env: bool | None = None,
+    ):
+        """Construct a Config, load YAML, configure logging, and initialize GDAL.
+
+        Args:
+            level (int | str | None, optional):
+                Logging level (e.g., logging.INFO or "DEBUG"). `None` — the default, and
+                what the package import uses — installs no handlers and changes no level,
+                so importing pyramids does not reconfigure the host application's logging.
+            log_file (str | pathlib.Path | None, optional):
+                Optional path to a log file.
+            config_file (str, optional):
+                Name of the YAML configuration file shipped in pyramids/base. Defaults to "config.yaml".
+            quiet_third_party (bool, optional):
+                Pin fiona / rasterio / shapely / matplotlib / urllib3 / osgeo to WARNING.
+                Off by default — those belong to other libraries, and a host that
+                deliberately raised one of them should keep its setting.
+            manage_gdal_env (bool | None, optional):
+                Whether this Config exports the vendored/conda GDAL tree into the
+                process-global environment *variables* (`GDAL_DRIVER_PATH`, `GDAL_DATA`,
+                `PROJ_LIB`, `PATH`). `None` (the default) auto-detects a host via
+                `pyramids.base._bootstrap.gdal_env_is_host_managed`; `True` forces the export;
+                `False` makes this Config skip it. This governs only those four env vars — not
+                `gdal.UseExceptions()` or the YAML `gdal` / `ogr` config options, which always
+                apply. For reliable hands-off in an embedder, set `PYRAMIDS_MANAGE_GDAL_ENV=0`
+                before importing pyramids: the import-time `Config()` runs first, so passing
+                `False` to a later Config cannot undo an export it already performed. See #1588.
+
+        Raises:
+            FileNotFoundError: If the YAML file cannot be found.
+            yaml.YAMLError: If parsing the YAML fails.
+            Exception: Any GDAL-related error if GDAL initialization fails.
+
+        Examples:
+            - Create a configuration with INFO logging
+                ```python
+                >>> from pyramids.base.config import Config  # doctest: +SKIP
+                >>> cfg = Config(level="INFO")  # doctest: +SKIP
+
+                ```
+        """
+        self._manage_gdal_env = manage_gdal_env
+        self.setup_logging(
+            level=level, log_file=log_file, quiet_third_party=quiet_third_party
+        )
+        self.config_file = config_file
+        self.settings = self.load_config()
+        self.initialize_gdal()
+
+    def _should_manage_gdal_env(self) -> bool:
+        """Whether this Config should export the GDAL env, rather than defer to a host.
+
+        The explicit ``manage_gdal_env`` constructor argument wins when set; otherwise the
+        decision falls to :func:`pyramids.base._bootstrap.gdal_env_is_host_managed`
+        (the ``PYRAMIDS_MANAGE_GDAL_ENV`` env var, then host auto-detection). See #1588.
+
+        Returns:
+            bool: ``True`` when pyramids should discover and export the GDAL environment;
+            ``False`` when it must leave ``GDAL_DRIVER_PATH`` / ``GDAL_DATA`` / ``PROJ_LIB`` /
+            ``PATH`` to the host.
+        """
+        # getattr default: a bare instance built via object.__new__ (as some tests do, to call
+        # initialize_gdal without the __init__ side effects) may not have _manage_gdal_env set.
+        manage: bool | None = getattr(self, "_manage_gdal_env", None)
+        if manage is not None:
+            return manage
+        return not gdal_env_is_host_managed()
+
+    def load_config(self) -> dict[str, Any]:
+        """Load configuration from the package YAML file.
+
+        The YAML file is expected to live under pyramids/base/<config_file>.
+
+        Returns:
+            dict[str, Any]: Parsed configuration values.
+
+        Raises:
+            FileNotFoundError: If the configuration file is not found.
+            yaml.YAMLError: If the YAML cannot be parsed.
+
+        Examples:
+            - Load settings and verify the result is a dictionary
+                ```python
+                >>> from pyramids.base.config import Config
+                >>> cfg = Config(config_file="config.yaml")
+                >>> print(cfg.settings)  # doctest: +SKIP
+                {'gdal': {'GDAL_CACHEMAX': '512',
+                  'GDAL_PAM_ENABLED': 'YES',
+                  'GDAL_VRT_ENABLE_PYTHON': 'YES',
+                  'GDAL_TIFF_INTERNAL_MASK': 'NO'},
+                 'ogr': {'OGR_SRS_PARSER': 'strict'},
+                 'logging': {'level': 'DEBUG',
+                  'format': '%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+                  'file': 'pyramids.log'}}
+
+                ```
+        """
+        config_file = Path(root_path[0]) / "base/data" / self.config_file
+        with open(config_file) as file:
+            return cast("dict[str, Any]", yaml.safe_load(file))
+
+    def initialize_gdal(self):
+        """Initialize GDAL/OGR options and register drivers.
+
+        This method:
+        - Enables exceptions in GDAL and OGR.
+        - Applies options from the loaded YAML under keys `gdal` and `ogr`.
+        - Attempts to detect and export the GDAL_DRIVER_PATH using dynamic_env_variables().
+        - Calls gdal.AllRegister() to ensure drivers are available.
+
+        Raises:
+            RuntimeError: If GDAL initialization encounters issues (propagated from GDAL).
+
+        Examples:
+            - Initialize GDAL and then query GDAL_DRIVER_PATH
+                ```python
+                >>> from pyramids.base.config import Config
+                >>> cfg = Config()  # doctest: +SKIP
+                >>> # Depending on the environment, GDAL_DRIVER_PATH may or may not be set
+                >>> _ = cfg.initialize_gdal()  # doctest: +SKIP
+
+                ```
+
+        See Also:
+            - Config.dynamic_env_variables: Locates plugin directories across platforms.
+        """
+        # Enable exceptions so GDAL/OGR raise on error instead of printing to stdout
+        gdal.UseExceptions()
+        ogr.UseExceptions()
+        # Apply GDAL/OGR options from configuration
+        for key, value in self.settings.get("gdal", {}).items():
+            gdal.SetConfigOption(key, value)
+        for key, value in self.settings.get("ogr", {}).items():
+            gdal.SetConfigOption(key, value)
+
+        # When a host application already owns GDAL (see _should_manage_gdal_env / #1588),
+        # skip discovery and export entirely so GDAL_DRIVER_PATH / GDAL_DATA / PROJ_LIB / PATH
+        # stay exactly as the host set them. Standalone installs take the managed branch below.
+        if self._should_manage_gdal_env():
+            # Captured BEFORE discovery, because dynamic_env_variables() writes
+            # GDAL_DRIVER_PATH itself as a side effect of exporting a conda/system tree's
+            # GDAL_DATA + PATH. This is the value the process actually inherited (on a
+            # platform wheel, the bundled dir _bootstrap already forced).
+            inherited_driver_path = os.environ.get("GDAL_DRIVER_PATH")
+            keep_env = os.environ.get("PYRAMIDS_KEEP_GDAL_ENV") == "1"
+            discovered_plugins_path = self.dynamic_env_variables()
+
+            # The LAST write of GDAL_DRIVER_PATH, composed from every directory that may hold
+            # plugins. Previously _bootstrap forced the bundled dir and then
+            # dynamic_env_variables() overwrote it with a conda dir whenever CONDA_PREFIX was
+            # set, silently undoing the #465 fix for a wheel installed into an activated conda
+            # env. Both are inputs to the composition now, bundled first.
+            #
+            # It is not the only write: _bootstrap, _export_gdal_library_env and
+            # _probe_posix_plugins each assign the variable too, the last two as a side effect
+            # of the discovery call above. This write runs after all of them and therefore
+            # decides what GDAL reads -- but only if it happens, which is why the empty case
+            # below clears rather than falls through.
+            driver_path = compose_driver_path(
+                bundled=self._bundled_plugin_dir(),
+                companions=companion_plugin_dirs(),
+                discovered=discovered_plugins_path,
+                inherited=inherited_driver_path,
+                keep_env=keep_env,
+            )
+            if driver_path:
+                os.environ["GDAL_DRIVER_PATH"] = driver_path
+                gdal.SetConfigOption("GDAL_DRIVER_PATH", driver_path)
+                self.logger.debug(f"GDAL_DRIVER_PATH composed as: {driver_path}")
+            elif not keep_env:
+                # `None` means not one candidate directory exists, so anything discovery left
+                # in the environment points nowhere. Leaving it there handed GDAL a path the
+                # composition had already rejected. PYRAMIDS_KEEP_GDAL_ENV=1 is exempt: the
+                # user asked for their value to stand, even if we cannot make sense of it.
+                #
+                # Both stores must be cleared. GDAL resolves the setting through
+                # CPLGetConfigOption, which consults config options set by CPLSetConfigOption
+                # BEFORE the environment, so popping only os.environ leaves a value written by
+                # an earlier Config() in this process still in force -- and the test suite, and
+                # any host calling Config(level=...) after import, construct more than one.
+                #
+                # Logged because os.environ is shared: it is what every subprocess the host
+                # spawns inherits, and fiona/rasterio read it without going through this
+                # composition. Removing a value the user set is a surprising thing for a
+                # library to do silently, so it is at least traceable.
+                removed = os.environ.pop("GDAL_DRIVER_PATH", None)
+                gdal.SetConfigOption("GDAL_DRIVER_PATH", None)
+                if removed:
+                    self.logger.debug(
+                        "cleared GDAL_DRIVER_PATH=%r: no directory on it exists",
+                        removed,
+                    )
+        else:
+            self.logger.debug(
+                "host-managed GDAL env: left GDAL_DRIVER_PATH/GDAL_DATA/PROJ_LIB/PATH untouched"
+            )
+        gdal.AllRegister()
+
+    @staticmethod
+    def _bundled_plugin_dir() -> Path | None:
+        """Return the platform wheel's bundled GDAL plugin directory, if it ships one.
+
+        Present only on the wheels built through the conda-extract and vcpkg models, which
+        ship `gdal_netCDF`/`gdal_HDF5`/… as loadable plugins. The from-source Linux wheels
+        compile the same drivers into libgdal, so the directory does not exist there and
+        there is nothing to put at the front of the path.
+
+        Returns:
+            pathlib.Path | None: ``pyramids/_data/gdalplugins`` when it exists, else ``None``.
+        """
+        plugin_dir = Path(root_path[0]) / "_data" / "gdalplugins"
+        return plugin_dir if plugin_dir.is_dir() else None
+
+    def _prepend_to_path(self, library_bin_path: Path) -> None:
+        """Prepend ``library_bin_path`` to ``PATH`` (fixes Windows error 126 loading plugins)."""
+        if library_bin_path.exists():
+            current_path = os.environ.get("PATH", "")
+            bin_str = str(library_bin_path)
+            path_parts = current_path.split(os.pathsep) if current_path else []
+            if bin_str not in path_parts:
+                os.environ["PATH"] = bin_str + (
+                    os.pathsep + current_path if current_path else ""
+                )
+                self.logger.debug(f"Prepended to PATH: {bin_str}")
+        else:
+            self.logger.debug(f"Library bin path not found at: {library_bin_path}")
+
+    def _set_env_path(self, env_name: str, path: Path, not_found_label: str) -> None:
+        """Set ``os.environ[env_name]`` to ``path`` if it exists and differs; log otherwise."""
+        if path.exists():
+            if os.environ.get(env_name) != str(path):
+                os.environ[env_name] = str(path)
+                self.logger.debug(f"{env_name} set to: {path}")
+        else:
+            self.logger.debug(f"{not_found_label} path not found at: {path}")
+
+    def _export_gdal_library_env(self, library_root: Path) -> Path | None:
+        """Export GDAL env vars from a conda-style ``Library`` tree; return its plugins dir.
+
+        One implementation of the four GDAL-bootstrap steps, shared by the Conda branch
+        (``CONDA_PREFIX/Library``) and the Windows site-packages probe (a ``Library`` tree
+        found inside ``site-packages``). Both layouts are identical under ``Library/``, so
+        only the root differs:
+
+        - set ``GDAL_DRIVER_PATH`` to ``lib/gdalplugins`` when it exists,
+        - prepend ``bin`` to ``PATH`` (deduped; fixes Windows error 126 loading plugins),
+        - set ``GDAL_DATA`` from ``share/gdal`` and ``PROJ_LIB`` from ``share/proj`` when present.
+
+        Args:
+            library_root (pathlib.Path): A conda-style ``Library`` directory.
+
+        Returns:
+            pathlib.Path | None: The ``lib/gdalplugins`` directory if it exists, else None.
+        """
+        gdal_plugins_path = library_root / "lib" / "gdalplugins"
+        plugins_exist = gdal_plugins_path.exists()
+        if plugins_exist:
+            os.environ["GDAL_DRIVER_PATH"] = str(gdal_plugins_path)
+            self.logger.debug(f"GDAL_DRIVER_PATH set to: {gdal_plugins_path}")
+        else:
+            self.logger.debug(
+                f"GDAL plugins path not found at: {gdal_plugins_path}. Please check your GDAL installation."
+            )
+
+        # Ensure dependent DLLs are on PATH (fixes error 126 on Windows when loading plugins like HDF5)
+        self._prepend_to_path(library_root / "bin")
+
+        # Optionally set GDAL_DATA and PROJ_LIB if available
+        self._set_env_path("GDAL_DATA", library_root / "share" / "gdal", "GDAL data")
+        self._set_env_path("PROJ_LIB", library_root / "share" / "proj", "PROJ lib")
+
+        return gdal_plugins_path if plugins_exist else None
+
+    def set_env_conda(self) -> Path | None:
+        """Set GDAL-related environment variables in a Conda environment.
+
+        Looks up the active Conda environment (via CONDA_PREFIX) and configures, through
+        the shared :meth:`_export_gdal_library_env` helper:
+        - GDAL_DRIVER_PATH (if Library/lib/gdalplugins exists)
+        - PATH (prepends Library/bin so dependent DLLs can be found)
+        - GDAL_DATA and PROJ_LIB (if their directories exist)
+
+        Returns:
+            pathlib.Path | None: The GDAL plugins path if found, else None.
+
+        Examples:
+            - Configure environment variables when running inside Conda
+                ```python
+                >>> from pyramids.base.config import Config  # doctest: +SKIP
+                >>> cfg = Config()  # doctest: +SKIP
+                >>> _ = cfg.set_env_conda()  # doctest: +SKIP
+
+                ```
+        """
+        conda_prefix = os.getenv("CONDA_PREFIX")
+        if not conda_prefix:
+            self.logger.debug("CONDA_PREFIX is not set. Ensure Conda is activated.")
+            result = None
+        else:
+            result = self._export_gdal_library_env(Path(conda_prefix) / "Library")
+        return result
+
+    def _probe_windows_plugins(self) -> Path | None:
+        """Probe Python site-packages for a conda-style GDAL ``Library`` (Windows), last match wins.
+
+        For a non-conda install that still carries a conda-forge GDAL laid out under
+        ``site-packages/Library``, export its env vars through the shared
+        :meth:`_export_gdal_library_env` helper. Only a tree that actually contains
+        ``lib/gdalplugins`` is exported, so a plugins-less ``Library`` is a no-op and
+        ``GDAL_DATA`` / ``PROJ_LIB`` can never be set from a different tree than
+        ``GDAL_DRIVER_PATH`` — matching the pre-consolidation behavior. Returns the last
+        matching plugins dir.
+        """
+        found: Path | None = None
+        for site_path in site.getsitepackages():
+            library_root = Path(site_path) / "Library"
+            if (library_root / "lib" / "gdalplugins").exists():
+                found = self._export_gdal_library_env(library_root)
+        return found
+
+    def _probe_posix_plugins(self) -> Path | None:
+        """Probe typical Linux/macOS gdalplugins locations, setting GDAL_DRIVER_PATH."""
+        found: Path | None = None
+        for candidate in ("/usr/local/lib/gdalplugins", "/usr/lib/gdalplugins"):
+            path = Path(candidate)
+            if path.exists():
+                os.environ["GDAL_DRIVER_PATH"] = str(path)
+                found = path
+                self.logger.debug(f"GDAL_DRIVER_PATH set to: {path}")
+        return found
+
+    def dynamic_env_variables(self) -> Path | None:
+        """Locate GDAL plugin directories and export GDAL_DRIVER_PATH.
+
+        The search proceeds in this order:
+        - If inside Conda, use set_env_conda().
+        - On Windows, probe site.getsitepackages() for a conda-style GDAL Library.
+        - On POSIX, probe common locations like /usr/local/lib/gdalplugins.
+
+        Returns:
+            pathlib.Path | None: The detected GDAL plugins path, or None if not found.
+
+        Examples:
+            - Attempt to discover plugin directory in the current environment
+                ```python
+                >>> from pyramids.base.config import Config
+                >>> cfg = Config()
+                >>> _ = cfg.dynamic_env_variables()  # doctest: +SKIP
+
+                ```
+
+        See Also:
+            - Config._export_gdal_library_env: the shared four-step GDAL env exporter.
+            - Config.set_env_conda: Conda-specific environment configuration.
+        """
+        # Check if we're in a Conda environment
+        gdal_plugins_path = self.set_env_conda()
+
+        if gdal_plugins_path is None:
+            if sys.platform == "win32":
+                gdal_plugins_path = self._probe_windows_plugins()
+            else:
+                gdal_plugins_path = self._probe_posix_plugins()
+        return gdal_plugins_path
+
+    def setup_logging(
+        self,
+        level: int | str | None = None,
+        log_file: str | Path | None = None,
+        quiet_third_party: bool = False,
+    ):
+        """
+        Configure the `"pyramids"` logger by delegating to LoggerManager.
+
+        This method preserves the public API while separating responsibilities. It delegates
+        the actual logging configuration to the LoggerManager constructor and then sets
+        self.logger and self._logging_configured for convenience/compatibility.
+
+        Args:
+            level (int | str | None, optional): Logging level, or `None` (default) to install
+                no handlers and change no level.
+            log_file (str | pathlib.Path | None, optional): Optional log-file path.
+            quiet_third_party (bool, optional): Pin the noisy third-party loggers to
+                WARNING. Off by default.
+        """
+        LoggerManager(
+            level=level, log_file=log_file, quiet_third_party=quiet_third_party
+        )
+        self._logging_configured = True
+        self.logger = logging.getLogger(__name__)

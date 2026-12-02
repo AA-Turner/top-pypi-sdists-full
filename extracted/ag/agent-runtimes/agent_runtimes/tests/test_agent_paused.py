@@ -25,19 +25,19 @@ from agent_runtimes.agent.paused import (
     paused_sessions,
     resume_plan,
 )
-from agent_runtimes.apps.session_store import FileSessionStore
+from agent_runtimes.agents.session_store import FileSessionStore
 
 NOW = datetime(2026, 11, 11, 12, 0, tzinfo=timezone.utc)
 
 
-def _kept(store: FileSessionStore, uid: str, app_uid: str, state: str) -> None:
+def _kept(store: FileSessionStore, uid: str, agentspec_uid: str, state: str) -> None:
     """A session in the files, as a runtime's recorder writes it."""
     entries: List[Dict[str, Any]] = [
         {
             "kind": "session",
             "summary": "A session started",
             "payload": {
-                "app": "chat-agent",
+                "agentspec": "chat-agent",
                 "state": "open",
                 "agent": "chat-agent",
                 "title": f"Title of {uid}",
@@ -52,7 +52,7 @@ def _kept(store: FileSessionStore, uid: str, app_uid: str, state: str) -> None:
     ]
     if state != "open":
         entries.append({"kind": state, "summary": state, "payload": {"state": state}})
-    asyncio.run(store.append(uid, entries, app_uid=app_uid, opened_by=""))
+    asyncio.run(store.append(uid, entries, agentspec_uid=agentspec_uid, opened_by=""))
 
 
 NAMES = {"decide": "Decide"}
@@ -64,8 +64,8 @@ def _cloud(token: str) -> Dict[str, Any]:
         "deployments": [
             {
                 "uid": "dep-1",
-                "app_uid": "app-1",
-                "app_name": "Exchange Desk",
+                "agentspec_uid": "app-1",
+                "agentspec_name": "Exchange Desk",
                 "slug": "exchange-desk",
                 "target": "hosted",
             }
@@ -78,7 +78,7 @@ def _cloud_sessions() -> List[Dict[str, Any]]:
     return [
         {
             "uid": "cloud-agent-1",
-            "app_uid": "agent:marketer",
+            "agentspec_uid": "agent:marketer",
             "state": "paused",
             "agent": "marketer",
             "title": "The autumn campaign",
@@ -88,26 +88,26 @@ def _cloud_sessions() -> List[Dict[str, Any]]:
         },
         {
             "uid": "cloud-app-1",
-            "app_uid": "app-1",
+            "agentspec_uid": "app-1",
             "deployment_uid": "dep-1",
             "state": "paused",
-            "agent": "cog-crawler",
+            "agent": "crawler",
             "title": "Hi",
             "runs_on": {"kind": "runtime", "uid": "01m6gfag"},
             "started_at": "2026-11-11T09:00:00+00:00",
         },
         {
             "uid": "others-app-1",
-            "app_uid": "app-9",
+            "agentspec_uid": "app-9",
             "deployment_uid": "dep-of-somebody-else",
             "state": "paused",
-            "agent": "cog-crawler",
+            "agent": "crawler",
             "title": "Shared with me",
             "started_at": "2026-11-11T06:00:00+00:00",
         },
         {
             "uid": "preview-1",
-            "app_uid": "decide",
+            "agentspec_uid": "decide",
             "state": "paused",
             "agent": "decide",
             "title": "Reply with one word.",
@@ -115,7 +115,7 @@ def _cloud_sessions() -> List[Dict[str, Any]]:
         },
         {
             "uid": "seat-1",
-            "app_uid": "team-coding-agents",
+            "agentspec_uid": "team-coding-agents",
             "state": "paused",
             "agent": "coder",
             "title": "Fix it",
@@ -124,14 +124,14 @@ def _cloud_sessions() -> List[Dict[str, Any]]:
         },
         {
             "uid": "own-machine-1",
-            "app_uid": "agent:chat-agent",
+            "agentspec_uid": "agent:chat-agent",
             "state": "paused",
             "agent": "chat-agent",
             "title": "Kept on Datalayer, ran here",
             "runs_on": {"kind": "runtime", "uid": "local"},
             "started_at": "2026-11-11T10:00:00+00:00",
         },
-        {"uid": "open-1", "app_uid": "agent:x", "state": "open", "agent": "x"},
+        {"uid": "open-1", "agentspec_uid": "agent:x", "state": "open", "agent": "x"},
     ]
 
 
@@ -163,14 +163,14 @@ def test_the_rows_from_this_machine_and_from_datalayer(files: FileSessionStore) 
     }
     assert by_uid["local-paused-1"] == Paused(
         uid="local-paused-1",
-        kind="agent",
+        kind="runtime-agent",
         agent="chat-agent",
         title="Title of local-paused-1",
         where="local",
         store="file",
         started_at=by_uid["local-paused-1"].started_at,
         turns=1,
-        app_uid="agent:chat-agent",
+        agentspec_uid="agent:chat-agent",
         runs_on="runtime",
         runs_on_id="local",
     )
@@ -184,11 +184,11 @@ def test_the_rows_from_this_machine_and_from_datalayer(files: FileSessionStore) 
         "record",
     )
     assert by_uid["cloud-agent-1"].resumable
-    # A Preview of an application — a catalogue's, with no deployment — is
-    # resumed from the terminal, named as its application.
+    # A Preview of an agent — a catalogue's, with no deployment — is
+    # resumed from the terminal, named as its agent.
     preview = by_uid["preview-1"]
-    assert (preview.kind, preview.resumable, preview.app_name, preview.where) == (
-        "application",
+    assert (preview.kind, preview.resumable, preview.agentspec_name, preview.where) == (
+        "agent",
         True,
         "Decide",
         "cloud",
@@ -196,15 +196,15 @@ def test_the_rows_from_this_machine_and_from_datalayer(files: FileSessionStore) 
     # A session of one of the person's own deployments is resumed from the
     # terminal too, on Datalayer, where it lives; its address is kept.
     deployed = by_uid["cloud-app-1"]
-    assert (deployed.kind, deployed.resumable, deployed.app_name, deployed.where) == (
-        "application",
+    assert (deployed.kind, deployed.resumable, deployed.agentspec_name, deployed.where) == (
+        "agent",
         True,
         "Exchange Desk",
         "cloud",
     )
     assert deployed.deployment_uid == "dep-1"
     assert (
-        deployed.address == "https://datalayer.ai/apps/exchange-desk?thread=cloud-app-1"
+        deployed.address == "https://datalayer.ai/agents/exchange-desk?thread=cloud-app-1"
     )
     # Somebody else's deployment is not: it says why.
     others = by_uid["others-app-1"]
@@ -225,7 +225,7 @@ def test_the_rows_from_this_machine_and_from_datalayer(files: FileSessionStore) 
 def test_a_line_says_kind_agent_title_where_and_when() -> None:
     row = Paused(
         uid="u",
-        kind="agent",
+        kind="runtime-agent",
         agent="marketer",
         title="The autumn campaign",
         where="cloud",
@@ -233,22 +233,22 @@ def test_a_line_says_kind_agent_title_where_and_when() -> None:
         started_at="2026-11-11T09:00:00+00:00",
     )
     assert paused_line(row, NOW) == (
-        "Agent session · marketer · “The autumn campaign” · u · started 3 hours ago"
+        "Runtime agent session · marketer · “The autumn campaign” · u · started 3 hours ago"
     )
     here = Paused(
         "u",
-        "application",
-        "cog-crawler",
+        "agent",
+        "crawler",
         "",
         "local",
         "file",
         "",
-        app_uid="app-1",
-        app_name="Exchange Desk",
+        agentspec_uid="app-1",
+        agentspec_name="Exchange Desk",
     )
-    # An application's session is named by its application, not its agent.
+    # An agent's session is named by its agent's name, not its agentspec.
     assert paused_line(here, NOW) == (
-        "Application session · Exchange Desk · “(no title)” · u"
+        "Agent session · Exchange Desk · “(no title)” · u"
     )
 
 
@@ -284,15 +284,15 @@ def test_each_session_is_resumed_where_it_lives(files: FileSessionStore) -> None
 
     # A seat of a team run: its run is what is resumed.
     plan = resume_plan(by_uid["seat-1"])
-    assert (plan.team_run, plan.application, plan.uid) == ("exec_400b", "", "seat-1")
+    assert (plan.team_run, plan.agentspec_uid, plan.uid) == ("exec_400b", "", "seat-1")
 
     # A deployment's session is resumed on a runtime launched for it.
     plan = resume_plan(by_uid["cloud-app-1"])
-    assert (plan.application, plan.deployment, plan.cloud) == ("app-1", "dep-1", True)
+    assert (plan.agentspec_uid, plan.deployment, plan.cloud) == ("app-1", "dep-1", True)
 
-    # An application's Preview is resumed by starting its application.
+    # An agent's Preview is resumed by starting its agent.
     plan = resume_plan(by_uid["preview-1"])
-    assert (plan.uid, plan.application, plan.cloud) == ("preview-1", "decide", True)
+    assert (plan.uid, plan.agentspec_uid, plan.cloud) == ("preview-1", "decide", True)
     assert plan.deployment == ""
 
     # A cloud one is resumed on Datalayer, a local one on this machine,
@@ -304,7 +304,7 @@ def test_each_session_is_resumed_where_it_lives(files: FileSessionStore) -> None
         True,
         "",
     )
-    assert plan.application == ""
+    assert plan.agentspec_uid == ""
     plan = resume_plan(by_uid["local-paused-1"])
     # Kept in files: its server reads the files, signed in or not.
     assert (plan.agent, plan.cloud, plan.session_store) == (
@@ -349,13 +349,13 @@ def test_a_picked_session_is_resumed_before_the_first_prompt() -> None:
 
 
 def test_the_application_of_a_session_is_read_to_start_it_again() -> None:
-    from agent_runtimes.commands.apps import ResumeRefused, resumed_application
+    from agent_runtimes.commands.agentspecs import ResumeRefused, resumed_application
 
     catalogue = {
         "decide": {"id": "decide", "name": "Decide", "kind": "chat"},
         "coded": {"id": "coded", "name": "Coded", "code": {"file": "app.py"}},
     }
-    # A catalogue's application, by its id: recorded under its id.
+    # A catalogue's agent, by its id: recorded under its id.
     assert resumed_application("decide", catalogue) == (catalogue["decide"], "")
     with pytest.raises(ResumeRefused, match="written in Python"):
         resumed_application("coded", catalogue)
@@ -375,12 +375,12 @@ def test_the_application_of_a_session_is_read_to_start_it_again() -> None:
             assert uid == "01M4APP"
             return Item(self.model)
 
-    from agent_runtimes.apps.store import APP_ITEM_FORMAT
+    from agent_runtimes.agents.store import AGENTSPEC_ITEM_FORMAT
 
-    spec = {"schema": "agent.app/v1", "id": "notes", "name": "Notes", "kind": "chat"}
+    spec = {"schema": "agent/v1", "id": "notes", "name": "Notes", "kind": "chat"}
     # One the person keeps in the Studio: recorded under the Studio's uid.
     document, uid = resumed_application(
-        "01M4APP", catalogue, Studio({"format": APP_ITEM_FORMAT, "spec": spec})
+        "01M4APP", catalogue, Studio({"format": AGENTSPEC_ITEM_FORMAT, "spec": spec})
     )
     assert (document, uid) == (spec, "01M4APP")
     with pytest.raises(ResumeRefused, match="older form"):
@@ -388,17 +388,17 @@ def test_the_application_of_a_session_is_read_to_start_it_again() -> None:
 
 
 def test_an_application_picked_is_started_and_resumed() -> None:
-    """The start hands an application's session to what starts its application."""
+    """The start hands an agent's session to what starts its agent."""
     from pathlib import Path as P
 
     from agent_runtimes.chat import cli
-    from agent_runtimes.commands import apps
+    from agent_runtimes.commands import agentspecs as apps
 
     wiring = P(cli.__file__).read_text()
-    assert "if plan.application:" in wiring
-    assert "resume_application_session(" in wiring
+    assert "if plan.agentspec_uid:" in wiring
+    assert "resume_agent_session(" in wiring
     source = P(apps.__file__).read_text()
-    assert "configure_on(base_url, document, app_uid=studio_uid or None)" in source
+    assert "configure_on(base_url, document, agentspec_uid=studio_uid or None)" in source
     assert "resume=session_uid," in source
     assert "session_agui_url(base_url, agent_name)" in source
     assert "deployment_uid=plan.deployment," in wiring
@@ -410,8 +410,8 @@ def test_an_application_kept_on_datalayer_is_configured_under_its_uid(
     """Its sessions are recorded, and resumed, under the uid Datalayer knows it by."""
     import httpx
 
-    from agent_runtimes.commands.apps import configure_on
-    from agent_runtimes.routes.apps import ConfigureAppRequest
+    from agent_runtimes.commands.agentspecs import configure_on
+    from agent_runtimes.routes.agentspecs import ConfigureAppRequest
 
     sent: List[Dict[str, Any]] = []
 
@@ -426,38 +426,38 @@ def test_an_application_kept_on_datalayer_is_configured_under_its_uid(
         return Answer()
 
     monkeypatch.setattr(httpx, "post", post)
-    configure_on("http://runtime", {"id": "notes"}, app_uid="01M4APP")
+    configure_on("http://runtime", {"id": "notes"}, agentspec_uid="01M4APP")
     configure_on("http://runtime", {"id": "decide"})
     assert sent[0] == {
-        "url": "http://runtime/api/v1/apps/configure",
-        "app": {"id": "notes"},
-        "app_uid": "01M4APP",
+        "url": "http://runtime/api/v1/agents/configure",
+        "agentspec": {"id": "notes"},
+        "agentspec_uid": "01M4APP",
     }
-    assert "app_uid" not in sent[1]
-    assert ConfigureAppRequest(app={}, app_uid="01M4APP").app_uid == "01M4APP"
-    assert ConfigureAppRequest(app={}).app_uid is None
+    assert "agentspec_uid" not in sent[1]
+    assert ConfigureAppRequest(agentspec={}, agentspec_uid="01M4APP").agentspec_uid == "01M4APP"
+    assert ConfigureAppRequest(agentspec={}).agentspec_uid is None
 
 
 def test_a_deployment_of_the_persons_is_read_to_start_its_agent_again() -> None:
-    from agent_runtimes.apps.deployments import Deployment
-    from agent_runtimes.apps.store import APP_ITEM_FORMAT
-    from agent_runtimes.commands.apps import ResumeRefused, deployed_application
+    from agent_runtimes.agents.deployments import Deployment
+    from agent_runtimes.agents.store import AGENTSPEC_ITEM_FORMAT
+    from agent_runtimes.commands.agentspecs import ResumeRefused, deployed_application
 
-    spec = {"schema": "agent.app/v1", "id": "notes", "name": "Notes", "kind": "chat"}
+    spec = {"schema": "agent/v1", "id": "notes", "name": "Notes", "kind": "chat"}
 
     class Item:
         name = "Notes"
 
         def __init__(self, version: int) -> None:
             self.version = version
-            self.model = {"format": APP_ITEM_FORMAT, "spec": spec}
+            self.model = {"format": AGENTSPEC_ITEM_FORMAT, "spec": spec}
 
     class Studio:
         def __init__(self, kept: int) -> None:
             self.kept = kept
 
         def list(self) -> List[Deployment]:
-            return [Deployment(uid="dep-1", app_uid="01M4APP", version=3, slug="notes")]
+            return [Deployment(uid="dep-1", agentspec_uid="01M4APP", version=3, slug="notes")]
 
         def item(self, uid: str) -> Any:
             assert uid == "01M4APP"
@@ -466,7 +466,7 @@ def test_a_deployment_of_the_persons_is_read_to_start_its_agent_again() -> None:
     # The instance its page gives a runtime: the runtime acts as its principal.
     assert deployed_application("dep-1", Studio(3)) == (
         spec,
-        {"app_uid": "01M4APP", "deployment_uid": "dep-1", "version": 3},
+        {"agentspec_uid": "01M4APP", "deployment_uid": "dep-1", "version": 3},
     )
     with pytest.raises(ResumeRefused, match="not one of yours"):
         deployed_application("dep-of-somebody-else", Studio(3))
@@ -481,7 +481,7 @@ def test_a_seat_whose_run_is_not_named_is_drawn_with_why() -> None:
         [
             {
                 "uid": "seat-2",
-                "app_uid": "team-coding-agents",
+                "agentspec_uid": "team-coding-agents",
                 "state": "paused",
                 "agent": "coder",
                 "runs_on": {"kind": "team_run", "seat": "c"},

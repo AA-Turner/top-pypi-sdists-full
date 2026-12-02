@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 from string import whitespace
 
 from .containers import Factory
@@ -14,7 +13,7 @@ def parse_hl7(line, encoding="utf-8", factory=Factory):
     messages or batches respectively.
 
     A custom :py:class:`hl7.Factory` subclass can be passed in to be used when
-    constructing the message/batch/file and it's components.
+    constructing the message/batch/file and its components.
 
     .. note::
 
@@ -62,7 +61,7 @@ def parse(lines, encoding="utf-8", factory=Factory):
     indexed access to the data elements.
 
     A custom :py:class:`hl7.Factory` subclass can be passed in to be used when
-    constructing the message and it's components.
+    constructing the message and its components.
 
     .. note::
 
@@ -94,6 +93,9 @@ def parse(lines, encoding="utf-8", factory=Factory):
         lines = lines.decode(encoding)
     # Strip out unnecessary whitespace
     strmsg = lines.strip()
+    # Skip empty segment lines, such as those left by a doubled
+    # segment terminator ("\r\r" or "\r\n\r\n")
+    strmsg = "\r".join(segment for segment in strmsg.split("\r") if segment.strip())
     # The method for parsing the message
     plan = create_parse_plan(strmsg, factory)
     # Start splitting the methods based upon the ParsePlan
@@ -130,7 +132,7 @@ def parse_batch(lines, encoding="utf-8", factory=Factory):
     that allows indexed access to the messages.
 
     A custom :py:class:`hl7.Factory` subclass can be passed in to be used when
-    constructing the batch and it's components.
+    constructing the batch and its components.
 
     .. note::
 
@@ -213,7 +215,7 @@ def parse_file(lines, encoding="utf-8", factory=Factory):  # noqa: C901
     indexed access to the batches.
 
     A custom :py:class:`hl7.Factory` subclass can be passed in to be used when
-    constructing the file and it's components.
+    constructing the file and its components.
 
     .. note::
 
@@ -346,7 +348,7 @@ def create_parse_plan(strmsg, factory=Factory):
     # Extract the rest of the separators. Defaults used if not present.
     if strmsg[:3] not in ("MSH", "FHS", "BHS"):
         raise ParseException(
-            "First segment is {}, must be one of MHS, FHS or BHS".format(strmsg[:3])
+            "First segment is {}, must be one of MSH, FHS or BHS".format(strmsg[:3])
         )
     sep0 = strmsg[3]
     seps = list(strmsg[3 : strmsg.find(sep0, 4)])
@@ -380,19 +382,19 @@ def create_parse_plan(strmsg, factory=Factory):
     return _ParsePlan(separators[0], separators, containers, esc, factory)
 
 
-class _ParsePlan(object):
+class _ParsePlan:
     """Details on how to parse an HL7 message. Typically this object
     should be created via :func:`hl7.create_parse_plan`
     """
 
     # field, component, repetition, escape, subcomponent
 
-    def __init__(self, seperator, separators, containers, esc, factory):
+    def __init__(self, separator, separators, containers, esc, factory):
         # TODO test to see performance implications of the assertion
         # since we generate the ParsePlan, this should never be in
         # invalid state
-        assert len(containers) == len(separators[separators.find(seperator) :])
-        self.separator = seperator
+        assert len(containers) == len(separators[separators.find(separator) :])
+        self.separator = separator
         self.separators = separators
         self.containers = containers
         self.esc = esc
@@ -412,7 +414,7 @@ class _ParsePlan(object):
     def next(self):
         """Generate the next level of the plan (essentially generates
         a copy of this plan with the level of the container and the
-        seperator starting at the next index.
+        separator starting at the next index.
         """
         if len(self.containers) > 1:
             # Return a new instance of this class using the tails of

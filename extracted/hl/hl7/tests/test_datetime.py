@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from unittest import TestCase
 
 from hl7.datatypes import _UTCOffset, parse_datetime
@@ -42,5 +42,30 @@ class DatetimeTest(TestCase):
         )
 
     def test_tz(self):
-        self.assertEqual("+0205", _UTCOffset(125).tzname(datetime.utcnow()))
-        self.assertEqual("-0410", _UTCOffset(-250).tzname(datetime.utcnow()))
+        self.assertEqual("+0205", _UTCOffset(125).tzname(datetime.now(UTC)))
+        self.assertEqual("-0410", _UTCOffset(-250).tzname(datetime.now(UTC)))
+
+    def test_parse_tzname(self):
+        dt = parse_datetime("201403111412-0500")
+        self.assertEqual("-0500", dt.tzname())
+        dt = parse_datetime("201403111412+0530")
+        self.assertEqual("+0530", dt.tzname())
+
+    def test_utc_offset_float(self):
+        self.assertEqual("-0500", _UTCOffset(-300.0).tzname(datetime.now(UTC)))
+        self.assertEqual("+0530", _UTCOffset(330.0).tzname(datetime.now(UTC)))
+
+    def test_parse_negative_zero_offset(self):
+        dt = parse_datetime("201403111412-0030")
+        self.assertEqual(dt.tzinfo, _UTCOffset(-30))
+
+    def test_utcoffset_equality(self):
+        self.assertEqual(_UTCOffset(60), _UTCOffset(60))
+        self.assertNotEqual(_UTCOffset(60), _UTCOffset(-60))
+        self.assertNotEqual(_UTCOffset(60), 60)
+
+    def test_utcoffset_hash(self):
+        a = _UTCOffset(45)
+        b = _UTCOffset(45)
+        self.assertEqual(hash(a), hash(b))
+        self.assertEqual(len({a, b}), 1)

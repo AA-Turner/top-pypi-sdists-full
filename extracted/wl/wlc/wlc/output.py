@@ -51,6 +51,8 @@ TERMINAL_UNICODE_CONTROL_CODEPOINTS = frozenset(
         0x180E,
         0x200B,
         *range(0x200E, 0x2010),
+        0x2028,
+        0x2029,
         *range(0x202A, 0x202F),
         *range(0x2060, 0x2070),
         0x3164,
@@ -71,7 +73,7 @@ def csv_starts_with_formula(value: str) -> bool:
             or char in CSV_IGNORABLE_CHARACTERS
         ):
             continue
-        return unicodedata.normalize("NFKC", char) in CSV_FORMULA_PREFIXES
+        return unicodedata.normalize("NFKC", char).startswith(CSV_FORMULA_PREFIXES)
     return False
 
 

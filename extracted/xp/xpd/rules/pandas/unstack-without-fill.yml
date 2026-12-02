@@ -1,0 +1,22 @@
+id: unstack-without-fill
+language: python
+severity: warning
+message: A pair without rows comes back as a missing value, which turns the int64 counts into float64. The count of such a pair is 0. Pass fill_value=0, which kept the columns int64.
+rule:
+  pattern: $G.$AGG($$$A).unstack()
+constraints:
+  AGG: { regex: ^(size|count|value_counts|nunique)$ }
+fix: $G.$AGG($$$A).unstack(fill_value=0)
+metadata: { fix: unsafe }
+---
+id: unstack-without-fill
+language: python
+severity: warning
+message: A pair without rows comes back as a missing value, which turns the int64 counts into float64. The count of such a pair is 0. Pass fill_value=0, which kept the columns int64.
+rule:
+  pattern: $G.$AGG($$$A).unstack($U)
+constraints:
+  AGG: { regex: ^(size|count|value_counts|nunique)$ }
+  U: { not: { any: [{ kind: keyword_argument, has: { field: name, regex: ^fill_value$ } }, { kind: dictionary_splat }, { kind: list_splat }] } }
+fix: $G.$AGG($$$A).unstack($U, fill_value=0)
+metadata: { fix: unsafe }

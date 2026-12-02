@@ -1,8 +1,9 @@
 import re
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Sequence
 from teddy_executor.core.domain.models.execution_report import (
     ActionLog,
+    ActionStatus,
     ExecutionReport,
 )
 from teddy_executor.core.domain.models.session import SessionOptions
@@ -13,12 +14,34 @@ from teddy_executor.core.ports.outbound.file_system_manager import IFileSystemMa
 from teddy_executor.core.ports.outbound.session_manager import (
     ISessionManager,
     SessionState,
+    TURN_USAGE_META_KEYS,
 )
 from teddy_executor.core.ports.outbound.session_repository import ISessionRepository
 from teddy_executor.core.ports.outbound.prompt_manager import IPromptManager
 from teddy_executor.core.ports.outbound.time_service import ITimeService
-from teddy_executor.core.utils.paths import normalize_resource_path, prefer_markdown
-from teddy_executor.core.utils.string import canonical_agent_name, slugify
+from teddy_executor.core.utils.context_paths import (
+    prune_context_entries,
+    render_context_entries,
+)
+from teddy_executor.core.utils.paths import (
+    normalize_resource_path,
+    prefer_markdown,
+    validate_session_segment,
+)
+from teddy_executor.core.utils.string import canonical_agent_name
+
+
+def _as_usage_count(value: Any) -> int:
+    """Coerces a provider-supplied count to ``int``, treating junk as zero.
+
+    The cumulative counters add the carried total to this turn's own count, so
+    each value is coerced independently: a non-integer contribution counts as
+    zero without resetting a valid running total.
+    """
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
 
 
 class SessionService(ISessionManager):
@@ -47,11 +70,12 @@ class SessionService(ISessionManager):
         options: SessionOptions,
     ) -> str:
         """
-        Initializes a new session directory and bootstraps it for Turn 1.
+        Initializes a session directory named ``YYYYmmdd_HHMMSS-<name>`` and
+        bootstraps it for Turn 1.
         """
+        fragment = validate_session_segment(options.name)
         timestamp = self._time_service.now().strftime("%Y%m%d_%H%M%S")
-        clean_name = slugify(options.name) or "session"
-        session_root = self._claim_session_root(f"{timestamp}-{clean_name}")
+        session_root = self._claim_session_root(f"{timestamp}-{fragment}")
         turn_dir = f"{session_root}/01"
 
         self._repository.create_turn_directory(turn_dir)
@@ -135,6 +159,9 @@ class SessionService(ISessionManager):
             "turn_cost": 0.0,
             "creation_timestamp": self._time_service.now_utc().isoformat(),
         }
+        # Turn 1 starts with a complete, zeroed usage schema, so the cumulative
+        # counters always read as integers rather than a missing key.
+        meta_data.update({key: 0 for key in TURN_USAGE_META_KEYS})
         if options.model:
             meta_data["model"] = options.model
             # The explicit flag is the only resolution input; ``model`` records
@@ -281,6 +308,9 @@ class SessionService(ISessionManager):
             self._prune_context_paths(paths, pruned_paths, next_session_dir)
 
         self._apply_execution_effects(paths, execution_report)
+        self._sync_manifests_after_path_changes(
+            paths, next_session_dir, execution_report
+        )
 
         # Check if this turn should be preserved in session.context instead of turn.context
         preserve_messages = bool(
@@ -302,7 +332,7 @@ class SessionService(ISessionManager):
             paths.add(report_md_path)
 
         self._file_system_manager.write_file(
-            f"{next_dir}/turn.context", "\n".join(sorted(list(paths)))
+            f"{next_dir}/turn.context", render_context_entries(paths)
         )
         return next_dir
 
@@ -312,23 +342,36 @@ class SessionService(ISessionManager):
         pruned_paths: list[str],
         next_session_dir: Path,
     ) -> None:
-        """Discards pruned paths from the next turn's context set and, if present,
-        from the session's persisted session.context."""
-        for p in pruned_paths:
-            paths.discard(p)
-        # Also prune from session.context if present
+        """Discards pruned paths from the next turn's context set and records the
+        decision in the session's persisted session.context.
+
+        A path that no entry names literally was pulled in by an entry that
+        expands into it, so dropping that entry would also drop its siblings.
+        The decision is therefore recorded as one exclusion entry beside the
+        untouched cover, which keeps the entry's meaning and keeps files added
+        beneath it later appearing.
+        """
+        turn_pruning = prune_context_entries(
+            sorted(paths), pruned_paths, self._file_system_manager
+        )
+        if turn_pruning.changed:
+            paths.clear()
+            paths.update(turn_pruning.entries)
+
         session_context_path = (next_session_dir / "session.context").as_posix()
-        if self._file_system_manager.path_exists(session_context_path):
-            session_paths = self._repository.read_context_file(session_context_path)
-            modified = False
-            for p in pruned_paths:
-                if p in session_paths:
-                    session_paths.discard(p)
-                    modified = True
-            if modified:
-                self._file_system_manager.write_file(
-                    session_context_path, "\n".join(sorted(list(session_paths)))
-                )
+        if not self._file_system_manager.path_exists(session_context_path):
+            return
+
+        session_pruning = prune_context_entries(
+            sorted(self._repository.read_context_file(session_context_path)),
+            pruned_paths,
+            self._file_system_manager,
+        )
+        if session_pruning.changed:
+            self._file_system_manager.write_file(
+                session_context_path,
+                render_context_entries(session_pruning.entries),
+            )
 
     def _is_preserved_turn(self, cur_dir: Path) -> bool:
         """Checks if the current turn should be preserved in session.context.
@@ -359,8 +402,102 @@ class SessionService(ISessionManager):
         for p in paths:
             existing.add(p)
         self._file_system_manager.write_file(
-            session_context_path, "\n".join(sorted(list(existing)))
+            session_context_path, render_context_entries(existing)
         )
+
+    def _sync_manifests_after_path_changes(
+        self,
+        paths: set[str],
+        next_session_dir: Path,
+        report: Optional[ExecutionReport],
+    ) -> None:
+        """Rewrites the live manifests so no entry points at a stale path.
+
+        Only the next turn's ``turn.context`` (the ``paths`` set) and the
+        session-scoped ``session.context`` are rewritten; archived turns keep
+        their own manifests, because rewriting them would falsify payloads that
+        were already sent.
+        """
+        rewrites = self._manifest_rewrites(report)
+        if not rewrites:
+            return
+
+        self._apply_manifest_rewrites(paths, rewrites)
+
+        session_context_path = (next_session_dir / "session.context").as_posix()
+        if not self._file_system_manager.path_exists(session_context_path):
+            return
+        session_paths = self._repository.read_context_file(session_context_path)
+        if self._apply_manifest_rewrites(session_paths, rewrites):
+            self._file_system_manager.write_file(
+                session_context_path, render_context_entries(session_paths)
+            )
+
+    def _manifest_rewrites(
+        self, report: Optional[ExecutionReport]
+    ) -> list[tuple[str, Optional[str]]]:
+        """Collects the ``(old_prefix, new_prefix)`` rewrites a report implies.
+
+        ``new_prefix`` is ``None`` when the paths disappear rather than
+        relocate. Only successful MOVE and DELETE logs contribute: a failed
+        action changed nothing, so the manifests stay truthful as they are.
+        """
+        if not report:
+            return []
+
+        rewrites: list[tuple[str, Optional[str]]] = []
+        for log in report.action_logs:
+            if log.status != ActionStatus.SUCCESS:
+                continue
+            if log.action_type == ActionType.MOVE.value:
+                source = self._log_path(log, "source")
+                destination = self._log_path(log, "destination")
+                if source and destination:
+                    rewrites.append((source, destination))
+            elif log.action_type == ActionType.DELETE.value:
+                path = self._log_path(log, "path")
+                if path:
+                    rewrites.append((path, None))
+        return rewrites
+
+    def _log_path(self, log: ActionLog, key: str) -> Optional[str]:
+        """Extracts a normalized path parameter from an action log."""
+        value = log.params.get(key)
+        if not isinstance(value, str) or not value:
+            return None
+        return self._extract_resource_path(value)
+
+    def _match_prefix(self, entry: str, prefix: str) -> Optional[str]:
+        """Returns what lies beneath ``prefix``, or ``None`` when it does not match.
+
+        Matching respects the ``/`` separator, so a directory prefix never
+        claims a sibling whose name merely starts with the same letters.
+        """
+        if entry == prefix:
+            return ""
+        if entry.startswith(f"{prefix}/"):
+            return entry[len(prefix) :]
+        return None
+
+    def _apply_manifest_rewrites(
+        self, entries: set[str], rewrites: Sequence[tuple[str, Optional[str]]]
+    ) -> bool:
+        """Applies every rewrite to a manifest entry set in place.
+
+        Returns True when at least one entry changed, so a manifest that never
+        listed a moved or deleted path is left untouched.
+        """
+        modified = False
+        for old_prefix, new_prefix in rewrites:
+            for entry in list(entries):
+                remainder = self._match_prefix(entry, old_prefix)
+                if remainder is None:
+                    continue
+                entries.discard(entry)
+                if new_prefix is not None:
+                    entries.add(f"{new_prefix}{remainder}")
+                modified = True
+        return modified
 
     def preserve_turn_in_session_context(self, turn_dir: Path) -> None:
         """Re-evaluates a turn's preservation and admits it to session.context.
@@ -387,8 +524,6 @@ class SessionService(ISessionManager):
 
     def _apply_single_log_effect(self, paths: set[str], log: ActionLog) -> None:
         """Processes a single action log and adds its target path to the context set if applicable."""
-        from teddy_executor.core.domain.models import ActionStatus
-
         # Skip only actions that were never executed (SKIPPED/PENDING).
         if log.status in (ActionStatus.SKIPPED, ActionStatus.PENDING):
             return
@@ -478,10 +613,22 @@ class SessionService(ISessionManager):
         except (TypeError, ValueError):
             cumulative = 0.0
 
+        # Provider usage accumulates like cost: the carried total plus this
+        # turn's own count, each coerced independently so a junk contribution
+        # counts as zero without resetting a valid running total.
+        cumulative_prompt = _as_usage_count(
+            current_meta.get("cumulative_prompt_tokens")
+        ) + _as_usage_count(current_meta.get("prompt_tokens"))
+        cumulative_cached = _as_usage_count(
+            current_meta.get("cumulative_cached_tokens")
+        ) + _as_usage_count(current_meta.get("cached_tokens"))
+
         meta = {
             "turn_id": next_id,
             "agent_name": current_meta.get("agent_name", "pf"),
             "cumulative_cost": cumulative,
+            "cumulative_prompt_tokens": cumulative_prompt,
+            "cumulative_cached_tokens": cumulative_cached,
             "parent_turn_id": current_meta.get("turn_id", "00"),
             "creation_timestamp": self._time_service.now_utc().isoformat(),
         }
@@ -501,12 +648,6 @@ class SessionService(ISessionManager):
             if "user_request" in current_meta:
                 meta["user_request"] = current_meta["user_request"]
         self._repository.save_meta(f"{next_dir}/meta.yaml", meta)
-
-    def rename_session(self, old_name: str, new_name: str) -> str:
-        """
-        Safely renames a session directory on the filesystem.
-        """
-        return self._repository.rename_session(old_name, new_name)
 
     def resolve_context_paths(self, plan_path: str) -> dict[str, list[str]]:
         """
@@ -569,7 +710,7 @@ class SessionService(ISessionManager):
         for f in self._file_system_manager.list_directory(session_root):
             stem = Path(f).stem.casefold()
             if stem in known_prompt_stems and stem != new_agent_stem:
-                self._file_system_manager.remove_file(f"{session_root}/{f}")
+                self._file_system_manager.remove_path(f"{session_root}/{f}")
 
     def _resolve_next_turn_path(self, cur_dir: Path) -> tuple[str, Path]:
         """Determines the next turn ID and session directory (same session)."""

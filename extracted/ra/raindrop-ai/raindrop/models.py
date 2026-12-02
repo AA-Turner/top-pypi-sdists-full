@@ -39,11 +39,36 @@ class TrackEvent(_Base):
         return v
 
 
+class ToolCall(_Base):
+    """One tool the agent ran during a ``track_ai`` turn.
+
+    Only ``name`` is required. ``started_at`` and ``ended_at`` give the call
+    its real position and duration; without them it is placed at the event's
+    time with zero duration.
+    """
+
+    name: str
+    arguments: Any = None
+    result: Any = None
+    status: Literal["ok", "error"] = "ok"
+    error: Optional[str] = None
+    call_id: Optional[str] = None
+    started_at: Optional[datetime] = None
+    ended_at: Optional[datetime] = None
+
+    @field_validator("name")
+    def _non_empty_name(cls, v):
+        if not v or not v.strip():
+            raise ValueError("'name' must be a non-empty string.")
+        return v
+
+
 class AIData(_Base):
     model: Optional[str]
     input: Optional[str]
     output: Optional[str]
     convo_id: Optional[str]
+    tool_calls: Optional[List[ToolCall]] = None
 
     @model_validator(mode="after")
     def _require_input_or_output(self):

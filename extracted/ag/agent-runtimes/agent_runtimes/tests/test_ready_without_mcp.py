@@ -177,9 +177,9 @@ def client(monkeypatch: pytest.MonkeyPatch, manager: Any) -> Any:
     from reactor import PluginPlatform
 
     from agent_runtimes.app import create_app
-    from agent_runtimes.apps import plugins
+    from agent_runtimes.agents import plugins
     from agent_runtimes.routes import agents
-    from agent_runtimes.routes import apps as routes
+    from agent_runtimes.routes import agentspecs as routes
     from agent_runtimes.routes.acp import _agents
 
     created: list[Any] = []
@@ -229,15 +229,15 @@ def client(monkeypatch: pytest.MonkeyPatch, manager: Any) -> Any:
 def test_configure_answers_before_the_servers_start_and_says_each_one(
     client: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pytest.importorskip("agentspecs.apps")
+    pytest.importorskip("agentspecs.agents")
     for name in ("TAVILY_API_KEY", "GITHUB_TOKEN"):
         monkeypatch.setenv(name, "declared-for-this-test")
         monkeypatch.delenv(name)
     started = time.monotonic()
     response = client.post(
-        "/api/v1/agents/configure-from-spec",
+        "/api/v1/runtime-agents/configure-from-spec",
         json={
-            "agent_spec_id": "cog-crawler",
+            "agent_spec_id": "crawler",
             "env_vars": [
                 {"name": "TAVILY_API_KEY", "value": "tavily-for-this-test"},
                 {"name": "GITHUB_TOKEN", "value": "github-for-this-test"},
@@ -347,5 +347,5 @@ def test_create_app_puts_the_filter_on_uvicorns_loggers(
 def test_nothing_else_in_a_line_is_changed() -> None:
     from agent_runtimes.access_log import redact_query
 
-    line = "/api/v1/agents/default/spec?view=full&page=2"
+    line = "/api/v1/runtime-agents/default/spec?view=full&page=2"
     assert redact_query(line) == line

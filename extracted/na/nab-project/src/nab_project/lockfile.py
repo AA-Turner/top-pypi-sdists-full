@@ -354,7 +354,7 @@ class VcsPin(ValueType):
     """A package resolved from a VCS clone.
 
     ``repo_url`` is the reproducible pip-style installable URL: the
-    ``git+`` prefix, the bare repository URL, ``@<commit-id>``, and any
+    VCS prefix, the bare repository URL, ``@<commit-id>``, and any
     ``#subdirectory=`` fragment.  The requirements.txt emitter writes it
     verbatim, so a branch or tag pin installs the locked commit rather
     than a moving ref.  ``bare_repo_url`` is the plain repository URL
@@ -639,6 +639,7 @@ class TargetLock(HashableRecord):
         "base_dependencies",
         "package_gates",
         "dependency_requirements",
+        "self_extra_requirements",
     )
 
     __match_args__ = (
@@ -655,6 +656,7 @@ class TargetLock(HashableRecord):
     base_dependencies: Final[Mapping[str, tuple[str, ...]]]
     package_gates: Final[Mapping[str, tuple[tuple[str, str], ...]]]
 
+    self_extra_requirements: Final[Mapping[str, tuple[DependencyDeclaration, ...]]]
     dependency_requirements: Final[
         Mapping[str, Mapping[str, tuple[DependencyDeclaration, ...]]] | None
     ]
@@ -672,6 +674,8 @@ class TargetLock(HashableRecord):
             str, Mapping[str, tuple[DependencyDeclaration, ...]]
         ]
         | None = None,
+        self_extra_requirements: Mapping[str, tuple[DependencyDeclaration, ...]]
+        | FactoryDefault = FACTORY,
     ) -> None:
         """Retain a target's pins and normalize its package conditions."""
         self.target = target
@@ -680,6 +684,7 @@ class TargetLock(HashableRecord):
         self.base_dependencies = factory_value(base_dependencies, dict)
         self.package_gates = factory_value(package_gates, dict)
         self.dependency_requirements = dependency_requirements
+        self.self_extra_requirements = factory_value(self_extra_requirements, dict)
 
 
 class LockInput(Record):
@@ -735,6 +740,9 @@ class LockInput(Record):
         "base_group",
         "build_group",
         "validation_inputs",
+        "workspace_version_overrides",
+        "uv_packages",
+        "workspace_members",
         "target_environments",
     )
 
@@ -761,10 +769,17 @@ class LockInput(Record):
 
     validation_inputs: Mapping[str, Any] | None
 
+    workspace_version_overrides: frozenset[str] | None
+    uv_packages: Mapping[str, bool]
+    workspace_members: tuple[str, ...]
+
     def __init__(  # noqa: PLR0913 - One argument per record field.
         self,
         *,
         targets: Mapping[str, TargetLock] | FactoryDefault = FACTORY,
+        workspace_version_overrides: frozenset[str] | None = None,
+        uv_packages: Mapping[str, bool] | FactoryDefault = FACTORY,
+        workspace_members: tuple[str, ...] = (),
         env_base_names: Mapping[tuple[tuple[str, str], ...], frozenset[str]]
         | FactoryDefault = FACTORY,
         environments: list[Marker] | FactoryDefault = FACTORY,
@@ -794,6 +809,9 @@ class LockInput(Record):
         self.base_group = base_group
         self.build_group = build_group
         self.validation_inputs = validation_inputs
+        self.workspace_version_overrides = workspace_version_overrides
+        self.uv_packages = factory_value(uv_packages, dict)
+        self.workspace_members = workspace_members
         self.target_environments = target_environments
 
     @property
@@ -844,6 +862,11 @@ def drop_workspace_pins(lock_input: LockInput, exclude: frozenset[str]) -> LockI
                 for name, deps in lock.dependencies.items()
                 if keep(name) and (kept := tuple(dep for dep in deps if keep(dep)))
             },
+            self_extra_requirements={
+                name: records
+                for name, records in lock.self_extra_requirements.items()
+                if keep(name)
+            },
             dependency_requirements=(
                 None
                 if lock.dependency_requirements is None
@@ -869,7 +892,12 @@ def format_package_count(count: int) -> str:
     return "1 package" if count == 1 else f"{count} packages"
 
 
-def summarize_lock(lock_input: LockInput, prior: Mapping[str, Version] | None) -> str:
+def summarize_lock(
+    lock_input: LockInput,
+    prior: Mapping[str, Version] | None,
+    *,
+    exclude: frozenset[str] = frozenset(),
+) -> str:
     """Summarise what was written: a package diff, or the tuple count.
 
     A matrix pins a package once per tuple, and two tuples may disagree, so
@@ -884,6 +912,7 @@ def summarize_lock(lock_input: LockInput, prior: Mapping[str, Version] | None) -
         name: pin
         for lock in lock_input.targets.values()
         for name, pin in lock.pins.items()
+        if name not in exclude
     }
 
     # Index and archive pins record a version; local and VCS pins emit

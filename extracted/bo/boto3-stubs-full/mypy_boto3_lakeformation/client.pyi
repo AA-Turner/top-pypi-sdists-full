@@ -39,6 +39,8 @@ from .paginator import (
 from .type_defs import (
     AddLFTagsToResourceRequestTypeDef,
     AddLFTagsToResourceResponseTypeDef,
+    AnalyzeAccessRequestTypeDef,
+    AnalyzeAccessResponseTypeDef,
     AssumeDecoratedRoleWithSAMLRequestTypeDef,
     AssumeDecoratedRoleWithSAMLResponseTypeDef,
     AttachRLSPolicyRequestTypeDef,
@@ -167,6 +169,8 @@ class Exceptions(BaseClientExceptions):
     ConflictException: type[BotocoreClientError]
     EntityNotFoundException: type[BotocoreClientError]
     ExpiredException: type[BotocoreClientError]
+    FederationSourceException: type[BotocoreClientError]
+    FederationSourceRetryableException: type[BotocoreClientError]
     GlueEncryptionException: type[BotocoreClientError]
     InternalServiceException: type[BotocoreClientError]
     InvalidInputException: type[BotocoreClientError]
@@ -224,6 +228,17 @@ class LakeFormationClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lakeformation/client/add_lf_tags_to_resource.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_lakeformation/client/#add_lf_tags_to_resource)
+        """
+
+    def analyze_access(
+        self, **kwargs: Unpack[AnalyzeAccessRequestTypeDef]
+    ) -> AnalyzeAccessResponseTypeDef:
+        """
+        Returns the effective access of a principal on a resource, and the Lake
+        Formation permissions and row-level security policies that contributed to it.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/lakeformation/client/analyze_access.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_lakeformation/client/#analyze_access)
         """
 
     def assume_decorated_role_with_saml(

@@ -1,0 +1,465 @@
+//! Broadcast and reply sinks: client fan-out, contained dispatch, pane
+//! output wiring, layout/exit replays, and capture ranges.
+
+use super::*;
+use crate::mux::ids::SessionId;
+
+/// Push one line to every connected client, dropping the senders whose
+/// client has gone — the single fan-out every broadcast and sink shares.
+///
+/// ARC-011, byte-budgeted: the queues are bounded at
+/// [`CLIENT_QUEUE_BYTES`]; a client whose queue exceeds the budget (it
+/// stopped reading the socket) is EVICTED here, tmux's policy for a
+/// control client that stops draining. Eviction also raises the client's
+/// flag so its own connection threads tear it down: dropping the queue
+/// sender alone cannot free a wedged client — its writer stays blocked
+/// in a full socket buffer and its reader parked on input, retaining the
+/// queued lines (ENH-012, measured live). The flagged threads exit, the
+/// queue drops, and the client observes a clean disconnect within about
+/// two [`EVICTION_POLL`]s. On Windows the flag alone is not enough —
+/// named pipes never wake a parked reader or writer on a timeout — so
+/// eviction also aborts the blocked I/O through the entry's
+/// [`ConnectionAbort`].
+pub(crate) fn push_to_clients(clients: &Clients, line: String) {
+    push_to_clients_skipping(clients, None, line);
+}
+
+/// [`push_to_clients`] skipping one client (the announcement's subject, who
+/// must not hear about itself). Eviction rules are identical.
+pub(super) fn push_to_clients_except(clients: &Clients, skip: u64, line: String) {
+    push_to_clients_skipping(clients, Some(skip), line);
+}
+
+pub(super) fn push_to_clients_skipping(clients: &Clients, skip: Option<u64>, line: String) {
+    let mut clients = clients.lock();
+    // Aggregate byte bound (ARC-008): the per-client budget alone lets K
+    // stalled clients pin K x CLIENT_QUEUE_BYTES, so once the summed queue
+    // byte counters cross [`CLIENT_QUEUE_AGGREGATE_BYTES`] the client
+    // holding the deepest queue is evicted on this push. Only a queue at a
+    // quarter of the per-client budget can be the victim: the sum crossing
+    // the cap through shallow queues is a healthy crowd, not a stall, and
+    // the per-client bound remains their correct bound. The counters are an
+    // approximation of the channel's queued bytes (reply lines are
+    // uncounted, and a drain lags its push), which a stall bound can
+    // afford: a stalled client's counter climbs monotonically toward
+    // eviction.
+    let aggregate: usize = clients
+        .iter()
+        .map(|(_, _, queued, _, _)| queued.load(Ordering::Relaxed))
+        .sum();
+    let victim = if aggregate >= CLIENT_QUEUE_AGGREGATE_BYTES {
+        clients
+            .iter()
+            .filter(|(id, _, queued, _, _)| {
+                skip != Some(*id) && queued.load(Ordering::Relaxed) >= CLIENT_QUEUE_BYTES / 4
+            })
+            .max_by_key(|(_, _, queued, _, _)| queued.load(Ordering::Relaxed))
+            .map(|(id, _, _, _, _)| *id)
+    } else {
+        None
+    };
+    clients.retain(|(id, tx, queued, evicted, abort)| {
+        if skip == Some(*id) {
+            return true;
+        }
+        if victim == Some(*id) {
+            log::warn!(
+                "par-mux: evicting client {id}: {aggregate} broadcast bytes queued across \
+                 all clients exceeds the {CLIENT_QUEUE_AGGREGATE_BYTES} aggregate bound \
+                 (deepest queue, stalled)"
+            );
+            evicted.store(true, Ordering::Relaxed);
+            abort.cancel_blocked_io();
+            return false;
+        }
+        match tx.try_send(line.clone()) {
+            Ok(()) => {
+                let total = queued.fetch_add(line.len(), Ordering::Relaxed) + line.len();
+                if total >= CLIENT_QUEUE_BYTES {
+                    log::warn!(
+                        "par-mux: evicting client {id}: {total} broadcast bytes queued \
+                         exceeds the {CLIENT_QUEUE_BYTES} per-client byte budget \
+                         (stalled, or draining slower than the burst)"
+                    );
+                    evicted.store(true, Ordering::Relaxed);
+                    abort.cancel_blocked_io();
+                    false
+                } else {
+                    true
+                }
+            }
+            Err(std::sync::mpsc::TrySendError::Full(_)) => {
+                log::warn!(
+                    "par-mux: evicting client {id}: {CLIENT_QUEUE_MAX_ITEMS} broadcast queue \
+                     items undelivered (pathological item backstop — stalled, or draining \
+                     slower than the burst)"
+                );
+                evicted.store(true, Ordering::Relaxed);
+                abort.cancel_blocked_io();
+                false
+            }
+            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => false,
+        }
+    });
+}
+
+/// Execute one command with panic containment (QA-113): a panicking
+/// handler becomes an error block for the issuer plus an error log,
+/// instead of tearing down the client thread with no reply and no trace.
+/// The tree lock is a parking_lot guard, so unwinding releases it — the
+/// server keeps serving whatever survived the panic.
+pub(super) fn dispatch_contained(
+    command: crate::mux::command::MuxCommand,
+    ctx: &Ctx<'_>,
+    persist: Option<&Sender<(SaveOrigin, PersistState)>>,
+    issuer: Option<&SyncSender<String>>,
+) -> String {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        dispatch_command(command, ctx, persist, issuer)
+    })) {
+        Ok(reply) => reply,
+        Err(payload) => {
+            let message = if let Some(s) = payload.downcast_ref::<&str>() {
+                (*s).to_string()
+            } else if let Some(s) = payload.downcast_ref::<String>() {
+                s.clone()
+            } else {
+                "unknown panic".to_string()
+            };
+            log::error!(
+                "par-mux: command {} panicked: {message}",
+                ctx.command_number
+            );
+            emit_block(ctx.command_number, "internal error", false)
+        }
+    }
+}
+
+/// Push one notification line to every connected client.
+///
+/// The lifecycle counterpart of [`broadcast_layout_change`]: a client that
+/// did not issue the mutating command still learns about the window it
+/// affected, which is what a push-driven sync layer consumes.
+pub(crate) fn broadcast_notification(clients: &Clients, notification: &TmuxNotification) {
+    // The plugin tier sees exactly what clients see, from the same
+    // emitter — no-op unless a daemon loaded plugins (plugins.rs).
+    crate::mux::plugins::dispatch_notification(notification);
+    push_to_clients(clients, emit(notification));
+}
+
+/// Record the notification into the tree's replayable event ring, then
+/// broadcast it — the seam every lifecycle notification producer calls
+/// instead of [`broadcast_notification`]. Recording takes the tree lock
+/// briefly and releases it BEFORE the broadcast takes the clients lock, so
+/// the documented lock order (tree then clients) holds and no caller may
+/// hold the tree lock here (every current caller already releases it before
+/// broadcasting — the invariant the Registration doc cites).
+pub(crate) fn record_and_broadcast(
+    tree: &Arc<Mutex<MuxTree>>,
+    clients: &Clients,
+    notification: &TmuxNotification,
+) {
+    if crate::mux::events::wants(notification) {
+        let line = emit(notification);
+        if !line.is_empty() {
+            tree.lock().events.record_line(line.trim_end_matches('\n'));
+        }
+    }
+    broadcast_notification(clients, notification);
+}
+
+/// The daemon-wide output epoch: bumped once per `%output` fan-out
+/// BEFORE the push, so the pane-stream seed's race check can tell that a
+/// quiet pane stayed quiet (a bumped epoch means some pane produced
+/// output, and the seed re-exports under the lock instead).
+pub(crate) type OutputEpoch = std::sync::Arc<std::sync::atomic::AtomicU64>;
+
+/// The per-pane output sink: PTY bytes become `%output` lines pushed to every
+/// connected client as they are produced, and — when the chunk carries damage
+/// (non-empty ranges, or the pane's damage generation advanced) — the adjacent
+/// `%pane-damage` line rides the SAME fan-out write, so a consumer never sees
+/// another pane's line between the pair (the adjacency contract,
+/// docs/MUX.md "Notifications").
+///
+/// Shared by pane creation (`new-session`/`new-window`/`split-window` wiring)
+/// and the restore path — a restored pane pushes output exactly like a
+/// freshly created one.
+pub(crate) fn pane_output_sink(
+    clients: &Clients,
+    pane_id: PaneId,
+    epoch: &OutputEpoch,
+) -> impl Fn(&[u8], u64, u64, &[(u32, u32)]) + Send + Sync + 'static {
+    let sinks = Arc::clone(clients);
+    let epoch = Arc::clone(epoch);
+    // The last damage generation this sink forwarded. `u64::MAX` is the
+    // never-forwarded sentinel: the first chunk always counts as advanced,
+    // which keeps the chain conservative — a consumer that missed earlier
+    // chunks sees a present generation and scans nothing stale.
+    let last_generation = Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX));
+    move |bytes: &[u8], generation: u64, stamp: u64, ranges: &[(u32, u32)]| {
+        epoch.fetch_add(1, std::sync::atomic::Ordering::Release);
+        let last = last_generation.swap(generation, std::sync::atomic::Ordering::AcqRel);
+        let advanced = generation != last;
+        let pane = pane_id.to_string();
+        let line = emit(&TmuxNotification::Output {
+            pane_id: pane.clone(),
+            // The chunk's apply stamp (card 01a205ba) — the client's replay
+            // fence anchor: the reader bumps it AFTER applying the bytes,
+            // while holding the terminal write guard, so a stamp at or
+            // below the replay fence is already on the exported grid.
+            generation: Some(stamp),
+            data: bytes.to_vec(),
+        });
+        if !ranges.is_empty() || advanced {
+            let damage = emit(&TmuxNotification::OutputDamage {
+                pane_id: pane,
+                generation,
+                ranges: ranges.to_vec(),
+            });
+            // One push carries both lines: per-client queues and sockets see
+            // the pair atomically, which is the adjacency contract.
+            let mut combined = String::with_capacity(line.len() + damage.len());
+            combined.push_str(&line);
+            combined.push_str(&damage);
+            push_to_clients(&sinks, combined);
+        } else {
+            push_to_clients(&sinks, line);
+        }
+    }
+}
+
+/// Wire every pane in `tree` to push its output to `clients` — the restore
+/// path's counterpart of the dispatcher's spawn-and-wire. Restore is exempt
+/// from carrying the sink in the spawn context (ARC-103): `persist` spawns
+/// every pane before `clients` exists, and no client can connect before the
+/// accept loop starts, so no audience exists for the early bytes. They
+/// still land in the grid that clients seed from.
+pub(super) fn wire_all_pane_outputs(
+    tree: &Arc<Mutex<MuxTree>>,
+    clients: &Clients,
+    epoch: &OutputEpoch,
+) {
+    let pane_ids: Vec<PaneId> = {
+        let guard = tree.lock();
+        guard
+            .sessions()
+            .iter()
+            .filter_map(|s| guard.session(*s))
+            .flat_map(|s| s.windows.clone())
+            .filter_map(|w| guard.window(w))
+            .flat_map(|w| w.panes())
+            .collect()
+    };
+    let mut guard = tree.lock();
+    for pane_id in pane_ids {
+        if let Some(pane) = guard.pane_mut(pane_id) {
+            pane.on_output_sink(OutputSink(Arc::new(pane_output_sink(
+                clients, pane_id, epoch,
+            ))));
+        }
+    }
+}
+
+/// Push a `%layout-change` for `window_id` to every connected client.
+///
+/// tmux subscribers re-render their local pane grid from the wire layout
+/// string; the visible-layout copy and raw flags mirror tmux's frame shape.
+/// While a pane is zoomed (`resize-pane -Z`) the layout string stays the
+/// true (untouched) tree — that is what makes unzoom restore exact — and
+/// the zoom shows in the other two fields instead: the visible layout is
+/// the zoomed pane alone at full extent, and the raw flags carry `Z`
+/// (tmux's zoom flag).
+/// Render the `%layout-change` line for `window_id` against `tree` — the
+/// line-rendering half of [`broadcast_layout_change`], shared with ENH-037's
+/// registration replay so the broadcast and replay forms cannot drift.
+/// `None` when the window is gone.
+pub(super) fn render_layout_change(tree: &MuxTree, window_id: WindowId) -> Option<String> {
+    layout_change_notification(tree, window_id).map(|n| emit(&n))
+}
+
+/// The `%window-add` notification for `window_id` against `tree`, its
+/// layout triple formatted exactly as [`broadcast_layout_change`] renders
+/// a `%layout-change` (card 01a0ef3b) — shared by the dispatch spawn
+/// sites and `window-add-replay` so the broadcast and replay forms cannot
+/// drift. `None` when the window is gone.
+pub(crate) fn window_add_notification(
+    tree: &MuxTree,
+    window_id: WindowId,
+) -> Option<TmuxNotification> {
+    let window = tree.window(window_id)?;
+    let layout = window
+        .layout
+        .render(0, 0, window.cols as usize, window.rows as usize);
+    let (visible_layout, raw_flags) = match window.zoomed {
+        Some(pane) => (
+            // The single-pane form render_node produces for a leaf.
+            format!("0000,{}x{},0,0,{}", window.cols, window.rows, pane.0),
+            "Z".to_string(),
+        ),
+        None => (layout.clone(), String::new()),
+    };
+    Some(TmuxNotification::WindowAdd {
+        window_id: window_id.to_string(),
+        window_layout: layout,
+        window_visible_layout: visible_layout,
+        window_raw_flags: raw_flags,
+    })
+}
+
+/// The `%window-add` wire lines for every live window of `session`, in
+/// window-id order — the replay form `window-add-replay` answers with.
+/// Called under the tree lock; each line carries its trailing newline.
+pub(crate) fn replay_window_add_lines(tree: &MuxTree, session: SessionId) -> Vec<String> {
+    let Some(session) = tree.session(session) else {
+        return Vec::new();
+    };
+    let mut windows: Vec<WindowId> = session.windows.clone();
+    windows.sort_unstable();
+    windows
+        .into_iter()
+        .filter_map(|id| window_add_notification(tree, id).map(|n| emit(&n)))
+        .collect()
+}
+
+/// The `%layout-change` notification for `window_id` against `tree` —
+/// the shared builder of the broadcast form and the issuer-only form a
+/// non-owner size report answers with: the reporting client still needs
+/// the geometry, but its report moved nothing, so nobody else is woken.
+pub(crate) fn layout_change_notification(
+    tree: &MuxTree,
+    window_id: WindowId,
+) -> Option<TmuxNotification> {
+    let window = tree.window(window_id)?;
+    let layout = window
+        .layout
+        .render(0, 0, window.cols as usize, window.rows as usize);
+    let (visible_layout, raw_flags) = match window.zoomed {
+        Some(pane) => (
+            // The single-pane form render_node produces for a leaf.
+            format!("0000,{}x{},0,0,{}", window.cols, window.rows, pane.0),
+            "Z".to_string(),
+        ),
+        None => (layout.clone(), String::new()),
+    };
+    Some(TmuxNotification::LayoutChange {
+        window_id: window_id.to_string(),
+        window_layout: layout,
+        window_visible_layout: visible_layout,
+        window_raw_flags: raw_flags,
+    })
+}
+
+/// Re-render `window_id`'s layout triple from the tree and push the
+/// layout-change notification to every client; a window that no longer
+/// renders produces no line. Called from the dispatch tail and the
+/// dead-pane reaper — every path that can reshape a window.
+pub(crate) fn broadcast_layout_change(
+    tree: &Arc<Mutex<MuxTree>>,
+    clients: &Clients,
+    window_id: WindowId,
+) {
+    let line = {
+        let guard = tree.lock();
+        render_layout_change(&guard, window_id)
+    };
+    if let Some(line) = line {
+        push_to_clients(clients, line);
+    }
+}
+
+/// The `%pane-exited` half of the held-state replay: one line per held
+/// pane, sorted by id, each with its trailing newline. Shared by the
+/// registration replay and the `pane-exited-replay` command (ENH-042).
+/// Called under the tree lock.
+pub(crate) fn replay_pane_exited_lines(tree: &MuxTree) -> Vec<String> {
+    let mut exits: Vec<(PaneId, String)> = tree
+        .panes
+        .iter()
+        .filter(|(_, pane)| pane.dead())
+        .map(|(id, pane)| {
+            let line = emit(&TmuxNotification::PaneExited {
+                pane_id: id.to_string(),
+                exit_code: pane.exit_code(),
+            });
+            (*id, line)
+        })
+        .collect();
+    exits.sort_by_key(|(id, _)| *id);
+    exits.into_iter().map(|(_, line)| line).collect()
+}
+
+/// ENH-037: the held state a client that registers now has missed — one
+/// `%pane-exited` line per held pane and one `%layout-change` per zoomed
+/// window, each sorted by id for deterministic tests. Called under the tree
+/// lock; every line carries its trailing newline, ready for the client's
+/// own queue ahead of its first command's reply.
+pub(super) fn held_state_replay_lines(tree: &MuxTree) -> Vec<String> {
+    let mut lines = replay_pane_exited_lines(tree);
+
+    let mut zoomed: Vec<WindowId> = tree
+        .sessions()
+        .into_iter()
+        .filter_map(|s| tree.session(s))
+        .flat_map(|s| s.windows.iter().copied())
+        .filter(|w| tree.window(*w).is_some_and(|win| win.zoomed.is_some()))
+        .collect();
+    zoomed.sort();
+    for window_id in zoomed {
+        lines.extend(render_layout_change(tree, window_id));
+    }
+    lines
+}
+
+/// Resolve a `-S`/`-E` capture range against a pane's composed buffer.
+///
+/// tmux anchors line `0` at the first line of the visible pane; negative
+/// numbers are history lines counted back from there (`-1` is the line
+/// directly above the screen) and positive numbers are screen lines below
+/// the first. Both bounds are inclusive, offsets beyond the buffer clamp to
+/// its edges, and a start past the end yields an empty capture. A `None`
+/// bound keeps tmux's defaults — start at the first visible line, end at
+/// the last — so `-S -3` alone captures three history lines plus the whole
+/// screen.
+///
+/// History lines are `export_scrollback`'s grid rows while screen lines are
+/// `content()`'s logical lines, so offsets count lines of the composed
+/// text, not of the raw grid. `scrollback` arrives newest-first, as
+/// `export_scrollback` emits it, and is reversed to chronological order
+/// before composing with `screen`.
+pub(crate) fn capture_range(
+    scrollback: &str,
+    screen: &str,
+    start: Option<i64>,
+    end: Option<i64>,
+) -> String {
+    let mut lines: Vec<&str> = Vec::new();
+    if !scrollback.is_empty() {
+        // export_scrollback emits newest-first (its loop walks the
+        // logical indices backwards), so reverse to chronological before
+        // composing with the screen — tmux offsets count oldest-first.
+        let mut history: Vec<&str> = scrollback.trim_end_matches('\n').split('\n').collect();
+        history.reverse();
+        lines.extend(history);
+    }
+    let history = lines.len() as i64;
+    if !screen.is_empty() {
+        lines.extend(screen.split('\n'));
+    }
+    if lines.is_empty() {
+        return String::new();
+    }
+
+    let screen_len = lines.len() as i64 - history;
+    let resolve = |offset: Option<i64>, default: i64| -> usize {
+        offset
+            .unwrap_or(default)
+            .saturating_add(history)
+            .clamp(0, lines.len() as i64 - 1) as usize
+    };
+    let first = resolve(start, 0);
+    let last = resolve(end, screen_len - 1);
+    if first > last {
+        return String::new();
+    }
+    lines[first..=last].join("\n")
+}

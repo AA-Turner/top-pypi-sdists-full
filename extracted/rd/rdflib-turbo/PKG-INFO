@@ -1,0 +1,590 @@
+Metadata-Version: 2.4
+Name: rdflib-turbo
+Version: 0.2.0a53
+Requires-Dist: rdflib>=7.3,<8
+Requires-Dist: packaging>=26.3 ; extra == 'test'
+Requires-Dist: owlrl==7.6.2 ; extra == 'test'
+Requires-Dist: pyshacl-turbo>=0.5.0 ; extra == 'test'
+Requires-Dist: pytest>=8,<10 ; extra == 'test'
+Requires-Dist: pytest-cov>=7.1,<8 ; extra == 'test'
+Requires-Dist: ruff>=0.12 ; extra == 'test'
+Requires-Dist: owlrl-turbo>=0.2.0a1,<0.3 ; extra == 'test'
+Provides-Extra: test
+License-File: LICENSE-MIT
+License-File: LICENSE-APACHE
+License-File: vendor/fancy-regex-0.20.0/LICENSE
+License-File: vendor/owlrl-7.6.2-axioms/LICENSE.txt
+License-File: vendor/oxigraph-0.5.13/LICENSE-APACHE
+License-File: vendor/oxigraph-0.5.13/LICENSE-MIT
+License-File: vendor/oxrdf-0.3.5/LICENSE-APACHE
+License-File: vendor/oxrdf-0.3.5/LICENSE-MIT
+License-File: vendor/oxrocksdb-sys-0.5.13/lz4/LICENSE
+License-File: vendor/oxrocksdb-sys-0.5.13/lz4/contrib/djgpp/LICENSE
+License-File: vendor/oxrocksdb-sys-0.5.13/lz4/lib/LICENSE
+License-File: vendor/oxrocksdb-sys-0.5.13/rocksdb/LICENSE.Apache
+License-File: vendor/oxrocksdb-sys-0.5.13/rocksdb/LICENSE.leveldb
+License-File: vendor/oxrocksdb-sys-0.5.13-notices/LICENSE-APACHE
+License-File: vendor/oxrocksdb-sys-0.5.13-notices/LICENSE-LEVELDB
+License-File: vendor/oxrocksdb-sys-0.5.13-notices/LICENSE-LZ4
+License-File: vendor/oxsdatatypes-0.2.4/LICENSE-APACHE
+License-File: vendor/oxsdatatypes-0.2.4/LICENSE-MIT
+License-File: vendor/spareval-0.2.9/LICENSE-APACHE
+License-File: vendor/spareval-0.2.9/LICENSE-MIT
+License-File: vendor/spargebra-0.4.8/LICENSE-APACHE
+License-File: vendor/spargebra-0.4.8/LICENSE-MIT
+License-File: vendor/sparopt-0.3.9/LICENSE-APACHE
+License-File: vendor/sparopt-0.3.9/LICENSE-MIT
+License-File: vendor/w3c-rdf-canon/LICENSE.md
+License-File: vendor/w3c-rdf-tests/LICENSE.md
+License-File: vendor/w3c-rdf-tests/rdf/rdf11/rdf-trig/LICENSE
+License-File: vendor/w3c-rdf-tests/rdf/rdf11/rdf-turtle/LICENSE
+Summary: Native exact-term RDF datasets, parsing and SPARQL for Python
+Author: DataRoad Inc, Delaware, USA, trading as Legra
+License-Expression: MIT OR Apache-2.0
+Requires-Python: >=3.11, <3.16
+Description-Content-Type: text/markdown; charset=UTF-8; variant=GFM
+Project-URL: Issues, https://github.com/legra-ai/rdflib-turbo/issues
+Project-URL: Repository, https://github.com/legra-ai/rdflib-turbo
+
+# rdflib-turbo
+
+[![PyPI](https://img.shields.io/pypi/v/rdflib-turbo?style=flat)](https://pypi.org/project/rdflib-turbo/)
+[![Tests and wheels](https://img.shields.io/github/actions/workflow/status/legra-ai/rdflib-turbo/ci.yml?branch=main&label=Tests%20and%20wheels&logo=github&style=flat)](https://github.com/legra-ai/rdflib-turbo/actions/workflows/ci.yml)
+[![Python line coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Flegra-ai.github.io%2Frdflib-turbo%2Fpython-lines.json&style=flat)](https://legra-ai.github.io/rdflib-turbo/)
+[![Python branch coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Flegra-ai.github.io%2Frdflib-turbo%2Fpython-branches.json&style=flat)](https://legra-ai.github.io/rdflib-turbo/)
+[![Rust line coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Flegra-ai.github.io%2Frdflib-turbo%2Frust-lines.json&style=flat)](https://legra-ai.github.io/rdflib-turbo/)
+[![Rust region coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Flegra-ai.github.io%2Frdflib-turbo%2Frust-regions.json&style=flat)](https://legra-ai.github.io/rdflib-turbo/)
+[![Rust function coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Flegra-ai.github.io%2Frdflib-turbo%2Frust-functions.json&style=flat)](https://legra-ai.github.io/rdflib-turbo/)
+
+## Performance
+
+### Load, infer and validate
+
+**35.8× faster with RDFS and 11.8× faster with OWL-RL on this 10,000-node synthetic fixture**, using less peak memory.
+
+Each run loads RDF, infers additional facts using RDFS or OWL-RL rules, then
+checks the result against SHACL shapes. The turbo packages reuse the same
+in-memory dataset across all three steps.
+
+| Workflow | Original packages (s) | Turbo packages (s) | Speedup | Original peak (MiB) | Turbo peak (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Load → RDFS inference → SHACL validation | 15.889 | 0.444 | **35.8×** | 139.7 | **126.7** |
+| Load → OWL-RL inference → SHACL validation | 11.104 | 0.940 | **11.8×** | 151.2 | **123.4** |
+
+Complete scoped and generalized closures, report graphs and report text matched. Peak memory was **9.3% lower for RDFS** and **18.4% lower for OWL-RL**.
+
+Measured **3 November 2026** on Apple M3 Max / macOS arm64, CPython **3.13.16**, uv **0.13.5**. Originals: **RDFLib 7.6.0 / OWL-RL 7.6.2 / pySHACL 0.40.2**, without optional native adapters. Turbo: published **rdflib-turbo 0.2.0a33 / owlrl-turbo 0.2.0a1**, with pyshacl-turbo code from [#137](https://github.com/legra-ai/pyshacl-turbo/pull/137), tested at [9be3f03](https://github.com/legra-ai/pyshacl-turbo/commit/9be3f032acc79763f4614733d78ec1add7ac5e5a). That facade wheel was an unpublished build, not the public 0.8.0 release.
+
+Medians use five alternating fresh-process pairs after an untimed warmup; peak RSS uses seven separate cold processes per arm. Times include data parsing, inference and public validation/report construction; imports and SHAPES preparation are outside timing. Memory includes the whole process and retained results, before correctness encoding. These finite fixture results do not establish universal speedups or full drop-in parity. See [all samples, output fingerprints and exact artifact identities](https://github.com/legra-ai/pyshacl-turbo/blob/dfb8d5d3a069b852be121b30e42fdbd041c10da9/benchmarks/shared-dataset-macos-2026-11-03.json) and the [pipeline harness](https://github.com/legra-ai/pyshacl-turbo/blob/9be3f032acc79763f4614733d78ec1add7ac5e5a/benchmarks/companions.py).
+
+### Matched public Graph pipeline
+
+**Parse → OWL-RL → SHACL: about 11× in this measured synthetic run.**
+Both arms use public Graph APIs, expand into the same source Graph and validate
+in place. The Turbo trio keeps one RDF dataset in memory throughout; a separate
+[non-timed ownership regression](https://github.com/legra-ai/pyshacl-turbo/blob/main/tests/test_matched_graph_sampling.py)
+checks the actual shared route without adding spies to timed children.
+
+| 1,000-literal case | Python trio (ms) | Turbo trio (ms) | Time ratio | Python peak (MiB) | Turbo peak (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Literal reflexivity | 285.2 | 25.5 | 11.2× | 88.0 | 86.1 |
+| Literal typing | 362.7 | 31.5 | 11.5× | 100.5 | 98.8 |
+
+Measured **31 October 2026**, macOS 27.0.1 (arm64), CPython **3.13.16**, native uv **0.13.5**:
+original registry wheels of **rdflib-turbo 0.2.0a23 / owlrl-turbo 0.2.0a1 /
+pyshacl-turbo 0.7.1**, versus **RDFLib 7.6.0 / OWL-RL 7.6.2 / pySHACL 0.40.1**.
+These are medians of five fresh children per arm after a separate warmup.
+The total includes Graph construction/parsing, OWL-RL closure construction/expansion and public
+validation/report construction; imports, fixture text and SHAPES preparation are
+outside. Complete scoped/generalized facts, literal metadata, report/text,
+namespace/effect/flag gates passed for `rdflib.NORMALIZE_LITERALS=True`.
+The separate `NORMALIZE_LITERALS=False` check differs in a global-setting side
+effect and has no performance ratio.
+
+Peak RSS is absolute whole-process memory captured before correctness encoding;
+it includes imports, setup and retained results. This single-host result is not
+a universal speed or memory claim. See the portable
+[numeric provenance](https://github.com/legra-ai/pyshacl-turbo/blob/main/benchmarks/matched-graph-macos-2026-10-31.json)
+and [method/locked replay](https://github.com/legra-ai/pyshacl-turbo/blob/main/benchmarks/companions.md#matched-public-graph-pipelines).
+From a pyshacl-turbo checkout, use a fresh output directory:
+
+```sh
+uv run --no-project --python 3.13.16 python -I -B benchmarks/matched_graph_driver.py \
+    --cohort benchmarks/matched-graph-releases.json --roles baseline --widths 1000 \
+    --repeats 5 --output benchmark-artifacts/matched-graph-readme
+```
+
+### Graph isomorphism
+
+**`rdflib_turbo.compare.isomorphic` (native RDFC-1.0) against `rdflib.compare.isomorphic`.**
+Each pair is one N-Triples document and a copy with every blank-node label renamed.
+
+| Fixture | Triples | RDFLib 7.6.0 (ms) | rdflib-turbo (ms) | Speedup |
+| --- | ---: | ---: | ---: | ---: |
+| 300 blank-node records | 900 | 1,369.79 | 3.92 | 349.5× |
+| 20 RDF lists of 25 cells | 1,020 | 2,761.03 | 5.06 | 545.5× |
+| 3 unanchored 4-node rings | 12 | 65.13 | 0.32 | 204.1× |
+| Ground triples only | 20,000 | 146.81 | 82.06 | 1.8× |
+
+Measured **28 November 2026** on Apple M3 Max / macOS arm64, CPython **3.13.18**:
+medians of five in-process calls after graph construction, with a local release
+build of this branch. Reproduce with `scripts/benchmark_isomorphic.py`. RDFC-1.0
+conformance is 86/86 on the vendored W3C rdf-canon suite (ADR 0080).
+
+### Historical measurements and provenance
+
+**N-Triples serialization: 4.4–4.9× faster than RDFLib on 100,000 synthetic triples.**
+The candidate measured on **23 October 2026** at [`c196691`](https://github.com/legra-ai/rdflib-turbo/commit/c1966915fb9c50a902eab729bb7bfd694c513490)
+serializes directly from the selected native graph and returns UTF-8 bytes without
+a Python Unicode copy. It preserves RDFLib's URI rejection and caught-transaction
+behavior; the corrected implementation is measured below.
+
+| Output | RDFLib 7.6.0 (ms) | Published turbo 0.2.0a14 (ms) | Candidate c196691 (ms) | RDFLib peak (MB) | Published peak (MB) | Candidate peak (MB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `str` | 484.21 | 651.83 | **110.14** | 339.09 | 294.45 | **290.59** |
+| UTF-8 `bytes` | 505.74 | 680.75 | **104.21** | 301.22 | 262.56 | **257.28** |
+
+Measured on macOS ARM64 with CPython 3.13.16 on 23 October 2026: medians of six
+rotated cold processes per case, using the published baseline wheel and an
+independently audited release build of the candidate. Timings cover serialization
+only; whole-process peak RSS includes imports, input construction and retained
+output, measured before correctness parsing (decimal MB). Complete exact-term
+and blank-node-ID comparisons cover small/default/named/blank-graph controls;
+the 100,000-triple cases use a matching streaming count/hash witness, which is
+probabilistic rather than a complete row comparison. A separate 1,024-triple
+Unicode test reduced Python-traced UTF-8 peak allocations from **177,730 to
+48,461 bytes**, using the same cold child in both projects; that excludes native
+allocations. These are synthetic NT-only
+measurements, not end-to-end or universal speedup claims.
+The shared host's one-minute load ranged from 16.05 to 25.26 and large-case CPU
+variation from 1.3% to 12.6%; absolute timings reflect that load.
+See [results and provenance](docs/benchmarks/nt-2026-10-23.json) and
+[reproduction instructions](docs/benchmarks/nt-serialization.md).
+
+Compare **RDFLib + OWL-RL + pySHACL** with
+[rdflib-turbo](https://github.com/legra-ai/rdflib-turbo),
+[owlrl-turbo](https://github.com/legra-ai/owlrl-turbo) and
+[pyshacl-turbo](https://github.com/legra-ai/pyshacl-turbo) used together.
+The Turbo pipeline keeps **one native dataset** through parsing, in-place
+inference and SHACL validation.
+
+**End-to-end measurements for 1,000 synthetic nodes:**
+
+| Platform | Inference | Python trio (ms) | Turbo trio (ms) | Python peak (MiB) | Turbo peak (MiB) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Linux x86-64 | RDFS | 522.5 | **47.6** | 47.15 | 68.66 |
+| Linux x86-64 | OWL-RL | 801.3 | **56.4** | 48.69 | 69.29 |
+| macOS ARM64 | RDFS | 702.8 | **80.7** | 55.38 | 59.94 |
+| macOS ARM64 | OWL-RL | 1,028.5 | **72.5** | 55.91 | 60.42 |
+
+**Turbo uses more memory in these runs: 8–46% higher whole-process peak RSS.**
+Ordinary RDF inference closures and complete SHACL report graphs match.
+Generalized RDF statements and report text differ, so these timings are
+**not a full-output speedup claim** or a claim of complete drop-in parity.
+
+Measured in CI on **21 October 2026**, using source-built wheels and Python 3.13:
+`rdflib-turbo 0.2.0a7`, `owlrl-turbo 0.1.0a3`, `pyshacl-turbo 0.6.0` versus
+`rdflib 7.6.0`, `owlrl 7.6.2`, `pyshacl 0.40.1`.
+Times are medians of seven samples after warmup and include data parsing,
+shape compilation, inference, validation and full report construction. Shapes
+are parsed before timing. Memory is the median peak RSS of three fresh processes,
+including the interpreter, imports and retained output. Shared CI hosts and small
+synthetic cases do not establish universal speedups or large-dataset capacity.
+
+See the complete [Linux measurements](https://github.com/legra-ai/pyshacl-turbo/blob/bc3082b44e680d8c8193407c2d1c826d80bc51d5/runs/39687798434-1/ubuntu-latest/releases.md),
+[macOS measurements](https://github.com/legra-ai/pyshacl-turbo/blob/bc3082b44e680d8c8193407c2d1c826d80bc51d5/runs/39687798434-1/macos-latest/releases.md) and
+[continuously recorded benchmark history](https://github.com/legra-ai/pyshacl-turbo/tree/benchmark-results)
+for all samples, source identities, dependency locks and other dataset sizes.
+
+## Overview
+
+[Read the documentation](https://legra-ai.github.io/rdflib-turbo/): performance,
+getting started, compatibility, graph APIs, persistence and architecture decisions.
+
+Functional alpha of a native RDF dataset runtime for Python, built on Oxigraph
+and exact-term compatibility work extracted from pyshacl-turbo.
+
+Companion turbo project documentation:
+[pyshacl-turbo](https://github.com/legra-ai/pyshacl-turbo/blob/main/README.md) and
+[owlrl-turbo](https://github.com/legra-ai/owlrl-turbo/blob/main/README.md).
+
+```sh
+uv add rdflib-turbo
+```
+
+```python
+from rdflib_turbo import Dataset
+
+# The data stays native between parsing, querying and owlrl-turbo inference.
+data = Dataset().parse(data='<urn:alice> <urn:name> "Alice" .')
+for row in data.query('SELECT ?name WHERE { <urn:alice> <urn:name> ?name }'):
+    print(row.name)
+print(data.serialize(format="nquads"))
+```
+
+The alpha provides native parsing and serialization, SELECT/ASK/CONSTRUCT/DESCRIBE,
+exact literal spellings and datatype identity, named graphs, independent copies,
+and explicit RDFLib conversion. Query results are RDFLib Result objects; returned
+terms are Python RDFLib objects. Native operations release Python's GIL. A lock
+covers each complete native read or write. Parsing and inference commit only on
+success. Parsing separate documents gives blank nodes separate scopes.
+
+Supported native format names: turtle, nt, nquads, trig, xml, n3, json-ld.
+Store accepts UTF-8 text, bytes or a local path; its source URL and file-object
+inputs are not implemented. Graph and Dataset use RDFLib input-source handling.
+Dataset queries use the default graph unless `default_union=True` is selected.
+Low-level Store serializers reject graph-only formats with named-graph data;
+Graph and Dataset retain their RDFLib format semantics.
+
+This is **not a complete drop-in RDFLib replacement**: unsupported RDFLib APIs
+raise explicit errors (see below). Dataset and Graph provide inference/SHACL integration over the native
+Store, which also supplies persistence, SPARQL Update and explicit transactions.
+Dataset and StoreDataset name the same RDFLib Dataset facade. Arbitrary RDFLib
+storage plugins, initial query bindings, custom functions and remote SERVICE
+execution are not provided. RDFLib conversions
+copy data and explicitly preserve caller blank-node identifiers. Query results are
+eagerly materialized. Performance results apply to their recorded versions and
+workloads; complete conformance is not claimed.
+
+## Drop-in for `import rdflib`
+
+Installing rdflib-turbo makes existing RDFLib code build native graphs without
+edits. rdflib-turbo extends the real `rdflib` distribution (a dependency), so
+`import rdflib` still loads RDFLib itself; only the two top-level classes
+`rdflib.Graph` and `rdflib.Dataset` are served by rdflib-turbo:
+
+```python
+import rdflib
+import rdflib_turbo
+
+g = rdflib.Graph().parse(data="<urn:s> <urn:p> 1 .", format="turtle")
+assert rdflib.__turbo__  # True only when rdflib-turbo serves the overlay
+assert type(g) is rdflib_turbo.Graph
+assert isinstance(rdflib.graph.Graph(), rdflib.Graph)  # rdflib's own graphs still check
+```
+
+A start-up hook in the wheel (`rdflib_turbo_alias.pth`, standard library only,
+about 0.1 ms per interpreter start) executes the real `rdflib` package and then
+rebinds `rdflib.Graph` and `rdflib.Dataset`. Every other name and every
+`rdflib.<module>`, including `rdflib.graph.Graph`, `rdflib.ConjunctiveGraph`
+and `rdflib.__version__`, stays RDFLib's. Type checks keep RDFLib's meaning, so
+libraries that check `isinstance(x, rdflib.Graph)` keep accepting ordinary
+graphs, and `class MyGraph(rdflib.Graph)` still derives from RDFLib's class. The
+overlay serves every importer, including pySHACL, OWL-RL and other libraries
+built on RDFLib.
+
+Unsupported RDFLib APIs fail explicitly, never by silently falling back to
+RDFLib's Python store: `rdflib.Graph(store=...)` with a plugin or custom store
+raises `UnsupportedStoreError` (use `rdflib.graph.Graph(store=...)` for those),
+and formats, parser options or SPARQL features the native engine lacks raise
+`NotImplementedError`, `TypeError` or `RuntimeError`. Turn the overlay off with:
+
+```sh
+RDFLIB_TURBO_ALIAS=0 python app.py   # this package only
+TURBO_ALIAS=0 python app.py          # every turbo package's alias
+```
+
+`0`, `false`, `no` and `off` turn an alias off. RDFLib's own commands
+(`rdfpipe`, `sparqlquery`, `csv2rdf`, `rdf2dot`, `rdfs2dot`,
+`rdfgraphisomorphism`) follow the switch; `rdfpipe-turbo` and the other
+`-turbo` commands always use rdflib-turbo. See
+[ADR 0081](https://github.com/legra-ai/rdflib-turbo/blob/main/docs/adr/0081-rdflib-import-alias.md).
+
+## RDFLib Graph and dataset facades
+
+`rdflib_turbo.Graph` and `rdflib_turbo.Dataset` are the native classes; with
+the alias on, `rdflib.Graph()` and `rdflib.Dataset()` build them too.
+
+| API | Data owner and intended use |
+|---|---|
+| Dataset | RDFLib Dataset facade over one native Store, with inference/SHACL adapters |
+| Store | Native memory or persistent storage, SPARQL Update and scoped transactions |
+| Graph | RDFLib Graph facade over one native Store graph |
+| StoreDataset | Another name for the same Dataset class |
+
+```python
+from rdflib import Literal, URIRef
+from rdflib_turbo import Graph, StoreDataset
+
+alice, name = URIRef("urn:alice"), URIRef("urn:name")
+graph = Graph()
+graph.add((alice, name, Literal("Alice")))
+assert list(graph.objects(alice, name)) == [Literal("Alice")]
+assert graph.query('ASK { <urn:alice> <urn:name> "Alice" }').askAnswer
+
+dataset = StoreDataset()
+dataset.default_graph.add((alice, name, Literal("default")))
+named = dataset.graph(URIRef("urn:people"))
+with dataset.transaction() as pending:
+    pending.graph(URIRef("urn:people")).add((alice, name, Literal("Alice")))
+    assert len(named) == 0              # Other views see committed state
+assert list(named.objects(alice, name)) == [Literal("Alice")]
+```
+
+These facades reuse RDFLib terms, namespace management, serializers and graph
+utility algorithms. Statements, pattern matching, counts and SPARQL remain in
+native storage; no reference Memory graph or Python SPARQL evaluator runs.
+Committed Graph and Dataset iteration reads bounded native batches. Union
+statements and their lazy context iterators share one pinned snapshot. Explicit
+transaction iteration retains its pending-state reader; query results and
+serialization can still materialize larger results.
+
+StoreDataset graph views share their native backend and namespace bindings.
+Queries use the default graph unless StoreDataset(default_union=True) is selected;
+a named Graph query uses its own graph as the query's default graph. Dataset-level
+queries can address named graphs with GRAPH. Graph(store=store, identifier=...)
+and StoreDataset(store=store) also accept an existing native Store, including a
+persistent Store. Namespace bindings are facade metadata and are not persisted.
+
+Use Graph.transaction() or StoreDataset.transaction() as a context manager.
+Pending views see the same transaction's writes; normal exit commits statements
+and namespace changes together, while exceptions abort them. Native operation
+failures abort even when caught inside the scope. Nested transactions and manual
+commit()/rollback() on the RDFLib adapter are unsupported. Parsing is atomic and
+uses RDFLib input-source handling followed by the native parser. JSON-LD accepts
+`version` and `base`; ordinary string/file input in the default 1.1 mode uses
+the native parser. Input sources exposing JSON-LD HTTP context-link metadata
+execute the selected RDFLib plugin so that metadata is preserved.
+Options such as `context`, `skolemize`, `encoding`, `extract_all_scripts`, and
+version 1.0 execute the selected RDFLib JSON-LD parser directly into the same
+native transaction. Plugin errors abort its writes and namespace changes.
+Unknown options, unsupported versions, generalized RDF output, and keyword
+options for other formats raise explicit errors. Plugin parsing has its own
+Python execution cost. JSON-LD preserves explicitly supplied blank-node IDs;
+generated IDs remain fresh. Other document syntaxes, including Turtle, scope
+blank-node labels to each parse operation.
+
+SPARQL uses the native processor. Queries accept strings or supported prepared
+RDFLib queries; updates require strings. Both accept RDFLib `initBindings`,
+including variables hidden by nested projections. Parameter terms remain native;
+they are never inserted into query text. Graph.update() uses that graph for
+unqualified reads and writes, including graphs identified by blank nodes, and
+retains the enclosing transaction. Use StoreDataset.update() for dataset updates,
+including explicit GRAPH clauses. Alternate processors, prepared updates, quoted
+graphs and arbitrary RDFLib store plugins are unsupported. See the
+[facade decision](docs/adr/0009-native-rdflib-graph-facade.md),
+[scoped UPDATE contract](docs/adr/0051-scoped-native-graph-update.md) and
+[bounded read contract](docs/adr/0011-bounded-typed-scoped-reads.md).
+
+### Canonical forms and isomorphism
+
+`Graph.canonicalize()` and `Dataset.canonicalize()` return W3C RDFC-1.0
+canonical N-Quads (`hash_algorithm=HashAlgorithm.SHA256` by default, or
+`SHA384`) with the stored lexical forms. `rdflib_turbo.compare` mirrors
+`rdflib.compare`: `isomorphic`, `to_canonical_graph` and `graph_diff` run
+natively; `IsomorphicGraph`, `to_isomorphic` and `similar` are RDFLib's own.
+With the alias on, `rdflib.compare` stays RDFLib's module and works on native
+graphs. See ADR 0080.
+
+Intentional differences from RDFLib:
+
+| Behaviour | RDFLib 7.6 | rdflib-turbo |
+| --- | --- | --- |
+| `Graph.isomorphic(other)` | Heuristic: compares sizes and ground triples only, so it can return `True` for graphs that differ in blank-node structure | Exact, the same answer as `rdflib.compare.isomorphic` |
+| Canonical blank-node labels (`to_canonical_graph`, `graph_diff`) | `cb<hash>` from RGDA1 | RDFC-1.0 `c14n0`, `c14n1`, ...; equally deterministic, not equal to RDFLib's labels; `stats` holds only `triple_count` |
+| Pathological ("poison") inputs | Runs without a limit | Raises `CanonicalizationBudgetExceeded` (a `RuntimeError`) once `work_budget` (default 1,000,000 units) is spent; pass a larger budget to continue |
+| Datasets passed to `isomorphic` | Fails on 4-tuples | Compared quad by quad, including graph names |
+
+## Transactional storage
+
+```python
+from rdflib_turbo import Store
+
+with Store() as store:                 # In-memory default
+    with store.transaction() as tx:
+        tx.parse(data='<urn:alice> <urn:name> "Alice" .')
+        tx.update('INSERT DATA { <urn:alice> <urn:active> true }')
+        assert len(tx) == 2             # Sees this transaction's writes
+        assert len(store) == 0          # Readers see committed state
+    assert len(store) == 2               # Committed at normal scope exit
+
+with Store("./database") as store:     # Persistent RocksDB directory
+    store.update('INSERT DATA { <urn:alice> <urn:name> "Alice" }')
+```
+
+Exceptions abort the transaction. A native operation failure also aborts it if its
+exception is caught inside the scope. Transaction handles become unusable after
+exit. Parsing and updates outside a scope are individually atomic. Another writer
+or close on the same handle fails immediately while a transaction is active.
+Store queries use the default graph unless default_union=True is requested.
+Named graphs and exact literal spelling/datatype identity survive commit and reopen.
+
+Python wheels include RocksDB support; Store() still defaults to memory. Rust-only
+builds enable persistence with `--features persistence`. Closing a store releases
+its database handle. Store and transaction inference use the existing rdfs, owlrl
+and both compatibility modes directly on the native transaction:
+
+```python
+with Store() as store:
+    with store.transaction() as tx:
+        tx.parse(data="<urn:Child> <http://www.w3.org/2000/01/rdf-schema#subClassOf> <urn:Parent> . <urn:alice> a <urn:Child> .")
+        tx.infer(inference="rdfs", destination="urn:inferred")
+        assert tx.query("ASK { GRAPH <urn:inferred> { <urn:alice> a <urn:Parent> } }").askAnswer
+```
+
+Inference reads the union of graph contexts and writes only new facts to the
+requested destination (the default graph when omitted). It sees pending updates;
+errors abort the entire transaction. Standalone store.infer(...) is atomic.
+See the [direct inference contract](docs/adr/0008-direct-transaction-inference.md).
+Dataset, Store and Transaction also accept `axiomatic_triples=True` and
+`datatype_axioms=True` on `infer`; Dataset supports these flags on `infer_delta`
+as well. Both flags default to false and apply only to that invocation. They add
+the selected reference RDFS/OWL-RL axiom tables before reasoning. Programmatic
+results retain generalized RDF terms, including literal subjects; document
+formats keep their own syntax contracts. Global Python datatype-conversion hooks
+are not supported. See the [axiom options contract](docs/adr/0038-per-call-inference-axioms.md).
+The low-level Store has no namespace-binding API. Graph and StoreDataset
+provide namespace management through their RDFLibStore adapter, without
+registering a named RDFLib storage plugin.
+Compiled pyshacl-turbo shapes validate Store and open Transaction directly;
+stored data is never copied into Dataset for inference or validation.
+
+The shared native engine includes `sh:singleLine` from the
+[SHACL 1.2 Core Working Draft of 14 October 2026](https://www.w3.org/TR/2026/WD-shacl12-core-20261014/#SingleLineConstraintComponent).
+Borrowed Graph and StoreDataset validation retains literal identity and reports
+the draft constraint through the same native owner. This selected, at-risk draft
+coverage does not establish complete SHACL 1.2 conformance.
+
+```python
+from pyshacl_turbo import compile_shapes
+from rdflib_turbo import Store, ValidationError
+
+shapes = compile_shapes('''@prefix sh: <http://www.w3.org/ns/shacl#> .
+  <urn:S> sh:targetNode <urn:s>;
+    sh:property [sh:path <urn:name>; sh:minCount 1].''')
+with Store("./database") as store:
+    with store.transaction(shapes=shapes, iterate_rules=True) as tx:
+        tx.parse(data='<urn:s> <urn:name> "Alice".')
+        tx.infer(inference="rdfs")
+```
+
+The gate runs after the body and commits only after a conforming report has been
+constructed. Nonconformance raises ValidationError carrying report and text,
+and aborts all pending writes, inference and rule additions. Exceptions abort
+the same owner; caught native execution or report-processing errors leave the
+transaction closed. Direct shapes.validate(tx) returns a report and lets the
+caller choose acceptance. Companion facades share the provider's one compiled
+engine and compiled program types.
+
+![Borrowed reads and transaction validation commit gate](https://raw.githubusercontent.com/legra-ai/rdflib-turbo/main/crates/engine/src/architecture.svg)
+
+Oxigraph buffers the transaction delta in memory. The base dataset is not copied
+for rollback; transaction changes, parsed input documents and materialized query
+or serialization results can still be large. See the
+[storage decision](docs/adr/0006-exact-term-transactional-store.md) and
+[transaction ownership contract](docs/adr/0007-store-api-and-scoped-transactions.md).
+
+## Inference and SHACL
+
+```python
+from owlrl_turbo import expand
+from pyshacl_turbo import validate
+
+expand(data, inference="rdfs", inplace=True)
+conforms, report, text = validate(data, shacl_graph="shapes.ttl")
+```
+
+SHACL Core 1.2 conditional shapes are selected explicitly by passing
+`conditional_shapes=True` to the companion's `validate()`, `compile_shapes()` or
+`shacl_rules()`. The compiled program shares those semantics for both native
+shapes and native data inputs. Default compilation retains pySHACL behavior;
+`advanced=True` alone does not enable Core conditions. See the companion's
+[conditional-shape coverage](https://github.com/legra-ai/pyshacl-turbo#readme).
+
+This shared companion path accepts Dataset, Graph, Store and Transaction owners.
+Graph views retain their selected physical scope; Dataset validation reads its
+union. StoreDataset is the same class as Dataset. Converting native facades through
+Dataset.from_rdflib is explicitly rejected to prevent copying input.
+
+The canonical-facade integration requires coordinated provider and companion
+artifacts with matching runtime and engine identities; installed-wheel acceptance
+of this source integration remains pending. Parsing,
+in-place inference and ordinary validation retain the same native data object.
+Only the validation report becomes an RDFLib graph. Rules stage changes privately
+and commit only after success when inplace=True is requested. See
+[the SHACL ownership ADR](docs/adr/0004-dataset-owned-shacl.md),
+[the runtime ADR](docs/adr/0001-shared-native-runtime.md) and
+[source provenance](vendor/README.md).
+
+Shape-level `sh:condition` declarations remain annotations in the pySHACL
+compatibility profile: they do not suppress validation of the shape's constraints.
+Their native IRI, blank-node and literal metadata is retained by the shared
+structural reader. This does not enable Core 1.2 conditional-shape execution.
+Existing SHACL-AF rule conditions keep their separate behavior, following
+[the vocabulary policy](docs/adr/0078-ignore-unknown-shacl-vocabulary.md).
+
+Requires Python 3.11–3.15. New native wheels cover macOS 11+ on Apple Silicon,
+Linux x86-64/ARM64, and Windows x86-64. Intel macOS is not supported; existing historical
+release files remain available.
+Source builds require Rust 1.99.1, a C++20 compiler and libclang. Both project code and
+extracted inference code are MIT OR Apache-2.0; vendored sources retain licenses.
+Copyright 2026 DataRoad Inc, Delaware, USA, trading as Legra.
+
+## Development
+
+Development uses native uv project commands and the committed `uv.lock`.
+Run `make dev` to sync the project and test tools, then `make check`. Add or update
+Python dependencies with `uv add`; run Ruff, mypy and pytest through `uv run`.
+Build wheels and source distributions with `uv build`. The coverage and release
+harnesses create isolated uv projects and install the exact built wheels.
+
+The [native heap profiler and allocation budget](https://github.com/legra-ai/rdflib-turbo/blob/107a382acb42282069f5be3a58a51f687ef3e14e/docs/inference-memory.md) explain
+phase-level memory measurements and the inference insertion journal.
+
+The [shared companion-project benchmark suite](https://github.com/legra-ai/pyshacl-turbo/blob/main/benchmarks/companions.md)
+compares parsing, serialization, queries, inference, conversion costs and complete
+SHACL pipelines against the reference packages. With all three repositories as
+siblings, run `make benchmark-companions`. It uses pinned published wheels and
+separate timing and peak RSS workers; it does not use local editable builds.
+
+Use `make dev` and `make check`. The initial alpha is published only by the
+verified GitHub Actions workflow; see [release instructions](docs/releasing.md).
+
+```sh
+make dev
+uv run --locked --extra test ruff check python tests scripts
+uv run --locked --extra test pytest
+cargo fmt --check
+cargo clippy -- -D warnings
+```
+
+### Coverage
+
+Coverage badges update from successful main-branch CI measurements, including the
+daily scheduled run. Python lines and branches are separate; Rust badges measure
+owned native source exercised by Rust and Python integration tests.
+Rust branch coverage and dependency/vendored-patch coverage are not measured by these badges.
+
+CI requires 100% measured Python package line and branch coverage. Coverage is
+separate from full API compatibility and standards conformance.
+
+### Restricted standard numeric inference
+
+`graph.infer(inference="owl2-rl-numeric-core")` selects exactly the shared
+`numeric/dt-eq`, `numeric/dt-diff`, `numeric/dt-type2` and `numeric/dt-not-type`
+clauses from `rdf-reasoning` 2.6.0. This is a restricted standard numeric mode;
+`rdfs`, `owlrl` and `both` retain their Python-reference contracts.
+
+The selected domain is XML Schema decimal, integer, its twelve built-in derived
+integer types, float and double. Interpretation uses strict shared lexical
+mapping, including signed zero, NaN and infinities. Distinct numeric spaces stay
+disjoint. Malformed or out-of-range literals in that domain abort the entire
+native operation. Other literal datatypes and nested RDF triple terms are opaque.
+`owl:real` and `owl:rational` are excluded from this OWL-RL numeric selection.
+
+Equality/difference and membership consequences remain generalized triples with
+literal subjects. An asserted incompatible numeric type emits the existing
+atomic diagnostic RDF and `last_inference.error_messages`, with the
+`numeric/dt-not-type` identifier. Missing membership is never negative evidence.
+Graph scope, Dataset union, named destinations and transaction rollback use the
+same native ownership as other inference modes. Source data is streamed;
+retained state scales with the distinct output delta and diagnostic messages.
+Pairwise consequences can be quadratic; this is not a bounded-output guarantee.
+
+This mode does not enable RDFS/OWL relational rules, equality substitution,
+list/cardinality reasoning, `dt-type1`, nonnumeric datatypes, general facets or
+other inconsistency rules. It rejects `axiomatic_triples=True` and
+`datatype_axioms=True`. It is not a complete OWL-RL profile. The functional
+`owlrl-turbo.expand` companion requires a matching provider release before
+exposing this selector.
+

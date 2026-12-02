@@ -3183,8 +3183,9 @@ class revlog:
                 # it is extra work to teach the cache about the hash
                 # verification state.
                 if rev is None:
-                    rev = self.index.rev(node)
-                self._inner.clear_cached_text(rev)
+                    rev = self.index.get_rev(node)
+                if rev is not None:
+                    self._inner.clear_cached_text(rev)
 
                 revornode = rev
                 if revornode is None:
@@ -3703,11 +3704,14 @@ class revlog:
             sidedata_offset,
         )
 
-        if alwayscache and revinfo.btext is None:
+        # the full text may have been built while searching for a delta
+        rawtext = revinfo.btext
+        if alwayscache and rawtext is None:
             rawtext = deltacomputer.buildtext(revinfo)
 
         if type(rawtext) is bytes:  # only accept immutable objects
-            self._inner.cache_revision_text(curr, rawtext, False)
+            validated = revinfo.btext_validated
+            self._inner.cache_revision_text(curr, rawtext, validated)
         self._chainbasecache[curr] = deltainfo.chainbase
         self._inner.seen_file_size(textlen)
         if deltainfo.u_data is not None:
@@ -3823,6 +3827,7 @@ class revlog:
                     self,
                     write_debug=write_debug,
                     debug_info=debug_info,
+                    external_incoming=True,
                 )
                 # loop through our set of deltas
                 for data in deltas:
@@ -4106,7 +4111,7 @@ class revlog:
             deltamode = repository.CG_DELTAMODE_FULL
 
         with self.reading():
-            return self._emit_revisions(
+            yield from self._emit_revisions(
                 nodes,
                 nodesorder,
                 deltamode=deltamode,

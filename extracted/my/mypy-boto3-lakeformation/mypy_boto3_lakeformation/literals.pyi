@@ -10,7 +10,7 @@ Usage::
     ```python
     from mypy_boto3_lakeformation.literals import AnyResourceSupportedTypesType
 
-    data: AnyResourceSupportedTypesType = "TABLE"
+    data: AnyResourceSupportedTypesType = "ALL"
     ```
 """
 
@@ -25,6 +25,7 @@ __all__ = (
     "AnyResourceSupportedTypesType",
     "ApplicationStatusType",
     "ComparisonOperatorType",
+    "ContextAttributeProviderTypeType",
     "CredentialsScopeType",
     "DataLakeResourceTypeType",
     "EnableStatusType",
@@ -57,11 +58,12 @@ __all__ = (
     "VerificationStatusType",
 )
 
-AnyResourceSupportedTypesType = Literal["TABLE"]
+AnyResourceSupportedTypesType = Literal["ALL", "TABLE"]
 ApplicationStatusType = Literal["DISABLED", "ENABLED"]
 ComparisonOperatorType = Literal[
     "BEGINS_WITH", "BETWEEN", "CONTAINS", "EQ", "GE", "GT", "IN", "LE", "LT", "NE", "NOT_CONTAINS"
 ]
+ContextAttributeProviderTypeType = Literal["IAM", "IDP"]
 CredentialsScopeType = Literal["READ", "READWRITE"]
 DataLakeResourceTypeType = Literal[
     "ANY_RESOURCE",
@@ -128,17 +130,21 @@ ServiceName = Literal[
     "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -148,6 +154,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -160,6 +167,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -192,6 +200,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -235,6 +244,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -272,6 +283,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -428,6 +440,7 @@ ServiceName = Literal[
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -483,6 +496,7 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
     "sagemaker-inference-router-runtime",
     "sagemaker-metrics",

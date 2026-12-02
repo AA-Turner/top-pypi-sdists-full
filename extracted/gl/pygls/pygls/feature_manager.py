@@ -14,12 +14,12 @@
 # See the License for the specific language governing permissions and      #
 # limitations under the License.                                           #
 ############################################################################
-import asyncio
 import functools
 import inspect
 import itertools
 import logging
-from typing import Any, Callable, Dict, Optional, get_type_hints
+from collections.abc import Callable
+from typing import Any, TypeVar, get_type_hints
 
 from pygls.constants import (
     ATTR_COMMAND_TYPE,
@@ -36,6 +36,8 @@ from pygls.exceptions import (
     ValidationError,
 )
 from pygls.lsp import get_method_options_type, is_instance
+
+F = TypeVar("F", bound=Callable)
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +85,7 @@ def wrap_with_server(f, server):
     if not has_ls_param_or_annotation(f, type(server)):
         return f
 
-    if asyncio.iscoroutinefunction(f):
+    if inspect.iscoroutinefunction(f):
 
         async def wrapped(*args, **kwargs):
             return await f(server, *args, **kwargs)
@@ -129,18 +131,18 @@ class FeatureManager:
         logger.info("Registered builtin feature %s", feature_name)
 
     @property
-    def builtin_features(self) -> Dict:
+    def builtin_features(self) -> dict:
         """Returns server builtin features."""
         return self._builtin_features
 
-    def command(self, command_name: str) -> Callable:
+    def command(self, command_name: str) -> Callable[[F], F]:
         """Decorator used to register custom commands.
 
         Example:
             @ls.command('myCustomCommand')
         """
 
-        def decorator(f):
+        def decorator(f: F) -> F:
             # Validate
             if command_name is None or command_name.strip() == "":
                 logger.error("Missing command name.")
@@ -166,22 +168,22 @@ class FeatureManager:
         return decorator
 
     @property
-    def commands(self) -> Dict:
+    def commands(self) -> dict:
         """Returns registered custom commands."""
         return self._commands
 
     def feature(
         self,
         feature_name: str,
-        options: Optional[Any] = None,
-    ) -> Callable:
+        options: Any | None = None,
+    ) -> Callable[[F], F]:
         """Decorator used to register LSP features.
 
         Example:
             @ls.feature('textDocument/completion', CompletionItems(trigger_characters=['.']))
         """
 
-        def decorator(f):
+        def decorator(f: F) -> F:
             # Validate
             if feature_name is None or feature_name.strip() == "":
                 logger.error("Missing feature name.")
@@ -206,11 +208,9 @@ class FeatureManager:
                     self.converter, options, options_type
                 ):
                     raise TypeError(
-                        (
-                            f'Options of method "{feature_name}"'
-                            f" is instance of type {type(options)}"
-                            f" which is not a subtype of {options_type}"
-                        )
+                        f'Options of method "{feature_name}"'
+                        f" is instance of type {type(options)}"
+                        f" which is not a subtype of {options_type}"
                     )
                 self._feature_options[feature_name] = options
 
@@ -221,20 +221,20 @@ class FeatureManager:
         return decorator
 
     @property
-    def feature_options(self) -> Dict:
+    def feature_options(self) -> dict:
         """Returns feature options for registered features."""
         return self._feature_options
 
     @property
-    def features(self) -> Dict:
+    def features(self) -> dict:
         """Returns registered features"""
         return self._features
 
-    def thread(self) -> Callable:
+    def thread(self) -> Callable[[F], F]:
         """Decorator that mark function to execute it in a thread."""
 
-        def decorator(f):
-            if asyncio.iscoroutinefunction(f):
+        def decorator(f: F) -> F:
+            if inspect.iscoroutinefunction(f):
                 raise ThreadDecoratorError(
                     f'Thread decorator cannot be used with async functions "{f.__name__}"'
                 )

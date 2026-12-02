@@ -1,22 +1,22 @@
 import json
 import logging
 import time
-from urllib.parse import parse_qs
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from testfixtures import LogCapture
 
-from oic.exception import UnSupported
 from oic.oauth2.consumer import Consumer
-from oic.oauth2.message import AccessTokenRequest
-from oic.oauth2.message import AccessTokenResponse
-from oic.oauth2.message import AuthorizationRequest
-from oic.oauth2.message import AuthorizationResponse
-from oic.oauth2.message import CCAccessTokenRequest
-from oic.oauth2.message import Message
-from oic.oauth2.message import ROPCAccessTokenRequest
-from oic.oauth2.message import TokenErrorResponse
+from oic.oauth2.message import (
+    AccessTokenRequest,
+    AccessTokenResponse,
+    AuthorizationRequest,
+    AuthorizationResponse,
+    CCAccessTokenRequest,
+    Message,
+    ROPCAccessTokenRequest,
+    TokenErrorResponse,
+)
 from oic.oauth2.provider import Provider
 from oic.utils.authn.authn_context import AuthnBroker
 from oic.utils.authn.client import verify_client
@@ -87,8 +87,7 @@ class NoCookieAuthn(DummyAuthn):
 
 
 def verify_outcome(msg, prefix, lista):
-    """
-    Compare message to list of claims: values.
+    """Compare message to list of claims: values.
 
     :param prefix: prefix string
     :param lista: list of claims=value
@@ -107,7 +106,7 @@ AUTHN_BROKER2.add("UNDEFINED", NoCookieAuthn(None, "username"))
 AUTHZ = Implicit()
 
 
-class TestProvider(object):
+class TestProvider:
     @pytest.fixture(autouse=True)
     def create_provider(self, session_db_factory):
         self.provider = Provider(
@@ -163,18 +162,12 @@ class TestProvider(object):
     def test_providerinfo(self):
         self.provider.baseurl = "http://example.com/path1/path2"
         resp = self.provider.create_providerinfo()
-        assert (
-            resp.to_dict()["authorization_endpoint"]
-            == "http://example.com/path1/path2/authorization"
-        )
+        assert resp.to_dict()["authorization_endpoint"] == "http://example.com/path1/path2/authorization"
 
     def test_providerinfo_trailing(self):
         self.provider.baseurl = "http://example.com/path1/path2/"
         resp = self.provider.create_providerinfo()
-        assert (
-            resp.to_dict()["authorization_endpoint"]
-            == "http://example.com/path1/path2/authorization"
-        )
+        assert resp.to_dict()["authorization_endpoint"] == "http://example.com/path1/path2/authorization"
 
     def test_verify_capabilities(self):
         capabilities = {
@@ -274,9 +267,7 @@ class TestProvider(object):
             **CONSUMER_CONFIG,
         )
 
-        sid, location = cons.begin(
-            "http://localhost:8087", "http://localhost:8088/authorization"
-        )
+        sid, location = cons.begin("http://localhost:8087", "http://localhost:8088/authorization")
 
         resp = self.provider.authorization_endpoint(urlparse(location).query)
         assert resp.status_code == 303
@@ -292,32 +283,32 @@ class TestProvider(object):
         )
 
         state = aresp["state"]
-        assert _eq(logcap.records[0].msg, "- authorization - code flow -")
-        assert verify_outcome(
-            logcap.records[1].msg,
-            "QUERY: ",
-            [
-                "state={}".format(state),
-                "code=<REDACTED>",
-                "client_id=client1",
-                "iss=https://example.com/as",
-            ],
+        logcap.check(
+            ("oic.oauth2.consumer", "DEBUG", "- authorization - code flow -"),
+            (
+                "oic.oauth2.consumer",
+                "DEBUG",
+                f"QUERY: state={state}&code=<REDACTED>&iss=https%3A%2F%2Fexample.com%2Fas&client_id=client1",
+            ),
+            (
+                "oic.oauth2",
+                "DEBUG",
+                (
+                    "Initial response parsing => \"{'state': "
+                    f"'{state}', 'code': "
+                    "'<REDACTED>', 'iss': 'https://example.com/as', 'client_id': "
+                    "'client1'}\""
+                ),
+            ),
+            (
+                "oic.oauth2",
+                "DEBUG",
+                (
+                    "Verify response with {'client_id': 'client1', 'iss': "
+                    "'https://example.com/as', 'keyjar': <KeyJar(issuers=[])>}"
+                ),
+            ),
         )
-
-        expected = {
-            "iss": "https://example.com/as",
-            "state": state,
-            "code": "<REDACTED>",
-            "client_id": "client1",
-        }
-        # Eval here to avoid intermittent failures due to dict ordering
-        assert _eq(eval(logcap.records[2].msg[29:-1]), expected)
-        expected2 = [
-            "'client_id': 'client1'",
-            "'iss': 'https://example.com/as'",
-            "'keyjar': <KeyJar(issuers=[])>",
-        ]
-        assert _eq(sorted(logcap.records[3].msg[22:-1].split(", ")), expected2)
 
     def test_authenticated_token(self):
         _session_db = DictSessionBackend()
@@ -328,9 +319,7 @@ class TestProvider(object):
             **CONSUMER_CONFIG,
         )
 
-        sid, location = cons.begin(
-            "http://localhost:8087", "http://localhost:8088/authorization", "token"
-        )
+        sid, location = cons.begin("http://localhost:8087", "http://localhost:8088/authorization", "token")
 
         QUERY_STRING = location.split("?")[1]
         resp = self.provider.authorization_endpoint(QUERY_STRING)
@@ -340,9 +329,7 @@ class TestProvider(object):
         assert auth_resp["token_type"][0] == "Bearer"
 
     def test_token_endpoint(self):
-        authreq = AuthorizationRequest(
-            state="state", redirect_uri="http://example.com/authz", client_id="client1"
-        )
+        authreq = AuthorizationRequest(state="state", redirect_uri="http://example.com/authz", client_id="client1")
 
         _sdb = self.provider.sdb
         sid = _sdb.access_token.key(user="sub", areq=authreq)
@@ -366,61 +353,60 @@ class TestProvider(object):
             grant_type="authorization_code",
         )
         with LogCapture(level=logging.DEBUG) as logcap:
-            resp = self.provider.token_endpoint(request=areq.to_urlencoded())
+            self.provider.token_endpoint(request=areq.to_urlencoded())
 
-        atr = AccessTokenResponse().deserialize(resp.message, "json")
-        assert _eq(atr.keys(), ["access_token", "token_type", "refresh_token"])
-
-        expected = (
-            "token_request: code=<REDACTED>&client_secret=<REDACTED>&grant_type=authorization_code"
-            "&client_id=client1&redirect_uri=http%3A%2F%2Fexample.com%2Fauthz"
+        logcap.check(
+            ("oic.oauth2.provider", "DEBUG", "- token -"),
+            (
+                "oic.oauth2.provider",
+                "DEBUG",
+                (
+                    "token_request: "
+                    "grant_type=authorization_code&code=<REDACTED>&redirect_uri=http%3A%2F%2Fexample.com%2Fauthz&client_id=client1&client_secret=<REDACTED>"
+                ),
+            ),
+            (
+                "oic.utils.authn.client",
+                "DEBUG",
+                (
+                    "REQ: {'grant_type': 'authorization_code', 'code': '<REDACTED>', "
+                    "'redirect_uri': 'http://example.com/authz', 'client_id': 'client1', "
+                    "'client_secret': '<REDACTED>'}"
+                ),
+            ),
+            ("oic.utils.authn.client", "DEBUG", "Verified Client ID: client1"),
+            (
+                "oic.oauth2.provider",
+                "DEBUG",
+                (
+                    "AccessTokenRequest: {'grant_type': 'authorization_code', 'code': "
+                    "'<REDACTED>', 'redirect_uri': 'http://example.com/authz', 'client_id': "
+                    "'client1', 'client_secret': '<REDACTED>'}"
+                ),
+            ),
+            (
+                "oic.oauth2.provider",
+                "DEBUG",
+                (
+                    "_tinfo: {'oauth_state': 'token', 'sub': 'sub', 'authzreq': '', 'client_id': "
+                    "'client1', 'code': '<REDACTED>', 'code_used': True, 'redirect_uri': "
+                    "'http://example.com/authz', 'access_token': '<REDACTED>', "
+                    "'access_token_scope': '?', 'token_type': 'Bearer', 'refresh_token': "
+                    "'<REDACTED>'}"
+                ),
+            ),
+            (
+                "oic.oauth2.provider",
+                "DEBUG",
+                (
+                    "AccessTokenResponse: {'access_token': '<REDACTED>', 'token_type': 'Bearer', "
+                    "'refresh_token': '<REDACTED>'}"
+                ),
+            ),
         )
-        assert _eq(parse_qs(logcap.records[1].msg[15:]), parse_qs(expected[15:]))
-        expected2 = {
-            "code": "<REDACTED>",
-            "client_secret": "<REDACTED>",
-            "redirect_uri": "http://example.com/authz",
-            "client_id": "client1",
-            "grant_type": "authorization_code",
-        }
-        # Don't try this at home, kids!
-        # We have to eval() to a dict here because otherwise the arbitrary
-        # ordering of the string causes the test to fail intermittently.
-        assert _eq(eval(logcap.records[2].msg[4:]), expected2)
-        assert _eq(logcap.records[3].msg, "Verified Client ID: client1")
-        expected3 = {
-            "redirect_uri": "http://example.com/authz",
-            "client_secret": "<REDACTED>",
-            "code": "<REDACTED>",
-            "client_id": "client1",
-            "grant_type": "authorization_code",
-        }
-        assert eval(logcap.records[4].msg[20:]) == expected3
-        expected4 = {
-            "code": "<REDACTED>",
-            "authzreq": "",
-            "sub": "sub",
-            "access_token": "<REDACTED>",
-            "token_type": "Bearer",
-            "redirect_uri": "http://example.com/authz",
-            "code_used": True,
-            "client_id": "client1",
-            "oauth_state": "token",
-            "refresh_token": "<REDACTED>",
-            "access_token_scope": "?",
-        }
-        assert _eq(eval(logcap.records[5].msg[7:]), expected4)
-        expected5 = {
-            "access_token": "<REDACTED>",
-            "token_type": "Bearer",
-            "refresh_token": "<REDACTED>",
-        }
-        assert _eq(eval(logcap.records[6].msg[21:]), expected5)
 
     def test_token_endpoint_no_cache(self):
-        authreq = AuthorizationRequest(
-            state="state", redirect_uri="http://example.com/authz", client_id="client1"
-        )
+        authreq = AuthorizationRequest(state="state", redirect_uri="http://example.com/authz", client_id="client1")
 
         _sdb = self.provider.sdb
         sid = _sdb.access_token.key(user="sub", areq=authreq)
@@ -451,9 +437,7 @@ class TestProvider(object):
         ]
 
     def test_token_endpoint_unauth(self):
-        authreq = AuthorizationRequest(
-            state="state", redirect_uri="http://example.com/authz", client_id="client1"
-        )
+        authreq = AuthorizationRequest(state="state", redirect_uri="http://example.com/authz", client_id="client1")
 
         _sdb = self.provider.sdb
         sid = _sdb.access_token.key(user="sub", areq=authreq)
@@ -480,6 +464,87 @@ class TestProvider(object):
         resp = self.provider.token_endpoint(request=areq.to_urlencoded())
         atr = TokenErrorResponse().deserialize(resp.message, "json")
         assert _eq(atr.keys(), ["error_description", "error"])
+        # RFC 6749, section 5.2: failed client authentication is invalid_client
+        assert resp.status_code == 401
+        assert ("WWW-Authenticate", 'Basic realm="https://example.com/as", charset="UTF-8"') in resp.headers
+        assert atr["error"] == "invalid_client"
+
+    def test_token_endpoint_missing_redirect_uri(self):
+        # The authorization request had a redirect_uri, so the token request must repeat it
+        # (RFC 6749, section 4.1.3).
+        authreq = AuthorizationRequest(state="state", redirect_uri="http://example.com/authz", client_id="client1")
+
+        _sdb = self.provider.sdb
+        sid = _sdb.access_token.key(user="sub", areq=authreq)
+        access_grant = _sdb.access_token(sid=sid)
+        _sdb[sid] = {
+            "oauth_state": "authz",
+            "sub": "sub",
+            "authzreq": "",
+            "client_id": "client1",
+            "code": access_grant,
+            "code_used": False,
+            "redirect_uri": "http://example.com/authz",
+        }
+
+        areq = AccessTokenRequest(
+            code=access_grant,
+            client_id="client1",
+            client_secret="hemlighet",
+            grant_type="authorization_code",
+        )
+        areq.lax = True  # allow serializing without the required redirect_uri
+
+        resp = self.provider.token_endpoint(request=areq.to_urlencoded())
+
+        assert resp.status_code == 400
+        atr = TokenErrorResponse().deserialize(resp.message, "json")
+        assert atr["error"] == "invalid_request"
+        assert atr["error_description"] == "Missing redirect_uri"
+        assert _sdb[sid]["code_used"] is False
+
+    def test_token_endpoint_no_redirect_uri_in_authz_request(self):
+        # RFC 6749, section 4.1.3: redirect_uri is only REQUIRED in the token request if it was
+        # included in the authorization request. Plain OAuth 2.0 (unlike OIDC) allows omitting it there.
+        authreq = AuthorizationRequest(state="state", client_id="client1")
+
+        _sdb = self.provider.sdb
+        sid = _sdb.access_token.key(user="sub", areq=authreq)
+        access_grant = _sdb.access_token(sid=sid)
+        _sdb[sid] = {
+            "oauth_state": "authz",
+            "sub": "sub",
+            "authzreq": "",
+            "client_id": "client1",
+            "code": access_grant,
+            "code_used": False,
+        }
+
+        areq = AccessTokenRequest(
+            code=access_grant,
+            client_id="client1",
+            client_secret="hemlighet",
+            grant_type="authorization_code",
+        )
+        areq.lax = True  # allow serializing without redirect_uri
+
+        resp = self.provider.token_endpoint(request=areq.to_urlencoded())
+
+        assert resp.status_code == 200
+        atr = AccessTokenResponse().deserialize(resp.message, "json")
+        assert "access_token" in atr
+        assert _sdb[sid]["code_used"] is True
+
+    @pytest.mark.parametrize("grant_type", ["client_credentials", "password", "refresh_token"])
+    def test_token_endpoint_non_code_grants_need_no_redirect_uri(self, grant_type):
+        # RFC 6749, sections 4.3.2, 4.4.2 and 6: these grants have no redirect_uri parameter, so the
+        # redirect_uri check must not reject them. The base Provider doesn't implement them, so
+        # unsupported_grant_type (and not invalid_request/"Missing redirect_uri") is the expected answer.
+        areq = Message(grant_type=grant_type)
+        authn = "Basic Y2xpZW50Mjp2ZXJ5c2VjcmV0="
+        resp = self.provider.token_endpoint(request=areq.to_urlencoded(), authn=authn)
+        parsed = TokenErrorResponse().from_json(resp.message)
+        assert parsed["error"] == "unsupported_grant_type"
 
     def test_token_endpoint_malformed_code(self):
         authreq = AuthorizationRequest(
@@ -515,8 +580,10 @@ class TestProvider(object):
         txt = areq.to_urlencoded()
 
         resp = self.provider.token_endpoint(request=txt)
+        # RFC 6749, section 5.2: an invalid authorization code is invalid_grant
+        assert resp.status_code == 400
         atr = TokenErrorResponse().deserialize(resp.message, "json")
-        assert atr["error"] == "unauthorized_client"
+        assert atr["error"] == "invalid_grant"
 
     def test_token_endpoint_bad_redirect_uri(self):
         authreq = AuthorizationRequest(
@@ -552,8 +619,10 @@ class TestProvider(object):
         txt = areq.to_urlencoded()
 
         resp = self.provider.token_endpoint(request=txt)
+        # RFC 6749, section 5.2: a redirect_uri mismatch is invalid_grant
+        assert resp.status_code == 400
         atr = TokenErrorResponse().deserialize(resp.message, "json")
-        assert atr["error"] == "unauthorized_client"
+        assert atr["error"] == "invalid_grant"
 
     def test_token_endpoint_ok_state(self):
         authreq = AuthorizationRequest(
@@ -633,13 +702,60 @@ class TestProvider(object):
         txt = areq.to_urlencoded()
 
         resp = self.provider.token_endpoint(request=txt)
+        # The grant was not issued for this state; the client itself is fine
+        assert resp.status_code == 400
         atr = TokenErrorResponse().deserialize(resp.message, "json")
-        assert atr["error"] == "unauthorized_client"
+        assert atr["error"] == "invalid_grant"
+
+    def _code_for_client1(self):
+        authreq = AuthorizationRequest(state="state", redirect_uri="http://example.com/authz", client_id="client1")
+        _sdb = self.provider.sdb
+        sid = _sdb.access_token.key(user="sub", areq=authreq)
+        access_grant = _sdb.access_token(sid=sid)
+        _sdb[sid] = {
+            "oauth_state": "authz",
+            "sub": "sub",
+            "authzreq": "",
+            "client_id": "client1",
+            "code": access_grant,
+            "code_used": False,
+            "redirect_uri": "http://example.com/authz",
+        }
+        return sid, access_grant
+
+    def test_token_endpoint_code_issued_to_other_client(self):
+        # RFC 6749, section 4.1.3: the code must have been issued to the authenticated client
+        sid, access_grant = self._code_for_client1()
+        areq = AccessTokenRequest(
+            code=access_grant, redirect_uri="http://example.com/authz", grant_type="authorization_code"
+        )
+        authn = "Basic Y2xpZW50Mjp2ZXJ5c2VjcmV0="  # client2
+
+        resp = self.provider.token_endpoint(request=areq.to_urlencoded(), authn=authn)
+
+        assert resp.status_code == 400
+        assert TokenErrorResponse().deserialize(resp.message, "json")["error"] == "invalid_grant"
+        assert self.provider.sdb[sid]["code_used"] is False
+
+    def test_token_endpoint_client_id_must_match_authenticated_client(self):
+        # Authenticated as client2 via HTTP Basic, while the body claims to be the code's owner client1
+        sid, access_grant = self._code_for_client1()
+        areq = AccessTokenRequest(
+            code=access_grant,
+            redirect_uri="http://example.com/authz",
+            client_id="client1",
+            grant_type="authorization_code",
+        )
+        authn = "Basic Y2xpZW50Mjp2ZXJ5c2VjcmV0="  # client2
+
+        resp = self.provider.token_endpoint(request=areq.to_urlencoded(), authn=authn)
+
+        assert resp.status_code == 401
+        assert TokenErrorResponse().deserialize(resp.message, "json")["error"] == "invalid_client"
+        assert self.provider.sdb[sid]["code_used"] is False
 
     def test_token_endpoint_client_credentials(self):
-        authreq = AuthorizationRequest(
-            state="state", redirect_uri="http://example.com/authz", client_id="client1"
-        )
+        authreq = AuthorizationRequest(state="state", redirect_uri="http://example.com/authz", client_id="client1")
 
         _sdb = self.provider.sdb
         sid = _sdb.access_token.key(user="sub", areq=authreq)
@@ -661,9 +777,7 @@ class TestProvider(object):
         assert parsed["error"] == "unsupported_grant_type"
 
     def test_token_endpoint_password(self):
-        authreq = AuthorizationRequest(
-            state="state", redirect_uri="http://example.com/authz", client_id="client1"
-        )
+        authreq = AuthorizationRequest(state="state", redirect_uri="http://example.com/authz", client_id="client1")
 
         _sdb = self.provider.sdb
         sid = _sdb.access_token.key(user="sub", areq=authreq)
@@ -678,18 +792,14 @@ class TestProvider(object):
             "redirect_uri": "http://example.com/authz",
             "token_endpoint_auth_method": "client_secret_basic",
         }
-        areq = ROPCAccessTokenRequest(
-            grant_type="password", username="client1", password="password"
-        )
+        areq = ROPCAccessTokenRequest(grant_type="password", username="client1", password="password")
         authn = "Basic Y2xpZW50Mjp2ZXJ5c2VjcmV0="
         resp = self.provider.token_endpoint(request=areq.to_urlencoded(), authn=authn)
         parsed = TokenErrorResponse().from_json(resp.message)
         assert parsed["error"] == "unsupported_grant_type"
 
     def test_token_endpoint_other(self):
-        authreq = AuthorizationRequest(
-            state="state", redirect_uri="http://example.com/authz", client_id="client1"
-        )
+        authreq = AuthorizationRequest(state="state", redirect_uri="http://example.com/authz", client_id="client1")
 
         _sdb = self.provider.sdb
         sid = _sdb.access_token.key(user="sub", areq=authreq)
@@ -706,8 +816,11 @@ class TestProvider(object):
         }
         areq = Message(grant_type="some_other")
         authn = "Basic Y2xpZW50Mjp2ZXJ5c2VjcmV0="
-        with pytest.raises(UnSupported):
-            self.provider.token_endpoint(request=areq.to_urlencoded(), authn=authn)
+        # RFC 6749, section 5.2: an error response, not an exception (HTTP 500)
+        resp = self.provider.token_endpoint(request=areq.to_urlencoded(), authn=authn)
+        assert resp.status_code == 400
+        parsed = TokenErrorResponse().from_json(resp.message)
+        assert parsed["error"] == "unsupported_grant_type"
 
     def test_code_grant_type_used(self):
         authreq = AuthorizationRequest(
@@ -743,12 +856,12 @@ class TestProvider(object):
         txt = areq.to_urlencoded()
 
         resp = self.provider.token_endpoint(request=txt)
+        # RFC 6749, section 5.2: invalid_grant is a 400, only invalid_client is a 401
+        assert resp.status_code == 400
         atr = TokenErrorResponse().deserialize(resp.message, "json")
         assert atr["error"] == "invalid_grant"
 
-    @pytest.mark.parametrize(
-        "response_types", [["token id_token", "id_token"], ["id_token token"]]
-    )
+    @pytest.mark.parametrize("response_types", [["token id_token", "id_token"], ["id_token token"]])
     def test_response_types(self, response_types):
         authreq = AuthorizationRequest(
             state="state",
@@ -825,9 +938,7 @@ class TestProvider(object):
             "code": access_code,
             "redirect_uri": "http://localhost:8087/authz",
         }
-        response, header, redirect, fragment = provider._complete_authz(
-            "sub", areq, sid
-        )
+        response, header, redirect, fragment = provider._complete_authz("sub", areq, sid)
         assert header == []
         assert not fragment
         assert redirect == "http://localhost:8087/authz"
@@ -857,9 +968,7 @@ class TestProvider(object):
             "code": access_code,
             "redirect_uri": "http://localhost:8087/authz",
         }
-        response, header, redirect, fragment = provider._complete_authz(
-            "sub", areq, sid
-        )
+        response, header, redirect, fragment = provider._complete_authz("sub", areq, sid)
         assert len(header) == 1
         cookie_header = header[0]
         assert cookie_header[0] == "Set-Cookie"
@@ -893,9 +1002,7 @@ class TestProvider(object):
             "redirect_uri": "http://localhost:8087/authz",
         }
         cookie = "Some-cookie=test::test"
-        response, header, redirect, fragment = provider._complete_authz(
-            "sub", areq, sid, cookie=cookie
-        )
+        response, header, redirect, fragment = provider._complete_authz("sub", areq, sid, cookie=cookie)
         assert len(header) == 1
         cookie_header = header[0]
         assert cookie_header[1].startswith('pyoidc_sso="sub][client1')
@@ -928,9 +1035,7 @@ class TestProvider(object):
             "redirect_uri": "http://localhost:8087/authz",
         }
         cookie = "pyoidc_sso=test::test"
-        response, header, redirect, fragment = provider._complete_authz(
-            "sub", areq, sid, cookie=cookie
-        )
+        response, header, redirect, fragment = provider._complete_authz("sub", areq, sid, cookie=cookie)
         assert len(header) == 0
         assert not fragment
         assert redirect == "http://localhost:8087/authz"

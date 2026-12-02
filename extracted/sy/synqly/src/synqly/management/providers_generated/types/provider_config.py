@@ -192,6 +192,7 @@ class ProviderConfig_AppsecAmazonInspector(UncheckedBaseModel):
     type: typing.Literal["appsec_amazon_inspector"] = "appsec_amazon_inspector"
     credential: AwsProviderCredential
     region: AwsRegion
+    url: typing.Optional[str] = None
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow")  # type: ignore # Pydantic v2
@@ -308,6 +309,7 @@ class ProviderConfig_AppsecSnyk(UncheckedBaseModel):
     credential: SnykCredential
     organization_id: str
     region: SnykRegion
+    url: typing.Optional[str] = None
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow")  # type: ignore # Pydantic v2
@@ -350,6 +352,7 @@ class ProviderConfig_AppsecVeracode(UncheckedBaseModel):
     type: typing.Literal["appsec_veracode"] = "appsec_veracode"
     credential: VeracodeCredential
     region: VeracodeRegion
+    url: typing.Optional[str] = None
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow")  # type: ignore # Pydantic v2

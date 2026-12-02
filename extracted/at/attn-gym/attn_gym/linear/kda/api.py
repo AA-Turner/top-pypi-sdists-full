@@ -1,0 +1,631 @@
+# Copyright (c) 2025 Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the BSD-style license found in the
+# LICENSE file in the root directory of this source tree.
+
+"""Public KDA operations.
+
+``chunk_kda`` supports training and prefill; ``paged_chunk_kda`` advances a mutable
+state cache during inference; ``recurrent_kda`` supports decode and inference prefill.
+Use ``impl`` to select fused kernels or the eager reference where available.
+"""
+
+from __future__ import annotations
+
+import sys
+from functools import partial
+from numbers import Real
+from typing import Literal
+
+import torch
+
+from attn_gym._backends.autotune import should_autotune
+from attn_gym.linear._delta_rule.reference import reference_delta_rule
+from attn_gym.linear._delta_rule.validation import (
+    resolve_decode_out,
+    resolve_scale,
+    validate_decode_inputs,
+    validate_paged_state,
+)
+from attn_gym.linear.kda.constants import LOG2_E
+from attn_gym.linear.kda.impl.cudnn import chunk_forward as _cudnn_chunk_forward
+from attn_gym.linear.kda.impl.cudnn import paged_chunk_forward as _cudnn_paged_chunk_forward
+from attn_gym.linear.kda.impl.fused import chunk_forward as _fused_chunk_forward
+from attn_gym.linear.kda.impl.fused import paged_chunk_forward as _fused_paged_chunk_forward
+from attn_gym.linear.kda.naive import naive_chunk_kda, naive_recurrent_kda
+from attn_gym.linear.kda.ops import recurrent_decode_forward as _fused_recurrent_decode_forward
+from attn_gym.linear.kda.ops import recurrent_forward as _fused_recurrent_forward
+from attn_gym.linear.kda.validation import resolve_kernel_options, validate_kda_inputs
+from attn_gym.linear.types import (
+    RECURRENT_OPTION_SPEC,
+    Impl,
+    KernelOptions,
+    RecurrentKernelOptions,
+    ReplayState,
+    resolve_impl,
+)
+from attn_gym.types import validate_kernel_options
+
+_CHUNK_SIZE = 64
+_DECODE_GATE_TRANSFORMS = {
+    "bounded": True,
+    "softplus": False,
+}
+
+
+def _resolve_decode_gate_transform(gate_transform: str) -> bool:
+    try:
+        return _DECODE_GATE_TRANSFORMS[gate_transform]
+    except KeyError:
+        supported = ", ".join(sorted(_DECODE_GATE_TRANSFORMS))
+        raise ValueError(
+            f"gate_transform must be one of {{{supported}}}, got {gate_transform!r}"
+        ) from None
+
+
+def chunk_kda(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    gate: torch.Tensor,
+    beta: torch.Tensor,
+    initial_state: torch.Tensor | None = None,
+    *,
+    cu_seqlens: torch.Tensor | None = None,
+    scale: float | None = None,
+    output_final_state: bool = False,
+    fastmath: bool = True,
+    impl: Impl | str = Impl.FUSED,
+    kernel_options: KernelOptions | None = None,
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Apply chunk-parallel KDA for training and prefill.
+
+    Args:
+        q: Queries shaped ``[B, T, H, K]``, scaled by ``scale`` internally. Use
+            L2-normalized Q/K with fused FP16: unnormalized values can overflow the FP16
+            intermediates passed between FP32-accumulating GEMMs.
+        k: Keys shaped like ``q`` and subject to the same fused FP16 range limitation.
+        v: Values shaped ``[B, T, H, V]``.
+        gate: Finite, nonpositive per-token natural-log decay shaped like ``q``. At
+            each token the previous state is multiplied channelwise by ``exp(gate)``.
+            Pass per-token values, not cumulative gates; chunking and log-base conversion
+            are internal. The repo-local fused implementation requires approximately
+            ``[-5.914, 0]``. cuDNN BF16 instead requires every aligned 16-token
+            per-channel sum to exceed ``-126 * ln(2)``; a uniform
+            ``lower_bound >= -5.45`` is safe, including
+            the common ``-5`` bound. cuDNN stages these MMA operands in the Q/K dtype rather
+            than TF32, so cuDNN FP16 does not support usual model-range gates. These limits
+            are not checked at runtime and do not apply to reference or recurrent execution.
+        beta: Per-token write gate shaped ``[B, T, H]``.
+        initial_state: Starting recurrent state, with one ``[H, V, K]`` entry per
+            logical sequence.
+        cu_seqlens: Packed offsets shaped ``[N + 1]`` for batch-one inputs, as
+            contiguous ``int32`` on ``q.device``; they start at zero, never
+            decrease, may repeat for empty sequences whose states pass through,
+            and may end before ``T``. When the endpoint is below ``T``, output
+            values and token-input gradients beyond it are undefined. Fixed-capacity
+            callers must sanitize outputs with ``mask_inactive_tokens`` and protect
+            parameterized input producers with ``mask_inactive_token_gradients``.
+        scale: Query scale, applied inside the kernels in FP32. Defaults to
+            ``1 / sqrt(K)``.
+        output_final_state: Return the final recurrent state with the output.
+        fastmath: ``True`` is the default because it’s faster, and turning it off usually
+            didn’t improve accuracy in our tests. If you’re seeing unexpected outputs or
+            gradients, especially with strong negative gates, try ``False`` and compare
+            against the reference. It can preserve small contributions that fast math
+            drops when intermediate values fall into the subnormal range.
+            The reference backend uses normal PyTorch math for either value; native cuDNN
+            requires ``True``. Configure gate production separately with ``bound_gate`` or
+            ``gate_transform``.
+        impl: ``"fused"`` uses optimized kernels and ``"reference"`` uses
+            differentiable eager PyTorch in FP32. There is no automatic fallback.
+        kernel_options: Backend-specific options. This is a sneaky BC trick.
+            It is annoying to have a bunch of kwargs that its hard to know when they apply
+            but, this trick allows us to add new options without breaking the API. I will
+            do my best to add new options by providing a nice typed dict and hopefully
+            your agent will now how to use this and be able to find the right option to wiggle.
+            See :class:`attn_gym.linear.types.KernelOptions`. ``"autotune"`` (default
+            ``True``) benchmarks candidate fused-kernel configurations; cuDNN accepts the
+            option but uses its fixed schedule.
+
+    Returns:
+        The output in ``q.dtype`` and either an FP32 final state with one entry
+        per logical sequence or ``None``.
+    """
+    selected_impl = resolve_impl(impl)
+    options = resolve_kernel_options(kernel_options)
+    autotune = should_autotune(options.autotune)
+    validate_kda_inputs(
+        q,
+        k,
+        v,
+        gate,
+        beta,
+        initial_state,
+        cu_seqlens,
+        op_name="chunk_kda",
+        gate_name="gate",
+    )
+    scale = resolve_scale(scale, q.shape[-1])
+    if selected_impl is Impl.FUSED:
+        if options.backend == "cudnn":
+            return _cudnn_chunk_forward(
+                q,
+                k,
+                v,
+                gate,
+                beta,
+                initial_state,
+                cu_seqlens=cu_seqlens,
+                scale=scale,
+                output_final_state=output_final_state,
+                fastmath=fastmath,
+                split_backward=options.split_backward,
+                split_forward=options.split_forward,
+            )
+        return _fused_chunk_forward(
+            q,
+            k,
+            v,
+            gate,
+            beta,
+            initial_state,
+            cu_seqlens=cu_seqlens,
+            scale=scale,
+            output_final_state=output_final_state,
+            fastmath=fastmath,
+            autotune=autotune,
+            schedule=options.schedule,
+        )
+    return reference_delta_rule(
+        partial(naive_chunk_kda, chunk_size=_CHUNK_SIZE),
+        q,
+        k,
+        v,
+        gate.float() * LOG2_E,
+        beta,
+        compute_dtype=torch.float32,
+        scale=scale,
+        initial_state=initial_state,
+        cu_seqlens=cu_seqlens,
+        output_final_state=output_final_state,
+    )
+
+
+def paged_chunk_kda(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    gate: torch.Tensor,
+    beta: torch.Tensor,
+    state_cache: torch.Tensor,
+    state_indices: torch.Tensor,
+    *,
+    cu_seqlens: torch.Tensor | None = None,
+    has_initial_state: torch.Tensor | None = None,
+    kernel_options: KernelOptions | None = None,
+    replay_state: ReplayState | None = None,
+) -> torch.Tensor:
+    """Apply inference-only chunk KDA while advancing a paged state cache in place.
+
+    Paged and replay-backed calls use ``fastmath=True``.
+
+    Args:
+        q: Queries shaped ``[B, T, H, K]``, scaled by ``1/sqrt(K)`` internally.
+        k: Keys shaped like ``q``.
+        v: Values shaped ``[B, T, H, V]``.
+        gate: Finite, nonpositive per-token natural-log decay shaped like ``q``.
+            Pass per-token values, not cumulative gates; chunking and log-base
+            conversion are internal, matching :func:`chunk_kda`.
+        beta: Per-token write gate shaped ``[B, T, H]``.
+        state_cache: Mutable FP32 or BF16 state pool shaped ``[num_slots, H, V, K]``.
+            Recurrence math remains FP32; BF16 affects persistent storage only. The optional
+            cuDNN backend requires FP32.
+        state_indices: Contiguous ``int32`` slot indices, one per logical sequence.
+            Positive, unique indices select cache slots to read and advance;
+            non-positive indices produce zero output and leave the cache untouched.
+        cu_seqlens: Packed offsets shaped ``[N + 1]`` for batch-one inputs, as
+            contiguous ``int32`` on ``q.device``. They start at zero, never
+            decrease, may repeat for empty sequences, and may end before ``T``; output rows
+            past ``cu_seqlens[-1]`` are not written and hold unspecified values.
+        has_initial_state: Optional contiguous boolean mask, one per logical sequence.
+            False entries ignore the selected cache contents and start from zero before
+            advancing that slot. This is useful when a slot has just been assigned.
+        kernel_options: Backend-specific options. ``{"backend": "cudnn"}`` selects
+            the optional CuTeDSL 4.7 cuDNN backend. ``split_backward`` and
+            ``split_forward`` are not supported by this paged operation; ``schedule``
+            applies to the fused backend as in ``chunk_kda``. ``"autotune"`` (default
+            ``True``) benchmarks candidate configurations of the repo-local fused kernels;
+            cuDNN uses its fixed schedule.
+        replay_state: Optional :class:`ReplayState` persistent cache.
+            Q, K, and V use BF16, gate and beta use FP32, and count uses int32. The five
+            token caches have shape ``[num_slots, 64, ...]``; every count must remain in
+            ``[0, 63]``, and no replay-state tensors may alias. Together, ``state_cache`` and
+            ``replay_state`` own the logical recurrent state: ``state_cache`` is the FP32 state
+            after the last complete 64-token chunk, while ``replay_state`` retains the unfinished
+            suffix. For example, after 150 tokens they hold the state at token 128 and the final
+            22 tokens, respectively. Callers must preserve and pass both across invocations;
+            switching to state-only decode would discard that suffix. When supplied, calls with
+            one token per dense batch row use replay-backed decode; other calls use streaming
+            prefill. Both paths support ``torch.compile`` and CUDA graph capture.
+
+            Persistent storage consists of the five per-slot token caches plus their counts.
+            Replay prefill additionally allocates five prefix buffers with token capacity
+            ``total_input_capacity + 63 * num_requests`` rounded up to a multiple of 64 and five
+            tail buffers shaped ``[num_requests, 64, ...]``, plus routing and compute
+            intermediates. CUDA graph users such as vLLM must budget this workspace for every
+            captured bucket. Graph replay may change packed offsets, slot routing, initialization
+            flags, and replay counts while tensor shapes remain fixed to that bucket.
+
+    Returns:
+        The output in ``q.dtype``. ``state_cache`` is advanced in place.
+    """
+    validate_kda_inputs(
+        q,
+        k,
+        v,
+        gate,
+        beta,
+        None,
+        cu_seqlens,
+        op_name="paged_chunk_kda",
+        gate_name="gate",
+    )
+    validate_paged_state(
+        q,
+        v,
+        state_cache,
+        cu_seqlens,
+        state_indices,
+        has_initial_state=has_initial_state,
+    )
+    options = resolve_kernel_options(kernel_options, op_name="paged_chunk_kda")
+    if options.split_backward or options.split_forward:
+        raise ValueError("split schedules are not supported by paged_chunk_kda")
+    if replay_state is not None:
+        replay_state = ReplayState(*replay_state)
+        if options.backend != "fused":
+            raise ValueError("paged chunk replay requires kernel_options['backend']='fused'")
+        num_slots = state_cache.shape[0]
+        for name, tensor, expected_dtype, expected_shape in zip(
+            ("q", "k", "v", "gate", "beta"),
+            replay_state[:-1],
+            (
+                torch.bfloat16,
+                torch.bfloat16,
+                torch.bfloat16,
+                torch.float32,
+                torch.float32,
+            ),
+            (
+                (num_slots, _CHUNK_SIZE, *q.shape[2:]),
+                (num_slots, _CHUNK_SIZE, *k.shape[2:]),
+                (num_slots, _CHUNK_SIZE, *v.shape[2:]),
+                (num_slots, _CHUNK_SIZE, *gate.shape[2:]),
+                (num_slots, _CHUNK_SIZE, *beta.shape[2:]),
+            ),
+            strict=True,
+        ):
+            if tensor.shape != expected_shape:
+                raise ValueError(
+                    f"replay_state {name} tensor must have shape {expected_shape}, "
+                    f"got {tuple(tensor.shape)}"
+                )
+            if tensor.dtype != expected_dtype or tensor.device != q.device:
+                raise TypeError(
+                    f"replay_state {name} tensor must use {expected_dtype} on the input device"
+                )
+            expected_stride = 1
+            dense_inner = True
+            for size, stride in reversed(tuple(zip(tensor.shape[2:], tensor.stride()[2:]))):
+                dense_inner &= size == 1 or stride == expected_stride
+                expected_stride *= size
+            if not dense_inner or tensor.stride(1) != expected_stride:
+                raise ValueError(f"replay_state {name} tensor must have dense per-token rows")
+            if num_slots > 1 and tensor.stride(0) < _CHUNK_SIZE * expected_stride:
+                raise ValueError(f"replay_state {name} tensor slots must not overlap")
+        if replay_state.count.shape not in ((num_slots,), (num_slots, 1)):
+            raise ValueError(
+                f"replay_state count tensor must have shape ({num_slots},) or "
+                f"({num_slots}, 1), got {tuple(replay_state.count.shape)}"
+            )
+        if replay_state.count.dtype != torch.int32 or replay_state.count.device != q.device:
+            raise TypeError("replay_state count tensor must be int32 on the input device")
+        if num_slots > 1 and replay_state.count.stride(0) == 0:
+            raise ValueError("replay_state count tensor slots must not overlap")
+        # Invariant: callers initialize counts to zero, and replay kernels keep them in [0, 63].
+    if options.backend == "cudnn":
+        return _cudnn_paged_chunk_forward(
+            q,
+            k,
+            v,
+            gate,
+            beta,
+            state_cache,
+            state_indices,
+            cu_seqlens=cu_seqlens,
+            has_initial_state=has_initial_state,
+            scale=resolve_scale(None, q.shape[-1]),
+        )
+    return _fused_paged_chunk_forward(
+        q,
+        k,
+        v,
+        gate,
+        beta,
+        state_cache,
+        state_indices,
+        cu_seqlens=cu_seqlens,
+        has_initial_state=has_initial_state,
+        autotune=should_autotune(options.autotune),
+        schedule=options.schedule,
+        replay_state=replay_state,
+    )
+
+
+def recurrent_kda(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    gate: torch.Tensor,
+    beta: torch.Tensor,
+    initial_state: torch.Tensor | None = None,
+    *,
+    cu_seqlens: torch.Tensor | None = None,
+    scale: float | None = None,
+    output_final_state: bool = False,
+    state_indices: torch.Tensor | None = None,
+    has_initial_state: torch.Tensor | None = None,
+    impl: Impl | str = Impl.FUSED,
+    kernel_options: RecurrentKernelOptions | None = None,
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Apply recurrent KDA for decoding and inference prefill.
+
+    Args:
+        q: Queries shaped ``[B, T, HK, K]``, scaled by ``scale`` internally. ``HK``
+            may divide the value head count ``H`` for multi-value attention (MVA): each
+            block of ``H // HK`` consecutive value heads shares one query/key head, while
+            the gate, beta, and state stay per value head.
+        k: Keys shaped like ``q``.
+        v: Values shaped ``[B, T, H, V]``.
+        gate: Finite, nonpositive per-token natural-log decay shaped ``[B, T, H, K]``,
+            one decay vector per value head. At each token the previous state is
+            multiplied channelwise by ``exp(gate)``. Use the same non-cumulative
+            representation for chunked and recurrent execution; recurrent execution has
+            no chunk-rebase lower limit.
+        beta: Per-token write gate shaped ``[B, T, H]``.
+        initial_state: Starting recurrent state, with one ``[H, V, K]`` entry per
+            logical sequence.
+        cu_seqlens: Packed offsets shaped ``[N + 1]`` for batch-one inputs, as
+            contiguous ``int32`` on ``q.device``; they start at zero, never
+            decrease, may repeat for empty sequences whose states pass through,
+            and may end before ``T``.
+        scale: Query scale. Defaults to ``1 / sqrt(K)``.
+        output_final_state: Return the final recurrent state with the output. Rejected
+            together with ``state_indices``, which advances the pool in place instead.
+        state_indices: Contiguous ``int32`` slot indices, one per logical sequence,
+            selecting rows of a paged ``initial_state`` pool shaped
+            ``[num_slots, H, V, K]``. Each sequence reads and advances
+            ``initial_state[state_indices[i]]`` **in place**. An index not in
+            [1, num_slots) implies padding and are ignored by the kernel. The active
+            indices also have to be unique to prevent two sequences from writing
+            the same slot concurrently.
+            Example:
+                num_slots = 6
+                state_indices = [3, -1, 5, 0]
+
+                seq 0 reads and updates initial_state[3]
+                seq 1 is padding (index is -1) so this is ignored
+                seq 2 reads and updates initial_state[5]
+                seq 3 is padding bc 0
+        has_initial_state: Optional contiguous boolean mask, one per logical sequence.
+            False entries ignore stale contents in the selected slot and start from zero.
+        impl: ``"fused"`` uses the inference-only optimized scan; ``"reference"``
+            uses differentiable eager PyTorch in FP32, with no automatic
+            fallback.
+        kernel_options: Fused-scan options, see
+            :class:`attn_gym.linear.types.RecurrentKernelOptions`. ``"autotune"`` (default
+            ``True``) benchmarks candidate value-tile sizes for non-paged execution;
+            winners are cached and reused. Paged execution and ``False`` launch a heuristic
+            config, so results are reproducible across processes and autotune cache states.
+            That config still follows the batch shape: ``{"batch_invariant": True}`` makes
+            a sequence's bits independent of the rest of the batch.
+
+    Returns:
+        The output in ``q.dtype`` and either an FP32 final state with one entry
+        per logical sequence or ``None``.
+
+    Serving limitations: without ``state_indices`` state rows map directly to logical
+    sequences and final states are written out of place, decode preprocessing and scan are
+    separate launches, and speculative-decoding rollback is unsupported.
+    """
+    selected_impl = resolve_impl(impl)
+    options = validate_kernel_options(
+        kernel_options, RECURRENT_OPTION_SPEC, op_name="recurrent_kda"
+    )
+    # A paged pool's leading dimension is the slot count, not the sequence count, so the
+    # shared per-sequence state check does not apply; the pool is checked below instead.
+    validate_kda_inputs(
+        q,
+        k,
+        v,
+        gate,
+        beta,
+        None if state_indices is not None else initial_state,
+        cu_seqlens,
+        op_name="recurrent_kda",
+        gate_name="gate",
+        allow_grouped_heads=True,
+    )
+    if state_indices is not None:
+        if initial_state is None:
+            raise ValueError("state_indices requires initial_state as the paged state pool")
+        if output_final_state:
+            raise ValueError("state_indices advances the pool in place; drop output_final_state")
+        validate_paged_state(q, v, initial_state, cu_seqlens, state_indices, has_initial_state)
+        if selected_impl is not Impl.FUSED:
+            raise ValueError("state_indices requires impl='fused'")
+    elif has_initial_state is not None:
+        raise ValueError("has_initial_state requires state_indices")
+    scale = resolve_scale(scale, q.shape[-1])
+    if selected_impl is Impl.FUSED:
+        return _fused_recurrent_forward(
+            q,
+            k,
+            v,
+            gate,
+            beta,
+            initial_state,
+            cu_seqlens=cu_seqlens,
+            scale=scale,
+            output_final_state=output_final_state,
+            state_indices=state_indices,
+            has_initial_state=has_initial_state,
+            autotune=should_autotune(options["autotune"]),
+            batch_invariant=options["batch_invariant"],
+        )
+    return reference_delta_rule(
+        naive_recurrent_kda,
+        q,
+        k,
+        v,
+        gate.float() * LOG2_E,
+        beta,
+        compute_dtype=torch.float32,
+        scale=scale,
+        initial_state=initial_state,
+        cu_seqlens=cu_seqlens,
+        output_final_state=output_final_state,
+    )
+
+
+def recurrent_kda_decode(
+    packed_qkv: torch.Tensor,
+    raw_gate: torch.Tensor,
+    raw_beta: torch.Tensor,
+    A_log: torch.Tensor,
+    dt_bias: torch.Tensor,
+    state_cache: torch.Tensor,
+    state_indices: torch.Tensor,
+    *,
+    has_initial_state: torch.Tensor | None = None,
+    gate_transform: Literal["bounded", "softplus"] = "bounded",
+    lower_bound: float = -5.0,
+    scale: float | None = None,
+    out: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Run one-token paged KDA decode with preprocessing fused into the recurrence.
+
+    Args:
+        packed_qkv: Post-convolution QKV shaped ``[B, H * (2 * K + V)]``. Each
+            token stores ``[Q for all heads | K for all heads | V for all heads]``;
+            within each section, head rows are contiguous.
+        raw_gate: Unactivated gate shaped ``[1, B, H, K]``.
+        raw_beta: Unactivated write gate shaped ``[1, B, H]``.
+        A_log: FP32 per-head log decay parameter shaped ``[H]``.
+        dt_bias: FP32 per-head/channel gate bias shaped ``[H, K]``.
+        state_cache: FP32 or BF16 paged state pool shaped ``[num_slots, H, V, K]``.
+            Slots may have padding between them but each ``[H, V, K]`` row must be dense.
+            Recurrence math remains FP32 and the updated state is cast to the pool dtype.
+            ``K`` must be at most 256.
+            Paged chunk and recurrent prefill use the same ``[H, V, K]`` slot layout, so the
+            cache can transition directly from prefill to decode without a layout conversion.
+        state_indices: Contiguous int32 slot indices shaped ``[B]``. Non-positive
+            indices are padding/null entries: they produce zero output and leave the
+            cache untouched. Each positive index must be in ``[1, num_slots)`` and
+            unique among active rows because duplicate in-place updates race. These
+            value constraints are caller responsibilities and are not host-validated.
+        has_initial_state: Optional contiguous boolean mask, one per sequence. False
+            entries mark freshly assigned slots whose contents are garbage: the step
+            starts from the zero state and overwrites the slot.
+        gate_transform: Pointwise gate transform. ``"bounded"`` computes
+            ``lower_bound * sigmoid(exp(A_log) * (raw_gate + dt_bias))``;
+            ``"softplus"`` computes
+            ``-exp(A_log) * softplus(raw_gate + dt_bias)``.
+        lower_bound: Finite nonpositive bound used only by the ``"bounded"`` transform.
+        scale: Query scale. Defaults to ``1 / sqrt(K)``.
+        out: Optional caller-owned contiguous output buffer shaped ``[1, B, H, V]``
+            in ``packed_qkv.dtype`` on the same device. When supplied, the kernel
+            writes into and returns this exact tensor. It must not alias any input.
+
+    Returns:
+        Decode output shaped ``[1, B, H, V]`` in ``packed_qkv.dtype``. This is
+        ``out`` itself when a buffer is supplied.
+
+    Q/K L2 normalization, gate activation, beta sigmoid, the recurrent update, and
+    the output projection from recurrent state are performed in one Triton kernel.
+    The operation is inference-only and advances ``state_cache`` in place.
+    """
+    batch, heads, value_dim, key_dim = validate_decode_inputs(
+        packed_qkv,
+        raw_gate,
+        raw_beta,
+        A_log,
+        dt_bias,
+        state_cache,
+        state_indices,
+        has_initial_state,
+        op_name="recurrent_kda_decode",
+    )
+    expected_channels = heads * (2 * key_dim + value_dim)
+    if packed_qkv.shape[1] != expected_channels:
+        raise ValueError(
+            f"packed_qkv must have shape ({batch}, {expected_channels}), "
+            f"got {tuple(packed_qkv.shape)}"
+        )
+    if raw_gate.shape != (1, batch, heads, key_dim) or raw_gate.stride()[2:] != (key_dim, 1):
+        raise ValueError(
+            f"raw_gate must have shape {(1, batch, heads, key_dim)} and dense [H, K] rows"
+        )
+    if raw_beta.shape != (1, batch, heads) or raw_beta.stride(2) != 1:
+        raise ValueError(f"raw_beta must have shape {(1, batch, heads)} with contiguous heads")
+    if (
+        dt_bias.shape != (heads, key_dim)
+        or dt_bias.dtype != torch.float32
+        or not dt_bias.is_contiguous()
+    ):
+        raise ValueError(f"dt_bias must be contiguous float32 with shape ({heads}, {key_dim})")
+
+    use_lower_bound = _resolve_decode_gate_transform(gate_transform)
+    if use_lower_bound:
+        if not isinstance(lower_bound, Real) or isinstance(lower_bound, bool):
+            raise TypeError("lower_bound must be a real scalar")
+        lower_bound = float(lower_bound)
+        if (
+            lower_bound != lower_bound  # noqa: PLR0124 - compile-safe NaN check
+            or lower_bound < -sys.float_info.max
+            or lower_bound > 0
+        ):
+            raise ValueError(f"lower_bound must be finite and nonpositive, got {lower_bound}")
+    else:
+        lower_bound = 0.0
+    scale = resolve_scale(scale, key_dim)
+
+    out = resolve_decode_out(packed_qkv, out, (1, batch, heads, value_dim))
+
+    return _fused_recurrent_decode_forward(
+        packed_qkv,
+        raw_gate,
+        raw_beta,
+        A_log,
+        dt_bias,
+        state_cache,
+        state_indices,
+        has_initial_state,
+        out,
+        lower_bound,
+        use_lower_bound,
+        scale,
+    )
+
+
+__all__ = [
+    "Impl",
+    "KernelOptions",
+    "ReplayState",
+    "chunk_kda",
+    "paged_chunk_kda",
+    "recurrent_kda",
+    "recurrent_kda_decode",
+]

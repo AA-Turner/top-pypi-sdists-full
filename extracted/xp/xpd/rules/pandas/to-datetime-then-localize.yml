@@ -1,0 +1,17 @@
+id: to-datetime-then-localize
+language: python
+severity: warning
+message: to_datetime takes utc=True, which also reads text that carries an offset, where tz_localize raises. Write $PD.to_datetime($$$A, utc=True).
+rule:
+  any:
+    - pattern: $PD.to_datetime($$$A).dt.tz_localize($U)
+    - pattern: $PD.to_datetime($$$A).tz_localize($U)
+  all:
+    - not: { has: { stopBy: end, kind: keyword_argument, has: { field: name, regex: ^utc$ } } }
+    - not: { has: { stopBy: end, kind: argument_list, regex: ',\s*\)$' } }
+    - not: { has: { stopBy: end, kind: comment } }
+constraints:
+  PD: { regex: '^(pd|pandas)$' }
+  U: { regex: '^["''](UTC|utc)["'']$' }
+fix: $PD.to_datetime($$$A, utc=True)
+metadata: { fix: unsafe }

@@ -66,13 +66,30 @@ from typing import Any, TypeVar
 from urllib.parse import quote
 
 import httpx
-import obstore as obs
 import orjson
-from obstore.exceptions import PermissionDeniedError, UnauthenticatedError
+from obstore.exceptions import (  # noqa: F401 — importable from here in past releases
+    PermissionDeniedError,
+    UnauthenticatedError,
+)
 from obstore.store import ObjectStore
 
 from application_sdk import _deprecation
+from application_sdk._obstore_config import (
+    AzureStoreSettings,
+    GCSStoreSettings,
+    build_azure_store,
+    build_gcs_store,
+    endpoint_is_aws,
+)
+from application_sdk.common.logger import lazy_logger
+from application_sdk.storage._classify import (  # noqa: F401 — _DENIED_* importable from here in past releases
+    _DENIED_ERROR_STATUS,
+    _DENIED_STATUSES,
+)
+from application_sdk.storage._classify import denied_evidence as _denied_evidence
+from application_sdk.storage._ops_errors import _store_target
 from application_sdk.storage.batch import DataObject, _download_listed, _upload_tree
+from application_sdk.storage.binding import _with_gcs_adc_provider
 from application_sdk.storage.errors import (
     StorageAuthError,
     StorageConfigError,
@@ -84,13 +101,17 @@ from application_sdk.storage.errors import (
 from application_sdk.storage.ops import (
     GATEWAY_INVALID_CLIENT_CODE,
     BoundStore,
+    _get_bytes,
     _list_items,
-    _obstore_http_evidence,
-    _store_target,
     download_file_chunked,
     upload_bytes,
     upload_file,
 )
+
+__all__ = [
+    "CloudStore",
+]
+
 
 _T = TypeVar("_T")
 
@@ -112,50 +133,9 @@ __getattr__ = _deprecation.deprecated_module_getattr(
     __name__, _DEPRECATED_CONSTANTS, remove_in="4.0.0"
 )
 
-# Lazy import: direct get_logger() at module load would create a circular
-# dependency (observability -> storage -> cloud -> observability).
-# Deferred to first log call so all modules finish loading first.
-_logger = None
-
-
-def _log():
-    global _logger
-    if _logger is None:
-        from application_sdk.observability.logger_adaptor import (  # noqa: PLC0415 — deferred to break circular import (observability ↔ storage)
-            get_logger,
-        )
-
-        _logger = get_logger(__name__)
-    return _logger
-
-
-# Statuses that mean the caller's credential or the bucket's policy refused the
-# request. obstore maps some of these to a typed error and leaves the rest as
-# text, so both are checked.
-_DENIED_STATUSES = frozenset({401, 403})
-_DENIED_ERROR_STATUS: tuple[tuple[type[Exception], int], ...] = (
-    (PermissionDeniedError, 403),
-    (UnauthenticatedError, 401),
-)
-
-
-def _denied_evidence(exc: BaseException) -> tuple[int, str | None] | None:
-    """Return ``(http_status, provider_code)`` when *exc* is a 401/403.
-
-    Walks explicit ``__cause__`` links so a ``StorageError`` the shared
-    primitives already wrapped is judged by the driver error inside it.
-    """
-    current: BaseException | None = exc
-    while current is not None:
-        http_status, provider_code = _obstore_http_evidence(current)
-        if http_status is None:
-            http_status = next(
-                (s for t, s in _DENIED_ERROR_STATUS if isinstance(current, t)), None
-            )
-        if http_status in _DENIED_STATUSES:
-            return http_status, provider_code
-        current = current.__cause__
-    return None
+# Lazy: a module-level get_logger() would cycle
+# (observability -> storage -> cloud -> observability).
+_log = lazy_logger(__name__)
 
 
 class CloudStore:
@@ -301,20 +281,20 @@ class CloudStore:
             StorageNotFoundError: If the key does not exist.
         """
         await self._ensure_region()
-        try:
-            result = await obs.get_async(self._store, key)
-            return bytes(await result.bytes_async())
-        except FileNotFoundError as exc:
-            raise StorageNotFoundError(f"Key not found: {key}", key=key) from exc
-        # conformance: ignore[E004] re-raise only; discriminates NotFoundError by name then wraps in StorageError/StorageNotFoundError
-        except Exception as exc:
-            # obstore backends raise different exception types for not-found:
-            # - LocalStore: FileNotFoundError (caught above)
-            # - S3/GCS/Azure: obstore.exceptions.NotFoundError
-            if type(exc).__name__ == "NotFoundError":
-                raise StorageNotFoundError(f"Key not found: {key}", key=key) from exc
-            self._raise_if_denied(exc, "reading", key)
-            raise StorageError(f"Failed to get key: {key}", cause=exc) from exc
+        # The shared primitive, so this read rides out the gateway's
+        # "no Route matched" 404 and fails with the same typed leaves as
+        # every other read; ``_mapping_denied`` then makes a 401/403 the
+        # customer's. No sidecar: external buckets do not carry one.
+        data = await self._mapping_denied(
+            "reading", key, _get_bytes(key, self._store, normalize=False)
+        )
+        if data is None:
+            raise StorageNotFoundError(
+                f"Key not found: {key}",
+                key=key,
+                target=_store_target(self._store, key),
+            )
+        return data
 
     async def download(
         self,
@@ -791,8 +771,6 @@ def _needs_region_lookup(extra: dict[str, Any]) -> bool:
     still does, since S3 needs the bucket's own region to sign for it. The
     ``AWS_ENDPOINT_URL`` / ``AWS_ENDPOINT`` env vars skip the lookup as before.
     """
-    from application_sdk._obstore_config import endpoint_is_aws  # noqa: PLC0415
-
     return not extra.get("region") and not (
         not endpoint_is_aws((extra.get("endpoint") or "").strip())
         or os.environ.get("AWS_ENDPOINT_URL")
@@ -842,7 +820,7 @@ async def _lookup_bucket_region(bucket: str) -> str:
             environment_proxies,
             proxy_for,
         )
-        from application_sdk.clients.ssl_utils import get_ssl_context  # noqa: PLC0415
+        from application_sdk.common.ssl_utils import get_ssl_context  # noqa: PLC0415
 
         proxies = environment_proxies()
         # trust_env=False below would also drop httpx's SSL_CERT_FILE handling;
@@ -969,9 +947,13 @@ def _create_s3_store(
             # two S3 auth paths are distinguishable in CloudTrail AssumeRole logs
             # (and preserves CloudStore's historical session name).
             session_name=extra.get("aws_role_session_name") or "cloud-store-session",
-            # No region: scoping the STS session to the bucket's region breaks
-            # AssumeRole for opt-in regions (e.g. me-central-1); region belongs
-            # on the S3 store's own config, not the STS call.
+            # The bucket's region is a fallback STS endpoint, not the session
+            # region: STS in an opt-in region the caller's account has not
+            # enabled rejects the call (InvalidClientTokenId), while the global
+            # endpoint issues a token an opt-in region's S3 rejects
+            # (InvalidToken). The provider tries regional endpoints only, in
+            # a safe order.
+            fallback_region=extra.get("region") or None,
             base_access_key=access_key or None,
             base_secret_key=secret_key or None,
             base_session_token=session_token or None,
@@ -1010,11 +992,6 @@ def _create_gcs_store(
     creds: dict[str, Any], extra: dict[str, Any]
 ) -> tuple[ObjectStore, dict[str, str] | None]:
     """Create a GCS store from credentials."""
-    from application_sdk._obstore_config import (  # noqa: PLC0415
-        GCSStoreSettings,
-        build_gcs_store,
-    )
-
     bucket = extra.get("gcs_bucket", "")
     if not bucket:
         raise StorageConfigError("GCS bucket is required (extra.gcs_bucket)")
@@ -1022,10 +999,6 @@ def _create_gcs_store(
     storage_class = (extra.get("storageClass") or "").strip()
     put_attrs: dict[str, str] | None = (
         {"X-Goog-Storage-Class": storage_class} if storage_class else None
-    )
-
-    from application_sdk.storage.binding import (  # noqa: PLC0415
-        _with_gcs_adc_provider,
     )
 
     # No key: Application Default Credentials, with the google-auth provider
@@ -1040,11 +1013,6 @@ def _create_azure_store(
     creds: dict[str, Any], extra: dict[str, Any]
 ) -> tuple[ObjectStore, dict[str, str] | None]:
     """Create an Azure (ADLS) store from credentials."""
-    from application_sdk._obstore_config import (  # noqa: PLC0415
-        AzureStoreSettings,
-        build_azure_store,
-    )
-
     storage_account = extra.get("storage_account_name", "")
     container = extra.get("adls_container", "objectstore")
     if not storage_account:

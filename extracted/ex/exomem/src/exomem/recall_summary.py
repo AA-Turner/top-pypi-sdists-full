@@ -114,6 +114,9 @@ TOP_LEVEL_KEEP = frozenset(
         "anchors",
         "related",
         "vocabulary_delta",
+        # The caller's own saves: what the agent must check before it tells the user a save landed.
+        "pending_write_refs",
+        "unsettled_writes",
     }
 )
 
@@ -141,8 +144,8 @@ _BLOCK_ITEM_LISTS: Mapping[str, tuple[str, ...]] = {
 }
 
 #: Item keys kept everywhere (the content: title, ref or read ref, description
-#: or text, and date). `task_context.methods` items also keep `approval` and
-#: their prose `contract` line; `relevant_due_refs` items keep `id` and
+#: or text, and date). `task_context.methods` items also keep `approval`,
+#: their prose `contract` line and a skill's `skill` block; `relevant_due_refs` items keep `id` and
 #: `category`.
 ITEM_KEEP = frozenset(
     {
@@ -164,7 +167,7 @@ ITEM_KEEP = frozenset(
     }
 )
 
-METHOD_ITEM_KEEP = ITEM_KEEP | frozenset({"approval", "contract"})
+METHOD_ITEM_KEEP = ITEM_KEEP | frozenset({"approval", "contract", "skill"})
 DUE_ITEM_KEEP = frozenset({"id", "category", "ref", "fingerprint", "due_since", "anchor"})
 
 #: Kept top-level keys that carry a flat list of items, reduced to ITEM_KEEP in
@@ -472,7 +475,9 @@ def project(packet: dict[str, Any], detail: str = "compact") -> dict[str, Any]:
             # The agent-facing part of an abstention is its reason; a `full`
             # reply keeps the producer's build diagnostics with it.
             if key == "abstention" and isinstance(value, Mapping) and detail != "full":
-                compact[key] = {"reason": value.get("reason")}
+                reason = value.get("reason")
+                if reason is not None:
+                    compact[key] = {"reason": reason}
             else:
                 compact[key] = value
 

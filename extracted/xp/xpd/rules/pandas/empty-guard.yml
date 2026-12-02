@@ -1,0 +1,44 @@
+id: empty-guard
+language: python
+severity: warning
+message: $VALUE is nan for an empty Series already, with no error and no warning. Drop the test for an empty frame.
+rule:
+  kind: conditional_expression
+  all:
+    - has:
+        nthChild: 1
+        pattern: $VALUE
+        any:
+          - matches: column-reduction
+          - pattern: float($INNER)
+            has: { field: arguments, has: { matches: column-reduction } }
+    - has:
+        nthChild: 2
+        any:
+          - pattern: len($FRAME)
+          - pattern: not $FRAME.empty
+          - pattern: $FRAME.size
+          - pattern: len($FRAME) > 0
+    - has:
+        nthChild: 3
+        any:
+          - pattern: float("nan")
+          - pattern: np.nan
+          - pattern: math.nan
+          - pattern: numpy.nan
+          - pattern: pd.NA
+utils:
+  column-reduction:
+    kind: call
+    all:
+      - has: { field: function, kind: attribute, has: { field: attribute, regex: ^(mean|median|std|var|min|max|quantile|sem|skew|kurt)$ } }
+      - has:
+          field: function
+          has:
+            field: object
+            any:
+              - kind: subscript
+                has: { field: subscript, kind: string }
+              - has: { stopBy: end, kind: subscript, has: { field: subscript, kind: string } }
+fix: $VALUE
+metadata: { fix: unsafe }

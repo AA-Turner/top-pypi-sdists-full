@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: judoscale
-Version: 1.17.0
+Version: 1.18.0
 Summary: Official Python package for the Judoscale autoscaler
 Home-page: https://github.com/judoscale/judoscale-python
 License: MIT
@@ -24,7 +24,7 @@ Requires-Dist: django (>=2.1.0,<7.0.0); extra == "django"
 Requires-Dist: dramatiq[redis] (>=1.13.0,<3.0.0); extra == "dramatiq-redis"
 Requires-Dist: flask (>=1.1.0,<4.0.0); extra == "flask"
 Requires-Dist: requests (<3.0.0)
-Requires-Dist: rq (>=1.0.0,<3.0.0); extra == "rq"
+Requires-Dist: rq (>=1.0.0,<4.0.0); extra == "rq"
 Project-URL: Repository, https://github.com/judoscale/judoscale-python
 Description-Content-Type: text/markdown
 
@@ -69,8 +69,13 @@ Optionally, you can customize Judoscale in `settings.py`:
 
 ```python
 JUDOSCALE = {
-    # Log level defaults to ENV["LOG_LEVEL"] or "INFO".
+    # Log level defaults to ENV["JUDOSCALE_LOG_LEVEL"], then ENV["LOG_LEVEL"], then "WARN".
     "LOG_LEVEL": "DEBUG",
+    # Leave requests with a body over this many bytes out of queue time. Some
+    # web servers read the whole body before the app sees the request, so a
+    # slow upload shows up as queue time. Defaults to 100_000 (100 KB).
+    # Set to None to count every request.
+    "MAX_REQUEST_SIZE_BYTES": 100_000,
 }
 ```
 
@@ -115,8 +120,13 @@ Optionally, you can override Judoscale's own configuration via your application'
 
 ```python
 JUDOSCALE = {
-    # Log level defaults to ENV["LOG_LEVEL"] or "INFO".
+    # Log level defaults to ENV["JUDOSCALE_LOG_LEVEL"], then ENV["LOG_LEVEL"], then "WARN".
     "LOG_LEVEL": "DEBUG",
+    # Leave requests with a body over this many bytes out of queue time. Some
+    # web servers read the whole body before the app sees the request, so a
+    # slow upload shows up as queue time. Defaults to 100_000 (100 KB).
+    # Set to None to count every request.
+    "MAX_REQUEST_SIZE_BYTES": 100_000,
 }
 ```
 

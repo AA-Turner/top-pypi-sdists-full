@@ -403,6 +403,7 @@ RateBasedStatementAggregateKeyTypeType = Literal["CONSTANT", "CUSTOM_KEYS", "FOR
 ResourceTypeType = Literal[
     "AGENTCORE_GATEWAY",
     "AMPLIFY",
+    "AMPLIFY_GEN_3",
     "API_GATEWAY",
     "APPLICATION_LOAD_BALANCER",
     "APPSYNC",
@@ -472,6 +473,7 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",

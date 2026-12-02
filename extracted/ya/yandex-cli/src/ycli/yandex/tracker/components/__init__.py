@@ -1,1 +1,0 @@
-"""Tracker /components resource package."""

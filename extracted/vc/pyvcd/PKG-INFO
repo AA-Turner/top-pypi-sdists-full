@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pyvcd
-Version: 0.5.1
+Version: 0.5.2
 Summary: Value change dump (VCD) file support for Python
 Author: Peter Grayson
 Author-email: Peter Grayson <pete@jpgrayson.net>

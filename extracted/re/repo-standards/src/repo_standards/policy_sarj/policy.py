@@ -505,9 +505,9 @@ RULES = (
     ),
     Rule(
         rule_id=MIGRATION_CONSOLIDATION_RULE_ID,
-        version=1,
+        version=2,
         default_severity="warning",
-        title="Consolidate compatible new SQL migrations in one pull request",
+        title="Review new SQL revisions and duplicate dbmate versions within a stream",
         description=(
             "A Git comparison adding multiple logical SQL revisions in one migration stream "
             "needs consolidation review. Conventional migrations directories, migration-set "
@@ -515,19 +515,23 @@ RULES = (
             "Automatic discovery excludes test, fixture, example, vendor and generated paths; "
             "explicit manifest roots remain authoritative. "
             "Base stream roots retain their ownership: head changes cannot remove them or "
-            "split them into child streams. New roots outside those streams remain independent."
+            "split them into child streams. New roots outside those streams remain independent. "
+            "A new direct SQL file sharing a 14-digit version also warns when both files carry "
+            "dbmate up and down directives. The comparison targets newly added filenames."
         ),
         why=(
             "Separate unapplied migrations from one change add needless history and execution "
             "boundaries. Required transaction, rollback and deployment boundaries can still "
             "justify multiple revisions, so filenames alone support a warning rather than "
-            "proving that concatenation is safe."
+            "proving that concatenation is safe. dbmate records the leading numeric version, "
+            "so duplicate versions can skip a migration on upgrade or fail a fresh migration run."
         ),
         fix=(
             "Combine compatible new revisions in their original statement order, preserve "
             "framework metadata and rollback contracts, and rerun against the pull-request "
             "base. Do not rewrite applied history. Retain necessary boundaries with an exact "
-            "reviewed exception. No automatic rewrite is offered. Direct SQL files, up/down "
+            "reviewed exception. For a duplicate dbmate version, assign an unused version to "
+            "the unapplied file and update references to its path. Direct SQL files, up/down "
             "pairs, Flyway V/U versions and Prisma revision directories are recognized; "
             "repeatable Flyway R__ scripts and other nested layouts are outside this rule."
         ),
@@ -545,14 +549,16 @@ RULES = (
     ),
     Rule(
         rule_id=LOCAL_RESIDUE_RULE_ID,
-        version=2,
+        version=3,
         default_severity="error",
         title="Review tracked caches, backups, logs, coverage data and OS metadata",
         description=(
             "Tracked .pyc, .pyo, .tsbuildinfo, .bak, .orig, .backup, .log and .err filenames, "
-            "exact .DS_Store, Thumbs.db, .eslintcache and .coverage basenames, and every path "
-            "under a _backups, _chats or .firecrawl directory, case-insensitively, need review "
-            "as local residue. Other directories grant no exemptions."
+            "exact .DS_Store, Thumbs.db, .eslintcache and .coverage basenames, Coverage.py "
+            "parallel data filenames, and every path under a _backups, _chats, .firecrawl, "
+            ".pytest_cache or .mypy_cache directory need review as local residue. Matching is "
+            "case-insensitive. Parallel data filenames require the generated hostname, process ID "
+            "and random suffix shape. Other directories grant no exemptions."
         ),
         why=(
             "Interpreter bytecode, incremental build or lint state, coverage data and desktop "
@@ -604,10 +610,21 @@ RULES = (
                 expected_severity="error",
             ),
             _example(
+                example_id="sarj-artifact-local-residue-pytest-cache",
+                title="Retain the test and untrack pytest's local cache",
+                language="json",
+                before=_tracked_files_example(
+                    "services/ledger/tests/test_amount.py",
+                    "services/ledger/.pytest_cache/v/cache/nodeids",
+                ),
+                after=_tracked_files_example("services/ledger/tests/test_amount.py"),
+                expected_severity="error",
+            ),
+            _example(
                 example_id="sarj-artifact-local-residue-coverage-data",
                 title="Retain coverage settings and untrack measured state",
                 language="json",
-                before=_tracked_files_example(".coveragerc", ".coverage"),
+                before=_tracked_files_example(".coveragerc", ".coverage.worker.pid4242.Xabc123x"),
                 after=_tracked_files_example(".coveragerc"),
                 expected_severity="error",
             ),
@@ -1242,7 +1259,7 @@ RULE_GOVERNANCE = tuple(
 POLICY_SPEC = PolicySpec(
     schema_version=2,
     policy_id=PolicyId("sarj"),
-    policy_version=54,
+    policy_version=56,
     profile_id=PROFILE_ID,
     title="Sarj repository standard",
     component_kinds=tuple(kind.value for kind in ComponentKind),

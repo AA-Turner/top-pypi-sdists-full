@@ -1,0 +1,129 @@
+id: explicit-grid
+language: python
+severity: info
+message: showgrid=True draws a grid line at every tick. A scatter plot got 10 of them under template="simple_white", and under the default template the grid is drawn already. Tufte asks that the grid be muted or left out so that it does not compete with the data. Drop the argument, or keep a pale grid with gridcolor.
+rule:
+  kind: 'true'
+  inside:
+    any:
+      - kind: keyword_argument
+        all:
+          - has: { field: name, regex: '^(showgrid)$' }
+          - has: { field: value, kind: 'true' }
+          - inside:
+              kind: argument_list
+              inside:
+                kind: call
+                any:
+                  - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^update_[xy]axes$' } }, { has: { field: object, matches: figure } }] }
+                  - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^[XY]Axis$' } }, { has: { field: object, kind: attribute, has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } } }] }
+          - not: { inside: { any: [{ kind: argument_list }, { kind: dictionary }], has: { any: [{ kind: keyword_argument, all: [{ has: { field: name, regex: '(^|_)(gridcolor|gridwidth)$' } }] }, { kind: pair, all: [{ has: { field: key, regex: '^["''](gridcolor|gridwidth)["'']$' } }] }] } } }
+      - kind: keyword_argument
+        all:
+          - has: { field: name, regex: '^[xy]axis[0-9]*_(showgrid)$' }
+          - has: { field: value, kind: 'true' }
+          - inside:
+              kind: argument_list
+              inside:
+                kind: call
+                any:
+                  - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^update_layout$' } }, { has: { field: object, matches: figure } }] }
+                  - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^Layout$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+          - not: { inside: { any: [{ kind: argument_list }, { kind: dictionary }], has: { any: [{ kind: keyword_argument, all: [{ has: { field: name, regex: '(^|_)(gridcolor|gridwidth)$' } }] }, { kind: pair, all: [{ has: { field: key, regex: '^["''](gridcolor|gridwidth)["'']$' } }] }] } } }
+      - any: [{ kind: keyword_argument, has: { field: name, regex: '^(showgrid)$' } }, { kind: pair, has: { field: key, regex: '^["''](showgrid)["'']$' } }]
+        all:
+          - has: { field: value, kind: 'true' }
+          - inside:
+              any: [{ kind: argument_list, inside: { kind: call, has: { field: function, regex: '^dict$' } } }, { kind: dictionary }]
+              inside:
+                stopBy: { kind: argument_list }
+                any: [{ kind: keyword_argument, has: { field: name, regex: '^[xy]axis[0-9]*$' } }, { kind: pair, has: { field: key, regex: '^["''][xy]axis[0-9]*["'']$' } }]
+                inside: { stopBy: end, matches: layout-call }
+          - not: { inside: { any: [{ kind: argument_list }, { kind: dictionary }], has: { any: [{ kind: keyword_argument, all: [{ has: { field: name, regex: '(^|_)(gridcolor|gridwidth)$' } }] }, { kind: pair, all: [{ has: { field: key, regex: '^["''](gridcolor|gridwidth)["'']$' } }] }] } } }
+utils:
+  figure-type:
+    kind: type
+    has: { kind: attribute, all: [{ has: { field: attribute, regex: '^Figure(Widget)?$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+  figure-expr:
+    any:
+      - matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } }
+      - kind: call
+        all:
+          - has: { field: function, kind: attribute, has: { field: attribute, regex: '^(update_|add_|for_each_)' } }
+          - has: { stopBy: { not: { any: [{ kind: call }, { kind: attribute }] } }, matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } } }
+  figure:
+    any:
+      - matches: figure-expr
+      - { kind: identifier, pattern: $FIG }
+  layout-call:
+    kind: call
+    any:
+      - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^update_layout$' } }, { has: { field: object, matches: figure } }] }
+      - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(Layout|Figure|FigureWidget)$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+fix: 'False'
+metadata: { style: house, fix: unsafe, holds: { FIG: { any: [{ matches: figure-expr }, { matches: figure-type }] } } }
+---
+id: explicit-grid
+language: python
+severity: info
+message: gridcolor=$V draws the grid in black. Tufte calls dark grid lines chartjunk, because they carry no data and compete with it. Use a pale gridcolor such as "#eee", or leave the grid out.
+rule:
+  kind: string
+  pattern: $V
+  regex: '^["''](?i:black|#000|#000000|rgb\(0, ?0, ?0\))["'']$'
+  inside:
+    field: value
+    any:
+      - kind: keyword_argument
+        all:
+          - has: { field: name, regex: '^(gridcolor)$' }
+          - inside:
+              kind: argument_list
+              inside:
+                kind: call
+                any:
+                  - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^update_[xy]axes$' } }, { has: { field: object, matches: figure } }] }
+                  - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^[XY]Axis$' } }, { has: { field: object, kind: attribute, has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } } }] }
+          - not: { inside: { any: [{ kind: argument_list }, { kind: dictionary }], has: { any: [{ kind: keyword_argument, all: [{ has: { field: name, regex: '(^|_)(showgrid)$' } }, { has: { field: value, kind: 'false' } }] }, { kind: pair, all: [{ has: { field: key, regex: '^["''](showgrid)["'']$' } }, { has: { field: value, kind: 'false' } }] }] } } }
+      - kind: keyword_argument
+        all:
+          - has: { field: name, regex: '^[xy]axis[0-9]*_(gridcolor)$' }
+          - inside:
+              kind: argument_list
+              inside:
+                kind: call
+                any:
+                  - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^update_layout$' } }, { has: { field: object, matches: figure } }] }
+                  - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^Layout$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+          - not: { inside: { any: [{ kind: argument_list }, { kind: dictionary }], has: { any: [{ kind: keyword_argument, all: [{ has: { field: name, regex: '(^|_)(showgrid)$' } }, { has: { field: value, kind: 'false' } }] }, { kind: pair, all: [{ has: { field: key, regex: '^["''](showgrid)["'']$' } }, { has: { field: value, kind: 'false' } }] }] } } }
+      - any: [{ kind: keyword_argument, has: { field: name, regex: '^(gridcolor)$' } }, { kind: pair, has: { field: key, regex: '^["''](gridcolor)["'']$' } }]
+        all:
+          - inside:
+              any: [{ kind: argument_list, inside: { kind: call, has: { field: function, regex: '^dict$' } } }, { kind: dictionary }]
+              inside:
+                stopBy: { kind: argument_list }
+                any: [{ kind: keyword_argument, has: { field: name, regex: '^[xy]axis[0-9]*$' } }, { kind: pair, has: { field: key, regex: '^["''][xy]axis[0-9]*["'']$' } }]
+                inside: { stopBy: end, matches: layout-call }
+          - not: { inside: { any: [{ kind: argument_list }, { kind: dictionary }], has: { any: [{ kind: keyword_argument, all: [{ has: { field: name, regex: '(^|_)(showgrid)$' } }, { has: { field: value, kind: 'false' } }] }, { kind: pair, all: [{ has: { field: key, regex: '^["''](showgrid)["'']$' } }, { has: { field: value, kind: 'false' } }] }] } } }
+utils:
+  figure-type:
+    kind: type
+    has: { kind: attribute, all: [{ has: { field: attribute, regex: '^Figure(Widget)?$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+  figure-expr:
+    any:
+      - matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } }
+      - kind: call
+        all:
+          - has: { field: function, kind: attribute, has: { field: attribute, regex: '^(update_|add_|for_each_)' } }
+          - has: { stopBy: { not: { any: [{ kind: call }, { kind: attribute }] } }, matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } } }
+  figure:
+    any:
+      - matches: figure-expr
+      - { kind: identifier, pattern: $FIG }
+  layout-call:
+    kind: call
+    any:
+      - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^update_layout$' } }, { has: { field: object, matches: figure } }] }
+      - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(Layout|Figure|FigureWidget)$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+fix: '"#eee"'
+metadata: { style: house, fix: unsafe, holds: { FIG: { any: [{ matches: figure-expr }, { matches: figure-type }] } } }

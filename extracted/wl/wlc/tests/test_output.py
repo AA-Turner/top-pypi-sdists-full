@@ -269,6 +269,8 @@ class TestTextOutput(OutputTestBase):
             0x200B,
             0x200E,
             0x200F,
+            0x2028,
+            0x2029,
             0x202A,
             0x202B,
             0x202C,
@@ -534,6 +536,8 @@ class TestCSVOutput(OutputTestBase):
     def test_csv_escapes_compatibility_formula_signs(self) -> None:
         """Guard compatibility signs without changing the exported characters."""
         for prefix in (
+            "\u2a75",
+            "\u2a76",  # compatibility equal signs
             "\uff1d",
             "\uff0b",
             "\uff0d",

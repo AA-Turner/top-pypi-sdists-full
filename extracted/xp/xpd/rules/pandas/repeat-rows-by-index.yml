@@ -1,0 +1,9 @@
+id: repeat-rows-by-index
+language: python
+severity: warning
+message: 'This repeats every row of $FRAME through its index. Use a cross merge, as in $FRAME.merge(positions, how="cross") with positions = pd.DataFrame({"position": range(n)}), which also adds the position and leaves no index to reset.'
+rule:
+  any:
+    - pattern: $FRAME.loc[$FRAME.index.repeat($N)]
+    - pattern: $FRAME.iloc[np.repeat($$$ARGS)]
+    - pattern: $FRAME.loc[np.repeat($$$ARGS)]

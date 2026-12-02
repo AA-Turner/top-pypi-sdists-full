@@ -1,0 +1,419 @@
+//! CSI (Control Sequence Introducer) sequence handling dispatcher
+
+mod color_stack;
+mod cursor;
+mod edit;
+mod erase;
+mod keyboard;
+pub(crate) mod mode;
+mod report;
+mod scroll;
+mod style;
+mod window;
+
+use crate::cursor::Cursor;
+use crate::debug;
+use crate::graphics::GraphicsStore;
+use crate::grid::Grid;
+use crate::terminal::{ColorThemeState, EventBroker, Terminal, TextAttributes};
+use vte::Params;
+
+/// First parameter as a count; 0 or missing means 1 (the VT default the
+/// cursor-motion and insert/delete handlers share).
+pub(super) fn count_param(params: &Params) -> usize {
+    let n = params
+        .iter()
+        .next()
+        .and_then(|p| p.first())
+        .copied()
+        .unwrap_or(1) as usize;
+    if n == 0 {
+        1
+    } else {
+        n
+    }
+}
+
+/// Intermediates that route `CSI u` to the Kitty keyboard protocol rather
+/// than SCORC/DECSMBV.
+const KITTY_KEYBOARD_INTERMEDIATES: &[u8] = b"=?><";
+
+/// Intermediates that route `CSI p` to the report handler: DECSCL (`"`),
+/// DECSTR (`!`), and DECRQM (`$`).
+const REPORT_P_INTERMEDIATES: &[u8] = b"\"!$";
+
+/// True when any byte of `wanted` appears among the sequence's intermediates.
+fn has_any_intermediate(intermediates: &[u8], wanted: &[u8]) -> bool {
+    intermediates.iter().any(|b| wanted.contains(b))
+}
+
+fn log_unsupported_csi(action: char) {
+    debug::log(
+        debug::DebugLevel::Debug,
+        "CSI",
+        &format!("Unsupported CSI action: {}", action),
+    );
+}
+
+impl Terminal {
+    /// VTE CSI dispatch - handle CSI sequences. The root of the CSI
+    /// fan-out: every family's handler is reached from here, so this is the
+    /// one CSI function that holds `Terminal`.
+    pub(in crate::terminal) fn csi_dispatch_impl(
+        &mut self,
+        params: &Params,
+        intermediates: &[u8],
+        _ignore: bool,
+        action: char,
+    ) {
+        // Extract params for debug logging only when a Debug-level message
+        // will be written — this runs for every CSI sequence (QA-112), and
+        // the Vec is not used by the dispatch itself (the 's' branch reads
+        // params.is_empty() directly).
+        if debug::is_enabled(debug::DebugLevel::Debug) {
+            let params_vec: Vec<i64> = params
+                .iter()
+                .flat_map(|subparams| subparams.iter().copied().map(|p| p as i64))
+                .collect();
+
+            debug::log_csi_dispatch(&params_vec, intermediates, action);
+        }
+
+        match action {
+            'A' | 'B' | 'C' | 'D' | 'H' | 'f' | 'E' | 'F' | 'G' | '`' | 'd' | 'I' | 'Z' | 'g' => {
+                self.handle_csi_cursor(action, params, intermediates);
+            }
+            'J' | 'K' | 'X' => {
+                let grid = if self.alt_screen_active {
+                    &mut self.alt_grid
+                } else {
+                    &mut self.grid
+                };
+                handle_csi_erase_dispatch(
+                    EraseDispatchCtx {
+                        grid,
+                        graphics_store: &mut self.graphics.graphics_store,
+                        events: &mut self.events,
+                        attrs: &self.attrs,
+                        cursor: &self.cursor,
+                        pending_wrap: &mut self.pending_wrap,
+                    },
+                    action,
+                    params,
+                    intermediates,
+                );
+            }
+            'S' | 'T' => {
+                let ctx = crate::terminal::damage::row_operation_ctx(self);
+                scroll::handle_csi_scroll(ctx.scroll, ctx.margins, action, params);
+            }
+            'm' => {
+                style::handle_csi_style(
+                    &mut self.attrs,
+                    &mut self.keyboard_state,
+                    &self.theme,
+                    &mut self.response_buffer,
+                    action,
+                    params,
+                    intermediates,
+                );
+            }
+            'h' | 'l' => {
+                self.handle_csi_mode(action, params, intermediates);
+            }
+            'n' | 'c' => {
+                report::handle_csi_report(report::report_ctx(self), action, params, intermediates);
+            }
+            'y' => {
+                if intermediates.contains(&b'*') {
+                    // DECRQCRA - Request Checksum of Rectangular Area
+                    let grid = if self.alt_screen_active {
+                        &self.alt_grid
+                    } else {
+                        &self.grid
+                    };
+                    report::handle_decrqcra(grid, &mut self.response_buffer, params);
+                } else {
+                    report::handle_csi_report(
+                        report::report_ctx(self),
+                        action,
+                        params,
+                        intermediates,
+                    );
+                }
+            }
+            'q' => {
+                // q can be DECSCUSR (with space), DECSCA (with "), or XTVERSION (with >)
+                if intermediates.contains(&b' ') {
+                    self.handle_csi_cursor(action, params, intermediates);
+                } else if intermediates.contains(&b'"') {
+                    erase::handle_decsca(&mut self.modes, params);
+                } else {
+                    report::handle_csi_report(
+                        report::report_ctx(self),
+                        action,
+                        params,
+                        intermediates,
+                    );
+                }
+            }
+            't' | 'r' => {
+                window::handle_csi_window(window::window_ctx(self), action, params, intermediates);
+            }
+            's' => {
+                // s can be SCOSC (no params) or DECSLRM (with params, only if DECLRMM is set)
+                // We check if there are any parameters to distinguish them
+                if !params.is_empty() && self.margins.use_lr_margins {
+                    window::handle_csi_window(
+                        window::window_ctx(self),
+                        action,
+                        params,
+                        intermediates,
+                    );
+                } else {
+                    self.handle_csi_cursor(action, params, intermediates);
+                }
+            }
+            'x' => {
+                // x can be DECREQTPARM (no intermediates), rectangular area
+                // operations (with $), or DECSACE (with *).
+                if intermediates.contains(&b'$') {
+                    window::handle_csi_window(
+                        window::window_ctx(self),
+                        action,
+                        params,
+                        intermediates,
+                    );
+                } else if intermediates.contains(&b'*') {
+                    window::handle_decsace(&mut self.modes, params);
+                } else {
+                    report::handle_csi_report(
+                        report::report_ctx(self),
+                        action,
+                        params,
+                        intermediates,
+                    );
+                }
+            }
+            'v' | 'z' => {
+                // Rectangular area operations (DECCRA, etc.)
+                if intermediates.contains(&b'$') {
+                    window::handle_csi_window(
+                        window::window_ctx(self),
+                        action,
+                        params,
+                        intermediates,
+                    );
+                }
+            }
+            '{' => {
+                // { with $ is DECSERA (Selective Erase Rectangular Area)
+                if intermediates.contains(&b'$') {
+                    let (bg, border_id) = (self.attrs.bg, self.attrs.border_id);
+                    erase::handle_decsera(self.active_grid_mut(), bg, border_id, params);
+                }
+            }
+            'L' | 'M' | '@' => {
+                let ctx = crate::terminal::damage::row_operation_ctx(self);
+                edit::handle_csi_edit(ctx.scroll.rows, ctx.cursor, ctx.margins, action, params);
+            }
+            'P' if !intermediates.contains(&b'#') => {
+                // Bare P is DCH (delete chars)
+                let ctx = crate::terminal::damage::row_operation_ctx(self);
+                edit::handle_csi_edit(ctx.scroll.rows, ctx.cursor, ctx.margins, action, params);
+            }
+            'P' | 'Q' | 'R' => {
+                // With #: XTPUSHCOLORS / XTPOPCOLORS / XTREPORTCOLORS. Bare Q
+                // is unused and bare R is the CPR reply an application would
+                // echo, not something we act on.
+                handle_csi_color_stack(
+                    &mut self.theme,
+                    &mut self.response_buffer,
+                    action,
+                    params,
+                    intermediates,
+                );
+            }
+            'p' => {
+                // p can be DECSCL (with "), DECSTR (with !), or DECRQM (with $)
+                if has_any_intermediate(intermediates, REPORT_P_INTERMEDIATES) {
+                    self.handle_csi_p(params, intermediates);
+                }
+            }
+            'b' if intermediates.is_empty() => {
+                // REP - repeat the preceding graphic character
+                self.repeat_last_graphic(count_param(params));
+            }
+            'u' => {
+                // u can be SCORC (no params), DECSMBV (with params),
+                // or Kitty keyboard protocol (with =, ?, >, or < intermediates)
+                if has_any_intermediate(intermediates, KITTY_KEYBOARD_INTERMEDIATES) {
+                    keyboard::handle_csi_keyboard(
+                        &mut self.keyboard_state,
+                        &mut self.response_buffer,
+                        action,
+                        params,
+                        intermediates,
+                    );
+                } else {
+                    self.handle_csi_cursor(action, params, intermediates);
+                }
+            }
+            _ => {
+                log_unsupported_csi(action);
+            }
+        }
+    }
+
+    /// REP (`CSI Ps b`): print the graphic character printed last `count`
+    /// more times, through the same path as printed text (charset, pen,
+    /// wrapping, wide characters). Programs whose terminfo lists `rep`
+    /// (xterm-256color does) draw runs with it: htop's meter bars, dialog
+    /// and mc lines. Nothing happens when the sequence does not directly
+    /// follow a printed character, or when that was a zero-width one.
+    /// Stays on `Terminal` because it prints through `Perform::print`, the
+    /// full print path.
+    pub(crate) fn repeat_last_graphic(&mut self, count: usize) {
+        let Some(c) = self.charset_state.rep_char else {
+            return;
+        };
+        if !c.is_ascii()
+            && crate::unicode_width_config::char_width(c, &self.unicode_state.width_config) == 0
+        {
+            return;
+        }
+        for _ in 0..count {
+            vte::Perform::print(self, c);
+        }
+    }
+}
+
+/// The state ED / EL / ECH (and DECSED / DECSEL) touch: the active screen,
+/// the graphics store and event broker the erase handlers take, the SGR
+/// pen, the cursor, and the delayed-wrap flag.
+struct EraseDispatchCtx<'a> {
+    grid: &'a mut Grid,
+    graphics_store: &'a mut GraphicsStore,
+    events: &'a mut EventBroker,
+    attrs: &'a TextAttributes,
+    cursor: &'a Cursor,
+    pending_wrap: &'a mut bool,
+}
+
+/// ED / EL / ECH, or DECSED / DECSEL when the only intermediate is `?`:
+/// erase through the grid handler with the SGR pen (its background for
+/// BCE and its border id), then apply the xterm wrap-state rules for
+/// right-part erases.
+fn handle_csi_erase_dispatch(
+    ctx: EraseDispatchCtx<'_>,
+    action: char,
+    params: &Params,
+    intermediates: &[u8],
+) {
+    let EraseDispatchCtx {
+        grid,
+        graphics_store,
+        events,
+        attrs,
+        cursor,
+        pending_wrap,
+    } = ctx;
+    let (bg, border_id) = (attrs.bg, attrs.border_id);
+    if intermediates == b"?" && matches!(action, 'J' | 'K') {
+        erase::handle_csi_selective_erase(
+            grid,
+            graphics_store,
+            events,
+            bg,
+            border_id,
+            (cursor.col, cursor.row),
+            action,
+            params,
+        );
+    } else {
+        erase::handle_csi_erase(
+            grid,
+            graphics_store,
+            events,
+            bg,
+            border_id,
+            (cursor.col, cursor.row),
+            action,
+            params,
+        );
+    }
+    // xterm parity: a right-part erase kills the wrap state.
+    // ClearRight (EL 0, and ECH which routes through it) ends
+    // with LineClrWrapped + ResetWrap — "with the right part
+    // cleared, we can't be wrapping"; ClearLine (EL 2) resets
+    // the pending wrap; ClearLeft (EL 1) clears neither.
+    let right_erase = match action {
+        'X' => Some(true),
+        'K' => match params
+            .iter()
+            .next()
+            .and_then(|p| p.first())
+            .copied()
+            .unwrap_or(0)
+        {
+            0 => Some(true),
+            2 => Some(false),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(clear_row_flag) = right_erase {
+        *pending_wrap = false;
+        if clear_row_flag {
+            grid.set_line_wrapped(cursor.row, false);
+        }
+    }
+}
+
+/// The `CSI # P/Q/R` color-stack sequences; anything without the `#`
+/// intermediate is unsupported.
+fn handle_csi_color_stack(
+    theme: &mut ColorThemeState,
+    response: &mut Vec<u8>,
+    action: char,
+    params: &Params,
+    intermediates: &[u8],
+) {
+    if !intermediates.contains(&b'#') {
+        log_unsupported_csi(action);
+        return;
+    }
+    match action {
+        'P' => color_stack::handle_xtpushcolors(theme, params),
+        'Q' => color_stack::handle_xtpopcolors(theme, params),
+        _ => color_stack::handle_xtreportcolors(theme, response),
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod count_param_tests {
+    use super::count_param;
+
+    /// The first CSI's params, through a real vte parse.
+    fn first_param_count(seq: &[u8]) -> usize {
+        struct Capture(Option<usize>);
+        impl vte::Perform for Capture {
+            fn csi_dispatch(&mut self, params: &vte::Params, _: &[u8], _: bool, _: char) {
+                self.0.get_or_insert(count_param(params));
+            }
+        }
+        let mut capture = Capture(None);
+        vte::Parser::new().advance(&mut capture, seq);
+        capture.0.expect("a CSI dispatched")
+    }
+
+    #[test]
+    fn zero_and_missing_mean_one() {
+        assert_eq!(first_param_count(b"\x1b[0A"), 1, "param 0");
+        assert_eq!(first_param_count(b"\x1b[A"), 1, "missing param");
+        assert_eq!(first_param_count(b"\x1b[5A"), 5, "param 5");
+    }
+}

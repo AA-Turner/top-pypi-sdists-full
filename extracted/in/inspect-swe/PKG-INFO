@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: inspect_swe
-Version: 0.3.3
+Version: 0.3.4
 Summary: Software engineering agents for Inspect AI.
 Project-URL: Documentation, https://meridianlabs-ai.github.io/inspect_swe/
 Project-URL: Source Code, https://github.com/meridianlabs-ai/inspect_swe
@@ -22,7 +22,7 @@ Requires-Dist: typing-extensions>=4.9.0
 Provides-Extra: dev
 Requires-Dist: anthropic>=2.0.0; extra == 'dev'
 Requires-Dist: google-genai>=3.3.0; extra == 'dev'
-Requires-Dist: inspect-evals; extra == 'dev'
+Requires-Dist: inspect-harbor>=1.0.0; (python_version >= '3.12') and extra == 'dev'
 Requires-Dist: inspect-k8s-sandbox; extra == 'dev'
 Requires-Dist: ipython; extra == 'dev'
 Requires-Dist: mini-swe-agent; extra == 'dev'

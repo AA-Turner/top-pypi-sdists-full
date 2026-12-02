@@ -151,14 +151,14 @@ class EndOfMessage:
 
 @final
 class RstStream:
-    """An HTTP/2 `RST_STREAM`: the peer cancelled a stream, or zttp rejected one.
+    """A cancelled stream: an HTTP/2 `RST_STREAM`, or an HTTP/3 `RESET_STREAM` / `STOP_SENDING`.
 
-    When zttp rejects a stream, `next_event()` queues the `RST_STREAM` frame for `data_to_send()` as it returns
-    this event.
+    When zttp rejects an HTTP/2 stream, `next_event()` queues the `RST_STREAM` frame for `data_to_send()` as it
+    returns this event.
 
     Attributes:
-        stream_id: The cancelled stream.
-        error_code: The RFC 9113 error code.
+        stream_id: The cancelled stream (62-bit on HTTP/3).
+        error_code: The RFC 9113 (HTTP/2) or RFC 9114 (HTTP/3) error code.
     """
 
     stream_id: int
@@ -166,12 +166,12 @@ class RstStream:
 
 @final
 class GoAway:
-    """An HTTP/2 `GOAWAY`: the peer is shutting the connection down.
+    """An HTTP/2 or HTTP/3 `GOAWAY`: the peer is shutting the connection down.
 
     Attributes:
-        last_stream_id: The highest stream the peer will still process.
-        error_code: The RFC 9113 error code.
-        debug: Optional opaque debug data, or `b""`.
+        last_stream_id: The highest stream the peer will still process (on HTTP/3, the GOAWAY identifier).
+        error_code: The RFC 9113 error code; always `0` on HTTP/3, whose GOAWAY carries none.
+        debug: Optional opaque debug data, or `b""`; always `b""` on HTTP/3.
     """
 
     last_stream_id: int
@@ -180,7 +180,7 @@ class GoAway:
 
 @final
 class Settings:
-    """An HTTP/2 `SETTINGS` frame from the peer. zttp acks it for you.
+    """The peer's `SETTINGS`. zttp acks an HTTP/2 frame for you; HTTP/3 settings are not acknowledged.
 
     Attributes:
         params: The settings as `(identifier, value)` integer pairs; see
@@ -221,8 +221,17 @@ class NeedData:
 class ConnectionClosed:
     """The type of the [`CONNECTION_CLOSED`][zttp.CONNECTION_CLOSED] sentinel."""
 
+@final
+class SwitchedProtocol:
+    """The type of the [`SWITCHED_PROTOCOL`][zttp.SWITCHED_PROTOCOL] sentinel."""
+
 NEED_DATA: Final[NeedData]
 CONNECTION_CLOSED: Final[ConnectionClosed]
+SWITCHED_PROTOCOL: Final[SwitchedProtocol]
+
+H1Event = Request | Response | Data | EndOfMessage | NeedData | ConnectionClosed | SwitchedProtocol
+H2Event = Request | Response | Data | EndOfMessage | RstStream | GoAway | Settings | Ping | WindowUpdate | NeedData
+H3Event = Request | Response | Data | EndOfMessage | RstStream | GoAway | Settings | NeedData | ConnectionClosed
 
 Event = (
     Request
@@ -236,6 +245,7 @@ Event = (
     | WindowUpdate
     | NeedData
     | ConnectionClosed
+    | SwitchedProtocol
 )
 
 class ProtocolError(Exception):
@@ -336,6 +346,9 @@ class H1Connection(Connection):
     def receive_data(self, data: Buffer, /) -> None:
         """Append a contiguous buffer to the parse buffer (an empty buffer signals EOF)."""
 
+    def next_event(self) -> H1Event:
+        """Return the next parse event, or the `NEED_DATA` sentinel if more bytes are needed."""
+
     def receive_event(self, data: Buffer, /) -> Request | Response | Data | EndOfMessage | NeedData | ConnectionClosed:
         """Feed a contiguous buffer and return the first available event, or `NEED_DATA`."""
 
@@ -366,6 +379,13 @@ class H1Connection(Connection):
     def upgrade(self) -> bytes | None:
         """The request's `Upgrade` token if it asked to upgrade (`Connection: upgrade`), else `None`."""
 
+    def trailing_data(self) -> bytes:
+        """Return the bytes received but not parsed, for the protocol that takes the connection over.
+
+        Available after a switch, and on a server holding a complete `Upgrade` or `CONNECT` request,
+        for a library that answers the handshake itself.
+        """
+
 @final
 class H2Connection(Connection):
     """An HTTP/2 connection: many streams multiplexed over one byte stream.
@@ -374,6 +394,9 @@ class H2Connection(Connection):
         send_window: The connection-level send window in bytes (may go negative
             after a `SETTINGS` shrink).
     """
+
+    def next_event(self) -> H2Event:
+        """Return the next parse event, or the `NEED_DATA` sentinel if more bytes are needed."""
 
     send_window: int
     def receive_data(self, data: Buffer, /) -> None:
@@ -416,6 +439,9 @@ class H3Connection(Connection):
     credentials default to an ephemeral local identity; `now` is the integrator's
     monotonic clock, in the unit later fed to `handle_timeout`.
     """
+
+    def next_event(self) -> H3Event:
+        """Return the next parse event, or the `NEED_DATA` sentinel if more bytes are needed."""
 
     def data_to_send(self) -> list[bytes]:
         """Return and clear the pending outgoing UDP datagrams, one per list element."""

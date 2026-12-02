@@ -3,7 +3,7 @@ from typing import List, Optional, Union
 from pydantic import BaseModel
 
 from traveltimepy.requests.common import (
-    Coordinates,
+    Coords,
     PolygonsFilter,
     RenderMode,
     Snapping,
@@ -31,13 +31,15 @@ class TimeMapFastSearch(BaseModel):
 
     Attributes:
         id: Unique identifier for this search
-        coords: Center point coordinates for the isochrone
+        coords: Center point for the isochrone - lat/lng coordinates, or an H3 /
+            geohash cell centroid
         transportation: Transportation mode
         travel_time: Maximum journey time in seconds (max 10,800 = 3 hours)
         arrival_time_period: Time period instead of specific time
         level_of_detail: Optional polygon detail level (simple/coarse_grid)
         snapping: Optional road network lookup settings
         polygons_filter: Optional filtering for polygon complexity
+        no_holes: Optional flag to remove holes from the returned polygons
         render_mode: Optional rendering mode for polygon output
         buffer_distance: Optional integer. minimum value is 250 meters. Default value is 1000 meters.
                 - When `render_mode=approximate_time_filter` - controls how far from the reached road
@@ -48,7 +50,7 @@ class TimeMapFastSearch(BaseModel):
     """
 
     id: str
-    coords: Coordinates
+    coords: Coords
     transportation: Union[
         PublicTransportFast,
         DrivingFast,
@@ -64,6 +66,7 @@ class TimeMapFastSearch(BaseModel):
     level_of_detail: Optional[LevelOfDetail] = None
     snapping: Optional[Snapping] = None
     polygons_filter: Optional[PolygonsFilter] = None
+    no_holes: Optional[bool] = None
     render_mode: Optional[RenderMode] = None
     buffer_distance: Optional[int] = None
 

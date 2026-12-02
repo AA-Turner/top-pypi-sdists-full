@@ -46,6 +46,7 @@ __all__ = [
     "RunType",
     "ScaleArgs",
     "SetConfigArgs",
+    "SetPassMarkArgs",
     "ShiftStepArgs",
     "ShiftTimeArgs",
     "Span",
@@ -165,7 +166,6 @@ class LineageRelation(StrEnum):
     INFORMED_BY = "informed_by"
     RELATES_TO = "relates_to"
     REFERENCES = "references"
-    PART_OF = "part_of"
 
 
 class EditOp(StrEnum):
@@ -178,6 +178,7 @@ class EditOp(StrEnum):
     RENAME = "rename"
     MOVE_SERIES = "move_series"
     SET_CONFIG = "set_config"
+    SET_PASS_MARK = "set_pass_mark"
     REVERT = "revert"
 
 
@@ -272,6 +273,10 @@ class EditCounts(BaseModel):
     findings: int = 0
     collisions: int = 0
     config_keys: int = 0
+    passed_before: int = 0
+    failed_before: int = 0
+    passed_after: int = 0
+    failed_after: int = 0
 
 
 class ShiftStepArgs(BaseModel):
@@ -311,6 +316,14 @@ class SetConfigArgs(BaseModel):
     """Set these config values; the old ones are kept on the edit (`config_before`)."""
 
     values: dict
+
+
+class SetPassMarkArgs(BaseModel):
+    """Set the run's pass mark (the reward a rollout with no verdict passes at); None clears it. It outranks a task's
+    and the producer's mark; the edit keeps the old one (`config_before`) for Undo.
+    """
+
+    mark: float | None
 
 
 class RevertArgs(BaseModel):
@@ -427,7 +440,6 @@ class Project(BaseModel):
     description: str | None = None
     created_by: str | None = None
     parent_project_id: UUID | None = None
-    part_of: list[UUID] | None = None
     kind: str = "general"
     access_mode: str = "inherit"
     read_setting: str = "inherit"
@@ -462,6 +474,8 @@ class Artifact(BaseModel):
     kind: str
     name: str
     path: str = ""
+    display_name: str | None = None
+    file_path: str | None = None
     uri: str | None = None
     content_hash: str | None = None
     content_type: str | None = None

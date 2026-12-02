@@ -1,0 +1,66 @@
+id: rolling-apply
+language: python
+severity: warning
+message: Call $R.$K($$$W).$F() directly. rolling.apply runs a Python function once per window.
+rule:
+  pattern: "$R.$K($$$W).apply(lambda $X: $X.$F())"
+constraints:
+  K: { regex: ^(rolling|expanding)$ }
+  F: { regex: ^(min|max|median)$ }
+fix: $R.$K($$$W).$F()
+metadata: { fix: safe }
+---
+id: rolling-apply
+language: python
+severity: warning
+message: Call $R.$K($$$W).$F() directly. rolling.apply runs a Python function once per window.
+rule:
+  pattern: "$R.$K($$$W).apply(lambda $X: $X.$F())"
+constraints:
+  K: { regex: ^(rolling|expanding)$ }
+  F: { regex: ^(sum|mean|std|var)$ }
+fix: $R.$K($$$W).$F()
+metadata: { fix: unsafe }
+---
+id: rolling-apply
+language: python
+severity: info
+message: Without raw=True, rolling.apply builds a Series for every window. Pass raw=True if the function works on a numpy array, or engine="numba" if numba is installed, which was 9 times faster again after a compile of about one second.
+rule:
+  pattern: $R.$K($$$W).apply($$$A)
+  not:
+    any:
+      - has:
+          field: arguments
+          has: { kind: keyword_argument, has: { field: name, regex: ^(raw|engine)$ } }
+      - pattern: "$R.$K($$$W).apply(lambda $X: $X.$F())"
+constraints:
+  K: { regex: ^(rolling|expanding)$ }
+---
+id: rolling-apply
+language: python
+severity: warning
+message: A NumPy function passed to a rolling window runs once per window. Write $X.rolling($$$W).$M().
+rule:
+  any:
+    - pattern: $X.rolling($$$W).agg($NP.$M)
+    - pattern: $X.rolling($$$W).aggregate($NP.$M)
+    - pattern: $X.rolling($$$W).apply($NP.$M, raw=True)
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  M: { regex: '^(sum|mean|min|max|median)$' }
+fix: $X.rolling($$$W).$M()
+metadata: { fix: unsafe }
+---
+id: rolling-apply
+language: python
+severity: warning
+message: A NumPy function passed to a rolling window runs once per window. Call the window method, such as .max().
+rule:
+  any:
+    - pattern: $X.rolling($$$W).agg($NP.$M)
+    - pattern: $X.rolling($$$W).aggregate($NP.$M)
+    - pattern: $X.rolling($$$W).apply($NP.$M, raw=True)
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  M: { regex: '^(std|var)$' }

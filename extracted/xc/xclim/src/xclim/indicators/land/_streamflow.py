@@ -1,0 +1,239 @@
+"""Streamflow indicator definitions."""
+
+from __future__ import annotations
+
+from xclim.compute import (
+    base_flow_index,
+    base_flow_index_seasonal_ratio,
+    flow_index,
+    generic,
+    high_flow_frequency,
+    lag_snowpack_flow_peaks,
+    low_flow_frequency,
+    rb_flashiness_index,
+    runoff_ratio,
+    sen_slope,
+    standardized_groundwater_index,
+    standardized_streamflow_index,
+)
+from xclim.core.indicator import (
+    Indicator,
+    ReducingIndicator,
+    ResamplingIndicator,
+    StandardizedIndexes,
+)
+
+__all__ = [
+    "base_flow_index",
+    "base_flow_index_seasonal_ratio",
+    "flow_index",
+    "high_flow_frequency",
+    "lag_snowpack_flow_peaks",
+    "low_flow_frequency",
+    "rb_flashiness_index",
+    "rivo_max_doy",
+    "rivo_min_doy",
+    "runoff_ratio",
+    "sen_slope",
+    "standardized_groundwater_index",
+    "standardized_streamflow_index",
+]
+
+
+class StreamflowNoResampling(Indicator):
+    """Indicators involving streamflow without resampling."""
+
+    context = "hydro"
+    keywords = ["streamflow", "hydrology"]
+
+
+class Streamflow(ResamplingIndicator):
+    """Streamflow class."""
+
+    context = "hydro"
+    src_freq = "D"
+    keywords = ["streamflow", "snow", "hydrology"]
+
+
+base_flow_index = Streamflow(
+    title="Base flow index",
+    identifier="base_flow_index",
+    units="",
+    long_name="Base flow index",
+    description="Minimum of the 7-day moving average flow divided by the mean flow.",
+    abstract="Minimum of the 7-day moving average flow divided by the mean flow.",
+    compute=base_flow_index,
+)
+
+
+rb_flashiness_index = Streamflow(
+    title="Richards-Baker Flashiness Index",
+    identifier="rb_flashiness_index",
+    units="",
+    var_name="rbi",
+    long_name="Richards-Baker Flashiness Index",
+    description="{freq} of Richards-Baker Index, an index measuring the flashiness of flow.",
+    abstract="Measurement of flow oscillations relative to average flow, "
+    "quantifying the frequency and speed of flow changes.",
+    compute=rb_flashiness_index,
+)
+
+
+rivo_max_doy = Streamflow(
+    title="Day of year of the maximum streamflow",
+    identifier="rivo_max_doy",
+    var_name="rivo_max_doy",
+    long_name="Day of the year of the maximum streamflow over {indexer}",
+    description="Day of the year of the maximum streamflow over {indexer}.",
+    units="",
+    input={"data": "discharge"},
+    compute=generic.statistics,
+    parameters={"statistic": "doymax", "out_units": None, "freq": {"default": "YS"}},
+)
+
+
+rivo_min_doy = Streamflow(
+    title="Day of year of the minimum streamflow",
+    identifier="rivo_min_doy",
+    var_name="rivo_min_doy",
+    long_name="Day of the year of the minimum streamflow over {indexer}",
+    description="Day of the year of the minimum streamflow over {indexer}.",
+    units="",
+    input={"data": "discharge"},
+    compute=generic.statistics,
+    parameters={"statistic": "doymin", "out_units": None, "freq": {"default": "YS"}},
+)
+
+
+flow_index = ReducingIndicator(
+    realm="land",
+    context="hydro",
+    title="Flow index",
+    identifier="flow_index",
+    var_name="rivo_flow_index",
+    long_name="Flow index",
+    description="{q}th quantile normalized by the median flow.",
+    units="1",
+    compute=flow_index,
+)
+
+
+high_flow_frequency = Streamflow(
+    title="High flow frequency",
+    identifier="high_flow_frequency",
+    var_name="rivo_high_flow_frequency",
+    long_name="High flow frequency",
+    description="{freq} frequency of flows greater than {threshold_factor} times the median flow.",
+    units="days",
+    compute=high_flow_frequency,
+)
+
+
+low_flow_frequency = Streamflow(
+    title="Low flow frequency",
+    identifier="low_flow_frequency",
+    var_name="rivo_low_flow_frequency",
+    long_name="Low flow frequency",
+    description="{freq} frequency of flows smaller than a fraction ({threshold_factor}) of the mean flow.",
+    units="days",
+    compute=low_flow_frequency,
+)
+
+standardized_streamflow_index = StandardizedIndexes(
+    realm="land",
+    title="Standardized Streamflow Index (SSI)",
+    identifier="ssi",
+    units="",
+    standard_name="ssi",
+    long_name="Standardized Streamflow Index (SSI)",
+    description="Streamflow over a moving {window}-X window, normalized such that SSI averages to 0 for "
+    "calibration data. The window unit `X` is the minimal time period defined by resampling frequency {freq}.",
+    abstract="Streamflow over a moving window, normalized such that SSI averages to 0 for the calibration data. "
+    "The window unit `X` is the minimal time period defined by the resampling frequency.",
+    cell_methods="",
+    keywords=["streamflow"],
+    compute=standardized_streamflow_index,
+)
+
+standardized_groundwater_index = StandardizedIndexes(
+    realm="land",
+    title="Standardized Groundwater Index (SGI)",
+    identifier="sgi",
+    units="",
+    standard_name="sgi",
+    long_name="Standardized Groundwater Index (SGI)",
+    description="Groundwater over a moving {window}-X window, normalized such that SGI averages to 0 for "
+    "calibration data. The window unit `X` is the minimal time period defined by resampling frequency {freq}.",
+    abstract="Groundwater over a moving window, normalized such that SGI averages to 0 for the calibration data. "
+    "The window unit `X` is the minimal time period defined by the resampling frequency.",
+    cell_methods="",
+    keywords=["groundwater"],
+    compute=standardized_groundwater_index,
+)
+
+
+base_flow_index_seasonal_ratio = Streamflow(
+    title="Seasonal Base flow index (bfi) and {numerator} to {denominator} bfi ratio",
+    identifier="base_flow_index_seasonal_ratio",
+    units="",
+    var_name=["bfi", "bfi_ratio"],
+    long_name=[
+        "Seasonal baseflow index",
+        "Baseflow index season ratio",
+    ],
+    description=[
+        "Yearly base flow index per season, defined as the minimum 7-day average flow divided by the mean flow.",
+        "Yearly baseflow index {numerator} to {denominator} ratio, defined as the minimum 7-day average flow divided "
+        "by the mean flow as well.",
+    ],
+    abstract="Yearly base flow index per season, defined as the minimum 7-day average flow divided by the mean flow"
+    "as well as yearly  {numerator} to {denominator} bfi ratio.",
+    cell_methods="",
+    keywords=["seasonal"],
+    compute=base_flow_index_seasonal_ratio,
+    missing="skip",
+)
+
+
+lag_snowpack_flow_peaks = Streamflow(
+    title="Time lag between maximum snowpack and river high flows",
+    identifier="lag_snowpack_flow_peaks",
+    units="days",
+    long_name="Time lag between maximum snowpack and river high flows",
+    description="Number of days between the annual maximum snowpack, measured by the snow water"
+    "equivalent, and the mean date when river flow exceeds a quantile threshold"
+    "during a given year.",
+    cell_methods="",
+    compute=lag_snowpack_flow_peaks,
+)
+
+runoff_ratio = Streamflow(
+    title="Runoff ratio",
+    identifier="runoff_ratio",
+    units="",
+    long_name="Runoff ratio",
+    description="Ratio of runoff volume measured at the stream to the total precipitation volume over the watershed."
+    "Temporal analysis: Yearly values computed from seasonal daily data and yearly data, "
+    "depending on chosen frequency.",
+    cell_methods="",
+    compute=runoff_ratio,
+)
+
+
+sen_slope = StreamflowNoResampling(
+    title="Sen Slope : Temporal robustness analysis of streamflow.",
+    identifier="sen_slope",
+    var_name=["sen_slope", "p_value"],
+    units=["", ""],
+    long_name=[
+        "Sen Slope from observed data",
+        "p_value from observed data",
+    ],
+    description=[
+        "Compute annual and seasonal Theil-Sen slope estimators "
+        "and perform the Mann-Kendall test for trend evaluation.",
+        "Statistical analysis value.",
+    ],
+    cell_methods="",
+    compute=sen_slope,
+)

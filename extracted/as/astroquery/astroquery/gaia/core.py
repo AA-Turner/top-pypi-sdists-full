@@ -8,20 +8,23 @@ European Space Astronomy Centre (ESAC)
 European Space Agency (ESA)
 
 """
+from collections.abc import Iterable
 import datetime
 import json
 import os
 import shutil
+from typing import Literal, overload
 import zipfile
+
 from astropy import units
 from astropy import units as u
 from astropy.coordinates import Angle
 from astropy.io import fits
 from astropy.io import votable
+from astropy.io.fits import BinTableHDU, TableHDU
 from astropy.table import Table
 from astropy.units import Quantity
 from astropy.utils.decorators import deprecated_renamed_argument
-from collections.abc import Iterable
 from requests import HTTPError
 
 from astroquery import log
@@ -162,27 +165,52 @@ class GaiaClass(TapPlus):
         except HTTPError:
             log.error("Error logging out data server")
 
+    @overload
+    def load_data(self, ids, *, data_release=None, data_structure='DATAMODEL_STANDARD', retrieval_type="ALL",
+                  linking_parameter='SOURCE_ID', valid_data=False, band=None, avoid_datatype_check=False,
+                  format="votable", dump_to_file: Literal[False] = False, overwrite_output_file=False, verbose=False,
+                  output_file=None) -> dict[str, Table]:
+        ...
+
+    @overload
+    def load_data(self, ids, *, data_release=None, data_structure='DATAMODEL_STANDARD', retrieval_type="ALL",
+                  linking_parameter='SOURCE_ID', valid_data=False, band=None, avoid_datatype_check=False,
+                  format="votable", dump_to_file: Literal[True], overwrite_output_file=False, verbose=False,
+                  output_file=None) -> tuple[dict[str, Table], str]:
+        ...
+
+    @overload
+    def load_data(self, ids, *, data_release=None, data_structure='DATAMODEL_STANDARD', retrieval_type="ALL",
+                  linking_parameter='SOURCE_ID', valid_data=False, band=None, avoid_datatype_check=False,
+                  format="votable", dump_to_file: bool, overwrite_output_file=False, verbose=False,
+                  output_file=None) -> dict[str, Table] | tuple[dict[str, Table], str]:
+        ...
+
     @deprecated_renamed_argument(("output_file", "band"), (None, None), since=("0.4.8", "0.4.11"))
-    def load_data(self, ids, *, data_release=None, data_structure='INDIVIDUAL', retrieval_type="ALL",
+    def load_data(self, ids, *, data_release=None, data_structure='DATAMODEL_STANDARD', retrieval_type="ALL",
                   linking_parameter='SOURCE_ID', valid_data=False, band=None, avoid_datatype_check=False,
                   format="votable", dump_to_file=False, overwrite_output_file=False, verbose=False,
-                  output_file=None):
-        """Loads the specified table
-        TAP+ only
+                  output_file=None) -> dict[str, Table] | tuple[dict[str, Table], str]:
+        """Load DataLink products for the specified identifiers.
 
         Parameters
         ----------
-        ids :  str, int, str list or int list, mandatory
-            List of identifiers
+        ids :  str, int, or sequence of str or int, mandatory
+             One or more identifiers.
         data_release: str, optional, default None
-            Data release from which data should be taken. E.g. 'Gaia DR3'. By default, it takes the current default one.
-        data_structure: str, optional, default 'INDIVIDUAL'
-            It can be 'INDIVIDUAL' or 'RAW':
-            'INDIVIDUAL' means products are provided in separate files for each sourceId. All files are zipped
-            in a single bundle, even if only one source/file is considered 'RAW' means products are provided
-            following a Data Model similar to that used in the MDB, meaning in particular that parameters stored as
-            arrays will remain as such. A single file is provided for the data of all sourceIds together, but in this
-            case there will be always be one row per sourceId.
+            Data release from which the products are retrieved (for example, ``'Gaia DR3'``). If not specified, the
+            current default data release is used.
+        data_structure: str, optional, default 'DATAMODEL_STANDARD'
+            It can be:
+
+            - ``DATAMODEL_STANDARD``
+              Products are provided in separate files for each sourceId. All files are zipped in a single bundle, even
+              if nly one source/file is considered
+
+            - ``DATAMODEL_GAIA``
+              Products are provided following a Data Model similar to that used in the MDB, meaning in particular that
+              parameters stored as arrays will remain as such. A single file is provided for the data of all sourceIds
+              together, but in this case there will always be one row per sourceId.
         retrieval_type : str, optional, default ‘ALL’ to retrieve all data from the list of sources
             Retrieval type identifier:
             For Gaia DR2, the only possible values is ['EPOCH_PHOTOMETRY']
@@ -193,41 +221,57 @@ class GaiaClass(TapPlus):
             'EPOCH_PHOTOMETRY_CROWDED_FIELD', 'EPOCH_IMAGE', 'EPOCH_PHOTOMETRY_CCD', 'EPOCH_SPECTRUM_XP_SSO',
             'EPOCH_SPECTRUM_XP_CROWDING', 'MEAN_SPECTRUM_XP', 'EPOCH_SPECTRUM_XP', 'CROWDED_FIELD_IMAGE',
             'EPOCH_ASTROMETRY_BRIGHT', 'MEAN_SPECTRUM_XP_GRAVLENS', 'EPOCH_FLAGS_NSS', 'EPOCH_PARAMETERS_RVS_SINGLE',
-            'EPOCH_PARAMETERS_RVS_DOUBLE', 'EPOCH_FLAGS_VARI']. Note that for 'CROWDED_FIELD_IMAGE', only the format
-            'fits' can be used, and its image, in the principal header, will not be available in the returned
-            dictionary. Set 'output_file' to retrieve all data: image + tables.
+            'EPOCH_PARAMETERS_RVS_DOUBLE', 'EPOCH_FLAGS_VARI', 'RESIDUAL_IMAGE'].
         linking_parameter : str, optional, default SOURCE_ID, valid values: SOURCE_ID, TRANSIT_ID, IMAGE_ID
-            By default, all the identifiers are considered as source_id
-            SOURCE_ID: the identifiers are considered as source_id
-            TRANSIT_ID: the identifiers are considered as transit_id
-            IMAGE_ID: the identifiers are considered as sif_observation_id
+            By default, all the identifiers are considered as source_id.
+
+            - ``SOURCE_ID``: identifiers are interpreted as Gaia source IDs.
+            - ``TRANSIT_ID``: identifiers are interpreted as transit IDs.
+            - ``IMAGE_ID``: identifiers are interpreted as SIF observation IDs.
         valid_data : bool, optional, default False
             By default, the epoch photometry service returns all available data, including data rows where flux is
             null and/or the rejected_by_photometry flag is set to True. In order to retrieve only valid data (data
-            rows where flux is not null and/or the rejected_by_photometry flag is set to False) this request
+            rows where flux is not null and rejected_by_photometry is False) this request
             parameter should be included with valid_data=True.
         avoid_datatype_check: boolean, optional, default False.
-            By default, this value will be set to False. If it is set to 'true' the Datalink items tags will not be
-            checked.
+            By default, this value will be set to False .If set to True, the DataLink item tags are not validated.
         format : str, optional, default 'votable'
-            Loading format. Other available formats are 'csv', 'ecsv','votable_plain', 'json' and 'fits'
-        dump_to_file: boolean, optional, default False.
-            If it is true, a compressed directory named "datalink_output_<time_stamp>.zip" with all the DataLink
+            Loading format. Supported values are  'csv', 'ecsv','votable_plain', 'json' and 'fits'
+        dump_to_file : boolean, optional, default False.
+            If True, a ZIP archive named "datalink_output_<time_stamp>.zip" is created  with all the DataLink
             files is made in the current working directory. The <time_stamp> format follows the ISO 8601 standard:
             "YYYYMMDD_HHMMSS.mmmmmm".
         overwrite_output_file : boolean, optional, default False
-            To overwrite the output file ("datalink_output.zip") if it already exists.
+            To overwrite the output file ("datalink_output_<time_stamp>.zip") if it already exists.
         verbose : bool, optional, default 'False'
             Flag to display information about the process
 
+        Notes
+        -----
+
+        - ``CROWDED_FIELD_IMAGE`` supports only the ``'fits'`` format. The principal image is not included in the
+          returned dictionary. To retrieve both the image and the associated tables, inspect each individual fits
+          file.
+        - ``RESIDUAL_IMAGE`` also supports only the ``'fits'`` format. Since the FITS files contain images only, the
+          returned table is empty. Inspect each individual file to access their contents.
+
         Returns
         -------
-        A dictionary where the keys are the file names and its value is a list of astropy.table.table.Table objects
+        tuple
+            Tuple ``(tables, output_file)`` where:
+
+            tables : dict[str, list[astropy.table.Table]]
+                Mapping from output file names to the corresponding tables.
+
+            output_file : str or None
+                Path to the generated archive if ``dump_to_file=True``;
+                otherwise ``None``.
         """
 
         output_file_specified = False
 
         now = datetime.datetime.now(datetime.timezone.utc)
+        output_file: str
         if not dump_to_file:
             now_formatted = now.strftime("%Y%m%d_%H%M%S.%f")
             temp_dirname = "temp_" + now_formatted
@@ -235,14 +279,15 @@ class GaiaClass(TapPlus):
             output_file = os.path.join(os.getcwd(), temp_dirname, downloadname_formated)
 
         else:
-            output_file = 'datalink_output_' + now.strftime("%Y%m%dT%H%M%S.%f") + '.zip'
+            now_formatted = 'datalink_output_' + now.strftime("%Y%m%dT%H%M%S.%f") + '.zip'
             output_file_specified = True
-            output_file = os.path.abspath(output_file)
-            log.info(f"DataLink products will be stored in the {output_file} file")
+            output_file = os.path.abspath(now_formatted)
 
             if not overwrite_output_file and os.path.exists(output_file):
                 raise ValueError(f"{output_file} file already exists. Please use overwrite_output_file='True' to "
                                  f"overwrite output file.")
+
+            log.info(f"DataLink products will be stored in the {output_file} file")
 
         path = os.path.dirname(output_file)
 
@@ -305,7 +350,9 @@ class GaiaClass(TapPlus):
                 shutil.rmtree(path)
             else:
                 for file in files.keys():
-                    os.remove(os.path.join(os.getcwd(), path, file))
+                    final_file = os.path.join(os.getcwd(), path, file)
+                    if os.path.isfile(final_file):
+                        os.remove(final_file)
 
         if verbose:
             if output_file_specified:
@@ -314,7 +361,10 @@ class GaiaClass(TapPlus):
         if log.isEnabledFor(20):
             log.debug("List of products available:")
             for item in sorted([key for key in files.keys()]):
-                log.debug("Product = " + item)
+                log.debug("Product = %s", item)
+
+        if dump_to_file:
+            return files, output_file
 
         return files
 
@@ -337,13 +387,13 @@ class GaiaClass(TapPlus):
 
             if key.endswith('.fits'):
                 tables = []
-                with fits.open(value) as hduList:
-                    num_hdus = len(hduList)
-                    for i in range(1, num_hdus):
-                        table = Table.read(hduList[i], format='fits')
-                        Gaia.correct_table_units(table)
-                        tables.append(table)
-                    files[key] = tables
+                with fits.open(value, memmap=False) as hduList:
+                    for hdu in hduList:
+                        if isinstance(hdu, (TableHDU, BinTableHDU)):
+                            table = Table.read(hdu, format='fits')
+                            Gaia.correct_table_units(table)
+                            tables.append(table)
+                files[key] = tables
 
             elif key.endswith('.xml'):
                 tables = []
@@ -354,6 +404,12 @@ class GaiaClass(TapPlus):
             elif key.endswith('.csv'):
                 tables = []
                 table = Table.read(value, format='ascii.csv', fast_reader=False)
+                tables.append(table)
+                files[key] = tables
+
+            elif key.endswith('.ecsv'):
+                tables = []
+                table = Table.read(value, format='ascii.ecsv', fast_reader=False)
                 tables.append(table)
                 files[key] = tables
 
@@ -458,7 +514,7 @@ class GaiaClass(TapPlus):
         return self.__gaiadata.get_datalinks(ids=ids, linking_parameter=final_linking_parameter, verbose=verbose)
 
     def __query_object(self, coordinate, *, radius=None, width=None, height=None,
-                       async_job=False, verbose=False, columns=()):
+                       async_job=False, verbose=False, columns=(), get_query_payload=False):
         """Launches a job
         TAP & TAP+
 
@@ -479,6 +535,9 @@ class GaiaClass(TapPlus):
             flag to display information about the process
         columns: list, optional, default ()
             if empty, all columns will be selected
+        get_query_payload : bool, optional
+            If True, return the ADQL query string that would be sent to the server,
+            instead of executing the query. This is useful for debugging and testing.
 
         Returns
         -------
@@ -506,7 +565,7 @@ class GaiaClass(TapPlus):
                       {row_limit}
                       DISTANCE(
                         POINT('ICRS', {ra_column}, {dec_column}),
-                        POINT('ICRS', {ra}, {dec})
+                        POINT('ICRS', {ra:.14f}, {dec:.14f})
                       ) as dist,
                       {columns}
                     FROM
@@ -516,10 +575,10 @@ class GaiaClass(TapPlus):
                         POINT('ICRS', {ra_column}, {dec_column}),
                         BOX(
                           'ICRS',
-                          {ra},
-                          {dec},
-                          {width},
-                          {height}
+                          {ra:.14f},
+                          {dec:.14f},
+                          {width:.14f},
+                          {height:.14f}
                         )
                       )
                     ORDER BY
@@ -529,13 +588,18 @@ class GaiaClass(TapPlus):
                                   'columns': columns, 'table_name': self.MAIN_GAIA_TABLE or conf.MAIN_GAIA_TABLE,
                                   'ra': ra, 'dec': dec,
                                   'width': widthDeg.value, 'height': heightDeg.value})
+
+            if get_query_payload:
+                return query
+
             if async_job:
                 job = self.launch_job_async(query, verbose=verbose)
             else:
                 job = self.launch_job(query, verbose=verbose)
         return job.get_results()
 
-    def query_object(self, coordinate, *, radius=None, width=None, height=None, verbose=False, columns=()):
+    def query_object(self, coordinate, *, radius=None, width=None, height=None, verbose=False, columns=(),
+                     get_query_payload=False):
         """Launches a synchronous cone search for the input search radius or the box on the sky, sorted by angular
         separation
         TAP & TAP+
@@ -554,13 +618,16 @@ class GaiaClass(TapPlus):
             flag to display information about the process
         columns: list, optional, default ()
             if empty, all columns will be selected
+        get_query_payload : bool, optional
+            If True, return the ADQL query string that would be sent to the server,
+            instead of executing the query. This is useful for debugging and testing.
 
         Returns
         -------
         The job results (astropy.table).
         """
         return self.__query_object(coordinate, radius=radius, width=width, height=height, async_job=False,
-                                   verbose=verbose, columns=columns)
+                                   verbose=verbose, columns=columns, get_query_payload=get_query_payload)
 
     def query_object_async(self, coordinate, *, radius=None, width=None, height=None, verbose=False, columns=()):
         """Launches an asynchronous cone search for the input search radius or the box on the sky, sorted by angular
@@ -596,7 +663,8 @@ class GaiaClass(TapPlus):
                       background=False,
                       output_file=None, output_format="votable_gzip", verbose=False,
                       dump_to_file=False,
-                      columns=()):
+                      columns=(),
+                      get_query_payload=False):
         """Cone search sorted by distance
         TAP & TAP+
 
@@ -629,6 +697,9 @@ class GaiaClass(TapPlus):
             if True, the results are saved in a file instead of using memory
         columns: list, optional, default ()
             if empty, all columns will be selected
+        get_query_payload : bool, optional
+            If True, return the ADQL query string that would be sent to the server,
+            instead of executing it. This is useful for debugging and testing.
 
         Returns
         -------
@@ -652,14 +723,14 @@ class GaiaClass(TapPlus):
                   {columns},
                   DISTANCE(
                     POINT('ICRS', {ra_column}, {dec_column}),
-                    POINT('ICRS', {ra}, {dec})
+                    POINT('ICRS', {ra:.14f}, {dec:.14f})
                   ) AS dist
                 FROM
                   {table_name}
                 WHERE
                   1 = CONTAINS(
                     POINT('ICRS', {ra_column}, {dec_column}),
-                    CIRCLE('ICRS', {ra}, {dec}, {radius})
+                    CIRCLE('ICRS', {ra:.14f}, {dec:.14f}, {radius:.14f})
                   )
                 ORDER BY
                   dist ASC
@@ -668,6 +739,9 @@ class GaiaClass(TapPlus):
                               'dec_column': dec_column_name, 'columns': columns, 'ra': ra, 'dec': dec,
                               'radius': radiusDeg,
                               'table_name': table_name or self.MAIN_GAIA_TABLE or conf.MAIN_GAIA_TABLE})
+
+        if get_query_payload:
+            return query
 
         if async_job:
             return self.launch_job_async(query=query, output_file=output_file, output_format=output_format,
@@ -683,7 +757,8 @@ class GaiaClass(TapPlus):
                     output_file=None,
                     output_format="votable_gzip", verbose=False,
                     dump_to_file=False,
-                    columns=()):
+                    columns=(),
+                    get_query_payload=False):
         """Cone search sorted by distance (sync.)
         TAP & TAP+
 
@@ -710,6 +785,9 @@ class GaiaClass(TapPlus):
             if True, the results are saved in a file instead of using memory
         columns: list, optional, default ()
             if empty, all columns will be selected
+        get_query_payload : bool, optional
+            If True, return the ADQL query string that would be sent to the server,
+            instead of executing the query. This is useful for debugging and testing.
 
         Returns
         -------
@@ -725,7 +803,8 @@ class GaiaClass(TapPlus):
                                   output_file=output_file,
                                   output_format=output_format,
                                   verbose=verbose,
-                                  dump_to_file=dump_to_file, columns=columns)
+                                  dump_to_file=dump_to_file, columns=columns,
+                                  get_query_payload=get_query_payload)
 
     def cone_search_async(self, coordinate, *, radius=None,
                           table_name=None,
@@ -869,13 +948,13 @@ class GaiaClass(TapPlus):
         Parameters
         ----------
         table_a_full_qualified_name : str, mandatory
-            a full qualified table name (i.e. schema name and table name)
+            a full qualified table name (i.e. schema name and table name, "user_<user_name>.<table_name>" )
         table_a_column_ra : str, mandatory
             the ‘ra’ column in the table table_a_full_qualified_name
         table_a_column_dec :  str, mandatory
             the ‘dec’ column in the table table_a_full_qualified_name
         table_b_full_qualified_name : str, optional, default MAIN_GAIA_TABLE
-            a full qualified table name (i.e. schema name and table name)
+            a full qualified table name (i.e. schema name and table name, "user_<user_name>.<table_name>" )
         table_b_column_ra : str, optional, default MAIN_GAIA_TABLE_RA
             the ‘ra’ column in the table table_b_full_qualified_name
         table_b_column_dec :  str, default MAIN_GAIA_TABLE_DEC

@@ -1,0 +1,115 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any, TypeVar
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+
+from ..models.site_cdn_offer_kind import SiteCdnOfferKind
+from ..types import UNSET, Unset
+
+T = TypeVar("T", bound="SiteCdnOffer")
+
+
+@_attrs_define
+class SiteCdnOffer:
+    """One CDN, as it is sold on one product line. `vendor` and `label` are **absent** on a managed line rather than blank
+    — the name must not reach the client at all.
+
+        Attributes:
+            kind (SiteCdnOfferKind): `included` is bundled with the plan; `flat` is a fixed monthly price for a bounded
+                allowance; `metered` is charged per gigabyte against prepaid credit; `byo` is the customer's own account and
+                their own bill.
+            included (bool): Whether choosing this costs the customer nothing extra from us.
+            vendor (str | Unset): Machine key. Omitted wherever `label` is omitted.
+            label (str | Unset): The customer-facing network name. Present only on Footprint-Free (where the customer picks
+                the network) and for the customer's own (BYO) account; omitted on every other line, where no supplier is named
+                (owner 2026-11-25) and the dashboard shows Premium CDN.
+            price_per_gb_micros (int | Unset): Present only on a `metered` offer. Micros of USD per gigabyte — a millionth
+                of a dollar, because a per-GB rate does not fit in cents without rounding error.
+            price_region (str | Unset): Which region band `price_per_gb_micros` is quoted for.
+    """
+
+    kind: SiteCdnOfferKind
+    included: bool
+    vendor: str | Unset = UNSET
+    label: str | Unset = UNSET
+    price_per_gb_micros: int | Unset = UNSET
+    price_region: str | Unset = UNSET
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        kind = self.kind.value
+
+        included = self.included
+
+        vendor = self.vendor
+
+        label = self.label
+
+        price_per_gb_micros = self.price_per_gb_micros
+
+        price_region = self.price_region
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update(
+            {
+                "kind": kind,
+                "included": included,
+            }
+        )
+        if vendor is not UNSET:
+            field_dict["vendor"] = vendor
+        if label is not UNSET:
+            field_dict["label"] = label
+        if price_per_gb_micros is not UNSET:
+            field_dict["price_per_gb_micros"] = price_per_gb_micros
+        if price_region is not UNSET:
+            field_dict["price_region"] = price_region
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        d = dict(src_dict)
+        kind = SiteCdnOfferKind(d.pop("kind"))
+
+        included = d.pop("included")
+
+        vendor = d.pop("vendor", UNSET)
+
+        label = d.pop("label", UNSET)
+
+        price_per_gb_micros = d.pop("price_per_gb_micros", UNSET)
+
+        price_region = d.pop("price_region", UNSET)
+
+        site_cdn_offer = cls(
+            kind=kind,
+            included=included,
+            vendor=vendor,
+            label=label,
+            price_per_gb_micros=price_per_gb_micros,
+            price_region=price_region,
+        )
+
+        site_cdn_offer.additional_properties = d
+        return site_cdn_offer
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

@@ -118,6 +118,18 @@ class RichifyHtmlTest(unittest.TestCase):
             '<p><tg-emoji emoji-id="5368324170671202286">👍</tg-emoji></p>',
         )
 
+    def test_spoiler_spanning_blocks_closes_inside_each_block(self):
+        """跨 block 的 ||spoiler|| 必须在所在 block 内闭合。"""
+        self.assertEqual(
+            richify("**a ||b**\n\nc||").html,
+            "<p><b>a <tg-spoiler>b</tg-spoiler></b></p><p>c</p>",
+        )
+        self.assertEqual(
+            richify("# a ||b\n\n| x |\n|---|\n| ||c |").html,
+            "<h1>a <tg-spoiler>b</tg-spoiler></h1>"
+            "<table><tr><th>x</th></tr><tr><td>c</td></tr></table>",
+        )
+
     def test_markdown_mode_passthrough(self):
         rich = richify("**x**", mode="markdown", skip_entity_detection=True)
         self.assertEqual(
@@ -311,6 +323,30 @@ class SplitRichTest(unittest.TestCase):
             self.assertTrue(html.startswith("<pre>"))
             self.assertTrue(html.endswith("</pre>"))
             self.assertLessEqual(len(html.encode("utf-8")), 32768)
+
+    def test_html_mode_splits_oversized_pre_block_with_language(self):
+        """带语言的超长 code block 每个 chunk 都以 </code></pre> 闭合，且不泄漏 </code> 文本。"""
+        code = "\n".join(f"x_{n} = {n}" for n in range(4000))
+        result = telegramify_rich(f"```python\n{code}\n```")
+
+        self.assertGreater(len(result), 1)
+        open_tag = '<pre><code class="language-python">'
+        recovered = []
+        for item in result:
+            html = item.to_dict()["html"]
+            self.assertTrue(html.startswith(open_tag))
+            self.assertTrue(html.endswith("</code></pre>"))
+            self.assertNotIn("&lt;/code&gt;", html)
+            self.assertLessEqual(len(html.encode("utf-8")), 32768)
+            recovered.append(unescape(html.removeprefix(open_tag).removesuffix("</code></pre>")))
+        self.assertEqual("".join(recovered), code)
+
+    def test_code_block_with_oversized_info_string_is_sent_with_warning(self):
+        """info string 超过字节预算时不抛异常，原样发出并警告。"""
+        with self.assertLogs("telegramify_markdown.rich", level="WARNING"):
+            result = telegramify_rich("```" + "x" * 40000 + "\ncode\n```")
+        self.assertEqual(len(result), 1)
+        self.assertTrue(result[0].to_dict()["html"].endswith("code</code></pre>"))
 
     def test_html_mode_splits_oversized_escaped_pre_block(self):
         """超长 code block 含 HTML 特殊字符时保持可见文本。"""

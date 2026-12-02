@@ -30,6 +30,7 @@ __all__ = (
     "BucketAbacStatusType",
     "BucketAccelerateStatusType",
     "BucketCannedACLType",
+    "BucketDefaultStorageClassType",
     "BucketExistsWaiterName",
     "BucketLocationConstraintType",
     "BucketLogsPermissionType",
@@ -73,6 +74,7 @@ __all__ = (
     "MFADeleteType",
     "MetadataDirectiveType",
     "MetricsStatusType",
+    "MultipartUploadStatusType",
     "ObjectAttributesType",
     "ObjectCannedACLType",
     "ObjectExistsWaiterName",
@@ -128,6 +130,7 @@ ArchiveStatusType = Literal["ARCHIVE_ACCESS", "DEEP_ARCHIVE_ACCESS"]
 BucketAbacStatusType = Literal["Disabled", "Enabled"]
 BucketAccelerateStatusType = Literal["Enabled", "Suspended"]
 BucketCannedACLType = Literal["authenticated-read", "private", "public-read", "public-read-write"]
+BucketDefaultStorageClassType = Literal["INTELLIGENT_TIERING", "STANDARD"]
 BucketExistsWaiterName = Literal["bucket_exists"]
 BucketLocationConstraintType = Literal[
     "EU",
@@ -199,6 +202,10 @@ EventType = Literal[
     "s3:LifecycleExpiration:Delete",
     "s3:LifecycleExpiration:DeleteMarkerCreated",
     "s3:LifecycleTransition",
+    "s3:MultipartUpload:*",
+    "s3:MultipartUpload:Aborted",
+    "s3:MultipartUpload:PartCopied",
+    "s3:MultipartUpload:PartUploaded",
     "s3:ObjectAcl:Put",
     "s3:ObjectAnnotation:*",
     "s3:ObjectAnnotation:Delete",
@@ -273,6 +280,7 @@ MFADeleteStatusType = Literal["Disabled", "Enabled"]
 MFADeleteType = Literal["Disabled", "Enabled"]
 MetadataDirectiveType = Literal["COPY", "REPLACE"]
 MetricsStatusType = Literal["Disabled", "Enabled"]
+MultipartUploadStatusType = Literal["COMPLETED", "IN_PROGRESS"]
 ObjectAttributesType = Literal["Checksum", "ETag", "ObjectParts", "ObjectSize", "StorageClass"]
 ObjectCannedACLType = Literal[
     "authenticated-read",
@@ -372,12 +380,14 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
     "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -387,6 +397,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -399,6 +410,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -431,6 +443,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -474,6 +487,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",

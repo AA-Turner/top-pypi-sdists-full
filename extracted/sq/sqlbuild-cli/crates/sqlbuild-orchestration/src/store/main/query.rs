@@ -1,0 +1,51 @@
+//! Execute inside an owned transaction, without blocking an async runtime on SQLite.
+
+use crate::health::main::note_session_cut_off::note_session_cut_off;
+use crate::store::_helpers::database::{postgres_query, sqlite_query};
+use crate::store::errors::ControlError;
+use crate::store::models::{Connection, ControlTransaction, Parameter, TransactionMode};
+use crate::store::types::Row;
+
+/// Runs `sql` in `transaction`. A read PostgreSQL stopped at its statement limit is that read's own failure, `ReadTimedOut`: the database answered, so its health stands. Any other cut-off session is kept for the health probe.
+pub(crate) async fn query(
+    mut transaction: ControlTransaction,
+    sql: &str,
+    parameters: Vec<Parameter>,
+) -> Result<(ControlTransaction, Vec<Row>), ControlError> {
+    #[cfg(test)]
+    crate::store::_helpers::statement_count::count_statement();
+    let connection = transaction
+        .connection
+        .take()
+        .ok_or_else(|| ControlError::Invalid("transaction has already finished".into()))?;
+    let rows: Vec<Row> = match connection {
+        Connection::Sqlite(connection) => {
+            let sql = sql.to_owned();
+            let (connection, result) = tokio::task::spawn_blocking(move || {
+                let result = sqlite_query(&connection, &sql, &parameters);
+                (connection, result)
+            })
+            .await?;
+            transaction.connection = Some(Connection::Sqlite(connection));
+            result?
+        }
+        Connection::Postgres(mut connection) => {
+            let result = match postgres_query(&mut connection, sql, parameters).await {
+                Err(ControlError::Database(error))
+                    if transaction.mode == TransactionMode::Read
+                        && ControlError::statement_timed_out(&error) =>
+                {
+                    Err(ControlError::ReadTimedOut(error))
+                }
+                Err(ControlError::Database(error)) => {
+                    note_session_cut_off(&transaction.store, &error);
+                    Err(ControlError::Database(error))
+                }
+                other => other,
+            };
+            transaction.connection = Some(Connection::Postgres(connection));
+            result?
+        }
+    };
+    Ok((transaction, rows))
+}

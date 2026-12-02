@@ -1,0 +1,41 @@
+[package]
+name = "pyshacl-turbo-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Native SHACL compilation, validation, rules and inference"
+publish = false
+include = ["src/**", "tests/**", "Cargo.toml", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[dependencies]
+sha2 = "0.11"
+oxigraph.workspace = true
+oxrdf = { version = "=0.3.5", features = ["rdf-10-string-identity"] }
+thiserror.workspace = true
+spargebra = "=0.4.8"
+sparopt = "=0.3.9"
+spareval = { version = "=0.2.9", features = ["undefined-functions-as-expression-errors", "exact-custom-function-terms", "exact-term-builtins", "rdf-set-union", "cached-query-plans"] }
+bigdecimal = "0.4"
+fancy-regex = { version = "=0.20.0", default-features = false, features = ["std", "perf", "unicode", "python-re"] }
+regex-syntax = "0.8"
+unicode-ident = "1"
+unicode_names2 = "4"
+oxsdatatypes = "=0.2.4"
+num-bigint = "0.5"
+shacl-structural-model = "=6.5.3"
+inference-engine = { version = "=0.1.0-alpha.10", optional = true }
+rdf-structural-model = { version = "=0.7.1", optional = true }
+
+[features]
+# Native adapter verification only; published wheels do not enable this feature.
+shacl12-inference = ["dep:inference-engine", "dep:rdf-structural-model"]
+
+[[test]]
+name = "shacl12_inference"
+required-features = ["shacl12-inference"]
+
+[dev-dependencies]
+futures-lite = "2.6.1"

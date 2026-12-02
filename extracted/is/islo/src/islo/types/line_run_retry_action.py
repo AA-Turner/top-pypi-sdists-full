@@ -8,5 +8,6 @@ from ..core.pydantic_utilities import UniversalBaseModel
 
 class LineRunRetryAction(UniversalBaseModel):
     stage_name: str
+    stage_names: typing.List[str]
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)

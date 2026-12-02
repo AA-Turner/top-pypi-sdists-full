@@ -279,6 +279,9 @@ class SemanticPageState:
     # (admits append-only Sources) and deliberately tracked separately, because
     # `eligible_governed_paths` gates the empty-corpus bootstrap disposition.
     connectable_target: bool = False
+    # A live collection manifest: a target only for a relation whose object endpoints name collections.
+    # Kept apart from `connectable_target`, so a prose link to a collection still connects nothing.
+    collection_target: bool = False
     # Compiled eligibility under the owner's note types, without the lifecycle
     # class: the source of the activation census.
     structurally_compiled: bool = False
@@ -1607,7 +1610,10 @@ def enrich_page_state(
     connectable = state.structurally_placed_connectable and type_basis.selects(
         page_type, note_types.connectable
     )
-    needed = governed or compiled or connectable
+    manifest = state.structurally_placed and type_basis.selects(
+        page_type, note_types.collection_manifest
+    )
+    needed = governed or compiled or connectable or manifest
     classification = (
         status_basis.classify(state.frontmatter.get("status"), path=state.path, frontmatter=state.frontmatter)
         if needed
@@ -1629,6 +1635,7 @@ def enrich_page_state(
         eligible_governed=governed and live,
         eligible_compiled=compiled and live,
         connectable_target=connectable and live,
+        collection_target=manifest and live,
         status_class=classification.lifecycle_class,
         status_unregistered=classification.unregistered,
         status_dependency=status_basis.dependency,
@@ -2587,7 +2594,9 @@ def borrow_link_snapshot(
     must not queue behind that. An outside edit the watcher has seen but not yet
     published does not decline the borrow; the lender's answer is the last
     published generation, and the caller decides each page's existence and
-    visibility live.
+    visibility live. In a store-mode vault the stored pages are proved current by the store's
+    revision; the files that the store does not own are as of the last build or the last
+    outside-change commit that moved it.
 
     The reason is the first one this borrow declined on, which `link_corpus_coming` reads.
     `declined` receives the same reason as one closed `declined_<reason>` counter, for telemetry.
@@ -2599,12 +2608,26 @@ def borrow_link_snapshot(
         if declined is not None:
             declined[f"declined_{reason}"] = 1
 
+    root = Path(vault_root)
+    if _store_census_owns(root) is not None:
+        # A store-mode vault keeps no freshness registry live and drops the corpus event caption at
+        # each commit on purpose, so the file-mode proof below can never hold. The store-mode proof
+        # is the configuration census (it holds the store revision) and needs no walk or lock. It
+        # proves the stored pages. The files that the store does not own are lent as of the last
+        # build, like the pending outside edits that the file-mode borrow tolerates: the watcher's
+        # importer commits each outside change to one (`StoreChange.refresh`), and that commit moves
+        # this corpus (`advance_corpus_for_store_commit`); every corpus build proves them by a walk.
+        published = borrow_published_corpus(root)
+        if published is None:
+            decline(CORPUS_ABSENT)
+            return None, CORPUS_ABSENT
+        return _link_snapshot(published._corpus, published._corpus.identity_census._reference_owners), None
     if not _CORPUS_CONTEXT_UPDATE_LOCK.acquire(blocking=False):
         decline(LOCK_BUSY)
         return None, LOCK_BUSY
     try:
         snapshot = current_reference_identity_snapshot(
-            Path(vault_root), on_decline=decline, tolerate_external_pending=True
+            root, on_decline=decline, tolerate_external_pending=True
         )
     finally:
         _CORPUS_CONTEXT_UPDATE_LOCK.release()
@@ -2614,6 +2637,12 @@ def borrow_link_snapshot(
     if not isinstance(context, SemanticCorpusContext):
         decline("context_unusable")
         return None, reasons[0]
+    return _link_snapshot(context, snapshot.reference_owners), None
+
+
+def _link_snapshot(
+    context: SemanticCorpusContext, reference_owners: Mapping[str, tuple[str, ...]]
+) -> LinkSnapshot:
     return LinkSnapshot(
         _WikilinkResolverView(
             full_paths=context.resolver_full_paths,
@@ -2622,8 +2651,8 @@ def borrow_link_snapshot(
             titles=context.resolver_titles,
             candidates_by_key=context.resolver_candidates_by_key,
         ),
-        snapshot.reference_owners,
-    ), None
+        reference_owners,
+    )
 
 
 def link_corpus_coming(vault_root: Path, declined: str | None) -> bool:
@@ -3005,6 +3034,7 @@ def corpus_validity_token(
     corpus_census: tuple | None = None,
     status_dependencies: tuple[tuple[str, str], ...] | None = None,
     definitions: tuple[instances.PageDefinitions, ...] = (),
+    entry_store_identity: StoreIdentity | None = None,
 ) -> tuple | None:
     """Stable identity for narrow-boundary preflight reuse.
 
@@ -3021,6 +3051,11 @@ def corpus_validity_token(
     one ``build_corpus_context`` validated its cache with) instead of paying
     a second stat-walk — at thousands of pages the walk dominates write
     latency, and the CI write-latency gate holds preflight to one walk total.
+
+    ``entry_store_identity`` is the store's identity as ``entry_store_identity`` read it at the write's
+    entry, before the verdict read the corpus. A store-mode stamp stands on it and on no census, because a
+    census read after the verdict (a fresh walk, or one that another build left in the cache) can stand at
+    a later store revision than the verdict and would admit a verdict that a commit has outdated.
     """
     from .governance import egress
 
@@ -3041,7 +3076,8 @@ def corpus_validity_token(
     )
     if corpus is None:
         return None
-    review = _relation_review_census(root)
+    # A store-mode verdict stands on the store's state, not on a walk of the review files that project it.
+    review = entry_store_identity if entry_store_identity is not None else _relation_review_census(root)
     if review is None:
         return None
     return (corpus, review, status_dependencies, definitions)
@@ -3070,26 +3106,37 @@ def page_definitions_witnesses(*states: Any) -> tuple[instances.PageDefinitions,
 def validity_stamp_current(
     root: Path, stamp: tuple | None, *, commit_generation: int | None
 ) -> bool:
-    """O(sidecars) in-boundary admission check for a captured validity stamp.
+    """In-boundary admission check for a captured validity stamp.
 
-    ``stamp`` is ``(corpus_validity_token, entry_commit_generation)``. The
-    boundary commit-generation (bumped on every mutation-guard exit) proves
-    no governed writer committed since the generation was captured, and the
-    fresh review-artifact census covers the sidecar inputs. This replaces the
-    in-boundary corpus stat-walk, which at thousands of pages costs more than
-    the commit itself. External (non-governed) edits are outside this check —
-    the same protections the wide boundary relied on (path guards,
-    ``create_only``, target freshness) still apply at write time.
+    ``stamp`` is ``(corpus_validity_token, entry_commit_generation)``. In file
+    mode the boundary commit-generation (bumped on every mutation-guard exit)
+    proves no governed writer committed since the generation was captured, and
+    the fresh review-artifact census (O(sidecars)) covers the sidecar inputs.
+    In store mode the stamp holds the store's revision and its registry and
+    policy identities (``StoreIdentity``) as the write read them at its entry,
+    and one read of them (O(1)) proves that no commit, derivation or registry
+    pass has landed since the write began. This replaces the in-boundary corpus
+    stat-walk, whose cost grows with the vault's page count. External
+    (non-governed) edits are outside this check — the same protections the wide
+    boundary relied on (path guards, ``create_only``, target freshness) still
+    apply at write time.
     """
     from .governance import egress
 
     # As in `corpus_validity_token`: a restricted caller reuses nothing, and the owner's check walks no view.
-    if stamp is None or commit_generation is None or egress.caller_restricted(root):
+    if stamp is None or egress.caller_restricted(root):
         return False
     sc_token, captured_generation = stamp
-    if sc_token is None or len(sc_token) != 4 or captured_generation is None:
+    if sc_token is None or len(sc_token) != 4:
         return False
-    if commit_generation != captured_generation:
+    on_store = isinstance(sc_token[1], StoreIdentity)
+    # A store-mode stamp is admitted by the store alone (below), so a generation that other writers
+    # moved, or one that cannot be read, says nothing about it.
+    if not on_store and (
+        commit_generation is None
+        or captured_generation is None
+        or commit_generation != captured_generation
+    ):
         return False
     basis = lifecycle_statuses.Basis(root)
     if not all(basis.matches(dependency) for dependency in sc_token[2]):
@@ -3097,6 +3144,8 @@ def validity_stamp_current(
     # A hand edit of an overlay or binding moves no commit generation.
     if not all(witness.current(root) for witness in sc_token[3]):
         return False
+    if on_store:
+        return _store_identity_current(root, sc_token[1])
     fresh_review = _relation_review_census(root)
     return fresh_review is not None and fresh_review == sc_token[1]
 
@@ -3249,6 +3298,52 @@ def _config_kind(root: Path, extra: Path) -> str:
 
 def _stored_config_census(census: tuple) -> tuple:
     return tuple(entry for entry in census if not _is_page_entry(entry))
+
+
+@dataclass(frozen=True, slots=True)
+class StoreIdentity:
+    """The state of a store-mode vault that a verdict was judged against: the store's revision, its
+    recorded registry revisions, and the configuration inputs (the access policy and the overlay) as
+    ``_configuration_entries`` reads them. It stands in a validity stamp where file mode keeps a walk
+    of the review files."""
+
+    entries: tuple
+
+
+def entry_store_identity(root: Path) -> StoreIdentity | None:
+    """The identity of a store-mode vault as a write begins, or None for a vault in file mode.
+
+    Read at the write's entry, as the boundary's commit generation is, so that a commit landing while the
+    verdict is built moves the store past it and the stamp goes stale. An unreadable store reads as None,
+    which leaves the write the stamp that the commit generation guards.
+    """
+    from .collection_store import connection
+
+    if _store_census_owns(root) is None:
+        return None
+    try:
+        entries = _config_census(root)
+    except (connection.CollectionStoreError, OSError, ValueError):
+        return None
+    return None if entries is None else StoreIdentity(entries)
+
+
+def _store_identity_current(root: Path, identity: StoreIdentity) -> bool:
+    """Whether the store, read now, still stands where the identity says: the revision and the
+    registry and policy entries are equal. Any doubt (a store that is not active, an unreadable
+    input) is a stale stamp, and the verdict is judged again in full."""
+    from .collection_store import connection
+    from .vault_store import read
+
+    owned = _store_census_owns(root)
+    if owned is None:
+        return False
+    try:
+        # Not the request's own snapshot: that one stands at the preflight's revision.
+        with read.snapshot(root, join_request=False) as view:
+            return _configuration_entries(root, owned, view) == identity.entries
+    except (connection.CollectionStoreError, OSError, ValueError):
+        return False
 
 
 def _patch_markdown_census(
@@ -4874,6 +4969,10 @@ def _build_corpus_context_uncached(
         if rel_path != candidate_path:
             eligible[rel_path] = disk_path
 
+    # One basis for the whole build: a basis for each page would load the note-type registry once a page.
+    # The census that captions the build holds the overlay, so a build that stands read one overlay.
+    owner_type_basis = note_types.Basis(root, owner_local=True)
+
     def consume(rel_path: str, source: str) -> None:
         if capture_inventory.raw_path(root, rel_path):
             raw_inputs[rel_path] = capture_inventory.input_from_bytes(root, rel_path, source.encode("utf-8"))
@@ -4884,6 +4983,7 @@ def _build_corpus_context_uncached(
                 source,
                 relation_registry=relation_definitions,
                 language_registry=language,
+                owner_type_basis=owner_type_basis,
                 retain_candidates=False,
             )
 
@@ -5951,6 +6051,7 @@ def _structural_relation_reasons(
     registry: relation_registry.RelationRegistry,
     corpus: SemanticCorpusContext,
     target_paths: frozenset[str],
+    manifest_targets: bool = False,
 ) -> tuple[list[str], Any]:
     """Checks both qualification lanes agree on, so they cannot drift apart.
 
@@ -5959,7 +6060,8 @@ def _structural_relation_reasons(
     target, not point at itself, and carry an active in-scope registry entry.
     Only family and origin policy differ between the lanes, and each applies its
     own on top of this. Both endpoints' eligibility depends on their lifecycle
-    class, so an endpoint without one refuses the qualification.
+    class, so an endpoint without one refuses the qualification. `manifest_targets` lets a live
+    collection manifest be the target of a relation whose object endpoints name collections.
     """
     require_page_status(corpus.pages.get(fact.logical_source_path))
     if fact.target_status == "resolved":
@@ -5993,7 +6095,11 @@ def _structural_relation_reasons(
     if fact.target_status == "resolved":
         if fact.logical_source_path not in corpus.eligible_governed_paths:
             reasons.append("ineligible_target")
-        if fact.logical_target_path not in target_paths and not mutual_supersession:
+        if (
+            fact.logical_target_path not in target_paths
+            and not mutual_supersession
+            and not (manifest_targets and _admits_manifest(registry, definition, target_page))
+        ):
             reasons.append("ineligible_target")
         source_endpoint = fact.logical_source_ref or fact.logical_source_path
         target_endpoint = fact.logical_target_ref or fact.logical_target_path
@@ -6022,6 +6128,23 @@ def _structural_relation_reasons(
     return reasons, definition
 
 
+def _admits_manifest(
+    registry: relation_registry.RelationRegistry,
+    definition: relation_registry.RelationDefinition | None,
+    target: SemanticPageState | None,
+) -> bool:
+    """Whether the relation's object endpoints, its own or its parent's, name collections and `target` is a live manifest.
+
+    This reads the declared endpoints and the page's note-type role; it compares no relation key.
+    """
+    if definition is None or target is None or not target.collection_target:
+        return False
+    endpoints = registry.endpoints_of(definition.key)
+    return endpoints is not None and relation_endpoints.names_role(
+        endpoints.object, note_types.PACK_ONLY_ROLE
+    )
+
+
 def qualify_relation(
     fact: RelationFact,
     *,
@@ -6031,10 +6154,15 @@ def qualify_relation(
     """Whether ``fact`` is a deliberate typed epistemic edge.
 
     Registry-marked generic associations and associative relations do not qualify.
-    Frontmatter only counts for a relation that replaces; targets must be eligible governed pages.
+    Frontmatter only counts for a relation that replaces; targets must be eligible governed pages,
+    or live collection manifests for a relation whose endpoints name collections.
     """
     reasons, definition = _structural_relation_reasons(
-        fact, registry=registry, corpus=corpus, target_paths=corpus.eligible_governed_paths
+        fact,
+        registry=registry,
+        corpus=corpus,
+        target_paths=corpus.eligible_governed_paths,
+        manifest_targets=True,
     )
     if definition is not None and registry.has(definition.key, "associative"):
         reasons.append("excluded_family")
@@ -6644,6 +6772,12 @@ def entity_type_registry(vault_root: Path) -> Any:
         # Without the vault's entity types a vault-defined type reads as unregistered,
         # which the endpoint check treats as undecided, never as a mismatch.
         return entity_types.core_registry()
+
+
+def page_role(state: SemanticPageState) -> str | None:
+    """The note-type role of a page; None when its note type cannot say. Reads no entity types."""
+    note_type = _type_basis(state).resolve(normalized_compiled_type(state.page_type)).note_type
+    return note_type.role if note_type is not None else None
 
 
 def endpoint_page_kind(

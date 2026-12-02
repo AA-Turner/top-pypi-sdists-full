@@ -1,7 +1,7 @@
 #  ************************** Copyrights and license ***************************
 #
-# This file is part of gcovr 8.8, a parsing and reporting tool for gcov.
-# https://gcovr.com/en/8.8
+# This file is part of gcovr 8.9, a parsing and reporting tool for gcov.
+# https://gcovr.com/en/8.9
 #
 # _____________________________________________________________________________
 #
@@ -20,6 +20,7 @@
 # cspell:ignore coveredelements coveredconditionals coveredmethods
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from lxml import etree  # nosec # We only write XML files
 
@@ -30,7 +31,7 @@ from ...utils import get_md5_hexdigest, write_xml_output
 
 
 def write_report(
-    covdata: CoverageContainer, output_file: str, options: Options
+    covdata: CoverageContainer, output_file: Path, options: Options
 ) -> None:
     """Write a XML report in the Cobertura format."""
     timestamp = str(int(options.timestamp.timestamp()))
@@ -50,9 +51,7 @@ def write_report(
     # Generate the coverage output (on a per-package basis)
     packages = dict[str, PackageData]()
 
-    for filecov in sorted(
-        covdata.filecov(recurse=True), key=lambda filecov: filecov.filename
-    ):
+    for filecov in sorted(covdata.filecov(recurse=True)):
         filename = filecov.presentable_filename(options.root_filter)
         if "/" in filename:
             directory, fname = filename.rsplit("/", 1)

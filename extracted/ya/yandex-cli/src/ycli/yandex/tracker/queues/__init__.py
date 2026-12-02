@@ -1,1 +1,0 @@
-"""Tracker /queues resource package."""

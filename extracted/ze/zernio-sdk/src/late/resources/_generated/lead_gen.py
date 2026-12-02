@@ -166,6 +166,15 @@ class LeadGenResource:
         )
         return self._client._patch(f"/v1/ads/leads/{id}", data=payload)
 
+    def delete_lead(self, id: str, *, account_id: str | None = None) -> dict[str, Any]:
+        """Delete a Meta lead"""
+        params = self._build_query(
+            {
+                "accountId": account_id,
+            }
+        )
+        return self._client._delete(f"/v1/ads/leads/{id}", params=params)
+
     def create_lead(
         self,
         profile_id: str,
@@ -206,6 +215,7 @@ class LeadGenResource:
         account_id: str,
         *,
         ad_account_id: str | None = None,
+        page_id: str | None = None,
         limit: int | None = 25,
         cursor: str | None = None,
     ) -> dict[str, Any]:
@@ -214,6 +224,7 @@ class LeadGenResource:
             {
                 "accountId": account_id,
                 "adAccountId": ad_account_id,
+                "pageId": page_id,
                 "limit": limit,
                 "cursor": cursor,
             }
@@ -227,6 +238,7 @@ class LeadGenResource:
         privacy_policy_url: str,
         *,
         stage: bool | None = None,
+        page_id: str | None = None,
         questions: list[dict[str, Any]] | None = None,
         privacy_policy_link_text: str | None = None,
         follow_up_action_url: str | None = None,
@@ -244,6 +256,7 @@ class LeadGenResource:
             {
                 "stage": stage,
                 "accountId": account_id,
+                "pageId": page_id,
                 "name": name,
                 "questions": questions,
                 "privacyPolicyUrl": privacy_policy_url,
@@ -262,25 +275,37 @@ class LeadGenResource:
         return self._client._post("/v1/ads/lead-forms", data=payload)
 
     def get_lead_form(
-        self, form_id: str, account_id: str, *, fields: str | None = None
+        self,
+        form_id: str,
+        account_id: str,
+        *,
+        page_id: str | None = None,
+        fields: str | None = None,
     ) -> dict[str, Any]:
         """Get a lead form"""
         params = self._build_query(
             {
                 "accountId": account_id,
+                "pageId": page_id,
                 "fields": fields,
             }
         )
         return self._client._get(f"/v1/ads/lead-forms/{form_id}", params=params)
 
     def archive_lead_form(
-        self, form_id: str, account_id: str, *, stage: bool | None = None
+        self,
+        form_id: str,
+        account_id: str,
+        *,
+        stage: bool | None = None,
+        page_id: str | None = None,
     ) -> dict[str, Any]:
         """Archive a lead form"""
         params = self._build_query(
             {
                 "stage": stage,
                 "accountId": account_id,
+                "pageId": page_id,
             }
         )
         return self._client._delete(f"/v1/ads/lead-forms/{form_id}", params=params)
@@ -290,6 +315,7 @@ class LeadGenResource:
         form_id: str,
         account_id: str,
         *,
+        page_id: str | None = None,
         limit: int | None = 25,
         cursor: str | None = None,
         since: int | None = None,
@@ -298,6 +324,7 @@ class LeadGenResource:
         params = self._build_query(
             {
                 "accountId": account_id,
+                "pageId": page_id,
                 "limit": limit,
                 "cursor": cursor,
                 "since": since,
@@ -398,6 +425,17 @@ class LeadGenResource:
         )
         return await self._client._apatch(f"/v1/ads/leads/{id}", data=payload)
 
+    async def adelete_lead(
+        self, id: str, *, account_id: str | None = None
+    ) -> dict[str, Any]:
+        """Delete a Meta lead (async)"""
+        params = self._build_query(
+            {
+                "accountId": account_id,
+            }
+        )
+        return await self._client._adelete(f"/v1/ads/leads/{id}", params=params)
+
     async def acreate_lead(
         self,
         profile_id: str,
@@ -438,6 +476,7 @@ class LeadGenResource:
         account_id: str,
         *,
         ad_account_id: str | None = None,
+        page_id: str | None = None,
         limit: int | None = 25,
         cursor: str | None = None,
     ) -> dict[str, Any]:
@@ -446,6 +485,7 @@ class LeadGenResource:
             {
                 "accountId": account_id,
                 "adAccountId": ad_account_id,
+                "pageId": page_id,
                 "limit": limit,
                 "cursor": cursor,
             }
@@ -459,6 +499,7 @@ class LeadGenResource:
         privacy_policy_url: str,
         *,
         stage: bool | None = None,
+        page_id: str | None = None,
         questions: list[dict[str, Any]] | None = None,
         privacy_policy_link_text: str | None = None,
         follow_up_action_url: str | None = None,
@@ -476,6 +517,7 @@ class LeadGenResource:
             {
                 "stage": stage,
                 "accountId": account_id,
+                "pageId": page_id,
                 "name": name,
                 "questions": questions,
                 "privacyPolicyUrl": privacy_policy_url,
@@ -494,25 +536,37 @@ class LeadGenResource:
         return await self._client._apost("/v1/ads/lead-forms", data=payload)
 
     async def aget_lead_form(
-        self, form_id: str, account_id: str, *, fields: str | None = None
+        self,
+        form_id: str,
+        account_id: str,
+        *,
+        page_id: str | None = None,
+        fields: str | None = None,
     ) -> dict[str, Any]:
         """Get a lead form (async)"""
         params = self._build_query(
             {
                 "accountId": account_id,
+                "pageId": page_id,
                 "fields": fields,
             }
         )
         return await self._client._aget(f"/v1/ads/lead-forms/{form_id}", params=params)
 
     async def aarchive_lead_form(
-        self, form_id: str, account_id: str, *, stage: bool | None = None
+        self,
+        form_id: str,
+        account_id: str,
+        *,
+        stage: bool | None = None,
+        page_id: str | None = None,
     ) -> dict[str, Any]:
         """Archive a lead form (async)"""
         params = self._build_query(
             {
                 "stage": stage,
                 "accountId": account_id,
+                "pageId": page_id,
             }
         )
         return await self._client._adelete(
@@ -524,6 +578,7 @@ class LeadGenResource:
         form_id: str,
         account_id: str,
         *,
+        page_id: str | None = None,
         limit: int | None = 25,
         cursor: str | None = None,
         since: int | None = None,
@@ -532,6 +587,7 @@ class LeadGenResource:
         params = self._build_query(
             {
                 "accountId": account_id,
+                "pageId": page_id,
                 "limit": limit,
                 "cursor": cursor,
                 "since": since,

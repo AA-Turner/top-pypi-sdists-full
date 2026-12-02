@@ -178,6 +178,7 @@ class PersistentStreamSettings:
         client_id: Optional[str] = None,
         client_secret: Optional[str] = None,
         headers_provider: Optional[Any] = None,
+        personal_access_token: Optional[str] = None,
         recovery: Optional[bool] = None,
         recovery_timeout_ms: Optional[int] = None,
         recovery_backoff_ms: Optional[int] = None,
@@ -499,6 +500,29 @@ class sync:
             """
             ...
 
+        def create_stream_pat(
+            self,
+            table_properties: TableProperties,
+            token: str,
+            options: Optional[StreamConfigurationOptions] = None,
+        ) -> "ZerobusStream":
+            """
+            Create a new stream authenticated with a Databricks personal access token.
+
+            Private Preview: PAT authentication for Zerobus requires server-side
+            enablement.
+
+            Args:
+                table_properties: Table properties
+                token: Personal access token created with the ``zerobus`` API scope
+                    in the workspace the Zerobus endpoint belongs to; must be non-empty
+                options: Optional configuration options
+
+            Returns:
+                A new ZerobusStream
+            """
+            ...
+
         def create_stream_federated(
             self,
             table_properties: TableProperties,
@@ -733,6 +757,29 @@ class aio:
             Args:
                 table_properties: Table properties
                 headers_provider: Custom headers provider
+                options: Optional configuration options
+
+            Returns:
+                A new ZerobusStream
+            """
+            ...
+
+        async def create_stream_pat(
+            self,
+            table_properties: TableProperties,
+            token: str,
+            options: Optional[StreamConfigurationOptions] = None,
+        ) -> "ZerobusStream":
+            """
+            Create a new stream authenticated with a Databricks personal access token.
+
+            Private Preview: PAT authentication for Zerobus requires server-side
+            enablement.
+
+            Args:
+                table_properties: Table properties
+                token: Personal access token created with the ``zerobus`` API scope
+                    in the workspace the Zerobus endpoint belongs to; must be non-empty
                 options: Optional configuration options
 
             Returns:

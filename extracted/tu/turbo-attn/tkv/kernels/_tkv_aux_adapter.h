@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Arbi City (Dmitri Evseev <dmitri.evseev@arbi.city>)
+//
+// The torch side of the auxiliary kernels (page-metadata, the prefill split
+// combine, sparse top-k, the MLA gather-dequant and the trained-quant fused
+// kernels), compiled once per torch build (tkv/kernels/_devmod.py,
+// ``aux_host``). A module's kernels come from its device-only fatbin, built
+// with no torch; this loads it as a CUDA library and serves its entry points
+// over the shared launch pipeline (_tkv_aux_host.h), bound as plain functions
+// with the in-process extension's signatures. One adapter for every family:
+// each is a handful of launches, and a torch build compiles it once.
+#pragma once
+
+#include <torch/extension.h>
+#include <torch/csrc/utils/pybind.h>
+#include <cuda_runtime_api.h>
+
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "_tkv_aux_host.h"
+#include "_tkv_devmod_library.h"
+
+namespace tkv_aux_adapter {
+
+// A kernel at namespace scope (_Z<len><name>...) or in the translation
+// unit's anonymous namespace (_ZN<namespace>...<len><name>E...).
+bool is_kernel(const std::string& mangled, const char* name)
+{
+    const std::string id = tkv_devmod::ident(name);
+    if (mangled.rfind("_Z" + id, 0) == 0) return true;
+    return mangled.rfind("_ZN", 0) == 0 && mangled.find(id + "E") != std::string::npos;
+}
+
+const void* find_kernel(const tkv_devmod::Library& lib, const char* name)
+{
+    return lib.find([&](const std::string& nm) { return is_kernel(nm, name); }, name);
+}
+
+template <typename Meta>
+void read_checked_meta(const tkv_devmod::Library& lib, const char* marker, Meta* m)
+{
+    tkv_devmod::read_meta(lib, marker, TKV_AUX_META_END, m);
+    TORCH_CHECK(m->abi == TKV_AUX_META_ABI, "tkv aux: ", lib.file, " speaks meta ABI ", m->abi,
+                ", this adapter ", TKV_AUX_META_ABI,
+                "; the module and this adapter were built from different trees");
+}
+
+struct PageMetaModule : tkv_aux::PageMetaKernels {
+    std::once_flag once;
+    tkv_devmod::Library lib;
+
+    const tkv_aux::PageMetaKernels& ready()
+    {
+        std::call_once(once, [this] {
+            lib.file = file;
+            lib.load();
+            TkvPageMetaMeta m{};
+            read_checked_meta(lib, "_Z29tkv_page_metadata_meta_kernelIJ", &m);
+            k[kPmHeader] = find_kernel(lib, "compute_page_meta_header_kernel");
+            k[kPmCopy] = find_kernel(lib, "compute_page_meta_copy_kernel");
+            k[kPmPlan] = find_kernel(lib, "compute_decode_plan_kernel");
+        });
+        return *this;
+    }
+};
+
+// A one-kernel module: its marker kernel's constants and its kernel.
+template <typename Meta>
+struct SingleModule : tkv_aux::Single<Meta> {
+    std::once_flag once;
+    tkv_devmod::Library lib;
+    const char* marker = nullptr;
+    const char* kernel = nullptr;
+
+    const tkv_aux::Single<Meta>& ready()
+    {
+        std::call_once(once, [this] {
+            lib.file = this->file;
+            lib.load();
+            read_checked_meta(lib, marker, &this->m);
+            this->k[0] = find_kernel(lib, kernel);
+        });
+        return *this;
+    }
+};
+
+template <typename Meta>
+std::shared_ptr<SingleModule<Meta>> single(const std::string& path, const char* marker,
+                                           const char* kernel)
+{
+    auto mod = std::make_shared<SingleModule<Meta>>();
+    mod->file = path;
+    mod->marker = marker;
+    mod->kernel = kernel;
+    return mod;
+}
+
+// The module's constants by field name, for tests and diagnostics (loads it).
+template <typename Meta>
+py::cpp_function meta_of(std::shared_ptr<SingleModule<Meta>> mod,
+                         std::vector<const char*> names)
+{
+    return py::cpp_function([mod, names]() {
+        const auto& v = mod->ready();
+        const int* f = reinterpret_cast<const int*>(&v.m);
+        py::dict d;
+        for (size_t i = 0; i < names.size(); ++i) d[names[i]] = f[i];
+        return d;
+    });
+}
+
+#define TKV_AUX_NAME(name) #name,
+
+py::object namespace_of(py::dict attrs)
+{
+    return py::module_::import("types").attr("SimpleNamespace")(**attrs);
+}
+
+py::object bind_page_metadata(const std::string& path)
+{
+    auto mod = std::make_shared<PageMetaModule>();
+    mod->file = path;
+    py::dict attrs;
+    attrs["__file__"] = path;
+    attrs["compute_page_metadata"] = py::cpp_function(torch::wrap_pybind_function(
+        [mod](torch::Tensor seq_lens, torch::Tensor block_table, torch::Tensor indptr,
+              torch::Tensor indices, torch::Tensor lpl, int batch_size, int page_size,
+              c10::optional<torch::Tensor> plan_opt, int num_splits) {
+            tkv_aux::compute_page_metadata(mod->ready(), seq_lens, block_table, indptr, indices,
+                                           lpl, batch_size, page_size, plan_opt, num_splits);
+        }));
+    attrs["compute_decode_plan"] = py::cpp_function(torch::wrap_pybind_function(
+        [mod](torch::Tensor indptr, torch::Tensor lpl, torch::Tensor plan, int batch_size,
+              int page_size, int num_splits) {
+            tkv_aux::compute_decode_plan(mod->ready(), indptr, lpl, plan, batch_size, page_size,
+                                         num_splits);
+        }));
+    attrs["preload"] = tkv_devmod::preload_entry(mod);
+    return namespace_of(attrs);
+}
+
+py::object bind_split_combine(const std::string& path)
+{
+    auto mod = single<TkvCombineMeta>(path, "_Z29tkv_split_combine_meta_kernelIJ",
+                                      "tq_prefill_split_combine_kernel");
+    py::dict attrs;
+    attrs["__file__"] = path;
+    attrs["tq_prefill_split_combine"] = py::cpp_function(torch::wrap_pybind_function(
+        [mod](torch::Tensor o_accum, torch::Tensor lse_accum, torch::Tensor out,
+              c10::optional<torch::Tensor> lse_out, bool consume) {
+            tkv_aux::prefill_split_combine(mod->ready(), o_accum, lse_accum, out, lse_out,
+                                           consume);
+        }));
+    attrs["meta"] = meta_of(mod, {TKV_COMBINE_META_FIELDS(TKV_AUX_NAME)});
+    attrs["preload"] = tkv_devmod::preload_entry(mod);
+    return namespace_of(attrs);
+}
+
+struct TopkModule : tkv_aux::TopkVariant {
+    std::once_flag once;
+    tkv_devmod::Library lib;
+
+    const tkv_aux::TopkVariant& ready()
+    {
+        std::call_once(once, [this] {
+            lib.file = file;
+            lib.load();
+            read_checked_meta(lib, "_Z27tkv_sparse_topk_meta_kernelIJ", &m);
+            k[kTopkSelect] = find_kernel(lib, "tq_sparse_topk_kernel");
+            k[kTopkIndexPlan] = find_kernel(lib, "tq_sparse_index_plan_kernel");
+            k[kTopkIndexScore] = find_kernel(lib, "tq_sparse_index_score_kernel");
+        });
+        return *this;
+    }
+};
+
+py::object bind_sparse_topk(const std::string& path)
+{
+    auto mod = std::make_shared<TopkModule>();
+    mod->file = path;
+    py::dict attrs;
+    attrs["__file__"] = path;
+    attrs["tq_sparse_topk_ids"] = py::cpp_function(torch::wrap_pybind_function(
+        [mod](torch::Tensor scores, c10::optional<torch::Tensor> valid, int64_t k, int64_t base,
+              c10::optional<torch::Tensor> live, bool index_order,
+              c10::optional<torch::Tensor> out) {
+            return tkv_aux::sparse_topk_ids(mod->ready(), scores, valid, k, base, live,
+                                            index_order, out);
+        }));
+    attrs["tq_sparse_index_plan"] = py::cpp_function(torch::wrap_pybind_function(
+        [mod](torch::Tensor cu_seqlens_q, torch::Tensor seq_lens,
+              c10::optional<torch::Tensor> held, std::vector<torch::Tensor> outs,
+              int64_t num_tokens, int64_t page_size, int64_t k, int64_t group) {
+            tkv_aux::sparse_index_plan(mod->ready(), cu_seqlens_q, seq_lens, held, outs,
+                                       num_tokens, page_size, k, group);
+        }));
+    attrs["tq_sparse_index_score"] = py::cpp_function(torch::wrap_pybind_function(
+        [mod](std::vector<c10::optional<torch::Tensor>> tensors, std::vector<double> floats,
+              std::vector<int64_t> ints) {
+            tkv_aux::sparse_index_score(mod->ready(), tensors, floats, ints);
+        }));
+    attrs["meta"] = py::cpp_function([mod]() {
+        const auto& v = mod->ready();
+        const int* f = reinterpret_cast<const int*>(&v.m);
+        const char* names[] = {TKV_TOPK_META_FIELDS(TKV_AUX_NAME)};
+        py::dict d;
+        for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) d[names[i]] = f[i];
+        return d;
+    });
+    attrs["preload"] = tkv_devmod::preload_entry(mod);
+    return namespace_of(attrs);
+}
+
+py::object bind_mla_gather(const std::string& path)
+{
+    auto mod = single<TkvMlaGatherMeta>(path, "_Z26tkv_mla_gather_meta_kernelIJ",
+                                        "tq_gather_and_dequant_mla_kernel");
+    py::dict attrs;
+    attrs["__file__"] = path;
+    attrs["tq_gather_and_dequant_mla"] = py::cpp_function(torch::wrap_pybind_function(
+        [mod](torch::Tensor src_cache, torch::Tensor block_table, torch::Tensor cu_seq_lens,
+              torch::Tensor token_to_seq, c10::optional<torch::Tensor> seq_starts,
+              torch::Tensor k_centroids, int64_t num_tokens, int64_t block_size) {
+            return tkv_aux::gather_and_dequant_mla(mod->ready(), src_cache, block_table,
+                                                   cu_seq_lens, token_to_seq, seq_starts,
+                                                   k_centroids, num_tokens, block_size);
+        }));
+    attrs["meta"] = meta_of(mod, {TKV_MLA_GATHER_META_FIELDS(TKV_AUX_NAME)});
+    attrs["preload"] = tkv_devmod::preload_entry(mod);
+    return namespace_of(attrs);
+}
+
+py::object bind_pooled_compress_store(const std::string& path)
+{
+    auto mod = single<TkvPooledMeta>(path, "_Z25tkv_pooled_cs_meta_kernelIJ",
+                                     "fused_pooled_compress_store_kernel");
+    py::dict attrs;
+    attrs["__file__"] = path;
+    attrs["fused_pooled_compress_store"] = py::cpp_function(torch::wrap_pybind_function(
+        [mod](torch::Tensor pool_kv, torch::Tensor pool_score, torch::Tensor norm_weight,
+              torch::Tensor cos_table, torch::Tensor sin_table, torch::Tensor entry_pos,
+              torch::Tensor dst_row, torch::Tensor dst_slot, torch::Tensor valid,
+              torch::Tensor store, double eps) {
+            tkv_aux::pooled_compress_store(mod->ready(), pool_kv, pool_score, norm_weight,
+                                           cos_table, sin_table, entry_pos, dst_row, dst_slot,
+                                           valid, store, eps);
+        }));
+    attrs["meta"] = meta_of(mod, {TKV_POOLED_META_FIELDS(TKV_AUX_NAME)});
+    attrs["preload"] = tkv_devmod::preload_entry(mod);
+    return namespace_of(attrs);
+}
+
+py::object bind_rope_hadamard_fp4(const std::string& path)
+{
+    auto mod = single<TkvRhfp4Meta>(path, "_Z21tkv_rhfp4_meta_kernelIJ",
+                                    "fused_rope_hadamard_fp4_kernel");
+    py::dict attrs;
+    attrs["__file__"] = path;
+    attrs["fused_rope_hadamard_fp4"] = py::cpp_function(torch::wrap_pybind_function(
+        [mod](torch::Tensor q, torch::Tensor cos_table, torch::Tensor sin_table,
+              torch::Tensor positions, torch::Tensor out) {
+            tkv_aux::rope_hadamard_fp4(mod->ready(), q, cos_table, sin_table, positions, out);
+        }));
+    attrs["meta"] = meta_of(mod, {TKV_RHFP4_META_FIELDS(TKV_AUX_NAME)});
+    attrs["preload"] = tkv_devmod::preload_entry(mod);
+    return namespace_of(attrs);
+}
+
+}  // namespace tkv_aux_adapter
+
+// Registered in the one launch module of a torch build (_tkv_launch_adapter.cpp).
+inline void tkv_register_aux(py::module_ m)
+{
+    m.attr("META_ABI") = TKV_AUX_META_ABI;
+    m.def("bind_page_metadata", &tkv_aux_adapter::bind_page_metadata,
+          "A page-metadata device module's entry points (loaded on first call).", py::arg("path"));
+    m.def("bind_split_combine", &tkv_aux_adapter::bind_split_combine,
+          "A prefill split-combine device module's entry point (loaded on first call).",
+          py::arg("path"));
+    m.def("bind_sparse_topk", &tkv_aux_adapter::bind_sparse_topk,
+          "A sparse top-k device module's entry point (loaded on first call).", py::arg("path"));
+    m.def("bind_mla_gather", &tkv_aux_adapter::bind_mla_gather,
+          "An MLA gather-dequant device module's entry point (loaded on first call).",
+          py::arg("path"));
+    m.def("bind_pooled_compress_store", &tkv_aux_adapter::bind_pooled_compress_store,
+          "A pooled compress-store device module's entry point (loaded on first call).",
+          py::arg("path"));
+    m.def("bind_rope_hadamard_fp4", &tkv_aux_adapter::bind_rope_hadamard_fp4,
+          "An indexer RoPE + Hadamard + FP4 device module's entry point (loaded on first call).",
+          py::arg("path"));
+}

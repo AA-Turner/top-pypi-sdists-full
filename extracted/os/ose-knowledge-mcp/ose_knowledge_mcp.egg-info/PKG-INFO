@@ -1,0 +1,7 @@
+Metadata-Version: 2.4
+Name: ose-knowledge-mcp
+Version: 0.17.6
+Summary: MCP server for documentation search — built with OpenCrane
+Requires-Python: >=3.11
+Requires-Dist: transformers<5.17
+Requires-Dist: opencrane==0.36.0

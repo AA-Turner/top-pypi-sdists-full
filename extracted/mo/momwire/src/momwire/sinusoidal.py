@@ -1491,6 +1491,7 @@ class SinusoidalSolver(
             pair_reuse == "verify"
         )
         self._pair_reuse_on = bound["pair_reuse"]
+        self._pair_reuse_from_registry = pair_reuse is None  # momwire#2186
         # NEC-2's interaction approximation (`_nec2_far_approx`): an
         # approximate, opt-in fill. None defers to MOMWIRE_X_NEC2_FAR_APPROX
         # (`_features`, reach 1, native); off is the fill, bit for bit, and
@@ -2176,6 +2177,10 @@ class SinusoidalSolver(
             eps=self.eps,
             a_above=None if two is None else two[0],
             a_below=None if two is None else two[1],
+            # momwire#2192: the far buried wires' line tests at their own radius
+            wire_radius=None
+            if two is None
+            else tuple(float(r) for r in self._radius_per_wire),
             cancel=self._cancel,
         )
 

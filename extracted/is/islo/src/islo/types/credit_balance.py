@@ -4,6 +4,8 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import UniversalBaseModel
+from .billing_blocked import BillingBlocked
+from .window_limit_reset import WindowLimitReset
 
 
 class CreditBalance(UniversalBaseModel):
@@ -12,9 +14,12 @@ class CreditBalance(UniversalBaseModel):
     Available credit balance in cents of the returned currency.
     """
 
+    blocked: typing.Optional[BillingBlocked] = None
     currency: typing.Optional[str] = pydantic.Field(default=None)
     """
     ISO 4217 currency code.
     """
+
+    limit_resets: typing.Optional[typing.List[WindowLimitReset]] = None
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)

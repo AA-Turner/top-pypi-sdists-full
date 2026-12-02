@@ -16,12 +16,17 @@ class IsloErrorCode(enum.StrEnum):
     AUTH_TOKEN_EXPIRED = "AUTH_TOKEN_EXPIRED"
     AUTH_TOKEN_INVALID = "AUTH_TOKEN_INVALID"
     ACCESS_DENIED = "ACCESS_DENIED"
+    PLAN_MEMBER_LIMIT = "PLAN_MEMBER_LIMIT"
+    TENANT_SUSPENDED = "TENANT_SUSPENDED"
+    TENANT_DELETED = "TENANT_DELETED"
     RESOURCE_UNAVAILABLE = "RESOURCE_UNAVAILABLE"
     RESOURCE_NOT_FOUND = "RESOURCE_NOT_FOUND"
     RATE_LIMITED = "RATE_LIMITED"
     INSUFFICIENT_CREDITS = "INSUFFICIENT_CREDITS"
+    INVALID_INPUT = "INVALID_INPUT"
     VALIDATION_ERROR = "VALIDATION_ERROR"
     INVALID_REQUEST = "INVALID_REQUEST"
+    INTEGRATION_RECONNECT_REQUIRED = "INTEGRATION_RECONNECT_REQUIRED"
     UPSTREAM_ERROR = "UPSTREAM_ERROR"
     UPSTREAM_TIMEOUT = "UPSTREAM_TIMEOUT"
     UPSTREAM_UNAVAILABLE = "UPSTREAM_UNAVAILABLE"
@@ -44,12 +49,17 @@ class IsloErrorCode(enum.StrEnum):
         auth_token_expired: typing.Callable[[], T_Result],
         auth_token_invalid: typing.Callable[[], T_Result],
         access_denied: typing.Callable[[], T_Result],
+        plan_member_limit: typing.Callable[[], T_Result],
+        tenant_suspended: typing.Callable[[], T_Result],
+        tenant_deleted: typing.Callable[[], T_Result],
         resource_unavailable: typing.Callable[[], T_Result],
         resource_not_found: typing.Callable[[], T_Result],
         rate_limited: typing.Callable[[], T_Result],
         insufficient_credits: typing.Callable[[], T_Result],
+        invalid_input: typing.Callable[[], T_Result],
         validation_error: typing.Callable[[], T_Result],
         invalid_request: typing.Callable[[], T_Result],
+        integration_reconnect_required: typing.Callable[[], T_Result],
         upstream_error: typing.Callable[[], T_Result],
         upstream_timeout: typing.Callable[[], T_Result],
         upstream_unavailable: typing.Callable[[], T_Result],
@@ -65,6 +75,12 @@ class IsloErrorCode(enum.StrEnum):
             return auth_token_invalid()
         if self is IsloErrorCode.ACCESS_DENIED:
             return access_denied()
+        if self is IsloErrorCode.PLAN_MEMBER_LIMIT:
+            return plan_member_limit()
+        if self is IsloErrorCode.TENANT_SUSPENDED:
+            return tenant_suspended()
+        if self is IsloErrorCode.TENANT_DELETED:
+            return tenant_deleted()
         if self is IsloErrorCode.RESOURCE_UNAVAILABLE:
             return resource_unavailable()
         if self is IsloErrorCode.RESOURCE_NOT_FOUND:
@@ -73,10 +89,14 @@ class IsloErrorCode(enum.StrEnum):
             return rate_limited()
         if self is IsloErrorCode.INSUFFICIENT_CREDITS:
             return insufficient_credits()
+        if self is IsloErrorCode.INVALID_INPUT:
+            return invalid_input()
         if self is IsloErrorCode.VALIDATION_ERROR:
             return validation_error()
         if self is IsloErrorCode.INVALID_REQUEST:
             return invalid_request()
+        if self is IsloErrorCode.INTEGRATION_RECONNECT_REQUIRED:
+            return integration_reconnect_required()
         if self is IsloErrorCode.UPSTREAM_ERROR:
             return upstream_error()
         if self is IsloErrorCode.UPSTREAM_TIMEOUT:

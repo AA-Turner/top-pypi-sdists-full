@@ -1,0 +1,7 @@
+id: unpacked-comprehension
+language: python
+severity: warning
+message: This dict literal unpacks a comprehension with **. Build the dict first and add the computed keys in a loop, or give the comprehension a name.
+rule:
+  kind: dictionary_splat
+  has: { kind: dictionary_comprehension }

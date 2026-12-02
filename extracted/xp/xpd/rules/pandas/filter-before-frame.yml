@@ -1,0 +1,11 @@
+id: filter-before-frame
+language: python
+severity: warning
+message: This tests every record in Python before the frame is built. Build the frame from all records, and select the rows with a mask on the column.
+rule:
+  kind: list_comprehension
+  all:
+    - has: { kind: if_clause }
+    - inside:
+        kind: argument_list
+        inside: { kind: call, has: { field: function, regex: '^(pd|pandas)\.DataFrame$' } }

@@ -1,3 +1,4 @@
+use crate::auth::Credential;
 use crate::cancellation::CancellationToken;
 use crate::constants::*;
 use crate::customer_request_id::CustomerRequestId;
@@ -8,6 +9,33 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
 use std::time::Duration;
+
+/// Compression applied to outgoing request bodies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestCompression {
+    /// zstd compression, sent as `Content-Encoding: zstd`.
+    Zstd,
+    /// Brotli compression, sent as `Content-Encoding: br`.
+    Brotli,
+}
+
+impl RequestCompression {
+    /// Parse a user-provided compression name (case-insensitive).
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.to_ascii_lowercase().as_str() {
+            "zstd" => Some(Self::Zstd),
+            "br" | "brotli" => Some(Self::Brotli),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Zstd => "zstd",
+            Self::Brotli => "br",
+        }
+    }
+}
 
 /// Explicit caller-owned W3C parent context.
 #[derive(Debug, Clone)]
@@ -38,6 +66,8 @@ pub struct RequestProcessingPreference {
     pub non_retryable_status_codes: Option<HashSet<u16>>,
     pub trace_context: Option<TraceContext>,
     pub send_batch_key: Option<bool>,
+    /// Compression applied to outgoing request bodies.
+    pub compression: Option<RequestCompression>,
 }
 
 impl RequestProcessingPreference {
@@ -68,6 +98,7 @@ impl RequestProcessingPreference {
             non_retryable_status_codes: self.non_retryable_status_codes.clone(),
             trace_context: self.trace_context.clone(),
             send_batch_key: self.send_batch_key.or(Some(false)),
+            compression: self.compression,
         }
     }
 }
@@ -162,6 +193,12 @@ impl RequestProcessingPreference {
         self
     }
 
+    /// Builder pattern: compress outgoing request bodies with the given codec.
+    pub fn with_compression(mut self, value: RequestCompression) -> Self {
+        self.compression = Some(value);
+        self
+    }
+
     /// Builder pattern: set extra headers
     pub fn with_extra_headers(
         mut self,
@@ -187,6 +224,21 @@ impl RequestProcessingPreference {
         api_key: String,
     ) -> Result<RequestProcessingConfig, ClientError> {
         RequestProcessingConfig::new_from_preference(self, base_url, total_requests, api_key)
+    }
+
+    /// Like `pair_with_request_validate_and_convert`, for any credential, including a token provider.
+    pub(crate) fn pair_with_credential_validate_and_convert(
+        &self,
+        base_url: String,
+        total_requests: usize,
+        credential: Credential,
+    ) -> Result<RequestProcessingConfig, ClientError> {
+        RequestProcessingConfig::new_from_preference_with_credential(
+            self,
+            base_url,
+            total_requests,
+            credential,
+        )
     }
 }
 
@@ -235,8 +287,14 @@ pub struct RequestProcessingConfig {
     /// Cancellation token for coordinated shutdown
     pub cancel_token: CancellationToken,
 
-    /// Primary API key to use for requests
+    /// Compression applied to outgoing request bodies.
+    pub compression: Option<RequestCompression>,
+
+    /// Primary API key to use for requests; empty when a token provider supplies the token
     pub api_key_primary: String,
+
+    /// Where primary requests get their bearer token
+    pub(crate) credential: Credential,
 
     /// Extra headers to include with all requests
     pub extra_headers: Option<std::collections::HashMap<String, String>>,
@@ -264,7 +322,7 @@ impl RequestProcessingConfig {
         max_retries: u32,
         initial_backoff_ms: u64,
         total_requests: usize,
-        api_key: &str,
+        credential: &Credential,
     ) -> Result<(), ClientError> {
         // Validate total_requests
         if total_requests == 0 {
@@ -373,8 +431,7 @@ impl RequestProcessingConfig {
             )));
         }
 
-        // Validate API key
-        if api_key.is_empty() {
+        if matches!(credential, Credential::ApiKey(key) if key.is_empty()) {
             return Err(ClientError::InvalidParameter(
                 "API key cannot be empty".to_string(),
             ));
@@ -409,6 +466,22 @@ impl RequestProcessingConfig {
         total_requests: usize,
         api_key: String,
     ) -> Result<Self, ClientError> {
+        Self::new_from_preference_with_credential(
+            preference,
+            base_url,
+            total_requests,
+            Credential::ApiKey(api_key),
+        )
+    }
+
+    /// Like `new_from_preference`, for any credential. A `primary_api_key_override`
+    /// in the preference still takes precedence.
+    fn new_from_preference_with_credential(
+        preference: &RequestProcessingPreference,
+        base_url: String,
+        total_requests: usize,
+        credential: Credential,
+    ) -> Result<Self, ClientError> {
         // Apply defaults to preference
         let pref = preference.with_defaults();
 
@@ -425,11 +498,13 @@ impl RequestProcessingConfig {
         let initial_backoff_ms = pref.initial_backoff_ms.unwrap();
         let non_retryable_status_codes = pref.non_retryable_status_codes.as_ref();
 
-        // Handle API key override
-        let api_key_primary = if let Some(ref key) = pref.primary_api_key_override {
-            key.clone()
-        } else {
-            api_key
+        let credential = match pref.primary_api_key_override {
+            Some(ref key) => Credential::ApiKey(key.clone()),
+            None => credential,
+        };
+        let api_key_primary = match &credential {
+            Credential::ApiKey(key) => key.clone(),
+            Credential::TokenProvider(_) => String::new(),
         };
 
         // Validate parameters
@@ -445,7 +520,7 @@ impl RequestProcessingConfig {
             max_retries,
             initial_backoff_ms,
             total_requests,
-            &api_key_primary,
+            &credential,
         )?;
 
         let non_retryable_status_codes =
@@ -514,6 +589,19 @@ impl RequestProcessingConfig {
             );
         }
 
+        if pref.compression.is_some()
+            && extra_headers.as_ref().is_some_and(|headers| {
+                headers
+                    .keys()
+                    .any(|key| key.eq_ignore_ascii_case("content-encoding"))
+            })
+        {
+            return Err(ClientError::InvalidParameter(
+                "compression cannot be combined with a Content-Encoding entry in extra_headers"
+                    .into(),
+            ));
+        }
+
         Ok(RequestProcessingConfig {
             customer_request_id,
             max_concurrent_requests,
@@ -531,7 +619,9 @@ impl RequestProcessingConfig {
             retry_budget_pct,
             hedge_budget_pct,
             cancel_token: pref.cancel_token.unwrap_or_default(),
+            compression: pref.compression,
             api_key_primary,
+            credential,
             extra_headers,
             non_retryable_status_codes,
             endpoint_router: EndpointRouter::single(base_url),
@@ -1195,6 +1285,27 @@ mod tests {
             .unwrap_err();
         assert!(
             matches!(&err, ClientError::InvalidParameter(msg) if msg.contains("send_batch_key")),
+            "got {err:?}"
+        );
+    }
+
+    #[test]
+    fn test_compression_conflicts_with_explicit_content_encoding() {
+        let pref = RequestProcessingPreference::new()
+            .with_compression(RequestCompression::Zstd)
+            .with_extra_headers(HashMap::from([(
+                "Content-Encoding".to_string(),
+                "gzip".to_string(),
+            )]));
+        let err = pref
+            .pair_with_request_validate_and_convert(
+                "https://example.com".to_string(),
+                1,
+                "test_api_key".to_string(),
+            )
+            .unwrap_err();
+        assert!(
+            matches!(&err, ClientError::InvalidParameter(msg) if msg.contains("compression")),
             "got {err:?}"
         );
     }

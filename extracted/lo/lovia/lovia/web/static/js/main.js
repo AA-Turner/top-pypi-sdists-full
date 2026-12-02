@@ -1,0 +1,344 @@
+// Entry point — wires together all modules.
+import { applyStaticI18n, currentLang, t } from './i18n.js';
+import { store } from './store.js';
+import { api, configureApi } from './api.js';
+import { closeSidebar, initTheme, initSidebarToggle, promptDialog, showDialog, toggleSidebar } from './ui.js';
+import {
+  detachStream,
+  initComposer,
+  renderEmptyState,
+  renderHistory,
+  resetChatForNewSession,
+  runReconnect,
+  sendText,
+  setDraft,
+} from './chat.js';
+import {
+  initSessions,
+  initEventStream,
+  loadFirstSessions,
+  startNewChat,
+  switchSession,
+} from './sessions.js';
+import { enableSchedules } from './schedules.js';
+import { initFiles } from './files.js';
+import { initBackground } from './background.js';
+import { initModelConfig } from './model-config.js';
+import { initWorkspaceMode } from './workspace-mode.js';
+import { initWorkspaces } from './workspaces.js';
+import { initAgentChip } from './agent-chip.js';
+import { initProjectMcp } from './project-mcp.js';
+import { initBuiltinCommands } from './builtin-commands.js';
+import { initSettings } from './settings.js';
+import { toast } from './toast.js';
+import { createBuildCheck } from './build-check.js';
+import { loadExtensions } from './extensions.js';
+import { configureLovia, emitLovia, lovia, markReady } from './lovia.js';
+import {
+  configureViews,
+  currentView,
+  initViews,
+  noteAwaiting,
+  openViewFromURL,
+} from './views.js';
+import { pageConfig } from './page-config.js';
+import './charts.js'; // registers the built-in `chart` UI component
+import './tables.js'; // … `table`
+import './html.js'; // … and `html`
+
+// The path prefix the app is served under, and where a signed-out user logs in.
+const basePath = typeof pageConfig.base_path === 'string' ? pageConfig.base_path : '';
+const loginUrl = typeof pageConfig.login_url === 'string' && pageConfig.login_url
+  ? pageConfig.login_url
+  : null;
+
+// ---- Auth ---------------------------------------------------------------
+// The server may guard /api/* with a token (see lovia/web/auth.py). The UI
+// holds it in a cookie so requests the browser makes without JS headers
+// (<img> previews, download links) carry it too. Two ways in: the printed
+// /?token=... link (adopted here, then stripped from the URL), or the prompt
+// shown when an API call answers 401. A 401 from a custom auth= dependency
+// instead sends the user to the configured login page.
+const TOKEN_COOKIE = 'lovia_token';
+
+function saveToken(token) {
+  const secure = location.protocol === 'https:' ? '; Secure' : '';
+  // Scoped to the mount prefix: two instances under one host keep apart.
+  document.cookie =
+    `${TOKEN_COOKIE}=${encodeURIComponent(token)}` +
+    `; path=${basePath}/; SameSite=Strict; Max-Age=31536000${secure}`;
+}
+
+function adoptTokenFromURL() {
+  const url = new URL(location.href);
+  if (!url.searchParams.has('token')) return;
+  const token = (url.searchParams.get('token') || '').trim();
+  if (token) saveToken(token); // a blank param is stripped, never stored
+  url.searchParams.delete('token'); // keep the credential out of the URL bar
+  history.replaceState({}, '', url);
+}
+
+async function promptForToken() {
+  const token = await promptDialog(t('auth.tokenPrompt'));
+  if (!token) {
+    toast(t('toast.unauthorized'), { type: 'error' });
+    return;
+  }
+  saveToken(token);
+  location.reload();
+}
+
+// The first 401 only (api.js dedupes a burst of them). `server_token` is the
+// built-in token check; anything else is a custom auth= dependency.
+function onUnauthorized(err) {
+  if (err.code === 'server_token') {
+    promptForToken(); // reloads on success
+  } else if (loginUrl) {
+    const next = encodeURIComponent(location.pathname + location.search);
+    location.assign(loginUrl.replace('{next}', next));
+  } else {
+    toast(t('toast.signedOut'), { type: 'error' });
+  }
+}
+
+// ---- Agent loading ------------------------------------------------------
+// Which agent the composer is on, and changing it, is agent-chip.js's: a new
+// chat picks one there, an opened chat syncs to its own ('sync-agent').
+
+/** @returns {Promise<boolean>} false when signed out (onUnauthorized took over). */
+async function loadAgents() {
+  try {
+    store.agents = await api.listAgents();
+    store.agent = store.agents[0]?.name ?? null; // the default
+    store.emit('agents-loaded', store.agents);
+  } catch (err) {
+    if (err.status === 401) return false;
+    console.error('loadAgents:', err);
+    toast(t('toast.loadAgentsFailed'), { type: 'error' });
+  }
+  return true;
+}
+
+// ---- Cross-module events ------------------------------------------------
+store.on('render-history', (entries, tail) => renderHistory(entries, tail));
+
+store.on('reset-chat-view', resetChatForNewSession);
+
+store.on('reconnect', (sessionId) => {
+  if (!store.streaming) runReconnect(sessionId);
+});
+
+// A server restart drops the event stream, so its reconnect is the moment to
+// ask whether the server came back on another build; a return to the tab
+// covers servers without the stream.
+const checkBuild = createBuildCheck({
+  base: pageConfig.static_base,
+  onStale: () => toast(t('toast.newBuild'), {
+    timeout: 0,
+    action: { label: t('toast.reload'), run: () => location.reload() },
+  }),
+});
+store.on('events-open', checkBuild);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') checkBuild();
+});
+
+// Switching sessions / starting a new chat detaches the live stream without
+// cancelling it (the run keeps going server-side and can be reconnected).
+store.on('detach-stream', detachStream);
+
+// ---- Keyboard shortcuts -------------------------------------------------
+function openShortcutHelp() {
+  const mod = /mac/i.test(navigator.platform) ? '⌘' : 'Ctrl';
+  const rows = [
+    ['Enter', t('keys.send')],
+    ['Shift + Enter', t('keys.newline')],
+    [`${mod} + K`, t('keys.filter')],
+    [`${mod} + Shift + O`, t('keys.newChat')],
+    [`${mod} + B`, t('keys.sidebar')],
+    ['Esc', t('keys.esc')],
+    ['?', t('keys.help')],
+  ];
+  const body = document.createElement('div');
+  body.className = 'lv-shortcuts-panel';
+  const h = document.createElement('h3');
+  h.textContent = t('keys.title');
+  body.appendChild(h);
+  const list = document.createElement('dl');
+  list.className = 'lv-shortcuts-list';
+  for (const [keys, what] of rows) {
+    const dt = document.createElement('dt');
+    const kbd = document.createElement('kbd');
+    kbd.textContent = keys;
+    dt.appendChild(kbd);
+    const dd = document.createElement('dd');
+    dd.textContent = what;
+    list.append(dt, dd);
+  }
+  body.appendChild(list);
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'lv-btn lv-btn-ghost';
+  close.textContent = t('dialog.close');
+  const dialog = showDialog({ body, actions: close });
+  close.addEventListener('click', () => dialog.close());
+}
+
+function isTyping(target) {
+  return (
+    target instanceof HTMLElement &&
+    (target.closest('input, textarea, select') || target.isContentEditable)
+  );
+}
+
+// The one place that knows voice.js exists: loaded on first need, and only
+// where the server reports features.transcription.
+let _voiceOn = false;
+async function syncVoice(info) {
+  const on = !!info?.features?.transcription;
+  if (!on && !_voiceOn) return;
+  _voiceOn = on;
+  const voice = await import('./voice.js');
+  // Asked again: two answers may have raced, and the last one stands.
+  if (_voiceOn) voice.enable(info.take_seconds);
+  else voice.disable();
+}
+
+function initKeyboardShortcuts() {
+  // No key stops a run: a stop is final, and Esc — what closes things — is
+  // pressed on reflex, on a task page that is only being watched too. The
+  // Stop button is the one way.
+  document.addEventListener('keydown', (e) => {
+    // `?` opens the shortcut help — but never while typing a message.
+    if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (isTyping(e.target)) return;
+      e.preventDefault();
+      openShortcutHelp();
+      return;
+    }
+    if (!(e.metaKey || e.ctrlKey)) return;
+    const key = e.key.toLowerCase();
+    if (key === 'k') {
+      e.preventDefault(); // focus the chat filter
+      const search = /** @type {HTMLInputElement | null} */ (
+        document.getElementById('session-search')
+      );
+      search?.focus();
+      search?.select();
+    } else if (key === 'o' && e.shiftKey) {
+      e.preventDefault();
+      startNewChat();
+    } else if (key === 'b' && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      toggleSidebar();
+    }
+  });
+}
+
+// ---- window.lovia -------------------------------------------------------
+// The public API's page-side half: its state, actions, and events, relayed
+// from the internal store (whose event names stay free to change).
+configureLovia({
+  state: () => ({
+    sessionId: store.sessionId,
+    agent: store.agent,
+    theme: store.theme === 'dark' ? 'dark' : 'light',
+    lang: currentLang(),
+    busy: !!store.streaming,
+    view: currentView(),
+  }),
+  send: (text) => void sendText(text),
+  setDraft,
+  newChat: startNewChat,
+  openSession: (id) => switchSession(id),
+  toast: (text, opts) => toast(text, opts),
+});
+// Before the extension scripts load: one may replace a built-in command.
+initBuiltinCommands();
+configureViews({
+  changed: (view) => emitLovia('view', { view }),
+  notify: (text) => toast(text),
+  shown: closeSidebar, // on a phone, the drawer would cover it
+});
+store.on('tool-awaiting', noteAwaiting);
+store.on('session-id', (sessionId) => emitLovia('session', { sessionId }));
+store.on('agent-changed', (agent) => emitLovia('agent', { agent }));
+store.on('theme-changed', (theme) => emitLovia('theme', { theme }));
+store.on('run-start', (payload) => emitLovia('run-start', payload));
+store.on('run-end', (payload) => emitLovia('run-end', payload));
+
+// ---- Bootstrap ----------------------------------------------------------
+window.lovia = lovia;
+
+(async function () {
+  configureApi({ base: basePath, onUnauthorized });
+  adoptTokenFromURL(); // before the first API call
+  applyStaticI18n(); // before init code reads/sets any labels
+  // Extensions register before anything renders, so the first render has them.
+  await loadExtensions(pageConfig.scripts ?? [], {
+    onFailure: (url) => {
+      const name = url.split('/').pop() || url;
+      toast(t('toast.extensionFailed', { name }), { type: 'error' });
+    },
+  });
+  initTheme();
+  initSidebarToggle();
+  initComposer();
+  initSessions();
+  initFiles();
+  initBackground();
+  initSettings();
+  initKeyboardShortcuts();
+  initViews();
+  // Fetch capabilities in parallel with the agent list, but resolve them
+  // BEFORE any chat history renders — edit/regenerate affordances must not
+  // flash in on servers whose store can't rewind.
+  const infoPromise = api.info().catch(() => null);
+  if (!(await loadAgents())) return;
+  document.getElementById('prompt')?.focus();
+
+  const info = await infoPromise;
+  if (info?.features?.scheduling) enableSchedules();
+  if (info) store.canRewind = !!info.features?.rewind;
+  if (info) store.canSuggest = !!info.features?.followups;
+  if (info) {
+    store.serverInfo = info;
+    store.canConfigure = !!info.features?.settings;
+    store.configured = info.configured !== false;
+    // The model chip + first-run setup; a no-op on embedder servers.
+    initModelConfig();
+    // The permission-mode chip, where chats may pick one, then the agent's.
+    initWorkspaceMode();
+    initAgentChip();
+    // Directories: the composer's workspace chip and the sidebar's groups,
+    // before the first session list so it draws grouped from the start.
+    await initWorkspaces();
+    // After the directories: it asks about the one a draft opens in.
+    initProjectMcp();
+    // The welcome view rendered before /api/info resolved; an unconfigured
+    // server replaces it with the setup hero (no session exists yet).
+    if (store.canConfigure && !store.configured) renderEmptyState();
+  } else {
+    initAgentChip(); // an opened chat still syncs to its own agent
+  }
+  // Push instead of poll: the lifecycle stream replaces the sidebar's run
+  // polling wherever the server (and browser) support it.
+  if (info?.features?.events) initEventStream();
+  // Voice input, where the server can transcribe. Settings turns that on and
+  // off while the page is open, so the answer is asked again on every change.
+  void syncVoice(info);
+  store.on('config-changed', () => api.info().then(syncVoice, () => {}));
+
+  // Restore session from URL query string (?session=xxx).
+  // Wait for the initial session list to land so the sidebar
+  // is populated before we mark one as active.
+  await loadFirstSessions();
+  const sid = store.readSessionFromURL();
+  if (sid) {
+    await switchSession(sid).catch(() => {});
+  }
+  openViewFromURL(); // after the chat: switching to one closes any view
+  // The start is over — the list and the URL's chat loaded or failed (each
+  // failure surfaces on its own, and the sidebar retries).
+  markReady();
+})();

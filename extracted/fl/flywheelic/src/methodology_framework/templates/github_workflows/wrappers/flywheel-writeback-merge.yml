@@ -1,0 +1,34 @@
+name: Flywheel writeback merge wrapper
+
+on:
+  workflow_call:
+    inputs:
+      default_branch:
+        description: "Default branch the checkout reads the bindings from. Empty -> the repository's default branch."
+        required: false
+        type: string
+        default: ""
+      app-id:
+        description: "GitHub App id of the loop app (vars.FLYWHEEL_LOOP_APP_ID)"
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  version-guard:
+    uses: ./.github/workflows/flywheel-version-guard.yml
+    with:
+      wrapper_file: .github/workflows/flywheel-writeback-merge.yml
+
+  merge:
+    needs: version-guard
+    permissions:
+      contents: read
+    uses: invoice-cloud/Flywheel/.github/workflows/writeback-merge.yml@v1.3.3
+    with:
+      default_branch: ${{ inputs.default_branch }}
+      app-id: ${{ inputs.app-id }}
+      install_from_local: false
+      flywheel_version: "1.3.3"
+    secrets:
+      APP_PRIVATE_KEY: ${{ secrets.FLYWHEEL_LOOP_APP_PRIVATE_KEY }}

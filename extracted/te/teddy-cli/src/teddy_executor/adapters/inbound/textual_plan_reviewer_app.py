@@ -24,6 +24,10 @@ from teddy_executor.adapters.inbound.textual_plan_reviewer_logic import (
     view_details_logic,
     view_plan_logic,
 )
+from teddy_executor.adapters.inbound.textual_plan_reviewer_helpers import (
+    containing_section,
+    section_sequence,
+)
 from teddy_executor.adapters.inbound.textual_plan_reviewer_widgets import (
     ActionTree,
     ParameterDetail,
@@ -31,6 +35,7 @@ from teddy_executor.adapters.inbound.textual_plan_reviewer_widgets import (
     TUI_CSS,
 )
 from teddy_executor.core.services.edit_simulator import EditSimulator
+from teddy_executor.core.utils.context_paths import encode_pruned_context
 
 logger = logging.getLogger(__name__)
 
@@ -38,15 +43,32 @@ if TYPE_CHECKING:
     from teddy_executor.core.domain.models.plan import Plan
     from teddy_executor.core.domain.models.project_context import ProjectContext
     from teddy_executor.core.ports.outbound.system_environment import ISystemEnvironment
+    from teddy_executor.core.ports.outbound.agent_catalog import IAgentCatalog
     from teddy_executor.core.ports.outbound.config_service import IConfigService
     from teddy_executor.core.ports.outbound.file_system_manager import (
         IFileSystemManager,
     )
+    from teddy_executor.core.ports.outbound.session_manager import ISessionManager
     from teddy_executor.adapters.outbound.console_tooling import ConsoleToolingHelper
     from teddy_executor.core.services.action_dispatcher import ActionDispatcher
-    from teddy_executor.core.ports.outbound.web_scraper import WebScraper
+    from teddy_executor.core.services.web_content_service import WebContentService
+    from teddy_executor.core.utils.interrupt_guard import InterruptGuard
 
 T = TypeVar("T")
+
+
+def _section_index(sections: list[Any], node: Any) -> int:
+    """Return ``node``'s position among ``sections``, or ``-1`` when absent.
+
+    An empty scope group renders a placeholder row carrying its header's own
+    sentinel, so a cursor parked there names its group by payload rather than by
+    identity. Payloads are unique within a sequence, so the fallback is
+    unambiguous.
+    """
+    for index, section in enumerate(sections):
+        if section is node or section.data == node.data:
+            return index
+    return -1
 
 
 class ReviewerApp(App):
@@ -88,8 +110,11 @@ class ReviewerApp(App):
         action_dispatcher: ActionDispatcher,
         file_system: Optional[IFileSystemManager] = None,
         project_context: Optional[ProjectContext] = None,
-        web_scraper: Optional[WebScraper] = None,
+        web_content_service: Optional[WebContentService] = None,
         config_service: Optional[IConfigService] = None,
+        agent_catalog: Optional[IAgentCatalog] = None,
+        session_manager: Optional[ISessionManager] = None,
+        interrupt_guard: Optional[InterruptGuard] = None,
     ):
         super().__init__()
         self.plan = plan
@@ -98,8 +123,11 @@ class ReviewerApp(App):
         self._console_tooling = console_tooling
         self._action_dispatcher = action_dispatcher
         self._file_system = file_system
-        self._web_scraper = web_scraper
+        self._web_content_service = web_content_service
         self.config_service = config_service
+        self._agent_catalog = agent_catalog
+        self._session_manager = session_manager
+        self._interrupt_guard = interrupt_guard
         self._edit_simulator = EditSimulator()
         self._user_message_cache: Optional[str] = None
         self._log_preview_files: list[str] = []
@@ -185,7 +213,9 @@ class ReviewerApp(App):
                 item.path for item in self.project_context.items if not item.selected
             ]
             if pruned_paths:
-                self.plan.metadata["pruned_context"] = ",".join(pruned_paths)
+                self.plan.metadata["pruned_context"] = encode_pruned_context(
+                    pruned_paths
+                )
             else:
                 self.plan.metadata.pop("pruned_context", None)
 
@@ -226,6 +256,11 @@ class ReviewerApp(App):
                 self._system_env.delete_file(f)
             except Exception as e:
                 logger.debug("Failed to delete temporary log preview file %s: %s", f, e)
+
+        # `q` is this action's only binding, so the recorded key is the one the
+        # operator pressed and the interrupt prompt can name it.
+        if self._interrupt_guard is not None:
+            self._interrupt_guard.record_source("q")
 
         self.exit(None)
 
@@ -298,59 +333,49 @@ class ReviewerApp(App):
         self.action_focus_next()
 
     def action_jump_next(self) -> None:
-        """Jump to the next major section root."""
+        """Advance to the next section, scrolling instead of wrapping at the end.
+
+        The sequence is read from the tree, so every context subsection is a
+        stop. When no successor exists the tree scrolls to its last row and the
+        cursor stays put, because a wrap would teleport the reviewer from the
+        plan back to the top of the panel.
+        """
         tree = self.query_one(ActionTree)
-        sections = [
-            ActionTree.CONTEXT_ROOT,
-            ActionTree.RATIONALE_ROOT,
-            ActionTree.ACTION_PLAN_ROOT,
-        ]
+        sections = section_sequence(tree)
+        cursor = tree.cursor_node
+        current = containing_section(cursor) if cursor is not None else None
+        index = _section_index(sections, current) if current is not None else -1
 
-        # Find current section of cursor
-        current_section = None
-        node = tree.cursor_node
-        while node:
-            if node.data in sections:
-                current_section = node.data
-                break
-            node = node.parent
-
-        # Find next section index
-        try:
-            current_idx = sections.index(current_section) if current_section else -1
-            next_idx = (current_idx + 1) % len(sections)
-            tree.jump_to_section(sections[next_idx])
-        except (ValueError, IndexError):
-            tree.jump_to_section(sections[0])
+        if index + 1 < len(sections):
+            tree.jump_to_node(sections[index + 1])
+        else:
+            tree.scroll_end(animate=False)
         tree.focus()
 
     def action_jump_prev(self) -> None:
-        """Jump to the current section root or the previous one."""
+        """Step back to the current section root or the previous one.
+
+        A boundary press scrolls to the tree's first row instead of wrapping,
+        and a cursor sitting on a child first returns to the section that
+        governs it, so one press never skips past its own group.
+        """
         tree = self.query_one(ActionTree)
-        sections = [
-            ActionTree.CONTEXT_ROOT,
-            ActionTree.RATIONALE_ROOT,
-            ActionTree.ACTION_PLAN_ROOT,
-        ]
+        sections = section_sequence(tree)
+        cursor = tree.cursor_node
+        current = containing_section(cursor) if cursor is not None else None
+        index = _section_index(sections, current) if current is not None else -1
 
-        node = tree.cursor_node
-        if not node:
-            tree.jump_to_section(sections[-1])
-            tree.focus()
-            return
-
-        # If we are ALREADY on a root, jump to the previous one
-        if node.data in sections:
-            current_idx = sections.index(node.data)
-            prev_idx = (current_idx - 1) % len(sections)
-            tree.jump_to_section(sections[prev_idx])
+        if current is None:
+            if sections:
+                tree.jump_to_node(sections[-1])
+            else:
+                tree.scroll_home(animate=False)
+        elif current is not cursor:
+            tree.jump_to_node(current)
+        elif index > 0:
+            tree.jump_to_node(sections[index - 1])
         else:
-            # If we are on a child, jump to the CURRENT root
-            while node:
-                if node.data in sections:
-                    tree.move_cursor(node)
-                    break
-                node = node.parent
+            tree.scroll_home(animate=False)
         tree.focus()
 
     def action_toggle_all(self) -> None:

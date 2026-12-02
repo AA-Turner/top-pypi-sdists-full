@@ -19,7 +19,9 @@ from skylos.core.js_ast import (
     is_type_only,
     iter_import_clause_bindings,
 )
+from skylos.core.source_encoding import read_ecmascript_source_no_symlink
 
+from .core import ecmascript_parser_bytes
 from .esbuild_static import EsbuildStaticOptions, esbuild_entry_values
 from .bundler_entries import built_output_source
 from .text_fixtures import is_text_fixture
@@ -32,6 +34,7 @@ from .nextjs import (
     is_nextjs_pages_api_file,
     is_nextjs_pages_router_file,
     is_nextjs_project_entry_file,
+    is_nextjs_project_pages_file,
 )
 from .resolve import (
     _find_nearest_tsconfig,
@@ -184,9 +187,9 @@ def _resolve_ts_module_spelling(
             if resolved is not None:
                 return resolved
         if source == "$lib" or source.startswith("$lib/"):
-            resolved = resolve_sveltekit_alias(source, importer)
-            if resolved is not None:
-                return resolved
+            if monorepo_resolver:
+                return monorepo_resolver.resolve(source, importer)
+            return resolve_sveltekit_alias(source, importer)
         if monorepo_resolver:
             return monorepo_resolver.resolve(source, importer)
         return None
@@ -242,6 +245,10 @@ def _resolve_ts_module_spelling(
     return None
 
 
+def _resolve_ts_import(item, importer, resolver):
+    return item.get("resolved_file") or resolve_ts_module(item.get("source", ""), importer, resolver)
+
+
 def build_ts_import_graph(
     ts_raw_imports: dict,
     defs: dict,
@@ -250,6 +257,7 @@ def build_ts_import_graph(
     credit_references: bool = True,
     reexport_context=None,
     discarded_reexport_refs=None,
+    framework_reexport_reads=None,
 ):
     """Build module demand, optionally without changing symbol references.
 
@@ -275,13 +283,16 @@ def build_ts_import_graph(
                     source, importer, monorepo_resolver
                 ),
                 reexport_context,
+                framework_reexport_reads=framework_reexport_reads,
             )
             if refined is not None:
                 consumed, wildcard, importers, discarded = refined
                 if discarded_reexport_refs is not None:
                     discarded_reexport_refs.update(discarded)
                 return consumed, wildcard, importers
-        return _build_ts_import_graph(ts_raw_imports, defs, monorepo_resolver)
+        return _build_ts_import_graph(
+            ts_raw_imports, defs, monorepo_resolver, framework_reexport_reads
+        )
 
     if credit_references or not ts_raw_imports:
         return build()
@@ -329,7 +340,7 @@ def discover_ts_reexport_context(
             path = Path(file)
             if path.is_symlink() or path.stat().st_size > 1_000_000:
                 return None
-            source = path.read_bytes()
+            source = ecmascript_parser_bytes(path.read_bytes())
             total_bytes += len(source)
             if total_bytes > 8_000_000:
                 return None
@@ -374,8 +385,12 @@ def discover_ts_reexport_context(
     return {"files": source_files, "roots": roots}
 
 
-def _build_ts_import_graph(ts_raw_imports, defs, monorepo_resolver=None):
+def _build_ts_import_graph(
+    ts_raw_imports, defs, monorepo_resolver=None, framework_reexport_reads=None,
+):
     consumed_exports = defaultdict(set)
+    for file, names in (framework_reexport_reads or {}).items():
+        consumed_exports[file].update(names)
     wildcard_edges = defaultdict(set)
     importers_of = defaultdict(set)
     consume_all_exports: set[str] = set()
@@ -406,9 +421,7 @@ def _build_ts_import_graph(ts_raw_imports, defs, monorepo_resolver=None):
 
     for importer_file, raw_imports in ts_raw_imports.items():
         for imp in raw_imports:
-            resolved = resolve_ts_module(
-                imp["source"], str(importer_file), monorepo_resolver
-            )
+            resolved = _resolve_ts_import(imp, str(importer_file), monorepo_resolver)
             if resolved:
                 importers_of[resolved].add(str(importer_file))
                 if imp.get("consume_all_exports") or (
@@ -513,9 +526,7 @@ def _resolve_reexport_aliases(
 
     for importer_file, raw_imports in ts_raw_imports.items():
         for imp in raw_imports:
-            resolved = resolve_ts_module(
-                imp["source"], str(importer_file), monorepo_resolver
-            )
+            resolved = _resolve_ts_import(imp, str(importer_file), monorepo_resolver)
             if not resolved:
                 continue
             for name in imp["names"]:
@@ -567,9 +578,7 @@ def _resolve_namespace_reexports(
                 if str(importer_file) != reexporter:
                     continue
                 for imp in raw_imports:
-                    resolved = resolve_ts_module(
-                        imp["source"], str(importer_file), monorepo_resolver
-                    )
+                    resolved = _resolve_ts_import(imp, str(importer_file), monorepo_resolver)
                     if resolved != source_file:
                         continue
                     if "*" in imp["names"]:
@@ -615,7 +624,8 @@ def _export_read_by_loading_tool(defn) -> bool:
 
 
 def demote_unconsumed_ts_exports(
-    defs, consumed_exports, lifecycle_entry_points=None, bundle_entry_points=None
+    defs, consumed_exports, lifecycle_entry_points=None, bundle_entry_points=None,
+    *, framework_bindings=None,
 ):
     lifecycle_entry_points = {
         os.path.realpath(str(path)) for path in lifecycle_entry_points or ()
@@ -655,6 +665,10 @@ def demote_unconsumed_ts_exports(
         if os.path.realpath(str(defn.filename)) in bundle_entry_points:
             continue
         if _export_read_by_loading_tool(defn):
+            continue
+        if framework_bindings and (defn.name, defn.line) in framework_bindings.get(
+            os.path.realpath(defn.filename), ()
+        ):
             continue
 
         consumed = consumed_exports.get(str(defn.filename), set())
@@ -722,7 +736,9 @@ _TS_ENTRY_FILES = frozenset(
 )
 
 
-def _is_ts_entry_or_infra(sf: str, *, path_roots: bool = True) -> bool:
+def _is_ts_entry_or_infra(
+    sf: str, *, path_roots: bool = True, require_nextjs_project: bool = False
+) -> bool:
     """Files that are entries or tooling by path.
 
     ``path_roots=False`` leaves out the blanket ``/scripts/`` and
@@ -754,13 +770,15 @@ def _is_ts_entry_or_infra(sf: str, *, path_roots: bool = True) -> bool:
     if path_roots and "/scripts/" in sf:
         return True
     basename = os.path.basename(sf)
-    if is_nextjs_pages_router_file(sf) or is_nextjs_pages_api_file(sf):
-        return True
-    if basename in _NEXTJS_CONVENTION_FILES:
-        return True
     if basename in _CONFIG_FILES:
         return True
     if is_nextjs_project_entry_file(sf):
+        return True
+    if (is_nextjs_pages_router_file(sf) or is_nextjs_pages_api_file(sf)) and (
+        not require_nextjs_project or is_nextjs_project_pages_file(sf)
+    ):
+        return True
+    if not require_nextjs_project and basename in _NEXTJS_CONVENTION_FILES:
         return True
     if site_generator_entry(sf) is not None:
         return True
@@ -888,8 +906,8 @@ def _load_entry_config_ast(path: str) -> tuple[bytes, object] | tuple[None, None
         return None, None
 
     try:
-        source = Path(path).read_bytes()
-    except OSError:
+        source = ecmascript_parser_bytes(Path(path).read_bytes())
+    except (OSError, UnicodeError):
         return None, None
 
     tree = _parse_entry_source(parser, source, path)
@@ -1873,6 +1891,8 @@ def _iter_entry_discoveries(
     project_root: str | None = None,
     workspace_inventory=None,
     exclude_folders=None,
+    *,
+    require_nextjs_project: bool = False,
 ) -> list[_TsEntryDiscovery]:
     discoveries: list[_TsEntryDiscovery] = []
 
@@ -1880,7 +1900,7 @@ def _iter_entry_discoveries(
         if (
             os.path.basename(tf) in _TS_ENTRY_FILES
             and not _shadowed_index(tf, ts_files)
-        ) or _is_ts_entry_or_infra(tf):
+        ) or _is_ts_entry_or_infra(tf, require_nextjs_project=require_nextjs_project):
             reason = "default-root"
             discoveries.append(
                 _TsEntryDiscovery(
@@ -2560,6 +2580,8 @@ def _discover_ts_reachability_entry_files(
     workspace_inventory=None,
     exclude_folders=None,
     include_dev_roots: bool = True,
+    *,
+    require_nextjs_project: bool = False,
 ) -> set[str]:
     exclude_root = _resolve_exclude_root(files, project_root)
     ts_files = {
@@ -2576,6 +2598,7 @@ def _discover_ts_reachability_entry_files(
         project_root=project_root,
         workspace_inventory=workspace_inventory,
         exclude_folders=exclude_folders,
+        require_nextjs_project=require_nextjs_project,
     )
     return {
         discovery.file
@@ -3011,11 +3034,12 @@ _MAX_TYPE_SCAN_BYTES = 2_000_000
 
 def _declares_type_export(path: str) -> bool:
     try:
-        if os.path.getsize(path) > _MAX_TYPE_SCAN_BYTES:
-            return True
-        text = Path(path).read_text(encoding="utf-8", errors="replace")
-    except OSError:
+        text = read_ecmascript_source_no_symlink(path, max_bytes=_MAX_TYPE_SCAN_BYTES)
+    except UnicodeError:
         return True
+    if text is None:
+        return True
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     return _TYPE_EXPORT_RE.search(_COMMENT_RE.sub("", text)) is not None
 
 
@@ -3286,6 +3310,7 @@ def find_dead_ts_files(
     source_read_edges=None,
     *,
     evidence_roots: bool = False,
+    framework_entry_points=(),
 ):
     exclude_root = _resolve_exclude_root(files, project_root)
     ts_files = set()
@@ -3321,6 +3346,7 @@ def find_dead_ts_files(
     entry_points.update(
         os.path.realpath(str(path)) for path in browser_entry_points or ()
     )
+    entry_points.update(framework_entry_points)
 
     def dead_files():
         dead = _dead_ts_file_set(ts_files, entry_points, norm_importers)
@@ -3360,6 +3386,7 @@ def find_dead_ts_files(
             norm_importers,
             dead_set,
         )
+        unevidenced.difference_update(framework_entry_points)
         dead_set |= unevidenced
 
     if dead_set and project_root:
@@ -3414,6 +3441,7 @@ def mark_source_data_ts_exports_consumed(
     browser_entry_points=None,
     raw_imports=None,
     monorepo_resolver=None,
+    framework_entry_points=(),
 ):
     """Source text consumers preserve exact public exports, not whole folders.
 
@@ -3454,7 +3482,7 @@ def mark_source_data_ts_exports_consumed(
         for record in imports:
             if record.get("type_only") or record.get("is_reexport"):
                 continue
-            target = resolve_ts_module(record["source"], importer, monorepo_resolver)
+            target = _resolve_ts_import(record, importer, monorepo_resolver)
             if target is None:
                 continue
             for name in record.get("names", ()):
@@ -3502,6 +3530,7 @@ def mark_source_data_ts_exports_consumed(
             workspace_inventory=workspace_inventory,
             browser_entry_points=browser_entry_points,
             source_read_edges=edges,
+            framework_entry_points=framework_entry_points,
         )
     }
     consumed_files = {target for target, consumers in edges.items() if consumers - dead}
@@ -3635,6 +3664,7 @@ def prune_dead_ts_import_consumers(
     browser_entry_points=None,
     monorepo_resolver=None,
     analysis_errors=None,
+    framework_entry_points=(),
 ):
     """Remove demand from closed ESM consumers outside the selected program.
 
@@ -3673,6 +3703,7 @@ def prune_dead_ts_import_consumers(
             project_root=project_root,
             workspace_inventory=workspace_inventory,
             browser_entry_points=browser_entry_points,
+            framework_entry_points=framework_entry_points,
         )
     }
     if not candidates or len(candidates) > 512:
@@ -3708,7 +3739,7 @@ def prune_dead_ts_import_consumers(
     for importer, imports in imports_by_file.items():
         for item in imports:
             specifier = item.get("source", "")
-            if resolve_ts_module(specifier, importer, monorepo_resolver) is None:
+            if _resolve_ts_import(item, importer, monorepo_resolver) is None:
                 tail = specifier.split("?", 1)[0].rsplit("/", 1)[-1].lstrip("#")
                 unresolved_names.add(Path(tail).stem)
 
@@ -3747,9 +3778,7 @@ def prune_dead_ts_import_consumers(
             continue
         if any(
             (
-                resolved := resolve_ts_module(
-                    item.get("source", ""), path, monorepo_resolver
-                )
+                resolved := _resolve_ts_import(item, path, monorepo_resolver)
             )
             is None
             or os.path.realpath(resolved) not in analyzed
@@ -3789,6 +3818,9 @@ def find_unused_ts_exports(
         workspace_inventory=workspace_inventory,
         exclude_folders=exclude_folders,
         include_dev_roots=False,
+        # The export surface requires a real Next project and route path.
+        # Filename-only roots remain available to file-liveness analysis.
+        require_nextjs_project=True,
     )
 
     api_surface = set()

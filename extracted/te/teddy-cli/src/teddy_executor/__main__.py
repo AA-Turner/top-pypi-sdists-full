@@ -440,15 +440,19 @@ def update(
         typer.echo("To apply prompt updates, run: teddy init prompts")
     elif experimental:
         typer.echo(f"A new experimental version {latest} is available.")
-        typer.echo("To upgrade, run: uv tool install teddy-cli --pre --force")
+        typer.echo("To upgrade, run: uv tool upgrade teddy-cli --prerelease allow")
         typer.echo("To apply prompt updates, run: teddy init prompts")
     else:
         typer.echo(f"A new version {latest} is available.")
-        # A pre-release install comes from PyPI with a dev version (--pre).
-        # `uv tool upgrade` cannot reliably move the tool off --pre back to
-        # stable, so force a reinstall from the default index instead.
+        # A pre-release install follows the pre-release channel recorded in
+        # its receipt, so a bare `uv tool upgrade` would overshoot to a newer
+        # dev release instead of the announced stable. `--prerelease disallow`
+        # lands on the stable and preserves the recorded install source that a
+        # forced reinstall discards.
         if is_prerelease(current):
-            typer.echo("To upgrade, run: uv tool install teddy-cli --force")
+            typer.echo(
+                "To upgrade, run: uv tool upgrade teddy-cli --prerelease disallow"
+            )
         else:
             typer.echo("To upgrade, run: uv tool upgrade teddy-cli")
         typer.echo("To apply prompt updates, run: teddy init prompts")
@@ -628,11 +632,17 @@ def execute(  # noqa: PLR0913
     Executes a Markdown plan file (from path or clipboard) and generates an execution report.
     """
     from teddy_executor.adapters.inbound.cli_helpers import (
+        create_failure_report,
         get_plan_content,
+        handle_interrupt,
         handle_report_output,
     )
+    from teddy_executor.adapters.inbound.interrupt_scope import interrupt_scope
     from teddy_executor.core.ports.inbound.plan_parser import InvalidPlanError
     from teddy_executor.core.ports.inbound.run_plan_use_case import IRunPlanUseCase
+    from teddy_executor.core.ports.outbound.quit_key_listener import IQuitKeyListener
+    from teddy_executor.core.ports.outbound.user_interactor import IUserInteractor
+    from teddy_executor.core.utils.interrupt_guard import InterruptGuard
 
     report: Optional[ExecutionReport] = None
     start_time = datetime.now(timezone.utc)
@@ -640,26 +650,49 @@ def execute(  # noqa: PLR0913
     container = get_container()
     _ensure_project_initialized(container)
     config_service = container.resolve(IConfigService)
+    interrupt_guard = container.resolve(InterruptGuard)
+    quit_listener = container.resolve(IQuitKeyListener)
+    system_env = container.resolve(ISystemEnvironment)
+    user_interactor = container.resolve(IUserInteractor)
 
     try:
-        final_plan_content = get_plan_content(plan_content, plan_file)
-        orchestrator = container.resolve(IRunPlanUseCase)
+        with interrupt_scope(interrupt_guard, quit_listener):
+            try:
+                final_plan_content = get_plan_content(plan_content, plan_file)
+                orchestrator = container.resolve(IRunPlanUseCase)
 
-        report = orchestrator.execute(
-            plan_content=final_plan_content,
-            plan_path=str(plan_file) if plan_file else None,
-            require_approval=not _resolve_yolo(yolo, config_service),
-            message=message,
+                report = orchestrator.execute(
+                    plan_content=final_plan_content,
+                    plan_path=str(plan_file) if plan_file else None,
+                    require_approval=not _resolve_yolo(yolo, config_service),
+                    message=message,
+                )
+
+            except (InvalidPlanError, NotImplementedError) as e:
+                report = create_failure_report(
+                    e, start_time, container, plan_content=final_plan_content
+                )
+
+            # A mid-execution press drains instead of raising, so the
+            # announcement cannot come from the exception path alone. A
+            # stateless run has no session to proceed in, so a terminal-attached
+            # press announces the message instead of asking for a reply.
+            if interrupt_guard.interrupted.is_set():
+                handle_interrupt(
+                    interrupt_guard,
+                    user_interactor,
+                    system_env,
+                    can_continue=False,
+                )
+
+            handle_report_output(container, report, no_copy)
+    except KeyboardInterrupt:
+        handle_interrupt(
+            interrupt_guard,
+            user_interactor,
+            system_env,
+            can_continue=False,
         )
-
-    except (InvalidPlanError, NotImplementedError) as e:
-        from teddy_executor.adapters.inbound.cli_helpers import create_failure_report
-
-        report = create_failure_report(
-            e, start_time, container, plan_content=final_plan_content
-        )
-
-    handle_report_output(container, report, no_copy)
 
 
 if __name__ == "__main__":

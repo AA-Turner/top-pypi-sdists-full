@@ -1,0 +1,122 @@
+from interchange.brep.Curves.BrepCurves import (
+    BrepCurve,
+    BrepEntity,
+    CircleCurve,
+    EllipseCurve,
+    IntersectCurve,
+    LineCurve,
+    NativeCurve,
+    NurbsCurve,
+)
+from interchange.brep.Topology.BrepModel import BrepModel
+from interchange.brep.Curves.BrepPcurves import (
+    BrepPcurve,
+    CirclePcurve,
+    LinePcurve,
+    NativePcurve,
+    NurbsPcurve,
+)
+from interchange.brep.Surfaces.BrepSurfaces import (
+    BrepSurface,
+    ConeSurface,
+    CylinderSurface,
+    NativeSurface,
+    NurbsSurface,
+    OffsetSurface,
+    PlaneSurface,
+    SphereSurface,
+    TorusSurface,
+)
+from interchange.brep.Topology.BrepTopology import (
+    BrepBody,
+    BrepCoedge,
+    BrepEdge,
+    BrepFace,
+    BrepFaceUse,
+    BrepLoop,
+    BrepRegion,
+    BrepShell,
+    BrepShellUse,
+    BrepVertex,
+    BrepWire,
+)
+from interchange.Compatibility.PythonCompat import BindCompatMut
+from interchange.Compatibility.PythonCompatBrepMethods import BindBrepMut
+
+BindCompatMut(
+    (
+        LineCurve,
+        CircleCurve,
+        EllipseCurve,
+        NurbsCurve,
+        IntersectCurve,
+        NativeCurve,
+        LinePcurve,
+        CirclePcurve,
+        NurbsPcurve,
+        NativePcurve,
+        PlaneSurface,
+        CylinderSurface,
+        ConeSurface,
+        SphereSurface,
+        TorusSurface,
+        NurbsSurface,
+        OffsetSurface,
+        NativeSurface,
+        BrepVertex,
+        BrepEdge,
+        BrepCoedge,
+        BrepLoop,
+        BrepWire,
+        BrepFace,
+        BrepFaceUse,
+        BrepShell,
+        BrepShellUse,
+        BrepRegion,
+        BrepBody,
+        BrepModel,
+    ),
+    {__name__: globals()},
+)
+BindBrepMut(BrepModel)
+
+# the public intersection curve name must remain available so existing integrations keep resolving the canonical implementation
+IntersectionCurve = IntersectCurve
+
+# brep consumers need one intentional historical public contract
+__all__ = (
+    "BrepBody",
+    "BrepCoedge",
+    "BrepCurve",
+    "BrepEdge",
+    "BrepEntity",
+    "BrepFace",
+    "BrepFaceUse",
+    "BrepLoop",
+    "BrepModel",
+    "BrepPcurve",
+    "BrepRegion",
+    "BrepShell",
+    "BrepShellUse",
+    "BrepSurface",
+    "BrepVertex",
+    "BrepWire",
+    "CircleCurve",
+    "CirclePcurve",
+    "ConeSurface",
+    "CylinderSurface",
+    "EllipseCurve",
+    "IntersectionCurve",
+    "LineCurve",
+    "LinePcurve",
+    "NativeCurve",
+    "NativePcurve",
+    "NativeSurface",
+    "NurbsCurve",
+    "NurbsPcurve",
+    "NurbsSurface",
+    "OffsetSurface",
+    "PlaneSurface",
+    "SphereSurface",
+    "TorusSurface",
+)

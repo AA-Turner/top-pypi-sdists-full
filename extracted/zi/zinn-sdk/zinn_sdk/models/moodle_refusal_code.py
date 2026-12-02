@@ -1,0 +1,19 @@
+from enum import StrEnum
+
+
+class MoodleRefusalCode(StrEnum):
+    BRANCH_PINNED = "BRANCH_PINNED"
+    DB_TOO_OLD = "DB_TOO_OLD"
+    NOT_ACTIVE = "NOT_ACTIVE"
+    NOT_CHECKED = "NOT_CHECKED"
+    NOT_MOODLE = "NOT_MOODLE"
+    NOT_OWN_FLEET = "NOT_OWN_FLEET"
+    PHP_TOO_OLD = "PHP_TOO_OLD"
+    PLUGIN_INCOMPATIBLE = "PLUGIN_INCOMPATIBLE"
+    REQUIREMENTS_UNKNOWN = "REQUIREMENTS_UNKNOWN"
+    TARGET_NOT_OFFERED = "TARGET_NOT_OFFERED"
+    UPGRADE_RUNNING = "UPGRADE_RUNNING"
+    UP_TO_DATE = "UP_TO_DATE"
+
+    def __str__(self) -> str:
+        return str(self.value)

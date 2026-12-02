@@ -1,1 +1,0 @@
-"""Tracker /issues resource package."""

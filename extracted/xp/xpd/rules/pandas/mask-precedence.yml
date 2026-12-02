@@ -1,0 +1,29 @@
+id: mask-precedence
+language: python
+severity: error
+message: The & and | operators bind tighter than comparisons, so this compares against a combined value. Put each comparison in parentheses, as in (df["a"] > 1) & (df["b"] < 3).
+rule:
+  kind: comparison_operator
+  has:
+    kind: binary_operator
+    has: { field: operator, regex: '^[&|]$' }
+    not: { nthChild: 1 }
+  not:
+    has: { field: operators, regex: ^(in|not in|is|is not)$ }
+  pattern: $CMP
+rewriters:
+  - id: split-and
+    rule:
+      pattern: $L & $R
+      inside: { kind: comparison_operator }
+    fix: $L) & ($R
+  - id: split-or
+    rule:
+      pattern: $L | $R
+      inside: { kind: comparison_operator }
+    fix: $L) | ($R
+transform:
+  SPLIT:
+    rewrite: { source: $CMP, rewriters: [split-and, split-or] }
+fix: ($SPLIT)
+metadata: { fix: unsafe }

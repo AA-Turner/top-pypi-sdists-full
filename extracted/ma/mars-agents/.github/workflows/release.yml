@@ -1,0 +1,544 @@
+name: Release
+
+# A tag pushed with the workflow token starts no workflow, so release-on-main.yml
+# dispatches this one with the tag; a tag pushed by hand starts it directly.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (vX.Y.Z or vX.Y.Z-rc.N)"
+        required: true
+        type: string
+
+env:
+  CARGO_TERM_COLOR: always
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+# One run per tag: a dispatch and a tag push for the same tag queue instead of
+# publishing side by side.
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  verify-provenance:
+    name: Verify release provenance
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+
+      - name: Verify tag provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! git rev-parse -q --verify "refs/tags/${RELEASE_TAG}^{commit}" >/dev/null; then
+            echo "::error::${RELEASE_TAG} is not a tag in this repository"
+            exit 1
+          fi
+
+          TAG_VERSION="${RELEASE_TAG#v}"
+          CARGO_VERSION=$(grep '^version' Cargo.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')
+          PYPROJECT_VERSION=$(grep '^version' pyproject.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')
+
+          if [[ "$TAG_VERSION" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-rc\.([0-9]+)$ ]]; then
+            PYPI_VERSION="${BASH_REMATCH[1]}rc${BASH_REMATCH[2]}"
+            RELEASE_KIND="rc"
+          elif [[ "$TAG_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            PYPI_VERSION="$TAG_VERSION"
+            RELEASE_KIND="stable"
+          else
+            echo "::error::Tag version ($TAG_VERSION) must be stable X.Y.Z or RC X.Y.Z-rc.N"
+            exit 1
+          fi
+
+          DEFAULT_BRANCH=$(git remote show origin | grep 'HEAD branch' | awk '{print $NF}')
+
+          if [[ "$TAG_VERSION" != "$CARGO_VERSION" ]]; then
+            echo "::error::Tag version ($TAG_VERSION) != Cargo.toml ($CARGO_VERSION)"
+            exit 1
+          fi
+
+          for manifest in crates/mars-schema/Cargo.toml crates/mars-schema-wasm/Cargo.toml; do
+            CRATE_VERSION=$(grep '^version' "$manifest" | head -1 | sed 's/.*"\(.*\)".*/\1/')
+            if [[ "$TAG_VERSION" != "$CRATE_VERSION" ]]; then
+              echo "::error::Tag version ($TAG_VERSION) != $manifest ($CRATE_VERSION)"
+              exit 1
+            fi
+          done
+
+          if [[ "$PYPI_VERSION" != "$PYPROJECT_VERSION" ]]; then
+            echo "::error::Expected pyproject.toml version $PYPI_VERSION for $RELEASE_KIND tag $TAG_VERSION, got $PYPROJECT_VERSION"
+            exit 1
+          fi
+
+          shopt -s nullglob
+          npm_packages=(npm/@meridian-flow/*/package.json)
+          shopt -u nullglob
+          if [[ "${#npm_packages[@]}" -eq 0 ]]; then
+            echo "::error::No npm package metadata found under npm/@meridian-flow/*/package.json"
+            exit 1
+          fi
+
+          for pkg in "${npm_packages[@]}"; do
+            pkg_version="$(jq -r '.version // empty' "${pkg}")"
+            if [[ "${pkg_version}" != "${TAG_VERSION}" ]]; then
+              echo "::error::${pkg} version (${pkg_version}) does not match release tag version (${TAG_VERSION})"
+              exit 1
+            fi
+
+            while IFS=$'\t' read -r dep_name dep_version; do
+              [[ -n "${dep_name}" ]] || continue
+              if [[ "${dep_version}" != "${TAG_VERSION}" ]]; then
+                echo "::error::${pkg} optional dependency ${dep_name} version (${dep_version}) does not match release tag version (${TAG_VERSION})"
+                exit 1
+              fi
+            done < <(jq -r '.optionalDependencies // {} | to_entries[] | "\(.key)\t\(.value)"' "${pkg}")
+
+            lock="${pkg%package.json}package-lock.json"
+            if [[ -f "${lock}" ]]; then
+              for lock_version in "$(jq -r '.version // empty' "${lock}")" "$(jq -r '.packages[""].version // empty' "${lock}")"; do
+                if [[ "${lock_version}" != "${TAG_VERSION}" ]]; then
+                  echo "::error::${lock} version (${lock_version}) does not match release tag version (${TAG_VERSION})"
+                  exit 1
+                fi
+              done
+            fi
+          done
+
+          escaped_tag_version="$(sed 's/[][\\.^$*+?(){}|/-]/\\&/g' <<<"${TAG_VERSION}")"
+          if ! grep -qE "^## \\[${escaped_tag_version}\\] - " CHANGELOG.md; then
+            echo "::error::CHANGELOG.md missing release section for ${TAG_VERSION} (expected '## [${TAG_VERSION}] - YYYY-MM-DD')"
+            exit 1
+          fi
+
+          RELEASE_SHA="$(git rev-parse HEAD)"
+          if ! git merge-base --is-ancestor "$RELEASE_SHA" "origin/$DEFAULT_BRANCH"; then
+            echo "::error::Tagged commit is not reachable from $DEFAULT_BRANCH"
+            exit 1
+          fi
+
+          COMMIT_MSG=$(git log -1 --format=%s "$RELEASE_SHA")
+          if [[ "$COMMIT_MSG" != "release: v$TAG_VERSION" ]]; then
+            echo "::error::Release commit message doesn't match expected format: release: v$TAG_VERSION"
+            exit 1
+          fi
+
+          echo "Provenance verified for v$TAG_VERSION ($RELEASE_KIND)"
+
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+            artifact: mars-linux-x64
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-latest
+            artifact: mars-linux-arm64
+          - target: aarch64-apple-darwin
+            runner: macos-latest
+            artifact: mars-darwin-arm64
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+            artifact: mars-darwin-x64
+          - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+            artifact: mars-windows-x64.exe
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Install Linux ARM64 cross toolchain
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+
+      - name: Build
+        if: matrix.target != 'aarch64-unknown-linux-gnu'
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Build (Linux ARM64)
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Strip binary
+        if: matrix.target != 'aarch64-unknown-linux-gnu' && !contains(matrix.target, 'windows')
+        run: strip target/${{ matrix.target }}/release/mars
+
+      - name: Strip binary (Linux ARM64)
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: aarch64-linux-gnu-strip target/${{ matrix.target }}/release/mars
+
+      - name: Rename binary
+        shell: bash
+        run: |
+          if [[ "${{ matrix.artifact }}" == *.exe ]]; then
+            cp target/${{ matrix.target }}/release/mars.exe ${{ matrix.artifact }}
+          else
+            cp target/${{ matrix.target }}/release/mars ${{ matrix.artifact }}
+          fi
+
+      - name: Smoke test (Windows)
+        if: contains(matrix.target, 'windows')
+        shell: pwsh
+        run: |
+          .\target\${{ matrix.target }}\release\mars.exe --version
+          $tmp = Join-Path $env:TEMP "mars-smoke-$([guid]::NewGuid())"
+          New-Item -ItemType Directory -Path $tmp | Out-Null
+          .\target\${{ matrix.target }}\release\mars.exe init --root $tmp
+          .\target\${{ matrix.target }}\release\mars.exe doctor --root $tmp
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.artifact }}
+
+  pypi-wheels:
+    name: Build PyPI wheels (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    env:
+      # crates.io downloads have intermittently failed with HTTP/2 framing
+      # errors ("[16] Error in the HTTP2 framing layer") during maturin's
+      # `cargo metadata`. Force HTTP/1.1 and raise the retry count. These are
+      # CARGO_*-prefixed, which maturin-action forwards into the manylinux
+      # build container automatically.
+      CARGO_HTTP_MULTIPLEXING: "false"
+      CARGO_NET_RETRY: "10"
+    strategy:
+      # Releases are infrequent and gated on full preflight (fmt/clippy/test/
+      # build) before the tag exists, so a wheel-leg failure here is an
+      # infra/network flake, never broken code. Don't cancel the sibling legs:
+      # cancellation buries the one real failure under "cancelled" noise and
+      # balloons the `gh run rerun --failed` surface (which re-runs cancelled
+      # jobs too). PyPI publish is gated on all legs regardless, so letting
+      # them finish costs only cheap CI minutes.
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+            artifact: wheels-linux-x64
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+            artifact: wheels-linux-arm64
+          - target: aarch64-apple-darwin
+            runner: macos-latest
+            artifact: wheels-darwin-arm64
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+            artifact: wheels-darwin-x64
+          - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+            artifact: wheels-windows-x64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Stage the user docs for the wheel
+        shell: bash
+        run: scripts/stage-user-docs.sh wheel-data/data/share/mars-agents/docs
+
+      - name: Build wheels
+        uses: PyO3/maturin-action@v1
+        with:
+          command: build
+          target: ${{ matrix.target }}
+          manylinux: auto
+          args: --release --out dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/*.whl
+
+  pypi-sdist:
+    name: Build PyPI sdist
+    runs-on: ubuntu-latest
+    env:
+      # Same crates.io HTTP/2 flake mitigation as pypi-wheels.
+      CARGO_HTTP_MULTIPLEXING: "false"
+      CARGO_NET_RETRY: "10"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Stage the user docs for the sdist
+        shell: bash
+        run: scripts/stage-user-docs.sh wheel-data/data/share/mars-agents/docs
+
+      - name: Build sdist
+        uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+
+  pypi-publish:
+    name: Publish PyPI
+    needs: [pypi-wheels, pypi-sdist, verify-provenance]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: wheels-*
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          name: sdist
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
+          # Make the publish rerunnable. If a prior attempt uploaded some files
+          # for this version (or a sibling channel split a release), `gh run
+          # rerun --failed` should complete cleanly instead of erroring on
+          # already-present artifacts. Matches the already-published guards npm
+          # and cargo publish already have.
+          skip-existing: true
+
+  github-release:
+    name: GitHub Release
+    needs: [build, verify-provenance]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Derive release metadata
+        id: release_meta
+        run: |
+          TAG_VERSION="${RELEASE_TAG#v}"
+          if [[ "$TAG_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$TAG_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Unsupported tag format: ${RELEASE_TAG}"
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts/
+          merge-multiple: true
+
+      - name: Extract release notes
+        run: |
+          TAG_VERSION="${RELEASE_TAG#v}"
+          python3 scripts/changelog-notes.py extract \
+            --version "${TAG_VERSION}" > "${RUNNER_TEMP}/release-notes.md"
+
+      - name: Create release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          prerelease: ${{ steps.release_meta.outputs.prerelease }}
+          body_path: ${{ runner.temp }}/release-notes.md
+          files: artifacts/mars-*
+
+  npm-publish:
+    name: Publish npm packages
+    needs: [build, verify-provenance]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "lts/*"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Ensure npm supports trusted publishing
+        run: |
+          # npm 12.0.0 omits sigstore from its published bundle (npm/cli#9722).
+          # Keep provenance publishing on the latest verified npm 11 release.
+          npm install -g npm@11.18.0
+          npm --version
+          test -f "$(npm root -g)/npm/node_modules/sigstore/package.json"
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts/
+          pattern: mars-*
+          merge-multiple: true
+
+      - name: Derive release metadata
+        id: release_meta
+        run: |
+          TAG_VERSION="${RELEASE_TAG#v}"
+          echo "version=${TAG_VERSION}" >> "$GITHUB_OUTPUT"
+          if [[ "$TAG_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then
+            echo "npm_dist_tag=rc" >> "$GITHUB_OUTPUT"
+            echo "release_kind=rc" >> "$GITHUB_OUTPUT"
+          elif [[ "$TAG_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "npm_dist_tag=latest" >> "$GITHUB_OUTPUT"
+            echo "release_kind=stable" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Unsupported tag format: ${RELEASE_TAG}"
+            exit 1
+          fi
+
+      - name: Verify tag matches Cargo.toml
+        run: |
+          CARGO_VERSION=$(grep '^version' Cargo.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')
+          TAG_VERSION=${{ steps.release_meta.outputs.version }}
+          if [ "$CARGO_VERSION" != "$TAG_VERSION" ]; then
+            echo "::error::Tag version ($TAG_VERSION) does not match Cargo.toml ($CARGO_VERSION)"
+            exit 1
+          fi
+
+      - name: Prepare and publish platform packages
+        run: |
+          VERSION=${{ steps.release_meta.outputs.version }}
+          NPM_DIST_TAG=${{ steps.release_meta.outputs.npm_dist_tag }}
+
+          publish_platform() {
+            local pkg_dir=$1
+            local binary=$2
+            local pkg_name
+            pkg_name=$(node -e "console.log(require('./$pkg_dir/package.json').name)")
+
+            # Skip if already published (idempotent on re-run)
+            if npm view "$pkg_name@$VERSION" version >/dev/null 2>&1; then
+              echo "Skipping $pkg_name@$VERSION — already published"
+              return 0
+            fi
+
+            (
+              cd "$pkg_dir"
+              npm version "$VERSION" --no-git-tag-version --allow-same-version
+              "$GITHUB_WORKSPACE/scripts/stage-user-docs.sh" docs
+              test -f docs/README.md
+              if [[ "$binary" == *.exe ]]; then
+                cp "$GITHUB_WORKSPACE/artifacts/$binary" mars.exe
+              else
+                cp "$GITHUB_WORKSPACE/artifacts/$binary" mars
+                chmod +x mars
+              fi
+              npm publish --provenance --access public --tag "$NPM_DIST_TAG"
+            )
+          }
+
+          publish_platform npm/@meridian-flow/mars-agents-linux-x64 mars-linux-x64
+          publish_platform npm/@meridian-flow/mars-agents-linux-arm64 mars-linux-arm64
+          publish_platform npm/@meridian-flow/mars-agents-darwin-arm64 mars-darwin-arm64
+          publish_platform npm/@meridian-flow/mars-agents-darwin-x64 mars-darwin-x64
+          publish_platform npm/@meridian-flow/mars-agents-win32-x64 mars-windows-x64.exe
+
+      - name: Publish CLI stub package
+        run: |
+          VERSION=${{ steps.release_meta.outputs.version }}
+          NPM_DIST_TAG=${{ steps.release_meta.outputs.npm_dist_tag }}
+
+          # Skip if already published
+          if npm view "@meridian-flow/mars-agents@$VERSION" version >/dev/null 2>&1; then
+            echo "Skipping @meridian-flow/mars-agents@$VERSION — already published"
+            exit 0
+          fi
+
+          (
+            cd npm/@meridian-flow/mars-agents
+            node -e "
+              const pkg = require('./package.json');
+              pkg.version = '$VERSION';
+              for (const dep of Object.keys(pkg.optionalDependencies || {})) {
+                pkg.optionalDependencies[dep] = '$VERSION';
+              }
+              require('fs').writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
+            "
+            npm publish --provenance --access public --tag "$NPM_DIST_TAG"
+          )
+
+      - name: Build and publish schema package
+        run: |
+          VERSION=${{ steps.release_meta.outputs.version }}
+          NPM_DIST_TAG=${{ steps.release_meta.outputs.npm_dist_tag }}
+
+          # Skip if already published
+          if npm view "@meridian-flow/mars-schema@$VERSION" version >/dev/null 2>&1; then
+            echo "Skipping @meridian-flow/mars-schema@$VERSION — already published"
+            exit 0
+          fi
+
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --locked --version 0.2.122
+          npm --prefix npm/@meridian-flow/mars-schema version "$VERSION" --no-git-tag-version --allow-same-version
+          npm --prefix npm/@meridian-flow/mars-schema run build
+          npm publish npm/@meridian-flow/mars-schema --provenance --access public --tag "$NPM_DIST_TAG"
+
+  cargo-publish:
+    name: Publish crate
+    needs: [build, verify-provenance]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Publish to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          publish_stderr="$(mktemp)"
+          trap 'rm -f "${publish_stderr}"' EXIT
+
+          publish_crate() {
+            local package="$1"
+            : >"${publish_stderr}"
+            if cargo publish --locked -p "${package}" 2> >(tee "${publish_stderr}" >&2); then
+              return 0
+            fi
+            if grep -Eiq 'already (uploaded|published)|already exists' "${publish_stderr}"; then
+              echo "::notice::${package} version already published on crates.io; continuing."
+              return 0
+            fi
+            echo "::error::cargo publish failed for ${package} with an unexpected error."
+            cat "${publish_stderr}" >&2
+            return 1
+          }
+
+          publish_crate mars-schema
+          publish_crate mars-agents

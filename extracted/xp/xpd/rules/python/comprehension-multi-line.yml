@@ -1,0 +1,11 @@
+id: comprehension-multi-line
+language: python
+severity: warning
+message: This comprehension runs over more than one line. Write a loop, or give the expression for one item a name and a function.
+rule:
+  any:
+    - kind: dictionary_comprehension
+    - kind: list_comprehension
+    - kind: set_comprehension
+    - kind: generator_expression
+  regex: "\n"

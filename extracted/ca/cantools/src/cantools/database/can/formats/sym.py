@@ -8,6 +8,7 @@ from collections.abc import Callable
 from itertools import groupby
 from typing import TYPE_CHECKING
 
+import textparser
 from textparser import (
     MISMATCH,
     Any,
@@ -35,7 +36,7 @@ from ...utils import (
 from ..internal_database import InternalDatabase
 from ..message import Message
 from ..signal import Signal
-from .utils import num
+from .utils import num, parse_int
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -235,7 +236,8 @@ class SymParser60(Parser):
                                               sig_default,
                                               sig_long_name,
                                               sig_enum,
-                                              sig_places)),
+                                              sig_places,
+                                              sig_spn)),
                             Optional('COMMENT'))
 
         symbol = Sequence('[', Any(), ']',
@@ -318,7 +320,7 @@ def _load_enums(tokens):
     return all_enums
 
 
-def _load_signal_type_and_length(type_, tokens, enums):
+def _load_signal_type_and_length(name, type_, tokens, enums):
     # Default values.
     is_signed = False
     is_float = False
@@ -327,11 +329,17 @@ def _load_signal_type_and_length(type_, tokens, enums):
     minimum = None
     maximum = None
 
+    def length_from_tokens():
+        if not tokens:
+            raise ParseError(f"Missing length of signal '{name}'.")
+
+        return parse_int(tokens[0], f"the length of signal '{name}'")
+
     if type_ == 'signed':
         is_signed = True
-        length = int(tokens[0])
+        length = length_from_tokens()
     elif type_ == 'unsigned':
-        length = int(tokens[0])
+        length = length_from_tokens()
     elif type_ == 'float':
         is_float = True
         length = 32
@@ -348,10 +356,10 @@ def _load_signal_type_and_length(type_, tokens, enums):
         length = 8
     elif type_ in ['string', 'raw']:
         # As unsigned integer for now.
-        length = int(tokens[0])
+        length = length_from_tokens()
     else:
         # Enum. As unsigned integer for now.
-        length = int(tokens[0])
+        length = length_from_tokens()
         enum = _get_enum(enums, type_)
 
     return is_signed, is_float, length, enum, minimum, maximum
@@ -378,7 +386,7 @@ def _load_signal_attributes(tokens, enum, enums, minimum, maximum, spn):
             elif key == '/e:':
                 enum = _get_enum(enums, value)
             elif key == '/spn:':
-                spn = int(value)
+                spn = parse_int(value, 'the SPN')
             else:
                 LOGGER.debug("Ignoring unsupported message attribute '%s'.", key)
         elif item.startswith('/u:"'):
@@ -404,7 +412,8 @@ def _load_signal(tokens, enums):
      length,
      enum,
      minimum,
-     maximum) = _load_signal_type_and_length(tokens[3],
+     maximum) = _load_signal_type_and_length(name,
+                                             tokens[3],
                                              tokens[4],
                                              enums)
 
@@ -462,8 +471,14 @@ def _load_message_signal(tokens,
                          signals,
                          multiplexer_signal,
                          multiplexer_ids):
-    signal = signals[tokens[2]]
-    start = int(tokens[3])
+    name = tokens[2]
+
+    try:
+        signal = signals[name]
+    except KeyError:
+        raise ParseError(f"Signal '{name}' is not defined.") from None
+
+    start = parse_int(tokens[3], f"the start bit of signal '{name}'")
     start = _convert_start(start, signal.byte_order)
 
     conversion = BaseConversion.factory(
@@ -501,7 +516,7 @@ def _load_message_variable(tokens,
     # Default values.
     name = tokens[2]
     byte_order = 'little_endian'
-    start = int(tokens[4])
+    start = parse_int(tokens[4], f"the start bit of variable '{name}'")
     comment = None
     spn = None
 
@@ -511,7 +526,8 @@ def _load_message_variable(tokens,
      length,
      enum,
      minimum,
-     maximum) = _load_signal_type_and_length(tokens[3],
+     maximum) = _load_signal_type_and_length(name,
+                                             tokens[3],
                                              [tokens[6]],
                                              enums)
 
@@ -589,7 +605,9 @@ def _load_muxed_message_signals(message_tokens,
             base = 16
             mux_id = mux_id[:-1]
 
-        return [int(mux_id, base=base)]
+        return [parse_int(mux_id,
+                          f"the multiplexer value of '{mux_tokens[2]}'",
+                          base)]
 
     mux_tokens = message_tokens[3]['Mux'][0]
     multiplexer_signal = mux_tokens[2]
@@ -597,7 +615,8 @@ def _load_muxed_message_signals(message_tokens,
         byte_order = 'big_endian'
     else:
         byte_order = 'little_endian'
-    start = int(mux_tokens[3])
+    start = parse_int(mux_tokens[3],
+                      f"the start bit of multiplexer '{multiplexer_signal}'")
     start = _convert_start(start, byte_order)
     if mux_tokens[8]:
         comment = _load_comment(mux_tokens[8][0])
@@ -606,7 +625,9 @@ def _load_muxed_message_signals(message_tokens,
     result = [
         Signal(name=multiplexer_signal,
                start=start,
-               length=int(mux_tokens[5]),
+               length=parse_int(
+                   mux_tokens[5],
+                   f"the length of multiplexer '{multiplexer_signal}'"),
                byte_order=byte_order,
                is_multiplexer=True,
                comment=comment,
@@ -622,7 +643,13 @@ def _load_muxed_message_signals(message_tokens,
 
     for tokens in message_section_tokens:
         if tokens[1] == message_tokens[1] and tokens != message_tokens:
-            mux_tokens = tokens[3]['Mux'][0]
+            try:
+                mux_tokens = tokens[3]['Mux'][0]
+            except KeyError:
+                raise ParseError(
+                    f"Missing Mux entry in a definition of the multiplexed "
+                    f"message '{tokens[1]}'.") from None
+
             multiplexer_ids = get_mutliplexer_ids(mux_tokens)
             result += _load_message_signals_inner(tokens,
                                                   signals,
@@ -667,14 +694,16 @@ def _get_senders(section_name: str) -> list[str]:
     elif section_name == '{SENDRECEIVE}':
         return [SEND_MESSAGE_SENDER, RECEIVE_MESSAGE_SENDER]
     else:
-        raise ValueError(f'Unexpected message section named {section_name}')
+        raise ParseError(f'Unexpected message section named {section_name}')
 
 
 def _load_message_length(message_tokens, message_section_tokens):
+    name = message_tokens[1]
     length = 8
 
     if 'Len' in message_tokens[3]:
-        length = int(message_tokens[3]['Len'][0][2])
+        length = parse_int(message_tokens[3]['Len'][0][2],
+                           f"the length of message '{name}'")
 
     if not _is_multiplexed(message_tokens):
         return length
@@ -685,7 +714,9 @@ def _load_message_length(message_tokens, message_section_tokens):
         if (tokens[1] == message_tokens[1]
                 and 'ID' not in tokens[3]
                 and 'Len' in tokens[3]):
-            length = max(length, int(tokens[3]['Len'][0][2]))
+            length = max(length,
+                         parse_int(tokens[3]['Len'][0][2],
+                                   f"the length of message '{name}'"))
 
     return length
 
@@ -735,8 +766,10 @@ def _load_message(frame_id,
 
 
 def _parse_message_frame_ids(message):
+    name = message[1]
+
     def to_int(string):
-        return int(string, 16)
+        return parse_int(string, f"the frame id of message '{name}'", 16)
 
     def is_extended_frame(string, type_str):
         # Length of 9 includes terminating 'h' for hex
@@ -811,14 +844,76 @@ def _get_enum_name(signal: Signal) -> str:
     """
     return f'{_get_signal_name(signal).replace(" ", "_").replace("/", "_")[:MAX_SIGNAL_NAME_LENGTH - 1]}E'
 
-def _dump_choice(signal: Signal) -> str:
+class _SymSignals:
+    """Decides where each signal of a database is defined in a SYM file.
+
+    {SIGNALS} holds one definition per signal name, which every message
+    refers to with a Sig= line. Signals sharing that name but differing
+    in type, length, scaling, choices etc. are written as Var= lines in
+    their message instead, so they keep their own definition.
+
+    """
+
+    def __init__(self, database: InternalDatabase,
+                 sort_signals: Callable[[list[Signal]], list[Signal]] | None) -> None:
+        self.shared: dict[str, Signal] = {}
+        self._variables: set[int] = set()
+        self._enum_names: dict[int, str] = {}
+        self._enums: dict[str, Signal] = {}
+
+        for message in database.messages:
+            signals = sort_signals(message.signals) if sort_signals else message.signals
+
+            for signal in signals:
+                name = _get_signal_name(signal)
+                shared = self.shared.setdefault(name, signal)
+
+                if signal is not shared and not _same_definition(signal, shared):
+                    self._variables.add(id(signal))
+
+                if signal.choices:
+                    self._enum_names[id(signal)] = _get_unique_enum_name(
+                        signal, self._enums)
+
+    def is_variable(self, signal: Signal) -> bool:
+        return id(signal) in self._variables
+
+    def enum_name(self, signal: Signal) -> str:
+        return self._enum_names[id(signal)]
+
+    def enums(self) -> dict[str, Signal]:
+        """Returns a signal with the choices of each enum, by enum name."""
+        return self._enums
+
+
+def _same_definition(signal: Signal, other: Signal) -> bool:
+    return (_dump_signal_type(signal) == _dump_signal_type(other)
+            and _dump_signal_attributes(signal, '') == _dump_signal_attributes(other, '')
+            and signal.choices == other.choices)
+
+
+def _get_unique_enum_name(signal: Signal, enum_choices: dict[str, Signal]) -> str:
+    """Returns the name of the enum to use for the choices of a signal. Signals
+    with equal choices share an enum, and differing choices get differing
+    enum names.
+
+    """
+    enum_name = _get_enum_name(signal)
+    suffix = 1
+    while (other := enum_choices.setdefault(enum_name, signal)) is not signal:
+        if other.choices == signal.choices:
+            break
+        suffix += 1
+        enum_name = (_get_enum_name(signal)[:MAX_SIGNAL_NAME_LENGTH - len(str(suffix))]
+                     + str(suffix))
+    return enum_name
+
+
+def _dump_choice(enum_name: str, signal: Signal) -> str:
     # Example:
     # Enum=DPF_Actv_Options(0="notActive", 1="active", 2="rgnrtnNddAtmtcllyInttdActvRgnrt", 3="notAvailable")
-    if not signal.choices:
-        return ''
-
-    enum_str = f'Enum={_get_enum_name(signal)}('
-    for choice_count, (choice_number, choice_value) in enumerate(signal.choices.items()):
+    enum_str = f'Enum={enum_name}('
+    for choice_count, (choice_number, choice_value) in enumerate((signal.choices or {}).items()):
         if choice_count % 10 == 0 and choice_count != 0:
             enum_str += ',\n'
         elif choice_count > 0:
@@ -827,17 +922,9 @@ def _dump_choice(signal: Signal) -> str:
     enum_str += ')'
     return enum_str
 
-def _dump_choices(database: InternalDatabase) -> str:
-    choices = []
-    # SYM requires unique signals
-    generated_signals = set()
-    for message in database.messages:
-        for signal in message.signals:
-            if signal.name not in generated_signals:
-                generated_signals.add(signal.name)
-                new_choice = _dump_choice(signal)
-                if new_choice:
-                    choices.append(new_choice)
+def _dump_choices(sym_signals: _SymSignals) -> str:
+    choices = [_dump_choice(enum_name, signal)
+               for enum_name, signal in sym_signals.enums().items()]
 
     if choices:
         return '{ENUMS}\n' + '\n'.join(choices)
@@ -863,12 +950,14 @@ def _dump_comment(comment: str) -> str:
     # comment (allowed in DBC, KCD and ARXML) are written as spaces.
     return ' // ' + re.sub(r'\r\n?|\n', ' ', comment)
 
-def _dump_signal(signal: Signal) -> str:
-    # Example:
-    # Sig=alt_current unsigned 16 /u:A /f:0.05 /o:-1600 /max:1676.75 /d:0 // Alternator Current
-    signal_str = f'Sig="{_get_signal_name(signal)}" {_get_signal_type(signal)} {signal.length}'
+def _dump_signal_type(signal: Signal) -> str:
+    type_str = f'{_get_signal_type(signal)} {signal.length}'
     if signal.byte_order == 'big_endian':
-        signal_str += ' -m'
+        type_str += ' -m'
+    return type_str
+
+def _dump_signal_attributes(signal: Signal, enum_name: str) -> str:
+    signal_str = ''
     if signal.unit:
         signal_str += f' /u:"{signal.unit}"'
     if signal.conversion.scale != 1:
@@ -882,32 +971,40 @@ def _dump_signal(signal: Signal) -> str:
     if signal.spn and signal.spn != 0:
         signal_str += f' /spn:{signal.spn}'
     if signal.choices:
-        signal_str += f' /e:{_get_enum_name(signal)}'
+        signal_str += f' /e:{enum_name}'
     if signal.comment:
         signal_str += _dump_comment(signal.comment)
 
     return signal_str
 
-def _dump_signals(database: InternalDatabase, sort_signals: Callable[[list[Signal]], list[Signal]] | None) -> str:
-    signal_dumps = []
-    # SYM requires unique signals
-    generated_signals = set()
-    for message in database.messages:
-        if sort_signals:
-            signals = sort_signals(message.signals)
-        else:
-            signals = message.signals
-        for signal in signals:
-            if signal.name not in generated_signals:
-                generated_signals.add(signal.name)
-                signal_dumps.append(_dump_signal(signal))
+def _dump_signal(signal: Signal, sym_signals: _SymSignals) -> str:
+    # Example:
+    # Sig=alt_current unsigned 16 /u:A /f:0.05 /o:-1600 /max:1676.75 /d:0 // Alternator Current
+    enum_name = sym_signals.enum_name(signal) if signal.choices else ''
+    return (f'Sig="{_get_signal_name(signal)}" {_dump_signal_type(signal)}'
+            + _dump_signal_attributes(signal, enum_name))
+
+def _dump_variable(signal: Signal, sym_signals: _SymSignals) -> str:
+    # Example:
+    # Var=alt_current unsigned 0,16 /u:A /f:0.05 /o:-1600
+    enum_name = sym_signals.enum_name(signal) if signal.choices else ''
+    variable_str = (f'Var="{_get_signal_name(signal)}" {_get_signal_type(signal)} '
+                    f'{_convert_start(signal.start, signal.byte_order)},{signal.length}')
+    if signal.byte_order == 'big_endian':
+        variable_str += ' -m'
+    return variable_str + _dump_signal_attributes(signal, enum_name)
+
+def _dump_signals(sym_signals: _SymSignals) -> str:
+    signal_dumps = [_dump_signal(signal, sym_signals)
+                    for signal in sym_signals.shared.values()]
 
     if signal_dumps:
         return '{SIGNALS}\n' + '\n'.join(signal_dumps)
     else:
         return ''
 
-def _dump_message(message: Message, signals: list[Signal], min_frame_id: int | None, max_frame_id: int | None = None,
+def _dump_message(message: Message, signals: list[Signal], sym_signals: _SymSignals,
+                  min_frame_id: int | None, max_frame_id: int | None = None,
                   multiplexer_id: int | None = None, multiplexer_signal: Signal | None = None) -> str:
     # Example:
     # [TestMessage]
@@ -959,10 +1056,13 @@ def _dump_message(message: Message, signals: list[Signal], min_frame_id: int | N
             mux_str = mux_str.rstrip() + _dump_comment(multiplexer_signal.comment)
         message_str += mux_str + '\n'
     for signal in signals:
-        message_str += f'Sig="{_get_signal_name(signal)}" {_convert_start(signal.start, signal.byte_order)}\n'
+        if sym_signals.is_variable(signal):
+            message_str += _dump_variable(signal, sym_signals) + '\n'
+        else:
+            message_str += f'Sig="{_get_signal_name(signal)}" {_convert_start(signal.start, signal.byte_order)}\n'
     return message_str
 
-def _dump_messages(database: InternalDatabase) -> str:
+def _dump_messages(database: InternalDatabase, sym_signals: _SymSignals) -> str:
     # The loader reads one Mux= signal per message, so independent or
     # nested multiplexers would load back as a different message.
     for message in database.messages:
@@ -1006,11 +1106,11 @@ def _dump_messages(database: InternalDatabase) -> str:
                     signal_name, multiplexed_signals = next(iter(signal_tree_signal.items()))
                     is_first_message = True
                     for multiplexer_id, signals_for_multiplexer in multiplexed_signals.items():
-                        message_dumps.append(_dump_message(message, [message.get_signal_by_name(s) for s in signals_for_multiplexer] + [message.get_signal_by_name(s) for s in non_multiplexed_signals],
+                        message_dumps.append(_dump_message(message, [message.get_signal_by_name(s) for s in signals_for_multiplexer] + [message.get_signal_by_name(s) for s in non_multiplexed_signals], sym_signals,
                                                            min_frame_id if is_first_message else None, max_frame_id, multiplexer_id, message.get_signal_by_name(signal_name)))
                         is_first_message = False
         else:
-            message_dumps.append(_dump_message(message, message.signals, min_frame_id, max_frame_id))
+            message_dumps.append(_dump_message(message, message.signals, sym_signals, min_frame_id, max_frame_id))
 
         if message.senders == [SEND_MESSAGE_SENDER]:
             send_messages.extend(message_dumps)
@@ -1038,9 +1138,10 @@ def dump_string(database: InternalDatabase, *, sort_signals:type_sort_signals=SO
     sym_str = 'FormatVersion=6.0 // Do not edit this line!\n'
     sym_str += 'Title="SYM Database"\n\n'
 
-    sym_str += _dump_choices(database) + '\n\n'
-    sym_str += _dump_signals(database, sort_signals) + '\n\n'
-    sym_str += _dump_messages(database)
+    sym_signals = _SymSignals(database, sort_signals)
+    sym_str += _dump_choices(sym_signals) + '\n\n'
+    sym_str += _dump_signals(sym_signals) + '\n\n'
+    sym_str += _dump_messages(database, sym_signals)
 
     return sym_str
 
@@ -1052,7 +1153,10 @@ def load_string(string:str, strict:bool=True, sort_signals:type_sort_signals=sor
     if not re.search('^FormatVersion=6.0', string, re.MULTILINE):
         raise ParseError('Only SYM version 6.0 is supported.')
 
-    tokens = SymParser60().parse(string)
+    try:
+        tokens = SymParser60().parse(string)
+    except (TokenizeError, textparser.ParseError) as e:
+        raise ParseError(str(e)) from e
 
     version = _load_version(tokens)
     enums = _load_enums(tokens)

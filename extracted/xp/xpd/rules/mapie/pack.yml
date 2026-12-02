@@ -1,0 +1,8 @@
+defaultCategory: evaluation
+workflows: [modeling]
+categoryPrefixes:
+  mapie.exchangeability_testing: statistics
+  mapie.subsample: statistics
+
+aliases:
+  np: numpy

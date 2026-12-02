@@ -1,0 +1,511 @@
+---
+name: Test, Build and Publish docker image
+run-name: Docker Build for ${{ github.actor }} on branch ${{ github.ref_name }}
+
+env:
+  DEFAULT_PYTHON_VERSION: '3.11'
+  PYTHON_VERSIONS: '["3.11", "3.12", "3.13", "3.14"]'
+  MISE_LOCKED: '1'
+  # Each platform entry includes the docker platform and the corresponding GitHub runner
+  # Update UBUNTU_VERSION below to change all runners at once
+  UBUNTU_VERSION: '24.04'
+  PLATFORMS: '[{"platform": "linux/amd64", "runner": "ubuntu-24.04"}, {"platform": "linux/arm64", "runner": "ubuntu-24.04-arm"}]'
+
+concurrency:
+  group: '${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}'
+  cancel-in-progress: true
+
+on:
+  push:
+    branches:
+      - master
+      - main
+      - test/*
+
+  release:
+    types: [created]
+
+  pull_request:
+
+jobs:
+  setup:
+    name: setup build matrix
+    # NOTE: Update this runner and UBUNTU_VERSION together when changing Ubuntu version
+    runs-on: ubuntu-24.04
+    outputs:
+      python-versions: ${{ steps.set-matrix.outputs.python-versions }}
+      platforms: ${{ steps.set-matrix.outputs.platforms }}
+      runner: ${{ steps.set-matrix.outputs.runner }}
+      default-python-version: ${{ steps.set-matrix.outputs.default-python-version }}
+      default-image-name: ${{ steps.set-matrix.outputs.default-image-name }}
+    steps:
+      - id: set-matrix
+        run: |
+          # All outputs in a single grouped redirect
+          {
+            echo "runner=ubuntu-${{ env.UBUNTU_VERSION }}"
+            echo "default-python-version=${{ env.DEFAULT_PYTHON_VERSION }}"
+            echo "default-image-name=kapitan"
+
+            # JSON values need heredoc to handle embedded quotes
+            echo 'python-versions<<EOF'
+            echo '${{ env.PYTHON_VERSIONS }}'
+            echo 'EOF'
+
+            echo 'platforms<<EOF'
+            echo '${{ env.PLATFORMS }}'
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+  check-changes:
+    name: detect code changes
+    runs-on: ubuntu-24.04
+    outputs:
+      has-docs-changes: ${{ steps.filter.outputs.docs }}
+      # On a release event the tag rides on top of master, so paths-filter diffs an
+      # empty range (master...tag) and reports no code changes. Force-enable the code
+      # path on releases so the docker build/push and multi-arch manifest always run.
+      has-code-changes: ${{ steps.filter.outputs.code == 'true' || github.event_name == 'release' }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v4.0.1
+        id: filter
+        with:
+          predicate-quantifier: 'every'
+          filters: .github/filters/filters.yml
+
+  version-info:
+    name: compute package version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.compute.outputs.version }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          # Tags are required for uv-dynamic-versioning to compute distance
+          # from the latest release.
+          fetch-depth: 0
+          filter: blob:none
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - id: compute
+        # Invoke the same tool the build backend uses, so the resolved version
+        # matches what an unbypassed build would have produced.
+        run: |
+          VERSION=$(uvx uv-dynamic-versioning)
+          echo "Computed version: ${VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+  precommit:
+    name: precommit checks
+    needs: [setup, check-changes]
+    runs-on: ${{ needs.setup.outputs.runner }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        if: needs.check-changes.outputs.has-code-changes == 'true'
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        if: needs.check-changes.outputs.has-code-changes == 'true'
+      - uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
+        if: needs.check-changes.outputs.has-code-changes == 'true'
+
+  test:
+    name: python ${{ matrix.python-version }} tests
+    needs: [setup, check-changes]
+    runs-on: ${{ needs.setup.outputs.runner }}
+    env:
+      VAULT_ADDR: http://localhost:8200
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ${{ fromJson(needs.setup.outputs.python-versions) }}
+    steps:
+      - name: Checkout kapitan recursively
+        if: needs.check-changes.outputs.has-code-changes == 'true'
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: recursive
+      - name: Set up Python ${{ matrix.python-version }}
+        if: needs.check-changes.outputs.has-code-changes == 'true'
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Set up mise toolchain
+        uses: jdx/mise-action@6d1e696aa24c1aa1bcc1adea0212707c71ab78a8 # v3.6.1
+      - name: Install libraries dependencies
+        if: needs.check-changes.outputs.has-code-changes == 'true'
+        run: |
+          mise exec -- uv sync --locked --all-extras --dev
+
+      - name: Verify external tools
+        if: needs.check-changes.outputs.has-code-changes == 'true'
+        run: |
+          mise exec -- helm version --short
+          mise exec -- kustomize version
+          mise exec -- cue version
+
+      - name: Start Vault dev server for tests
+        if: needs.check-changes.outputs.has-code-changes == 'true'
+        run: |
+          docker run -d --name vault-ci \
+            --cap-add IPC_LOCK \
+            -e SKIP_SETCAP=1 \
+            -e VAULT_DEV_ROOT_TOKEN_ID=root \
+            -e VAULT_DEV_LISTEN_ADDRESS=0.0.0.0:8200 \
+            -p 8200:8200 \
+            hashicorp/vault server -dev
+          # Wait for Vault to be ready
+          for _ in $(seq 1 30); do
+            if curl -sf http://localhost:8200/v1/sys/health | grep -q '"initialized":true'; then
+              echo "Vault is ready"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Vault failed to start"
+          docker logs vault-ci
+          exit 1
+
+      - name: Run pytest
+        if: needs.check-changes.outputs.has-code-changes == 'true'
+        uses: pavelzw/pytest-action@510c5e90c360a185039bea56ce8b3e7e51a16507 # v2.2.0
+        with:
+          verbose: true
+          emoji: false
+          job-summary: true
+          # pytest-xdist has known hangs/crashes on Python 3.14 (issue #1289/#1313);
+          # run serially on 3.14 until upstream fix is available.
+          custom-pytest: ${{ matrix.python-version == '3.14' && 'mise exec -- uv run pytest' || 'mise exec -- uv run pytest -n auto' }}
+          custom-arguments: '-q'
+          click-to-expand: true
+          report-title: 'Kapitan tests'
+
+  build:
+    name: build ${{ matrix.platform.platform }} image using python ${{ matrix.python-version }}
+    needs: [setup, precommit, test, check-changes, version-info]
+    runs-on: ${{ matrix.platform.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJson(needs.setup.outputs.platforms) }}
+        python-version: ${{ fromJson(needs.setup.outputs.python-versions) }}
+    steps:
+      - name: Checkout kapitan recursively
+        if: needs.check-changes.outputs.has-code-changes == 'true'
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: recursive
+
+      - name: Set up Docker Buildx
+        if: needs.check-changes.outputs.has-code-changes == 'true'
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Login to DockerHub
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        if: needs.check-changes.outputs.has-code-changes == 'true' && env.DOCKERHUB_USERNAME != '' && github.event_name != 'pull_request'
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Compute tag suffix
+        if: needs.check-changes.outputs.has-code-changes == 'true'
+        id: suffix
+        run: |
+          # Platform suffix: convert linux/amd64 -> -linux-amd64
+          PLATFORM_SUFFIX="-$(echo '${{ matrix.platform.platform }}' | tr '/' '-')"
+          echo "platform-suffix=$PLATFORM_SUFFIX" >> "$GITHUB_OUTPUT"
+
+          if [ "${{ matrix.python-version }}" = "${{ needs.setup.outputs.default-python-version }}" ]; then
+            # Default python version: no suffix (but we'll also create -py3.X tags for compatibility)
+            echo "python-suffix=" >> "$GITHUB_OUTPUT"
+            echo "is-default=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "python-suffix=-py${{ matrix.python-version }}" >> "$GITHUB_OUTPUT"
+            echo "is-default=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Docker meta
+        if: needs.check-changes.outputs.has-code-changes == 'true'
+        id: meta
+        uses: docker/metadata-action@030e881283bb7a6894de51c315a6bfe6a94e05cf # v6.0.0
+        with:
+          images: |
+            name=${{ vars.DOCKERHUB_REPOSITORY }}/${{ needs.setup.outputs.default-image-name }}
+          tags: |
+            type=raw,value=latest,enable=${{ github.event_name == 'release' && steps.suffix.outputs.is-default == 'true' }},suffix=${{ steps.suffix.outputs.platform-suffix }}
+            type=ref,event=branch,suffix=${{ steps.suffix.outputs.python-suffix }}${{ steps.suffix.outputs.platform-suffix }}
+            type=semver,pattern={{version}},suffix=${{ steps.suffix.outputs.python-suffix }}${{ steps.suffix.outputs.platform-suffix }}
+            type=semver,pattern={{major}}.{{minor}},suffix=${{ steps.suffix.outputs.python-suffix }}${{ steps.suffix.outputs.platform-suffix }}
+            type=semver,pattern={{major}},suffix=${{ steps.suffix.outputs.python-suffix }}${{ steps.suffix.outputs.platform-suffix }}
+          flavor: |
+            latest=false
+          labels: |
+            io.kapitan.sbom.format=CycloneDX
+            io.kapitan.sbom.spec-version=1.6
+
+      # For default python version, also create tags with -py suffix for compatibility
+      - name: Docker meta (py-suffixed tags for default version)
+        id: meta-py
+        if: needs.check-changes.outputs.has-code-changes == 'true' && steps.suffix.outputs.is-default == 'true'
+        uses: docker/metadata-action@030e881283bb7a6894de51c315a6bfe6a94e05cf # v6.0.0
+        with:
+          images: |
+            name=${{ vars.DOCKERHUB_REPOSITORY }}/${{ needs.setup.outputs.default-image-name }}
+          tags: |
+            type=ref,event=branch,suffix=-py${{ matrix.python-version }}${{ steps.suffix.outputs.platform-suffix }}
+            type=semver,pattern={{version}},suffix=-py${{ matrix.python-version }}${{ steps.suffix.outputs.platform-suffix }}
+            type=semver,pattern={{major}}.{{minor}},suffix=-py${{ matrix.python-version }}${{ steps.suffix.outputs.platform-suffix }}
+            type=semver,pattern={{major}},suffix=-py${{ matrix.python-version }}${{ steps.suffix.outputs.platform-suffix }}
+          flavor: |
+            latest=false
+
+      - name: Combine tags
+        if: needs.check-changes.outputs.has-code-changes == 'true'
+        id: tags
+        run: |
+          # Combine primary tags with py-suffixed tags (if any)
+          {
+            echo 'tags<<EOF'
+            echo "${{ steps.meta.outputs.tags }}"
+            echo "${{ steps.meta-py.outputs.tags }}"
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      # Build, test locally, then push if not a PR
+      - name: Build Kapitan image
+        if: needs.check-changes.outputs.has-code-changes == 'true'
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          # Use the local checkout rather than the default Git context: a PR's
+          # refs/pull/<n>/merge ref is deleted once the PR is merged, which can
+          # race with an in-flight build and cause buildx to fail resolving it.
+          context: .
+          platforms: ${{ matrix.platform.platform }}
+          push: false
+          load: true
+          file: Dockerfile
+          tags: local-test
+          cache-from: type=gha,scope=${{ github.ref_name }}-${{ matrix.platform.platform }}-py${{ matrix.python-version }}
+          cache-to: type=gha,mode=max,scope=${{ github.ref_name }}-${{ matrix.platform.platform }}-py${{ matrix.python-version }}
+          build-args: |
+            PYTHON_VERSION=${{ matrix.python-version }}
+            KAPITAN_VERSION=${{ needs.version-info.outputs.version }}
+
+      - name: Test Kapitan image
+        if: needs.check-changes.outputs.has-code-changes == 'true'
+        run: |
+          # Assert on the version — `--version` printing 0.0.0 would otherwise
+          # exit 0 and the build-arg wiring could rot silently (see #1552).
+          GOT=$(docker run --rm local-test --version | tr -d '[:space:]')
+          EXP="${{ needs.version-info.outputs.version }}"
+          [ "$GOT" = "$EXP" ] || { echo "version mismatch: got '$GOT' want '$EXP'"; exit 1; }
+
+      - name: Set up uv
+        if: needs.check-changes.outputs.has-code-changes == 'true' && github.event_name != 'pull_request'
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+
+      - name: Generate Docker SBOM
+        id: docker-sbom
+        if: needs.check-changes.outputs.has-code-changes == 'true' && github.event_name != 'pull_request'
+        timeout-minutes: 10
+        run: |
+          mkdir -p dist
+          PLATFORM_SLUG=$(echo "${{ matrix.platform.platform }}" | tr '/' '-')
+          # On release events use the tag; otherwise fall back to a short SHA so
+          # the artifact filename is still unique and traceable.
+          if [ "${{ github.event_name }}" = "release" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="${GITHUB_SHA::8}"
+          fi
+          SBOM_FILE="dist/kapitan-${VERSION}-py${{ matrix.python-version }}-${PLATFORM_SLUG}-docker.sbom.cdx.json"
+          # Generate SBOM from production+extras deps via uv export.
+          # --all-extras matches the Docker image which installs gojsonnet/omegaconf/reclass-rs.
+          # --no-group test/docs prevents dev tooling from contaminating the SBOM.
+          uv export \
+              --no-dev --no-group test --no-group docs \
+              --all-extras --no-editable \
+              --format requirements-txt --no-hashes | \
+            grep -Ev '^[[:space:]]*(#|\.[[:space:]]*$|$)' | \
+            uvx --from 'cyclonedx-bom>=4,<5' cyclonedx-py requirements \
+              --mc-type application \
+              --of JSON \
+              --output-reproducible \
+              -o "${SBOM_FILE}" -
+          echo "sbom-file=${SBOM_FILE}" >> "$GITHUB_OUTPUT"
+          echo "platform-slug=${PLATFORM_SLUG}" >> "$GITHUB_OUTPUT"
+          echo "Docker SBOM generated: ${SBOM_FILE}"
+
+      - name: Validate Docker SBOM
+        if: needs.check-changes.outputs.has-code-changes == 'true' && github.event_name != 'pull_request'
+        run: scripts/validate_sbom.sh "${{ steps.docker-sbom.outputs.sbom-file }}"
+
+      - name: Upload Docker SBOM artifact
+        if: needs.check-changes.outputs.has-code-changes == 'true' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: docker-sbom-py${{ matrix.python-version }}-${{ steps.docker-sbom.outputs.platform-slug }}
+          path: ${{ steps.docker-sbom.outputs.sbom-file }}
+          retention-days: 1
+
+      - name: Push image to DockerHub
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        if: needs.check-changes.outputs.has-code-changes == 'true' && env.DOCKERHUB_USERNAME != '' && github.event_name != 'pull_request'
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          platforms: ${{ matrix.platform.platform }}
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ github.ref_name }}-${{ matrix.platform.platform }}-py${{ matrix.python-version }}
+          build-args: |
+            PYTHON_VERSION=${{ matrix.python-version }}
+            KAPITAN_VERSION=${{ needs.version-info.outputs.version }}
+
+  upload-docker-sboms:
+    name: upload Docker SBOMs to release
+    needs: [setup, build, check-changes]
+    if: github.event_name == 'release' && needs.check-changes.outputs.has-code-changes == 'true'
+    runs-on: ${{ needs.setup.outputs.runner }}
+    permissions:
+      contents: write
+    steps:
+      - name: Download Docker SBOM artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: docker-sbom-*
+          merge-multiple: true
+          path: dist/sboms
+
+      - name: Verify SBOMs were downloaded
+        run: |
+          count=$(find dist/sboms -name '*.sbom.cdx.json' -type f | wc -l)
+          echo "Found ${count} Docker SBOM(s)"
+          if [ "${count}" -eq 0 ]; then
+            echo "ERROR: no Docker SBOMs downloaded; build artifacts may have expired (retention=1 day)." >&2
+            exit 1
+          fi
+
+      - name: Upload Docker SBOMs to release
+        uses: softprops/action-gh-release@153bb8e04406b158c6c84fc1615b65b24149a1fe # v2.6.1
+        with:
+          files: dist/sboms/*.sbom.cdx.json
+
+  build-multi-architecture:
+    name: combine platform images for python ${{ matrix.python-version }}
+    needs:
+      - setup
+      - build
+      - check-changes
+    if: github.event_name != 'pull_request' && needs.check-changes.outputs.has-code-changes == 'true'
+    runs-on: ${{ needs.setup.outputs.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ${{ fromJson(needs.setup.outputs.python-versions) }}
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Login to DockerHub
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        if: env.DOCKERHUB_USERNAME != ''
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Compute tag suffix
+        id: suffix
+        run: |
+          if [ "${{ matrix.python-version }}" = "${{ needs.setup.outputs.default-python-version }}" ]; then
+            # Default python version: no suffix (but we'll also create -py3.X tags for compatibility)
+            echo "python-suffix=" >> "$GITHUB_OUTPUT"
+            echo "is-default=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "python-suffix=-py${{ matrix.python-version }}" >> "$GITHUB_OUTPUT"
+            echo "is-default=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Docker meta
+        id: meta
+        uses: docker/metadata-action@030e881283bb7a6894de51c315a6bfe6a94e05cf # v6.0.0
+        with:
+          # list of Docker images to use as base name for tags
+          images: |
+            name=${{ vars.DOCKERHUB_REPOSITORY }}/${{ needs.setup.outputs.default-image-name }}
+          # generate Docker tags based on the following events/attributes
+          tags: |
+            type=raw,value=latest,enable=${{ github.event_name == 'release' && steps.suffix.outputs.is-default == 'true' }}
+            type=ref,event=branch,suffix=${{ steps.suffix.outputs.python-suffix }}
+            type=semver,pattern={{version}},suffix=${{ steps.suffix.outputs.python-suffix }}
+            type=semver,pattern={{major}}.{{minor}},suffix=${{ steps.suffix.outputs.python-suffix }}
+            type=semver,pattern={{major}},suffix=${{ steps.suffix.outputs.python-suffix }}
+
+      # For default python version, also create tags with -py suffix for compatibility
+      - name: Docker meta (py-suffixed tags for default version)
+        id: meta-py
+        if: steps.suffix.outputs.is-default == 'true'
+        uses: docker/metadata-action@030e881283bb7a6894de51c315a6bfe6a94e05cf # v6.0.0
+        with:
+          images: |
+            name=${{ vars.DOCKERHUB_REPOSITORY }}/${{ needs.setup.outputs.default-image-name }}
+          tags: |
+            type=ref,event=branch,suffix=-py${{ matrix.python-version }}
+            type=semver,pattern={{version}},suffix=-py${{ matrix.python-version }}
+            type=semver,pattern={{major}}.{{minor}},suffix=-py${{ matrix.python-version }}
+            type=semver,pattern={{major}},suffix=-py${{ matrix.python-version }}
+
+      - name: Create and push multi-arch manifests
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        if: env.DOCKERHUB_USERNAME != ''
+        run: |
+          # Get primary tags (without platform suffix)
+          PRIMARY_TAGS=$(cat <<'EOFTAGS'
+          ${{ steps.meta.outputs.tags }}
+          EOFTAGS
+          )
+          PRIMARY_TAGS=$(echo "$PRIMARY_TAGS" | grep -v '^[[:space:]]*$' | sed 's/^[[:space:]]*//')
+
+          # Get alias tags for default python version (py-suffixed for compatibility)
+          ALIAS_TAGS=$(cat <<'EOFTAGS'
+          ${{ steps.meta-py.outputs.tags }}
+          EOFTAGS
+          )
+          ALIAS_TAGS=$(echo "$ALIAS_TAGS" | grep -v '^[[:space:]]*$' | sed 's/^[[:space:]]*//')
+
+          # Create manifests for each primary tag
+          echo "$PRIMARY_TAGS" | while read -r tag; do
+            [ -z "$tag" ] && continue
+            echo "Creating manifest for: $tag"
+            docker buildx imagetools create -t "$tag" \
+              "${tag}-linux-amd64" \
+              "${tag}-linux-arm64"
+          done
+
+          # For default python version, create alias manifests with -py suffix
+          # These point to the same source images as the primary tags
+          if [ -n "$ALIAS_TAGS" ]; then
+            # Store tags in temp files for line-by-line pairing
+            echo "$PRIMARY_TAGS" > /tmp/primary_tags.txt
+            echo "$ALIAS_TAGS" > /tmp/alias_tags.txt
+
+            paste /tmp/primary_tags.txt /tmp/alias_tags.txt | while IFS=$'\t' read -r primary alias; do
+              [ -z "$primary" ] || [ -z "$alias" ] && continue
+              echo "Creating alias manifest: $alias (from $primary sources)"
+              docker buildx imagetools create -t "$alias" \
+                "${primary}-linux-amd64" \
+                "${primary}-linux-arm64"
+            done
+          fi

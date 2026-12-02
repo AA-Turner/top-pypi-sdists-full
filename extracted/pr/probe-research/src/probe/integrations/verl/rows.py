@@ -93,6 +93,8 @@ class VerlRow:
     response_text: str | None = None
     score: float | None = None
     reward_parts: dict[str, float] = field(default_factory=dict)
+    #: The reward function's own check: its `acc` when it is a bool (D9); a numeric `acc` is a score, not a check.
+    passed: bool | None = None
     extra_info: Mapping[str, Any] | None = None
     data_source: str | None = None
     ground_truth: Any = None
@@ -245,6 +247,8 @@ class RowMapper:
             part["reward"] = row.score
         if row.reward_parts:
             part["reward_parts"] = dict(row.reward_parts)
+        if row.passed is not None:
+            part["passed"] = row.passed
         if row.turn_count is not None:
             part["turn_count"] = row.turn_count
         rollout = row.rollout if isinstance(row.rollout, Mapping) else None

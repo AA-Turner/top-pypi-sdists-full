@@ -20,6 +20,7 @@ def _get_kwargs(
     search_col: Union[Unset, None, str] = UNSET,
     search_term: Union[Unset, None, str] = UNSET,
     storage: Union[Unset, None, str] = UNSET,
+    filters: Union[Unset, None, str] = UNSET,
     sig: Union[Unset, None, str] = UNSET,
     exp: Union[Unset, None, str] = UNSET,
 ) -> Dict[str, Any]:
@@ -41,6 +42,8 @@ def _get_kwargs(
     params["search_term"] = search_term
 
     params["storage"] = storage
+
+    params["filters"] = filters
 
     params["sig"] = sig
 
@@ -89,6 +92,7 @@ def sync_detailed(
     search_col: Union[Unset, None, str] = UNSET,
     search_term: Union[Unset, None, str] = UNSET,
     storage: Union[Unset, None, str] = UNSET,
+    filters: Union[Unset, None, str] = UNSET,
     sig: Union[Unset, None, str] = UNSET,
     exp: Union[Unset, None, str] = UNSET,
 ) -> Response[Any]:
@@ -105,6 +109,7 @@ def sync_detailed(
         search_col (Union[Unset, None, str]):
         search_term (Union[Unset, None, str]):
         storage (Union[Unset, None, str]):
+        filters (Union[Unset, None, str]):
         sig (Union[Unset, None, str]):
         exp (Union[Unset, None, str]):
 
@@ -127,6 +132,7 @@ def sync_detailed(
         search_col=search_col,
         search_term=search_term,
         storage=storage,
+        filters=filters,
         sig=sig,
         exp=exp,
     )
@@ -151,6 +157,7 @@ async def asyncio_detailed(
     search_col: Union[Unset, None, str] = UNSET,
     search_term: Union[Unset, None, str] = UNSET,
     storage: Union[Unset, None, str] = UNSET,
+    filters: Union[Unset, None, str] = UNSET,
     sig: Union[Unset, None, str] = UNSET,
     exp: Union[Unset, None, str] = UNSET,
 ) -> Response[Any]:
@@ -167,6 +174,7 @@ async def asyncio_detailed(
         search_col (Union[Unset, None, str]):
         search_term (Union[Unset, None, str]):
         storage (Union[Unset, None, str]):
+        filters (Union[Unset, None, str]):
         sig (Union[Unset, None, str]):
         exp (Union[Unset, None, str]):
 
@@ -189,6 +197,7 @@ async def asyncio_detailed(
         search_col=search_col,
         search_term=search_term,
         storage=storage,
+        filters=filters,
         sig=sig,
         exp=exp,
     )

@@ -17,10 +17,10 @@ dependencies = ["typing_extensions; python_version < '3.12'"]
 typed = ["protobuf>=6.33.6"]
 
 [project.urls]
-homepage = "https://statsig.com"
+homepage = "https://github.com/openai/statsig-priv-server-core"
 documentation = "https://docs.statsig.com/server-core/python-core"
-repository = "https://github.com/statsig-io/statsig-server-core/tree/main/statsig-pyo3"
-changelog = "https://github.com/statsig-io/statsig-server-core/releases"
+repository = "https://github.com/openai/statsig-priv-server-core/tree/main/statsig-pyo3"
+changelog = "https://github.com/openai/statsig-priv-server-core/releases"
 
 
 [tool.maturin]

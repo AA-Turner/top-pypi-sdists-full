@@ -1,12 +1,16 @@
-"""per-event-loop admission and thread limits, with the open-web sub-quota."""
+"""per-event-loop admission and thread limits, with the open-web sub-quota; every tool's `token_budget` bounds."""
 
 from __future__ import annotations
 
 import asyncio
 import weakref
+from typing import Annotated
 
 import anyio
 import anyio.to_thread
+from pydantic import BeforeValidator, Field
+
+from probe.foundation.token_budget.token_budget import MAX_TOKENS, MIN_TOKENS, cap_to_range
 from probe.mcp.server.pool import _env
 
 # Tool execution runs on worker threads (see _tool) so the event loop — which
@@ -87,3 +91,15 @@ def _web_limiter() -> anyio.CapacityLimiter:
         limiter = anyio.CapacityLimiter(max(1, web))
         _web_limiters_by_loop[loop] = limiter
     return limiter
+
+
+def _clamp(low: int, high: int) -> BeforeValidator:
+    """A before-validator capping a number into [low, high]: an over-ask gets the most there is, not an
+    error (the response's `budget` block says what was used). Not a number: left for the type check."""
+    return BeforeValidator(lambda value: cap_to_range(value, low, high))
+
+
+#: Every tool's `token_budget`: the schema keeps its bounds, a value past them is capped.
+#: The bounds come BEFORE the validator: after it, pydantic writes them as raw `ge`/`le` keys, not
+#: `minimum`/`maximum`, and no client (nor the reader's tool list) reads them.
+TokenBudget = Annotated[int, Field(ge=MIN_TOKENS, le=MAX_TOKENS), _clamp(MIN_TOKENS, MAX_TOKENS)]

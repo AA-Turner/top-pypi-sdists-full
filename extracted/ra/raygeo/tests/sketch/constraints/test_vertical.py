@@ -1,0 +1,105 @@
+"""Port of the reference vertical constraint tests against the
+raygeo bindings."""
+
+from unittest.mock import MagicMock
+
+import pytest
+from conftest import _assert_gradient_matches_fd
+
+from raygeo.sketch.constraints.vertical import VerticalConstraint
+from raygeo.sketch.registry import EntityRegistry
+
+
+@pytest.fixture
+def setup_env():
+    return EntityRegistry()
+
+
+def test_vertical_constraint(setup_env):
+    reg = setup_env
+    # p1 x=0, p2 x=5. Error should be 0 - 5 = -5
+    p1 = reg.add_point(0, 0)
+    p2 = reg.add_point(5, 10)
+
+    c = VerticalConstraint(p1, p2)
+    assert c.error(reg) == pytest.approx(-5.0)
+    assert c.user_visible is True
+
+
+def test_vertical_constraint_user_visible(setup_env):
+    reg = setup_env
+    p1 = reg.add_point(0, 0)
+    p2 = reg.add_point(5, 10)
+
+    c = VerticalConstraint(p1, p2, user_visible=False)
+    assert c.user_visible is False
+
+    c2 = VerticalConstraint(p1, p2, user_visible=True)
+    assert c2.user_visible is True
+
+
+# deferred: targets_segment is only bound on dimensional constraints
+
+
+def test_vertical_constraint_gradient(setup_env):
+    reg = setup_env
+    p1_id = reg.add_point(1, 2)
+    p2_id = reg.add_point(5, 6)
+
+    constraint = VerticalConstraint(p1_id, p2_id)
+
+    _assert_gradient_matches_fd(reg, constraint, [p1_id, p2_id])
+
+
+def test_vertical_constraint_serialization_round_trip(setup_env):
+    reg = setup_env
+    p1 = reg.add_point(0, 0)
+    p2 = reg.add_point(5, 10)
+
+    # Create original constraint
+    original = VerticalConstraint(p1, p2)
+
+    # Serialize to dict and rebuild through the model layer
+    restored = VerticalConstraint.from_dict(original.to_dict())
+    assert restored.to_dict() == original.to_dict()
+
+
+def test_vertical_is_hit(setup_env):
+    reg = setup_env
+    p1 = reg.add_point(50, 0)
+    p2 = reg.add_point(50, 100)
+    c = VerticalConstraint(p1, p2)
+
+    threshold = 15.0
+
+    # Symbol is at t=0.2 along line, offset by +10 in X
+    # Point is at x=50, y=20. Symbol at x=60, y=20.
+    symbol_x, symbol_y = 60, 20
+
+    # Hit
+    assert (
+        c.is_hit(symbol_x, symbol_y, reg, lambda pos: pos, None, threshold)
+        is True
+    )
+    # Miss
+    assert c.is_hit(0, 0, reg, lambda pos: pos, None, threshold) is False
+
+
+# deferred: can_apply_to — command/UI layer
+
+
+def test_vertical_draw(setup_env):
+    reg = setup_env
+    p1 = reg.add_point(50, 0)
+    p2 = reg.add_point(50, 100)
+    c = VerticalConstraint(p1, p2)
+
+    ctx = MagicMock()
+
+    def to_screen(pos):
+        return pos
+
+    c.draw(ctx, reg, to_screen)
+    c.draw(ctx, reg, to_screen, is_selected=True)
+    c.draw(ctx, reg, to_screen, is_hovered=True)
+    c.draw(ctx, reg, to_screen, point_radius=10.0)

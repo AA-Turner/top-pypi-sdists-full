@@ -265,6 +265,7 @@ class CreateAggregateBackfillV2Request(_message.Message):
         "use_metaplanner",
         "include_partial_bucket",
         "branch",
+        "overlay_branch_tiles",
     )
     class PlannerOptionsEntry(_message.Message):
         __slots__ = ("key", "value")
@@ -294,6 +295,7 @@ class CreateAggregateBackfillV2Request(_message.Message):
     USE_METAPLANNER_FIELD_NUMBER: _ClassVar[int]
     INCLUDE_PARTIAL_BUCKET_FIELD_NUMBER: _ClassVar[int]
     BRANCH_FIELD_NUMBER: _ClassVar[int]
+    OVERLAY_BRANCH_TILES_FIELD_NUMBER: _ClassVar[int]
     features: _containers.RepeatedScalarFieldContainer[str]
     resolver: str
     input_sql: str
@@ -314,6 +316,7 @@ class CreateAggregateBackfillV2Request(_message.Message):
     use_metaplanner: bool
     include_partial_bucket: bool
     branch: str
+    overlay_branch_tiles: bool
     def __init__(
         self,
         features: _Optional[_Iterable[str]] = ...,
@@ -336,6 +339,7 @@ class CreateAggregateBackfillV2Request(_message.Message):
         use_metaplanner: bool = ...,
         include_partial_bucket: bool = ...,
         branch: _Optional[str] = ...,
+        overlay_branch_tiles: bool = ...,
     ) -> None: ...
 
 class BackfillTileSeriesGapsRequest(_message.Message):

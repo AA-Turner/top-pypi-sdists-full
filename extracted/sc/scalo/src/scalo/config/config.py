@@ -1,0 +1,1399 @@
+"""scalo Config: enterprise configuration with an automatic cascade.
+
+Provides zero-configuration, automatic cascade for Python applications.
+Just import and use - no cascade implementation needed!
+
+Configuration Cascade (7 Layers, highest wins)
+====================================================
+
+ALL configuration automatically follows this priority (highest to lowest):
+
+    1. CLI args/switches  -> --host=X --port=Y (runtime, apps/CLIs only)
+    2. ENV variables      -> MYAPP_DATABASE_HOST=prod.db.com (deployment)
+    3. .env file          -> Local secrets (gitignored, never commit)
+    4. settings.{env}.yaml -> Environment-specific (settings.production.yaml)
+    5. settings.yaml      -> Project base config (team defaults)
+    6. defaults.yaml      -> Safe fallback defaults (local dev)
+    7. Hard-coded         -> Last resort in code (fallback values)
+
+**.env Layer (loaded on request):**
+
+    Importing scalo reads no .env file and leaves os.environ untouched.
+    Layer 3 loads when the app asks for it: get_config() (load_dotenv=True
+    by default) or ServiceApp.cli(). Either loads ./.env into os.environ,
+    beneath every variable already set.
+
+    Set DOTENV_CASCADE=true or use get_config(dotenv_cascade=True) to add
+    ~/.env beneath ./.env (later overrides earlier):
+        1. ~/.env          -> Home directory (global API keys, credentials)
+        2. ./.env          -> Project directory (project-specific overrides)
+
+**Real-World Example - database.host:**
+
+    Priority    Source                      Value               When Used
+    --------    ------                      -----               ---------
+    1. CLI      --host prod.db.com          "prod.db.com"       CLI override
+    2. ENV      MYAPP_DATABASE_HOST=test    "test.db"           CI/staging
+    3. .env     MYAPP_DATABASE_HOST=local   "local.db"          Dev secrets
+    4. {env}    settings.production.yaml    "prod-rw.db.com"    Prod deploy
+    5. base     settings.yaml               "postgres.svc"      Team default
+    6. defaults defaults.yaml               "localhost"         Safe default
+    7. code     settings.get("db.host", "localhost")           Fallback
+
+**Zero Configuration Required - Automatic Cascade:**
+
+    # Just import and use - cascade is AUTOMATIC via Dynaconf!
+    from scalo.config import settings
+
+    # Direct attribute access (Pythonic)
+    host = settings.database.host         # Cascade automatic!
+    port = settings.database.port         # ENV > .env > files > defaults
+
+    # Dict-style with fallback
+    host = settings.get("database.host", "localhost")
+    timeout = settings.get("api.timeout", 30)
+
+**ENV Key Auto-Generation:**
+
+    Config Path              Auto-Generated ENV Key
+    -----------              ----------------------
+    database.host         -> MYAPP_DATABASE_HOST
+    api.timeout           -> MYAPP_API_TIMEOUT
+    cache.disk.enabled    -> MYAPP_CACHE_DISK_ENABLED
+
+    Prefix customizable via: ENV_PREFIX=MYAPP
+
+**Multi-File Discovery (matches scalo-rs):**
+
+    For each config layer (defaults, settings, settings.{env}), files are
+    searched across these locations (all merged, later overrides earlier):
+
+    1. ./                          (current directory)
+    2. ./config/                   (project config subdir)
+    3. /config/                    (container ConfigMap mount)
+    4. ~/.config/{app_name}/       (user config, XDG-compliant)
+
+    Both .yaml and .yml checked (.yaml first). All found files merged.
+
+    **App name** resolved from: APP_NAME env -> <PREFIX>_APP_NAME -> the
+    program name (``-m`` package or script stem) -> default "app".
+
+    **App env** resolved from: APP_ENV -> ENVIRONMENT -> ENV -> "development".
+    Each candidate is trimmed; blank values are treated as unset.
+
+Quick Start
+===========
+
+    # Install
+    pip install scalo
+
+    # Use in your app (cascade automatic!)
+    from scalo.config import settings
+
+    db_host = settings.database.host    # No cascade logic needed!
+    api_key = settings.api.key          # ENV > .env > yaml > defaults
+
+Container-Aware Features
+========================
+
+Beyond configuration, this module provides:
+- Auto-detection of container environments (K8s, Docker, bare metal)
+- Smart defaults for mount paths based on detected environment
+- Container deployment patterns (daemon, API, one-shot)
+- Standard path discovery (/config, /secrets, /data, /logs)
+
+See: get_mount_config(), detect_environment(), get_container_config()
+"""
+
+import os
+import re
+import sys
+import tempfile
+import warnings
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+from dotenv import load_dotenv as dotenv_load
+from dynaconf import Dynaconf
+from loguru import logger as _loguru_logger
+
+from scalo._env_compat import control_flag, control_var, env_prefix
+from scalo.config.managed import ManagedSource, loader_module
+
+
+def _debug_log(msg: str) -> None:
+    """Log a debug message when DEBUG is set or LOG_LEVEL is DEBUG.
+
+    Logs through the loguru singleton that scalo.logger wraps, because importing
+    scalo.logger here runs its AUTO_LOGGER_CONFIG setup, which needs
+    get_logging_config() from this module before it has finished importing.
+    """
+    if control_var("DEBUG") or (os.getenv("LOG_LEVEL") == "DEBUG"):
+        _loguru_logger.debug(msg)
+
+
+# cgroup path segments only a containerised process sits under; host daemons such as docker.service do not match.
+_CONTAINER_CGROUP_MARKERS = ("/docker/", "/kubepods", "/lxc/", "/containerd/")
+_DOCKER_SYSTEMD_SCOPE = re.compile(r"/docker-[0-9a-f]{64}\.scope")
+
+# Runtime names found in the mount options of a container's own root filesystem.
+_CONTAINER_ROOTFS_MARKERS = ("docker", "containerd", "kubelet")
+
+
+def _cgroup_names_container(content: str) -> bool:
+    """Return True when a /proc/<pid>/cgroup body places the process inside a container."""
+    if any(marker in content for marker in _CONTAINER_CGROUP_MARKERS):
+        return True
+    return _DOCKER_SYSTEMD_SCOPE.search(content) is not None
+
+
+def _rootfs_is_container_overlay(mountinfo: str) -> bool:
+    """Return True when the mount at / is an overlay a container runtime built.
+
+    Only the root mount counts: a host that runs containers lists their overlay mounts too.
+    """
+    for line in mountinfo.splitlines():
+        fields = line.split(" ")
+        if len(fields) < 5 or fields[4] != "/":
+            continue
+        _, separator, fs_part = line.partition(" - ")
+        if not separator:
+            continue
+        fs_type = fs_part.split(" ", 1)[0]
+        if "overlay" in fs_type and any(marker in fs_part for marker in _CONTAINER_ROOTFS_MARKERS):
+            return True
+    return False
+
+
+def _is_container(root: Path = Path("/")) -> tuple[bool, str]:
+    """Detect whether this process runs inside a container.
+
+    Only container evidence counts, highest confidence first; the
+    existence of a generic host path such as /data or /cache does not:
+
+    1. K8s service account directory (``k8s_serviceaccount``)
+    2. ``KUBERNETES_SERVICE_HOST`` env var (``kubernetes``)
+    3. ``/.dockerenv`` (``dockerenv``)
+    4. ``/proc/1/cgroup`` or ``/proc/self/cgroup`` under a container
+       cgroup: ``/docker/``, ``/kubepods``, ``/lxc/``, ``/containerd/`` or a
+       ``docker-<id>.scope`` (``cgroups_cgroup``)
+    5. The mount at ``/`` in ``/proc/self/mountinfo`` is an overlay whose
+       options name docker, containerd or kubelet (``mountinfo``)
+    6. ``container``, ``DOCKER_CONTAINER`` or ``ECS_CONTAINER_METADATA_URI``
+       env var (``env_<var>``)
+
+    ``RuntimeEnvironment._is_container`` runs the same checks, then a PID 1 fallback.
+
+    Args:
+        root: Filesystem root the file checks read; tests pass a fake root.
+
+    Returns:
+        (is_container, detection_method)
+    """
+    if (root / "var/run/secrets/kubernetes.io/serviceaccount").exists():
+        return True, "k8s_serviceaccount"
+
+    if os.getenv("KUBERNETES_SERVICE_HOST"):
+        return True, "kubernetes"
+
+    if (root / ".dockerenv").exists():
+        return True, "dockerenv"
+
+    for cgroup_file in (root / "proc/1/cgroup", root / "proc/self/cgroup"):
+        try:
+            with open(str(cgroup_file), encoding="utf-8") as f:
+                if _cgroup_names_container(f.read()):
+                    return True, f"cgroups_{cgroup_file.name}"
+        except FileNotFoundError, PermissionError:
+            pass
+
+    try:
+        with open(str(root / "proc/self/mountinfo"), encoding="utf-8") as f:
+            if _rootfs_is_container_overlay(f.read()):
+                return True, "mountinfo"
+    except FileNotFoundError, PermissionError:
+        pass
+
+    for var in ("container", "DOCKER_CONTAINER", "ECS_CONTAINER_METADATA_URI"):
+        if os.getenv(var):
+            return True, f"env_{var.lower()}"
+
+    return False, "none"
+
+
+def detect_environment() -> Literal["kubernetes", "docker", "container", "bare_metal"]:
+    """Detect the current runtime environment.
+
+    Returns:
+        Environment type: "kubernetes", "docker", "container", or "bare_metal"
+    """
+    is_container, method = _is_container()
+
+    _debug_log(f"Environment detected: {method}")
+
+    if not is_container:
+        return "bare_metal"
+
+    # Map detection method to environment type
+    if method in ("k8s_serviceaccount", "kubernetes"):
+        return "kubernetes"
+    elif method == "dockerenv":
+        return "docker"
+    else:
+        return "container"
+
+
+@dataclass
+class MountConfig:
+    """Container mount configuration for standard disk locations.
+
+    Follows K8s/HELM/Docker/DevOps patterns:
+
+    Core paths (always detected):
+    - config_dir: READ-ONLY configuration (ConfigMap/configs)
+    - secrets_dir: READ-ONLY secrets (K8s Secret/Docker secrets)
+    - data_dir: PERSISTENT data (PVC/volumes)
+    - temp_dir: EPHEMERAL temporary files (EmptyDir/tmpfs)
+    - logs_dir: Application logs (PVC/EmptyDir/stdout)
+
+    Additional DevOps paths (auto-detected if present):
+    - cache_dir: Application cache (computed data)
+    - run_dir: Runtime state (PID files, sockets)
+
+    Constructing one creates no directories; create the ones you write to.
+    """
+
+    # Core paths
+    config_dir: Path | None = None
+    secrets_dir: Path | None = None
+    data_dir: Path | None = None
+    temp_dir: Path | None = None
+    logs_dir: Path | None = None
+
+    # Additional commonly used paths
+    cache_dir: Path | None = None
+    run_dir: Path | None = None
+
+    def __post_init__(self):
+        """Convert string paths to Path objects."""
+        for field in ("config_dir", "secrets_dir", "data_dir", "temp_dir", "logs_dir", "cache_dir", "run_dir"):
+            value = getattr(self, field)
+            if isinstance(value, str):
+                setattr(self, field, Path(value))
+
+
+def detect_helm_deployment() -> bool:
+    """Detect if running in a HELM-deployed pod.
+
+    HELM deployments typically have:
+    - Specific labels (app.kubernetes.io/managed-by=Helm)
+    - HELM-specific environment variables
+    - Standard mount patterns (/config, /secrets, /data)
+    """
+    # Check for HELM-specific environment variables
+    if os.getenv("HELM_RELEASE_NAME"):
+        return True
+
+    # Check for standard HELM mount points
+    helm_mounts = ["/config", "/secrets", "/data"]
+    if sum(Path(mount).exists() for mount in helm_mounts) >= 2:
+        return True
+
+    # Check K8s downward API for HELM labels
+    try:
+        labels_file = Path("/etc/podinfo/labels")
+        if labels_file.exists():
+            labels = labels_file.read_text(encoding="utf-8")
+            if "app.kubernetes.io/managed-by=Helm" in labels:
+                return True
+    except Exception:  # nosec B110 - Optional K8s label detection
+        pass
+
+    return False
+
+
+def detect_standard_mounts() -> dict[str, Path]:
+    """Auto-detect standard mount points based on what exists.
+
+    Returns dict of detected mount points.
+    """
+    detected = {}
+
+    # Standard paths to check in priority order
+    # Use the globally detected app name (respects K8s APP_NAME, etc.)
+    app_name = APP_NAME
+
+    mount_checks = {
+        "config_dir": [
+            "/config",  # HELM standard
+            "/app/config",  # Docker standard
+            f"/etc/{app_name}",  # Linux standard with app name
+            "/etc/config",  # Generic Linux
+            f"/opt/{app_name}/config",  # Alternative app-specific
+        ],
+        "secrets_dir": [
+            "/secrets",  # HELM standard
+            "/run/secrets",  # Docker secrets standard
+            "/app/secrets",  # Docker app-specific
+            f"/etc/{app_name}/secrets",  # Linux app-specific
+            "/var/run/secrets",  # Alternative runtime secrets
+        ],
+        "data_dir": [
+            "/data",  # HELM standard
+            "/app/data",  # Docker standard
+            f"/var/lib/{app_name}",  # Linux standard with app name
+            "/persistent",  # Generic PVC
+            f"/opt/{app_name}/data",  # Alternative app-specific
+        ],
+        "logs_dir": [
+            "/logs",  # HELM simple standard
+            "/app/logs",  # Docker standard
+            f"/var/log/{app_name}",  # Linux standard with app name
+            "/data/logs",  # Persistent logs in data volume
+            "/var/log",  # Fallback to general log dir
+        ],
+        "temp_dir": [
+            tempfile.gettempdir(),  # Universal standard
+            f"{tempfile.gettempdir()}/{app_name}",  # App-specific temp
+            "/app/tmp",  # Docker app temp
+            "/var/tmp",  # Alternative system temp (checked, not created)  # noqa: S108  # nosec B108
+            "/run/tmp",  # Runtime temp (tmpfs)
+        ],
+        # Additional commonly used paths in DevOps
+        "cache_dir": [
+            "/cache",  # Simple cache volume
+            "/app/cache",  # Docker app cache
+            f"/var/cache/{app_name}",  # Linux standard cache
+            "/data/cache",  # Persistent cache in data
+        ],
+        "run_dir": [
+            f"/run/{app_name}",  # Runtime state (PIDs, sockets)
+            f"/var/run/{app_name}",  # Alternative runtime
+            "/app/run",  # Docker runtime
+        ],
+    }
+
+    for mount_type, paths in mount_checks.items():
+        for path_str in paths:
+            path = Path(path_str)
+            if path.exists():
+                detected[mount_type] = path
+                _debug_log(f"Detected {mount_type}: {path}")
+                break
+
+    return detected
+
+
+def get_default_mounts(environment: str, app_name: str, auto_detect: bool = True) -> MountConfig:
+    """Return sensible mount defaults based on detected environment.
+
+    Priority:
+    1. Auto-detected existing mounts
+    2. HELM standard paths (if HELM detected)
+    3. Environment-specific defaults
+    4. Generic fallback
+
+    Args:
+        environment: Detected environment type
+        app_name: Application name for path construction
+        auto_detect: Whether to use auto-detected paths
+
+    Returns:
+        MountConfig with appropriate paths for the environment
+    """
+    if not auto_detect:
+        # Use generic paths when auto-detection is disabled
+        return MountConfig(
+            config_dir=Path("/app/config"),
+            secrets_dir=Path("/app/secrets"),
+            data_dir=Path("/app/data"),
+            temp_dir=Path(tempfile.gettempdir()),
+            logs_dir=Path("/app/logs"),
+        )
+
+    # First, try to detect existing standard mounts
+    detected = detect_standard_mounts()
+
+    # Check if this is a HELM deployment
+    is_helm = detect_helm_deployment()
+
+    if environment == "kubernetes":
+        if is_helm:
+            # HELM standard paths
+            config = MountConfig(
+                config_dir=detected.get("config_dir", Path("/config")),
+                secrets_dir=detected.get("secrets_dir", Path("/secrets")),
+                data_dir=detected.get("data_dir", Path("/data")),
+                temp_dir=detected.get("temp_dir", Path(tempfile.gettempdir())),
+                logs_dir=detected.get("logs_dir", Path("/logs")),
+                cache_dir=detected.get("cache_dir"),  # Optional
+                run_dir=detected.get("run_dir"),  # Optional
+            )
+            _debug_log("HELM K8s mount paths detected")
+        else:
+            # Generic K8s paths
+            config = MountConfig(
+                config_dir=detected.get("config_dir", Path("/app/config")),
+                secrets_dir=detected.get("secrets_dir", Path("/app/secrets")),
+                data_dir=detected.get("data_dir", Path("/app/data")),
+                temp_dir=detected.get("temp_dir", Path(tempfile.gettempdir())),
+                logs_dir=detected.get("logs_dir", Path("/app/logs")),
+                cache_dir=detected.get("cache_dir"),  # Optional
+                run_dir=detected.get("run_dir"),  # Optional
+            )
+            _debug_log("K8s mount paths - using app namespace")
+
+    elif environment in ["docker", "container"]:
+        # Docker convention - /app namespace with detected overrides
+        config = MountConfig(
+            config_dir=detected.get("config_dir", Path("/app/config")),
+            secrets_dir=detected.get("secrets_dir", Path("/run/secrets")),
+            data_dir=detected.get("data_dir", Path("/app/data")),
+            temp_dir=detected.get("temp_dir", Path(tempfile.gettempdir()) / app_name),
+            logs_dir=detected.get("logs_dir", Path("/app/logs")),
+            cache_dir=detected.get("cache_dir", Path("/app/cache")),
+            run_dir=detected.get("run_dir", Path(f"/run/{app_name}")),
+        )
+        _debug_log("Docker mount paths - /app namespace")
+
+    else:  # bare_metal
+        # Local development - user home directory
+        home = Path.home()
+        config = MountConfig(
+            config_dir=home / f".config/{app_name}",
+            secrets_dir=home / f".{app_name}/secrets",
+            data_dir=home / f".local/share/{app_name}",
+            temp_dir=Path(tempfile.gettempdir()) / app_name,
+            logs_dir=home / f".local/share/{app_name}/logs",
+            cache_dir=home / f".cache/{app_name}",
+            run_dir=Path(f"/run/user/{os.getuid()}/{app_name}") if hasattr(os, "getuid") else None,
+        )
+        _debug_log("Local mount paths - user home directory")
+
+    return config
+
+
+# Configurable environment-variable prefix for the whole cascade.
+# Bare by default (e.g. LOG_LEVEL, DATABASE_URL). A consuming app supplies its
+# own prefix via ServiceApp(env_prefix=...) / set_env_prefix("MYAPP") / the bare
+# ENV_PREFIX env var, after which every key reads as <PREFIX>_<KEY>.
+ENV_PREFIX = env_prefix()
+
+
+# Program names that say nothing about the application being run.
+_NON_APP_PROGRAM_NAMES = frozenset({"__main__", "pytest", "python"})
+
+
+def _dash_m_module(argv: list[str]) -> str | None:
+    """Return the module ``python -m`` is locating, while ``sys.argv[0]`` is still ``-m``.
+
+    At that point ``sys.argv`` holds only the script arguments, so the module
+    name is read from ``sys.orig_argv``: the token just before those arguments,
+    either ``pkg`` after a separate ``-m`` or the tail of a joined ``-mpkg``.
+    """
+    orig_argv = getattr(sys, "orig_argv", [])
+    index = len(orig_argv) - len(argv)
+    if index < 1 or orig_argv[index + 1 :] != argv[1:]:
+        return None
+    token = orig_argv[index]
+    if token.startswith("-"):
+        return token.partition("m")[2] or None
+    return token
+
+
+def _app_name_from_argv() -> str | None:
+    """Derive an app name from how the interpreter was started, importing nothing.
+
+    ``python -m pkg[.mod]`` gives ``pkg``, a script or console entry point gives
+    its stem. ``-c``, ``-`` and an empty ``argv[0]`` name no program, and
+    ``__main__``, ``pytest`` and ``python`` are skipped. Underscores become hyphens.
+    """
+    argv = list(getattr(sys, "argv", None) or [""])
+    argv0 = argv[0]
+
+    candidates = []
+    if argv0 == "-m":
+        module = _dash_m_module(argv)
+    else:
+        main_spec = getattr(sys.modules.get("__main__"), "__spec__", None)
+        module = getattr(main_spec, "name", None)
+    if module:
+        candidates.append(module.split(".")[0])
+    if argv0 and not argv0.startswith("-"):
+        candidates.append(Path(argv0).stem)
+
+    for name in candidates:
+        if name and name not in _NON_APP_PROGRAM_NAMES:
+            return name.replace("_", "-")
+    return None
+
+
+def get_app_name() -> str:
+    """Get the application name.
+
+    Priority order (nothing is imported to guess a name):
+
+    1. ``APP_NAME`` environment variable (K8s/Docker standard)
+    2. ``<PREFIX>_APP_NAME`` when the app sets an env prefix
+    3. The program name: the ``-m`` package, else the script stem
+    4. ``"app"``
+    """
+    app_name = os.getenv("APP_NAME")
+    if app_name:
+        return app_name
+
+    app_name = control_var("APP_NAME")
+    if app_name:
+        return app_name
+
+    return _app_name_from_argv() or "app"
+
+
+APP_NAME = get_app_name()
+
+
+def get_app_env() -> str:
+    """Get application environment with proper priority.
+
+    Priority order (matches scalo-rs):
+    1. APP_ENV environment variable
+    2. ENVIRONMENT environment variable
+    3. ENV environment variable
+    4. Default to "development"
+
+    Each candidate is stripped of surrounding whitespace before use; a
+    value that is empty or whitespace-only is treated as unset and the
+    next variable in the priority order is tried instead.
+    """
+    for name in ("APP_ENV", "ENVIRONMENT", "ENV"):
+        value = os.getenv(name)
+        if value is not None:
+            stripped = value.strip()
+            if stripped:
+                return stripped
+    return "development"
+
+
+APP_ENV = get_app_env()
+
+# Auto-detection settings (can be disabled via env var)
+AUTO_DETECT = control_flag("AUTO_DETECT", default=True)
+DETECTED_ENV = detect_environment() if AUTO_DETECT else "bare_metal"
+
+# Get mount configuration based on environment
+MOUNT_CONFIG = get_default_mounts(DETECTED_ENV, APP_NAME, AUTO_DETECT)
+
+# Determine config directory based on environment
+if DETECTED_ENV in ["kubernetes", "docker", "container"]:
+    # Container environment - use mount config
+    config_dir = MOUNT_CONFIG.config_dir
+else:
+    # Development environment - use local paths
+    current_file = Path(__file__)
+    if "/src/scalo/" in str(current_file):
+        # Development: use project root
+        project_root = current_file.parent.parent.parent
+        config_dir = project_root / "config"
+    else:
+        # Installed package: use mount config
+        config_dir = MOUNT_CONFIG.config_dir
+
+
+def _find_config_files(base_name: str) -> list[str]:
+    """Find config files across all search locations.
+
+    Searches (in order, all merged -- later locations override earlier):
+    1. Current directory (./)
+    2. Project config subdir (./config/)
+    3. Container mount (/config/) -- always checked, no-op if absent
+    4. User config (~/.config/{app_name}/) -- only when app_name is set
+    5. Mount config dir (from environment detection)
+
+    Both .yaml and .yml extensions are checked (.yaml first).
+    Matches scalo-rs's find_config_files() search order.
+    """
+    found = []
+    search_dirs = [
+        Path("."),
+        Path("./config"),
+        Path("/config"),
+    ]
+
+    # User config directory (XDG-compliant, only when app_name is set)
+    if APP_NAME and APP_NAME != "app":
+        try:
+            user_config = Path.home() / ".config" / APP_NAME
+            search_dirs.append(user_config)
+        except RuntimeError:
+            pass  # No home directory
+
+    # Mount config dir from environment detection
+    if config_dir and config_dir not in search_dirs:
+        search_dirs.append(config_dir)
+
+    for search_dir in search_dirs:
+        if not search_dir.is_dir():
+            continue
+        for ext in [".yaml", ".yml"]:
+            candidate = search_dir / f"{base_name}{ext}"
+            if candidate.exists():
+                resolved = str(candidate.resolve())
+                if resolved not in found:
+                    found.append(resolved)
+                    _debug_log(f"Config file found: {candidate}")
+
+    return found
+
+
+# Build settings file list using multi-layer discovery
+# Matches scalo-rs cascade: defaults.yaml (layer 7), settings.yaml (layer 6),
+# settings.{env}.yaml (layer 5) -- all merged, later layers override earlier
+settings_files = []
+
+# Layer 7: defaults.yaml (lowest priority file layer)
+settings_files.extend(_find_config_files("defaults"))
+
+# Layer 6: settings.yaml (base application settings)
+settings_files.extend(_find_config_files("settings"))
+
+# Layer 5: settings.{env}.yaml (environment-specific overrides)
+settings_files.extend(_find_config_files(f"settings.{APP_ENV}"))
+
+
+def _default_dotenv_files(cascade: bool) -> list[str]:
+    """Return the .env files layer 3 reads, lowest priority first.
+
+    That is ./.env, with ~/.env beneath it when cascade is on. Dynaconf's own
+    .env loader stays off because it walks up from the script and the working
+    directory to the filesystem root and loads the first .env it finds.
+    """
+    files = [str(Path.cwd() / ".env")]
+    if cascade:
+        files.insert(0, str(Path.home() / ".env"))
+    return files
+
+
+def _load_dotenv_cascade(dotenv_files: list[str] | None = None) -> None:
+    """Load multiple .env files in cascade order.
+
+    Files are loaded in order, with later files overriding earlier ones.
+    This allows home directory .env to provide defaults, with project
+    .env providing overrides.
+
+    Args:
+        dotenv_files: List of .env file paths to load. If None, uses default
+                     cascade: [~/.env, ./.env]
+    """
+    if dotenv_files is None:
+        dotenv_files = _default_dotenv_files(cascade=True)
+
+    # Higher-priority files are LATER in the list. Load in reverse with
+    # override=False so the higher-priority .env wins among the .env files,
+    # while a real exported ENV var (already in os.environ) beats them all.
+    for env_file in reversed(dotenv_files):
+        path = Path(env_file).expanduser()
+        if path.exists():
+            dotenv_load(path, override=False)
+            _debug_log(f"Loaded .env file: {path}")
+
+
+# Initialize Dynaconf with discovered settings
+settings = Dynaconf(
+    # Bare env vars by default (no prefix); <PREFIX>_<KEY> when an app sets one.
+    envvar_prefix=ENV_PREFIX or False,
+    settings_files=settings_files if settings_files else [],  # Use discovered files
+    load_dotenv=False,  # layer 3 loads on request, in _load_dotenv_layer
+    environments=False,  # Single config approach
+    # PRECEDENCE: CLI -> ENV -> .env -> settings files -> default -> hardcoded
+)
+
+
+def _load_dotenv_layer(cascade: bool = False, dotenv_files: list[str] | None = None) -> None:
+    """Load layer 3 into os.environ, beneath every variable already set.
+
+    Called from get_config() and ServiceApp.cli(), never at import, so a
+    process that only imports scalo keeps the environment it started with.
+    The DOTENV_CASCADE flag adds ~/.env exactly as ``cascade=True`` does.
+
+    Args:
+        cascade: Put ~/.env beneath ./.env.
+        dotenv_files: Files to load instead of the defaults, lowest priority first.
+    """
+    before = dict(os.environ)
+    if not dotenv_files:
+        dotenv_files = _default_dotenv_files(cascade or control_flag("DOTENV_CASCADE"))
+    _load_dotenv_cascade(dotenv_files)
+    # Dynaconf snapshots the environment on first access, so a settings object already read would miss the load.
+    if settings.configured and dict(os.environ) != before:
+        settings.reload()
+
+
+# =============================================================================
+# Configuration Cascade (7 layers, highest wins)
+# =============================================================================
+#
+#   1. CLI args            -> Runtime override
+#   2. ENV vars            -> Deployment/secrets
+#   3. .env file           -> Local dev secrets
+#   4. settings.{env}.yaml -> Environment-specific local file
+#   5. settings.yaml       -> Project base
+#   6. defaults.yaml       -> Safe defaults
+#   7. Hard-coded          -> Last resort
+# =============================================================================
+
+
+def get_settings():
+    """Get standard dynaconf settings object with automatic cascade.
+
+    The cascade is AUTOMATIC - just access values:
+        settings.database.host    # ENV > .env > yaml > defaults
+        settings.get("api.timeout", 30)
+
+    The .env layer is present once get_config() or ServiceApp.cli() has
+    loaded it. Importing scalo loads none.
+
+    Returns:
+        Dynaconf settings object with 7-layer cascade built-in
+    """
+    return settings
+
+
+def get_config(
+    additional_files: list[str] | None = None,
+    env_prefix: str | None = None,
+    load_dotenv: bool = True,
+    merge_existing: bool = True,
+    dotenv_cascade: bool = False,
+    dotenv_files: list[str] | None = None,
+    managed: ManagedSource | None = None,
+):
+    """Get configuration with optional additional file sources.
+
+    Creates a NEW Dynaconf instance with custom file sources while
+    preserving the automatic 7-layer cascade behavior.
+
+    **Use Cases:**
+
+        # Add plugin configs
+        config = get_config(additional_files=["plugins/auth.yaml", "plugins/cache.yaml"])
+
+        # Custom prefix for multi-tenant apps
+        config = get_config(env_prefix="TENANT1")
+
+        # Disable .env for security
+        config = get_config(load_dotenv=False)
+
+        # Fresh config (ignore default settings)
+        config = get_config(merge_existing=False)
+
+        # Enable .env cascade (home + project)
+        config = get_config(dotenv_cascade=True)
+
+        # Custom .env file list
+        config = get_config(dotenv_files=["~/.env", "/etc/myapp/.env", ".env"])
+
+    **Automatic Cascade Still Works:**
+
+        config = get_config(additional_files=["custom.yaml"])
+        value = config.database.host  # Still cascades: ENV > .env > custom.yaml > ...
+
+    **.env Cascade (when dotenv_cascade=True):**
+
+        Files loaded in order (later overrides earlier):
+        1. ~/.env          - Home directory (global defaults, API keys)
+        2. ./.env          - Project directory (project-specific overrides)
+
+    Example:
+            # ~/.env
+            API_KEY=global-key
+            DEBUG=false
+
+            # ./project/.env
+            DEBUG=true  # Overrides home
+
+            # Result: API_KEY=global-key, DEBUG=true
+
+    Args:
+        additional_files: Additional config file paths to merge (list of str)
+                         Files loaded in order, later files have higher priority
+                         Paths can be absolute or relative to config_dir
+        env_prefix: Environment variable prefix (default: bare, or the app-supplied prefix)
+                   Example: "TENANT1" -> TENANT1_DATABASE_HOST
+        load_dotenv: Load ./.env from the working directory into os.environ
+                    (default: True). Importing scalo loads none, so this or
+                    ServiceApp.cli() is where layer 3 is read.
+                    Set False for security-sensitive contexts
+        merge_existing: Merge with existing settings files (default: True)
+                       Set False to use only additional_files
+        dotenv_cascade: Enable .env cascade loading (default: False, or the
+                       DOTENV_CASCADE flag). When on, loads ~/.env then ./.env
+                       (home as base, project as overlay). Implies load_dotenv=True.
+        dotenv_files: Custom list of .env files to load in order (optional)
+                     Later files override earlier ones. Implies load_dotenv=True.
+                     Example: ["~/.env", "/etc/myapp/.env", ".env"]
+        managed: The Windows registry key or macOS preference domain Group
+                 Policy or MDM writes. Read on every load and reload, above
+                 the settings files and below env vars. None reads nothing.
+                 See docs/core-pillars/managed-config.md.
+
+    Returns:
+        Dynaconf settings object with cascade built-in
+
+    Raises:
+        ValueError: On first access, when the managed store sets a key
+            holding a secret.
+
+    Examples:
+        # Add monitoring config
+        config = get_config(additional_files=["monitoring.yaml"])
+        metrics_port = config.metrics.port  # Cascade automatic!
+
+        # Multi-tenant with custom prefix
+        tenant_config = get_config(
+            additional_files=["tenants/acme.yaml"],
+            env_prefix="ACME"
+        )
+        db = tenant_config.database.host  # ACME_DATABASE_HOST > acme.yaml > ...
+
+        # Plugin system
+        plugin_config = get_config(
+            additional_files=["plugins/auth.yaml", "plugins/cache.yaml"],
+            merge_existing=True  # Merge with main settings
+        )
+
+        # Enable .env cascade (home defaults + project overrides)
+        config = get_config(dotenv_cascade=True)
+        # Loads: ~/.env (base) -> ./.env (overlay)
+
+        # Custom .env file order
+        config = get_config(dotenv_files=[
+            "~/.config/myapp/.env",  # User config
+            "/etc/myapp/.env",       # System config
+            ".env",                  # Project config (highest priority)
+        ])
+    """
+    # Use provided prefix or default
+    prefix = env_prefix or ENV_PREFIX
+
+    if load_dotenv or dotenv_cascade or dotenv_files:
+        _load_dotenv_layer(dotenv_cascade, dotenv_files)
+
+    # Build file list
+    config_files = []
+
+    # Include existing settings files if merge_existing
+    if merge_existing and settings_files:
+        config_files.extend(settings_files)
+
+    # Add additional files (higher priority than existing)
+    if additional_files:
+        for file_path in additional_files:
+            path = Path(file_path)
+            # Make relative paths relative to config_dir
+            if not path.is_absolute() and config_dir:
+                path = config_dir / file_path
+            if path.exists():
+                config_files.append(str(path))
+            else:
+                _debug_log(f"[WARN] Config file not found: {path}")
+
+    # Dynaconf runs its loaders after the settings files, so the managed layer sits between them and env vars.
+    managed_layer = {"loaders": [loader_module(managed), "dynaconf.loaders.env_loader"]} if managed else {}
+
+    # Create new Dynaconf instance (bare env vars when no prefix supplied)
+    return Dynaconf(
+        envvar_prefix=prefix or False,
+        settings_files=config_files,
+        load_dotenv=False,
+        environments=False,
+        merge_enabled=True,
+        **managed_layer,
+    )
+
+
+def adopt_config(config):
+    """Make ``config`` the content of the module-level ``settings``.
+
+    ``settings`` is built at import, with the ``ENV_PREFIX`` of that moment and
+    none of the files an app names later. Code that reads it directly -- the
+    version check, span export, the expression profile and the Kafka health
+    thresholds among it -- would otherwise never see the app's own env prefix or
+    its ``--config`` file. ``ServiceApp`` adopts the config it loads for that
+    reason. A later reload, which swaps the content of ``settings`` the same way,
+    then reloads the adopted config.
+
+    Call it once per process, as ``ServiceApp`` does. The expression profile and the
+    span exporter are kept for the life of the process, so a second adoption does
+    not reach them.
+
+    Args:
+        config: A settings object from :func:`get_config`.
+
+    Returns:
+        The module-level ``settings``, now reading through ``config``'s content.
+    """
+    if not config.configured:
+        config.configure()
+    settings._wrapped = config._wrapped
+    return settings
+
+
+def setup():
+    """Return the shared settings object, kept for compatibility."""
+    return settings
+
+
+def get_mount_config() -> MountConfig:
+    """Get the detected or configured mount configuration.
+
+    Returns:
+        MountConfig with paths for config, data, and temp directories
+    """
+    return MOUNT_CONFIG
+
+
+def get_environment() -> str:
+    """Get the detected runtime environment.
+
+    Returns:
+        Environment string: "kubernetes", "docker", "container", or "bare_metal"
+    """
+    return DETECTED_ENV
+
+
+def get_standard_env_vars() -> dict:
+    """Get standard container environment variables.
+
+    Detects and returns common environment variables used in
+    HELM and Docker deployments.
+
+    Returns:
+        Dictionary of standard environment variables and their values
+    """
+    env_vars = {}
+
+    # HELM standard environment variables
+    helm_vars = {
+        "HELM_RELEASE_NAME": os.getenv("HELM_RELEASE_NAME"),
+        "HELM_NAMESPACE": os.getenv("HELM_NAMESPACE") or os.getenv("KUBERNETES_NAMESPACE"),
+    }
+
+    # Kubernetes standard environment variables
+    k8s_vars = {
+        "KUBERNETES_NAMESPACE": os.getenv("KUBERNETES_NAMESPACE") or os.getenv("NAMESPACE"),
+        "POD_NAME": os.getenv("POD_NAME") or os.getenv("HOSTNAME"),
+        "NODE_NAME": os.getenv("NODE_NAME"),
+        "POD_IP": os.getenv("POD_IP"),
+        "SERVICE_ACCOUNT": os.getenv("SERVICE_ACCOUNT"),
+    }
+
+    # Docker standard environment variables
+    docker_vars = {
+        "CONTAINER_ID": os.getenv("CONTAINER_ID"),
+        "DOCKER_CONTAINER": os.getenv("DOCKER_CONTAINER"),
+        "DOCKER_HOST": os.getenv("DOCKER_HOST"),
+    }
+
+    # Application standard environment variables
+    app_vars = {
+        "APP_NAME": os.getenv("APP_NAME") or APP_NAME,
+        "APP_ENV": get_app_env(),
+        "APP_VERSION": os.getenv("APP_VERSION") or os.getenv("VERSION"),
+        "LOG_LEVEL": os.getenv("LOG_LEVEL"),
+        "DEBUG": os.getenv("DEBUG"),
+    }
+
+    # Database standard environment variables
+    db_vars = {}
+    for prefix in ["POSTGRES", "MYSQL", "MONGO", "CLICKHOUSE"]:
+        for suffix in ["HOST", "PORT", "USER", "PASSWORD", "DATABASE", "DB"]:
+            key = f"{prefix}_{suffix}"
+            value = os.getenv(key)
+            if value:
+                db_vars[key] = value
+
+    # Combine all detected variables
+    for var_dict in [helm_vars, k8s_vars, docker_vars, app_vars, db_vars]:
+        for key, value in var_dict.items():
+            if value is not None:
+                env_vars[key] = value
+
+    return env_vars
+
+
+def get_container_config() -> dict:
+    """Get container-aware configuration including mounts and environment.
+
+    Returns:
+        Dictionary with container configuration:
+        - environment: Detected environment type
+        - app_name: Application name
+        - mounts: Mount paths (config, secrets, data, temp, logs)
+        - auto_detect: Whether auto-detection is enabled
+        - is_helm: Whether HELM deployment was detected
+        - standard_env: Standard environment variables detected
+    """
+    return {
+        "environment": DETECTED_ENV,
+        "app_name": APP_NAME,
+        "mounts": {
+            "config_dir": str(MOUNT_CONFIG.config_dir) if MOUNT_CONFIG.config_dir else None,
+            "secrets_dir": str(MOUNT_CONFIG.secrets_dir) if MOUNT_CONFIG.secrets_dir else None,
+            "data_dir": str(MOUNT_CONFIG.data_dir) if MOUNT_CONFIG.data_dir else None,
+            "temp_dir": str(MOUNT_CONFIG.temp_dir) if MOUNT_CONFIG.temp_dir else None,
+            "logs_dir": str(MOUNT_CONFIG.logs_dir) if MOUNT_CONFIG.logs_dir else None,
+        },
+        "auto_detect": AUTO_DETECT,
+        "env_prefix": ENV_PREFIX,
+        "is_helm": detect_helm_deployment() if DETECTED_ENV == "kubernetes" else False,
+        "standard_env": get_standard_env_vars(),
+    }
+
+
+# Standard configuration access functions
+def get_api_config():
+    """Return the API retry and timeout settings, with defaults."""
+    api_config = settings.get("api", {})
+    return {
+        "max_retries": api_config.get("max_retries", 3),
+        "retry_delay": api_config.get("retry_delay", 5),
+        "timeout": api_config.get("timeout", 120),
+    }
+
+
+def get_logging_config():
+    """Get container-aware logging configuration with K8s standard env vars.
+
+    Reads standard K8s/cloud-native logging environment variables. The logger's
+    ``setup()`` applies ``level``, ``format``, ``color``, ``console``, ``file``,
+    ``intercept_stdlib`` (``logging.intercept_stdlib``, default true) and
+    ``scrub`` (the ``logging.scrub`` section, present only when set). The
+    remaining keys are resolved here and are not applied by it.
+
+    - LOG_LEVEL: Log level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
+    - LOG_FORMAT: Output format (auto, json, text; console, pretty and human
+      are aliases of text)
+    - LOG_COLOR / NO_COLOR: Colour control; unset, ``logging.color`` decides,
+      and with that unset too colour is on only when stderr is a TTY
+    - LOG_OUTPUT: Destination (stdout, stderr, file)
+    - LOG_TIMESTAMP_FORMAT: Timestamp format (iso8601, rfc3339, unix, epoch)
+    - LOG_CALLER: Include source location (true/false)
+    - LOG_STACKTRACE_LEVEL: Minimum level for stack traces (ERROR, CRITICAL)
+
+    Environment Variable Prefix:
+    - Default: bare "" (no prefix; e.g. LOGGING__LEVEL)
+    - Set one via ENV_PREFIX (e.g. ENV_PREFIX=MYAPP -> MYAPP_LOGGING__LEVEL)
+
+    Priority order (CLI -> ENV -> .env -> config -> default -> hardcoded):
+    1. Standard environment variables (LOG_*)
+    2. Dynaconf prefixed variables ({ENV_PREFIX}_LOGGING__*)
+    3. Config file (logging.*)
+    4. Hardcoded defaults
+    """
+    import os
+    import sys
+
+    logging_config = settings.get("logging", {})
+
+    # LOG_LEVEL: Standard log level
+    log_level = os.getenv("LOG_LEVEL")
+    if not log_level:
+        log_level = logging_config.get("level", "INFO")
+
+    # Passed through as given; the logger's setup() resolves "auto".
+    log_format = os.getenv("LOG_FORMAT")
+    if not log_format:
+        log_format = logging_config.get("format", "auto")
+
+    # LOG_OUTPUT: Destination (stdout, stderr, file)
+    log_output = os.getenv("LOG_OUTPUT")
+    if not log_output:
+        log_output = logging_config.get("output", "stderr")
+
+    # LOG_COLOR, then NO_COLOR (https://no-color.org/), then logging.color, then the TTY check.
+    log_color = os.getenv("LOG_COLOR")
+    no_color = os.getenv("NO_COLOR")
+    configured_color = logging_config.get("color")
+    if log_color is not None:
+        use_color = log_color.lower() in ("true", "1", "yes")
+    elif no_color is not None:
+        use_color = False
+    elif isinstance(configured_color, str):
+        use_color = configured_color.lower() in ("true", "1", "yes")
+    elif configured_color is not None:
+        use_color = bool(configured_color)
+    else:
+        isatty = getattr(sys.stderr, "isatty", None)
+        use_color = bool(isatty()) if callable(isatty) else False
+
+    # LOG_TIMESTAMP_FORMAT: Timestamp format
+    timestamp_format = os.getenv("LOG_TIMESTAMP_FORMAT")
+    if not timestamp_format:
+        timestamp_format = logging_config.get("timestamp_format", "rfc3339")
+
+    # LOG_CALLER: Include source location
+    log_caller = os.getenv("LOG_CALLER")
+    if log_caller is not None:
+        include_caller = log_caller.lower() in ("true", "1", "yes")
+    else:
+        include_caller = logging_config.get("caller", True)
+
+    # LOG_STACKTRACE_LEVEL: Minimum level for stack traces
+    stacktrace_level = os.getenv("LOG_STACKTRACE_LEVEL")
+    if not stacktrace_level:
+        stacktrace_level = logging_config.get("stacktrace_level", "ERROR")
+
+    # Get container-aware log file path
+    log_file = logging_config.get("file")
+    if log_file and not log_file.startswith("/"):
+        # Relative path - make it container-aware
+        if MOUNT_CONFIG.data_dir:
+            log_file = str(MOUNT_CONFIG.data_dir / "logs" / log_file)
+        else:
+            log_file = str(Path("/var/log") / APP_NAME / log_file)
+
+    # Only an explicit off value removes the bridge, which is what scrubs stdlib records.
+    intercept_stdlib = logging_config.get("intercept_stdlib", True)
+    if isinstance(intercept_stdlib, str):
+        word = intercept_stdlib.strip().lower()
+        if word not in ("true", "1", "yes", "on", "false", "0", "no", "off"):
+            warnings.warn(
+                f"logging.intercept_stdlib={intercept_stdlib!r} is not a boolean; keeping the stdlib bridge on",
+                UserWarning,
+                stacklevel=2,
+            )
+        intercept_stdlib = word not in ("false", "0", "no", "off")
+
+    resolved = {
+        "level": log_level,
+        "format": log_format,
+        "output": log_output,
+        "color": use_color,
+        "timestamp_format": timestamp_format,
+        "caller": include_caller,
+        "stacktrace_level": stacktrace_level,
+        "console": logging_config.get("console", True),
+        "file": log_file,
+        "intercept_stdlib": bool(intercept_stdlib),
+    }
+    # The logger's scrub resolver reads this section from the dict, so it is
+    # carried through as the config holds it and left out when unset.
+    scrub = logging_config.get("scrub")
+    if scrub is not None:
+        resolved["scrub"] = scrub
+    return resolved
+
+
+def get_target_config(target: str | None = None, targets_file: str | None = None) -> dict:
+    """Get target-specific configuration for multi-environment setups.
+
+    Loads configuration from a targets file (YAML) with environment-specific
+    settings. Supports environment variable overrides.
+
+    Args:
+        target: Target environment name (e.g., "production", "staging").
+               If None, uses default_target from config or TARGET env var.
+        targets_file: Path to targets YAML file.
+                     Default: ~/.{APP_NAME}/targets.yaml or TARGETS_FILE env var
+
+    Returns:
+        Dictionary with target configuration
+
+    Example targets.yaml:
+        default_target: development
+
+        targets:
+          production:
+            database_url: postgresql://prod.example.com/db
+            api_key: ${PROD_API_KEY}
+
+          development:
+            database_url: postgresql://localhost/db
+            api_key: dev-key-123
+
+    Usage:
+        config = get_target_config("production")
+        db_url = config["database_url"]
+
+        # Or with env var: export TARGET=staging
+        config = get_target_config()
+    """
+    from pathlib import Path
+
+    from scalo._yaml import safe_load
+
+    # Determine targets file path
+    if targets_file is None:
+        targets_file = os.getenv("TARGETS_FILE")
+
+    if targets_file is None:
+        # Default to ~/.{APP_NAME}/targets.yaml
+        targets_path = Path.home() / f".{APP_NAME}" / "targets.yaml"
+    else:
+        targets_path = Path(targets_file)
+    targets_path = targets_path.expanduser()
+
+    if not targets_path.exists():
+        raise FileNotFoundError(
+            f"Targets configuration file not found: {targets_path}\nCreate it with your environment configurations."
+        )
+
+    # Load targets file
+    with open(targets_path, encoding="utf-8") as f:
+        targets_data = safe_load(f) or {}
+
+    # Determine target name
+    if target is None:
+        target = os.getenv("TARGET") or targets_data.get("default_target")
+
+    if not target:
+        raise ValueError(
+            "No target specified. Set TARGET env var, provide target parameter, "
+            "or define default_target in targets file."
+        )
+
+    # Get target config
+    targets = targets_data.get("targets", {})
+    if target not in targets:
+        available = ", ".join(targets.keys())
+        raise ValueError(f"Target '{target}' not found in configuration.\nAvailable targets: {available}")
+
+    target_config = targets[target].copy()
+    target_config["target_name"] = target
+
+    return target_config
+
+
+def init_config_directory(
+    app_name: str | None = None,
+    config_dir: str | None = None,
+    create_subdir=True,
+    config_subdir_name: str = "config",
+    create_targets: bool = True,
+    create_env: bool = True,
+) -> Path:
+    """Initialize configuration directory for CLI/daemon applications.
+
+    Creates config directory structure and optional template files:
+    - ~/.{app_name}/
+    - ~/.{app_name}/config/       (config files)
+    - ~/.{app_name}/targets.yaml  (multi-environment config)
+    - ~/.{app_name}/.env          (environment variables)
+
+    Args:
+        app_name: Application name (default: APP_NAME from config)
+        config_dir: Custom config directory (default: ~/.{app_name})
+        create_subdir: Create subdirectory for config files
+        config_subdir_name: Name of config subdirectory (default: config)
+        create_targets: Create targets.yaml template
+        create_env: Create .env template
+
+    Returns:
+        Path to config directory
+
+    Example:
+        from scalo.config import init_config_directory
+
+        # Initialize with defaults
+        config_dir = init_config_directory("my-cli")
+
+        # Or custom location
+        config_dir = init_config_directory(
+            "my-cli",
+            config_dir="/etc/my-cli",
+            create_targets=True
+        )
+    """
+    from pathlib import Path
+
+    if app_name is None:
+        app_name = APP_NAME
+
+    # Determine config directory
+    config_path = Path.home() / f".{app_name}" if config_dir is None else Path(config_dir)
+
+    # Create directory structure
+    config_path.mkdir(parents=True, exist_ok=True)
+
+    # Create subdirectory if set
+    if create_subdir:
+        (config_path / config_subdir_name).mkdir(exist_ok=True)
+
+    # Create targets.yaml template
+    if create_targets:
+        targets_file = config_path / "targets.yaml"
+        if not targets_file.exists():
+            targets_template = f"""# Multi-environment configuration for {app_name}
+# Reference: https://docs.scalo.io/config/targets
+
+default_target: development
+
+targets:
+  production:
+    # Production environment settings
+    # Use ${{ENV_VAR}} for environment variable substitution
+    example_setting: value
+
+  staging:
+    # Staging environment settings
+    example_setting: value
+
+  development:
+    # Development environment settings
+    example_setting: value
+"""
+            targets_file.write_text(targets_template, encoding="utf-8")
+            _debug_log(f"Created targets template: {targets_file}")
+
+    # Create .env template
+    if create_env:
+        env_file = config_path / ".env"
+        if not env_file.exists():
+            env_template = f"""# Environment variables for {app_name}
+# These override settings in targets.yaml
+
+# Select target environment
+# TARGET=production
+
+# Application settings
+# {ENV_PREFIX}_SETTING_NAME=value
+"""
+            env_file.write_text(env_template, encoding="utf-8")
+            _debug_log(f"Created .env template: {env_file}")
+
+    _debug_log(f"Config directory '{config_path}' initialized.")
+    return config_path
+
+
+# Export for direct access
+__all__ = [
+    "APP_NAME",
+    "AUTO_DETECT",
+    "DETECTED_ENV",
+    # Constants
+    "ENV_PREFIX",
+    "MOUNT_CONFIG",
+    "ManagedSource",
+    # Container-aware exports
+    "MountConfig",
+    "adopt_config",
+    "detect_environment",
+    "detect_helm_deployment",
+    "detect_standard_mounts",
+    # Helper functions
+    "get_api_config",
+    "get_config",  # Get config with additional files (NEW!)
+    "get_container_config",
+    "get_default_mounts",
+    "get_environment",
+    "get_logging_config",
+    "get_mount_config",
+    "get_settings",  # Get default settings object
+    "get_standard_env_vars",
+    "get_target_config",
+    "init_config_directory",
+    # Primary config objects (use these!)
+    "settings",  # Default settings object (automatic cascade)
+    "setup",  # Setup function (compatibility)
+]

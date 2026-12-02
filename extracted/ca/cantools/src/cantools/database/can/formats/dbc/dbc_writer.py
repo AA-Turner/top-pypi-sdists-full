@@ -508,9 +508,17 @@ def _dump_senders(database: InternalDatabase) -> list[str]:
 def _dump_comments(database: InternalDatabase, sort_signals: type_sort_signals) -> list[str]:
     comment_lines: list[str] = []
 
-    for bus in database.buses:
-        if bus.comment is not None:
-            comment_lines.append(f'CM_ "{bus.comment}";')
+    global_comment = database.comment
+    if isinstance(global_comment, dict):
+        # DBC has no languages; prefer the language-less comment
+        global_comment = next(
+            (global_comment[lang] for lang in (None, 'FOR-ALL')
+             if lang in global_comment),
+            next(iter(global_comment.values()), None))
+
+    if global_comment is not None:
+        escaped_comment = global_comment.replace('"', '\\"')
+        comment_lines.append(f'CM_ "{escaped_comment}";')
 
     for node in database.nodes:
         if node.comment is not None:
@@ -603,6 +611,29 @@ def _need_vframeformat_def(database: InternalDatabase) -> bool:
     return any(m.is_fd for m in database.messages)
 
 
+def _add_fd_vframeformat_choices(definition: DbcAttributeDefinitionType) -> None:
+    # An integer "VFrameFormat" holds indices into the same choices as the
+    # enumeration below (e.g. "INT 0 3" for classic CAN only). Widen its
+    # range to the last of them, or the CAN FD indices written for the
+    # messages lie outside the file's own definition.
+    if definition.type_name == 'INT' and definition.maximum is not None:
+        definition.maximum = max(definition.maximum,
+                                 len(ATTRIBUTE_DEFINITION_VFRAMEFORMAT.choices) - 1)
+    # A "VFrameFormat" enumeration without the CAN FD choices (e.g. the
+    # classic CANdb++ template) cannot mark a frame as CAN FD. Extend it
+    # with the remaining choices of ATTRIBUTE_DEFINITION_VFRAMEFORMAT, so
+    # the CAN FD choices get their standard indices and the existing
+    # indices keep their meaning. A choice the enumeration already has is
+    # not added twice.
+    if definition.type_name != 'ENUM':
+        return
+    choices = definition.choices
+    choices.extend([
+        'reserved' if choice in choices else choice
+        for choice in ATTRIBUTE_DEFINITION_VFRAMEFORMAT.choices[len(choices):]
+    ])
+
+
 def _dump_attribute_definitions(database: InternalDatabase) -> list[str]:
     attribute_definition_lines: list[str] = []
 
@@ -651,6 +682,8 @@ def _dump_attribute_definitions(database: InternalDatabase) -> list[str]:
             definitions['VFrameFormat'] = ATTRIBUTE_DEFINITION_VFRAMEFORMAT
         if 'CANFD_BRS' not in definitions:
             definitions['CANFD_BRS'] = ATTRIBUTE_DEFINITION_CANFD_BRS
+    if 'VFrameFormat' in definitions and _need_vframeformat_def(database):
+        _add_fd_vframeformat_choices(definitions['VFrameFormat'])
 
     def get_kind(definition: DbcAttributeDefinitionType) -> str:
         return '' if definition.kind is None else definition.kind + ' '

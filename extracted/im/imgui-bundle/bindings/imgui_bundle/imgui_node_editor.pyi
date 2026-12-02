@@ -211,18 +211,24 @@ class Config:
     )
     # float                   SmoothZoomPower;    /* original C++ signature */
     smooth_zoom_power: float  # With smooth zoom, the zoom factor of one wheel step
+    # On a touch screen (with imgui_touch, as in Dear ImGui Bundle): a pinch zooms as the wheel does, and two fingers moved
+    # together pan with NavigateButtonIndex. A widget in a node that takes the pinch (an image) keeps it.
 
     # bool                    ForceWindowContentWidthToNodeWidth;    /* original C++ signature */
-    # Inside a node, Dear ImGui believes that the available width is the width of the window that hosts the editor:
-    # Separator(), SeparatorText(), CollapsingHeader() and TextWrapped() go far beyond the node, and sliders / input fields
-    # get a default width derived from the window.
-    # Set ForceWindowContentWidthToNodeWidth to True so that they use the width of the node (False by default).
-    # - All the text then wraps at the width of the node, so text does not give a width to the node: a node needs at least one
-    #   item with a fixed width (Dummy, a widget preceded by SetNextItemWidth()...), otherwise it collapses (this is
-    #   detected, and reported with an IM_ASSERT).
-    # - The default item width leaves room for a label of 4 wide characters. With a longer label, call SetNextItemWidth(),
-    #   otherwise the node grows at each frame (this is detected, and reported with an IM_ASSERT).
+    # ForceWindowContentWidthToNodeWidth (default False, but True with ImmApp's default):
+    # If True, the widgets inside a node will use the node's width, not its parent window width:
+    #    - Separators, headers and wrapped text will stop at the node's border.
+    #    - Widgets which normally use the full width (slider, text_input, ...) will use
+    #      NodeMinContentWidth (see below), minus 4 em.
+    #      To let them use the full node width, call SetNextItemWidth(-FLT_MIN)
+    #      and use a hidden label ("##name").
+    # Details: docs/fork_imgui_bundle.md.
     force_window_content_width_to_node_width: bool
+
+    # float                   NodeMinContentWidth;    /* original C++ signature */
+    # With ForceWindowContentWidthToNodeWidth: the minimum width of a node's content, in em (default 10).
+    # (Note: SetNextNodeMinContentWidth() changes it for the next node.)
+    node_min_content_width: float
 
     # Config()    /* original C++ signature */
     #         : SettingsFile("NodeEditor.json")
@@ -245,11 +251,15 @@ class Config:
     # # else
     #         , SmoothZoomPower(1.3f)
     # # endif
-    #         , ForceWindowContentWidthToNodeWidth(false);
+    #         , ForceWindowContentWidthToNodeWidth(false)
+    #         , NodeMinContentWidth(10.0f);
     def __init__(self) -> None:
         pass
     # File where the state of the editor is saved (positions of the nodes, view, selection). None: no settings file
     settings_file: Optional[str]
+    # The zoom levels the wheel steps through, as scales (2.0: twice as big), positive and ascending; read at each
+    # wheel step. []: the default levels (0.1 to 8). get_zoom() and set_zoom() use the same unit.
+    custom_zoom_levels: List[float]
 
 # ------------------------------------------------------------------------------
 #    Style
@@ -456,12 +466,12 @@ class Style:
 # are persisted) or to override the default mouse buttons.
 
 # IMGUI_NODE_EDITOR_API void SetCurrentEditor(EditorContext* ctx);    /* original C++ signature */
-def set_current_editor(ctx: EditorContext) -> None:
+def set_current_editor(ctx: Optional[EditorContext]) -> None:
     """Makes this editor the current one: all the other functions apply to the current editor."""
     pass
 
 # IMGUI_NODE_EDITOR_API EditorContext* GetCurrentEditor();     /* original C++ signature */
-def get_current_editor() -> EditorContext:
+def get_current_editor() -> Optional[EditorContext]:
     """The current editor (None if none)"""
     pass
 
@@ -560,6 +570,11 @@ def end() -> None:
 # IMGUI_NODE_EDITOR_API void BeginNode(NodeId id);     /* original C++ signature */
 def begin_node(id: NodeId) -> None:
     """Starts a node: its widgets follow, until EndNode()"""
+    pass
+
+# IMGUI_NODE_EDITOR_API void SetNextNodeMinContentWidth(float widthEm);    /* original C++ signature */
+def set_next_node_min_content_width(width_em: float) -> None:
+    """With ForceWindowContentWidthToNodeWidth: the minimum content width of the next node, in em (0: no minimum)"""
     pass
 
 # IMGUI_NODE_EDITOR_API void BeginPin(PinId id, PinKind kind);     /* original C++ signature */
@@ -1206,6 +1221,21 @@ def get_current_zoom() -> float:
     """
     pass
 
+# IMGUI_NODE_EDITOR_API float GetZoom();    /* original C++ signature */
+def get_zoom() -> float:
+    """The view's scale, as Config::CustomZoomLevels: 2.0 draws the content twice as big (the inverse of GetCurrentZoom())."""
+    pass
+
+# IMGUI_NODE_EDITOR_API void  SetZoom(float zoom);    /* original C++ signature */
+def set_zoom(zoom: float) -> None:
+    """Sets the view's scale at once, around the view's center (e.g. to snap to a zoom level). A running navigation ends first."""
+    pass
+
+# IMGUI_NODE_EDITOR_API bool  IsNavigating();    /* original C++ signature */
+def is_navigating() -> bool:
+    """True while the view animates: a wheel zoom, NavigateToContent(), NavigateToSelection(), the F key."""
+    pass
+
 # --- Input queries (call between Begin and End) ---------------------------
 # These return the object under the mouse this frame (NodeId/PinId/LinkId,
 # 0 if none) and which buttons were clicked or double-clicked on the empty
@@ -1262,7 +1292,9 @@ def get_background_double_click_button_index() -> ImGuiMouseButton:
     pass
 
 # IMGUI_NODE_EDITOR_API bool GetLinkPins(LinkId linkId, PinId* startPinId, PinId* endPinId);     /* original C++ signature */
-def get_link_pins(link_id: LinkId, start_pin_id: PinId, end_pin_id: PinId) -> bool:
+def get_link_pins(
+    link_id: LinkId, start_pin_id: Optional[PinId], end_pin_id: Optional[PinId]
+) -> bool:
     """pass None if particular pin do not interest you; False for an unknown link and a link whose pins were deleted"""
     pass
 

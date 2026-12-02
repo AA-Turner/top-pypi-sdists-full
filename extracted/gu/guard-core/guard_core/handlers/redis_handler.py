@@ -1,0 +1,368 @@
+import asyncio
+import logging
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from typing import Any
+from urllib.parse import urlsplit, urlunsplit
+
+from redis.asyncio import Redis
+from redis.asyncio.retry import Retry
+from redis.backoff import ExponentialBackoff
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import TimeoutError as RedisTimeoutError
+
+from guard_core.core.events.event_types import (
+    EVENT_REDIS_CONNECTION,
+    EVENT_REDIS_ERROR,
+)
+from guard_core.exceptions import GuardRedisError
+from guard_core.models import SecurityConfig
+
+
+def _unparseable_redis_url(url: str, scheme: str = "") -> str:
+    scheme = scheme or url.partition("://")[0]
+    return f"{scheme}://<unparseable>" if scheme and "://" in url else "<unparseable>"
+
+
+def _redact_redis_url(url: str | None) -> str | None:
+    if url is None:
+        return None
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return _unparseable_redis_url(url)
+    if not parts.netloc:
+        return url
+    try:
+        host = parts.hostname or ""
+        port = parts.port
+    except ValueError:
+        return _unparseable_redis_url(url, parts.scheme)
+    netloc = f"[{host}]" if ":" in host else host
+    if port is not None:
+        netloc = f"{netloc}:{port}"
+    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+
+
+_REDIS_HANDLER_NAME = "redis"
+
+
+class RedisManager:
+    _instance = None
+    _redis: Redis | None = None
+    _connection_lock = asyncio.Lock()
+    _closed = False
+    config: SecurityConfig
+    logger: logging.Logger
+    agent_handler: Any = None
+
+    def __new__(cls: type["RedisManager"], config: SecurityConfig) -> "RedisManager":
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+            cls._instance.logger = logging.getLogger("guard_core.handlers.redis")
+            cls._instance.agent_handler = None
+        cls._instance.config = config
+        cls._instance._closed = False
+        return cls._instance
+
+    async def initialize_agent(self, agent_handler: Any) -> None:
+        self.agent_handler = agent_handler
+
+    async def _send_redis_event(
+        self, event_type: str, action_taken: str, reason: str, **kwargs: Any
+    ) -> None:
+        if not self.agent_handler:
+            return
+
+        try:
+            from guard_core._pydantic_plugin_mute import get_telemetry_model
+
+            SecurityEvent = get_telemetry_model("SecurityEvent")
+
+            event = SecurityEvent(
+                timestamp=datetime.now(timezone.utc),
+                event_type=event_type,
+                ip_address="system",
+                action_taken=action_taken,
+                reason=reason,
+                handler_name=_REDIS_HANDLER_NAME,
+                metadata=kwargs,
+            )
+            await self.agent_handler.send_event(event)
+        except Exception as e:
+            self.logger.error(f"Failed to send Redis event to agent: {e}")
+
+    def _connection_kwargs(
+        self, config: SecurityConfig | None = None
+    ) -> dict[str, Any]:
+        """Connection tuning passed to ``Redis.from_url``.
+
+        Without bounded timeouts a partitioned Redis blocks every request that
+        touches it indefinitely, so these default to non-None. Any value already
+        encoded in ``redis_url`` query params still wins (redis-py applies URL
+        params last), so this only sets a floor.
+        """
+        cfg = config if config is not None else self.config
+        kwargs: dict[str, Any] = {
+            "socket_connect_timeout": cfg.redis_socket_connect_timeout,
+            "socket_timeout": cfg.redis_socket_timeout,
+            "health_check_interval": cfg.redis_health_check_interval,
+        }
+        if cfg.redis_max_connections is not None:
+            kwargs["max_connections"] = cfg.redis_max_connections
+        if cfg.redis_retries > 0:
+            kwargs["retry"] = Retry(ExponentialBackoff(), cfg.redis_retries)
+            kwargs["retry_on_error"] = [RedisConnectionError, RedisTimeoutError]
+        return kwargs
+
+    async def _safe_aclose(self, client: Redis) -> None:
+        try:
+            await client.aclose()
+        except Exception as e:
+            self.logger.warning(f"Failed to close a Redis client: {e}")
+
+    async def _discard_client(self) -> None:
+        if self._redis is not None:
+            old_redis, self._redis = self._redis, None
+            await self._safe_aclose(old_redis)
+
+    async def initialize(self) -> None:
+        config = self.config
+        if not config.enable_redis:
+            async with self._connection_lock:
+                await self._discard_client()
+            return
+
+        self._closed = False
+
+        async with self._connection_lock:
+            await self._discard_client()
+
+            new_redis: Redis | None = None
+            try:
+                if config.redis_url is not None:
+                    new_redis = Redis.from_url(
+                        config.redis_url,
+                        decode_responses=True,
+                        **self._connection_kwargs(config),
+                    )
+                    if new_redis is not None:
+                        await new_redis.ping()
+                        self._redis = new_redis
+                        self.logger.info("Redis connection established")
+
+                        await self._send_redis_event(
+                            event_type=EVENT_REDIS_CONNECTION,
+                            action_taken="connection_established",
+                            reason="Redis connection successfully established",
+                            redis_url=_redact_redis_url(config.redis_url),
+                        )
+                else:
+                    self.logger.warning("Redis URL is None, skipping connection")
+
+            except Exception as e:
+                self.logger.error(f"Redis connection failed: {str(e)}")
+
+                await self._send_redis_event(
+                    event_type=EVENT_REDIS_ERROR,
+                    action_taken="connection_failed",
+                    reason=f"Redis connection failed: {str(e)}",
+                    redis_url=_redact_redis_url(config.redis_url),
+                    error_type="connection_error",
+                )
+
+                if new_redis is not None:
+                    await self._safe_aclose(new_redis)
+                self._redis = None
+                raise GuardRedisError(503, "Redis connection failed") from e
+
+    async def close(self) -> None:
+        if self._redis:
+            await self._discard_client()
+            self.logger.info("Redis connection closed")
+
+            await self._send_redis_event(
+                event_type=EVENT_REDIS_CONNECTION,
+                action_taken="connection_closed",
+                reason="Redis connection closed gracefully",
+            )
+        self._closed = True
+
+    @asynccontextmanager
+    async def get_connection(self) -> AsyncIterator[Redis]:
+        try:
+            if self._closed:
+                await self._send_redis_event(
+                    event_type=EVENT_REDIS_ERROR,
+                    action_taken="operation_failed",
+                    reason="Attempted to use closed Redis connection",
+                    error_type="connection_closed",
+                )
+                raise GuardRedisError(503, "Redis connection closed")
+
+            if not self._redis:
+                await self.initialize()
+
+            if self._redis is None:
+                await self._send_redis_event(
+                    event_type=EVENT_REDIS_ERROR,
+                    action_taken="operation_failed",
+                    reason="Redis connection is None after initialization",
+                    error_type="initialization_failed",
+                )
+                raise GuardRedisError(503, "Redis connection failed")
+
+            yield self._redis
+        except (RedisConnectionError, AttributeError) as e:
+            self.logger.error(f"Redis operation failed: {str(e)}")
+
+            await self._send_redis_event(
+                event_type=EVENT_REDIS_ERROR,
+                action_taken="operation_failed",
+                reason=f"Redis operation failed: {str(e)}",
+                error_type="operation_error",
+            )
+
+            raise GuardRedisError(503, "Redis connection failed") from e
+
+    async def safe_operation(self, func: Any, *args: Any, **kwargs: Any) -> Any:
+        if not self.config.enable_redis:
+            return None
+
+        try:
+            async with self.get_connection() as conn:
+                return await func(conn, *args, **kwargs)
+        except Exception as e:
+            self.logger.error(f"Redis operation failed: {str(e)}")
+
+            await self._send_redis_event(
+                event_type=EVENT_REDIS_ERROR,
+                action_taken="safe_operation_failed",
+                reason=f"Redis safe operation failed: {str(e)}",
+                error_type="safe_operation_error",
+                function_name=getattr(func, "__name__", "unknown"),
+            )
+
+            raise GuardRedisError(503, "Redis operation failed") from e
+
+    async def get_key(self, namespace: str, key: str) -> Any:
+        if not self.config.enable_redis:
+            return None
+
+        async def _get(conn: Redis) -> Any:
+            full_key = f"{self.config.redis_prefix}{namespace}:{key}"
+            return await conn.get(full_key)
+
+        return await self.safe_operation(_get)
+
+    async def set_key(
+        self, namespace: str, key: str, value: Any, ttl: int | None = None
+    ) -> bool | None:
+        if not self.config.enable_redis:
+            return None
+
+        async def _set(conn: Redis) -> bool:
+            full_key = f"{self.config.redis_prefix}{namespace}:{key}"
+            if ttl:
+                return bool(await conn.set(full_key, value, ex=ttl))
+            return bool(await conn.set(full_key, value))
+
+        result = await self.safe_operation(_set)
+        return False if result is None else bool(result)
+
+    async def incr(
+        self, namespace: str, key: str, ttl: int | None = None
+    ) -> int | None:
+        # NOTE: when redis_retries > 0, the client-level retry can re-send this
+        # non-idempotent INCR if a reply is lost after the server already
+        # committed it, over-counting by one. For the counter use here that
+        # fails closed (mildly over-restrictive, self-heals next window). A
+        # caller needing exactly-once semantics should not build on incr().
+        if not self.config.enable_redis:
+            return None
+
+        async def _incr(conn: Redis) -> int:
+            full_key = f"{self.config.redis_prefix}{namespace}:{key}"
+            async with conn.pipeline() as pipe:
+                await pipe.incr(full_key)
+                if ttl:
+                    await pipe.expire(full_key, ttl)
+                result = await pipe.execute()
+                return int(result[0]) if result else 0
+
+        result = await self.safe_operation(_incr)
+        return int(result) if result is not None else 0
+
+    async def record_sliding_window_hit(
+        self, namespace: str, key: str, timestamp: float, window_start: float, ttl: int
+    ) -> int:
+        if not self.config.enable_redis:
+            return 0
+
+        async def _record(conn: Redis) -> int:
+            full_key = f"{self.config.redis_prefix}{namespace}:{key}"
+            async with conn.pipeline() as pipe:
+                await pipe.zadd(full_key, {uuid.uuid4().hex: timestamp})
+                await pipe.zremrangebyscore(full_key, "-inf", f"({window_start}")
+                await pipe.zcard(full_key)
+                await pipe.expire(full_key, ttl)
+                result = await pipe.execute()
+                return int(result[2]) if len(result) > 2 else 0
+
+        result = await self.safe_operation(_record)
+        return int(result) if result is not None else 0
+
+    async def exists(self, namespace: str, key: str) -> bool | None:
+        if not self.config.enable_redis:
+            return None
+
+        async def _exists(conn: Redis) -> bool:
+            full_key = f"{self.config.redis_prefix}{namespace}:{key}"
+            return bool(await conn.exists(full_key))
+
+        result = await self.safe_operation(_exists)
+        return False if result is None else bool(result)
+
+    async def delete(self, namespace: str, key: str) -> int | None:
+        if not self.config.enable_redis:
+            return None
+
+        async def _delete(conn: Redis) -> int:
+            full_key = f"{self.config.redis_prefix}{namespace}:{key}"
+            delete_result = await conn.delete(full_key)
+            return int(delete_result) if delete_result is not None else 0
+
+        result = await self.safe_operation(_delete)
+        return int(result) if result is not None else 0
+
+    async def keys(self, pattern: str) -> list[str] | None:
+        if not self.config.enable_redis:
+            return None
+
+        async def _keys(conn: Redis) -> list[str]:
+            full_pattern = f"{self.config.redis_prefix}{pattern}"
+            keys = await conn.keys(full_pattern)
+            return [str(k) for k in keys] if keys else []
+
+        result = await self.safe_operation(_keys)
+        return result if result is not None else []
+
+    async def delete_pattern(self, pattern: str) -> int | None:
+        if not self.config.enable_redis:
+            return None
+
+        async def _delete_pattern(conn: Redis) -> int:
+            full_pattern = f"{self.config.redis_prefix}{pattern}"
+            keys = await conn.keys(full_pattern)
+            if not keys:
+                return 0
+            result = await conn.delete(*keys)
+            return int(result) if result is not None else 0
+
+        result = await self.safe_operation(_delete_pattern)
+        return int(result) if result is not None else 0
+
+
+redis_handler = RedisManager

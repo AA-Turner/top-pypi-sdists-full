@@ -1,11 +1,14 @@
 from wfdb.io._signal import est_res, wr_dat_file
 from wfdb.io.annotation import (
     Annotation,
+    merge_annotations,
     mrgann,
     rdann,
     read_annotations,
     show_ann_classes,
     show_ann_labels,
+    show_annotation_classes,
+    show_annotation_labels,
     wrann,
     write_annotations,
 )
@@ -21,6 +24,8 @@ from wfdb.io.download import (
     dl_files,
     get_dbs,
     get_record_list,
+    list_databases,
+    list_records,
     set_db_index_url,
 )
 from wfdb.io.headers import (
@@ -30,21 +35,26 @@ from wfdb.io.headers import (
     SignalHeader,
     SingleSegmentHeader,
 )
+from wfdb.io.locations import find_record, wfdb_search_path
 from wfdb.io.metadata import LogicalSignalMetadata, RecordMetadata
 from wfdb.io.record import (
     SIGNAL_CLASSES,
     MultiRecord,
     Record,
+    SegmentView,
     SourceSegment,
+    SourceSelection,
     dl_database,
+    download_records,
     iter_dataframes,
     rdheader,
     rdrecord,
     rdsamp,
+    read_channel_header,
     read_header,
     read_multi_segment_headers,
     read_record,
-    read_signal_values,
+    read_signals,
     sampfreq,
     signame,
     wfdbdesc,

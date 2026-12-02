@@ -1,0 +1,17 @@
+id: level-values-unique
+language: python
+severity: warning
+ignores: ["**/tests/**", "**/test_*.py", "**/*_test.py", "**/conftest.py"]
+message: get_level_values builds one value per row before unique runs. Write $I.unique($L).
+rule: { pattern: $I.get_level_values($L).unique() }
+fix: $I.unique($L)
+metadata: { fix: unsafe }
+---
+id: level-values-unique
+language: python
+severity: warning
+ignores: ["**/tests/**", "**/test_*.py", "**/*_test.py", "**/conftest.py"]
+message: get_level_values builds one value per row before nunique runs. Write $I.unique($L).nunique().
+rule: { pattern: $I.get_level_values($L).nunique() }
+fix: $I.unique($L).nunique()
+metadata: { fix: unsafe }

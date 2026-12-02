@@ -1,0 +1,14 @@
+id: iv-without-exog
+language: python
+severity: warning
+message: exog is None here, so the model has no intercept, because linearmodels adds none. In a simulation with a true coefficient of 1.0 and an intercept of 2.0, the mean estimate was 2.002 without exog and 0.990 with a constant column. Pass a column of ones as exog, such as sm.add_constant, unless the data has mean zero.
+rule:
+  kind: call
+  all:
+    - pattern: $C($Y, None, $E, $$$REST)
+    - has: { field: function, matches: lm-class }
+constraints:
+  E: { not: { any: [{ regex: '^None$' }, { kind: keyword_argument }] } }
+  Y: { not: { kind: keyword_argument } }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(IVLIML|IVGMMCUE|IVJIVE)$' }, { all: [{ regex: '(^|\.)(IV2SLS|IVGMM)$' }, { matches: from-linearmodels }] }] }

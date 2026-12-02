@@ -1,3 +1,4 @@
+import warnings as _warnings
 from multiprocessing import Pool, cpu_count
 
 import numpy as np
@@ -16,7 +17,7 @@ def _sample_difference(reference, test):
     return reference - test
 
 
-class Comparitor:
+class Comparator:
     """The class to implement and hold comparisons between two sets of annotations.
 
     See methods `compare`, `print_summary` and `plot`.
@@ -44,12 +45,12 @@ class Comparitor:
     >>> xqrs = processing.XQRS(sig=sig[:, 0], fs=fields['fs'])
     >>> xqrs.detect(verbose=False)
 
-    >>> comparitor = processing.Comparitor(ann_ref.sample[1:],
+    >>> comparator = processing.Comparator(ann_ref.sample[1:],
     ...                                    xqrs.qrs_inds,
     ...                                    int(0.1 * fields['fs']),
     ...                                    sig[:, 0])
-    >>> comparitor.compare()
-    >>> comparitor.print_summary()
+    >>> comparator.compare()
+    >>> comparator.print_summary()
     35 reference annotations, 34 test annotations
     <BLANKLINE>
     True Positives (matched samples): 34
@@ -58,7 +59,7 @@ class Comparitor:
     <BLANKLINE>
     Sensitivity: 0.9714 (34/35)
     Positive Predictivity: 1.0000 (34/34)
-    >>> comparitor.plot()
+    >>> comparator.plot()
 
     """
 
@@ -419,10 +420,24 @@ class Comparitor:
             return fig, ax
 
 
+def __getattr__(name):
+    # The legacy spelling still resolves, including in old pickles, with a
+    # deprecation warning.
+    if name == "Comparitor":
+        _warnings.warn(
+            "Comparitor is deprecated; use Comparator instead (see the migration "
+            "guide). The legacy name will be removed in a future major release.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return Comparator
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 def compare_annotations(ref_sample, test_sample, window_width, signal=None):
     """Compare reference annotation locations against test locations.
 
-    See the Comparitor class docstring for more information.
+    See the Comparator class docstring for more information.
 
     Parameters
     ----------
@@ -439,7 +454,7 @@ def compare_annotations(ref_sample, test_sample, window_width, signal=None):
 
     Returns
     -------
-    comparitor : Comparitor object
+    comparator : Comparator object
         Object containing parameters about the two sets of annotations.
 
     Examples
@@ -453,22 +468,22 @@ def compare_annotations(ref_sample, test_sample, window_width, signal=None):
     >>> xqrs = processing.XQRS(sig=sig[:, 0], fs=fields['fs'])
     >>> xqrs.detect(verbose=False)
 
-    >>> comparitor = processing.compare_annotations(ann_ref.sample[1:],
+    >>> comparator = processing.compare_annotations(ann_ref.sample[1:],
     ...                                             xqrs.qrs_inds,
     ...                                             int(0.1 * fields['fs']),
     ...                                             sig[:, 0])
-    >>> comparitor.plot()
+    >>> comparator.plot()
 
     """
-    comparitor = Comparitor(
+    comparator = Comparator(
         ref_sample=ref_sample,
         test_sample=test_sample,
         window_width=window_width,
         signal=signal,
     )
-    comparitor.compare()
+    comparator.compare()
 
-    return comparitor
+    return comparator
 
 
 def benchmark_mitdb(detector, verbose=False, print_results=False):
@@ -486,8 +501,8 @@ def benchmark_mitdb(detector, verbose=False, print_results=False):
 
     Returns
     -------
-    comparitors : dictionary
-        Dictionary of Comparitor objects run on the records, keyed on
+    comparators : dictionary
+        Dictionary of Comparator objects run on the records, keyed on
         the record names.
     sensitivity : float
         Aggregate sensitivity.
@@ -504,7 +519,7 @@ def benchmark_mitdb(detector, verbose=False, print_results=False):
     --------
     >>> from wfdb.processing import benchmark_mitdb, xqrs_detect
 
-    >>> comparitors, spec, pp = benchmark_mitdb(xqrs_detect)
+    >>> comparators, spec, pp = benchmark_mitdb(xqrs_detect)
 
     """
     record_list = get_record_list("mitdb")
@@ -516,13 +531,13 @@ def benchmark_mitdb(detector, verbose=False, print_results=False):
     # Run detector and compare against reference annotations for all
     # records
     with Pool(cpu_count() - 1) as p:
-        comparitors = p.starmap(benchmark_mitdb_record, args)
+        comparators = p.starmap(benchmark_mitdb_record, args)
 
     # Calculate aggregate stats
-    sensitivity = np.mean([c.sensitivity for c in comparitors])
-    positive_predictivity = np.mean([c.positive_predictivity for c in comparitors])
+    sensitivity = np.mean([c.sensitivity for c in comparators])
+    positive_predictivity = np.mean([c.positive_predictivity for c in comparators])
 
-    comparitors = dict(zip(record_list, comparitors))
+    comparators = dict(zip(record_list, comparators))
 
     print("Benchmark complete")
 
@@ -533,10 +548,10 @@ def benchmark_mitdb(detector, verbose=False, print_results=False):
         )
         for record_name in record_list:
             print("Record %s:" % record_name)
-            comparitors[record_name].print_summary()
+            comparators[record_name].print_summary()
             print("\n\n")
 
-    return comparitors, sensitivity, positive_predictivity
+    return comparators, sensitivity, positive_predictivity
 
 
 def benchmark_mitdb_record(rec, detector, verbose):
@@ -553,7 +568,7 @@ def benchmark_mitdb_record(rec, detector, verbose):
 
     Returns
     -------
-    comparitor : Comparitor object
+    comparator : Comparator object
         Object containing parameters about the two sets of annotations.
 
     """
@@ -562,11 +577,17 @@ def benchmark_mitdb_record(rec, detector, verbose):
 
     qrs_inds = detector(sig=sig[:, 0], fs=fields["fs"], verbose=verbose)
 
-    comparitor = compare_annotations(
+    comparator = compare_annotations(
         ref_sample=ann_ref.sample[1:],
         test_sample=qrs_inds,
         window_width=int(0.1 * fields["fs"]),
     )
     if verbose:
         print("Finished record %s" % rec)
-    return comparitor
+    return comparator
+
+
+# Star imports keep providing the legacy name, which warns through
+# __getattr__ when it is imported that way.
+__all__ = [name for name in dict(globals()) if not name.startswith("_")]
+__all__.append("Comparitor")

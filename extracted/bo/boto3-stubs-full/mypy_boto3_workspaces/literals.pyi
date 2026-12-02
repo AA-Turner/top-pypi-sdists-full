@@ -29,6 +29,21 @@ __all__ = (
     "AccessEndpointTypeType",
     "AccessPropertyValueType",
     "AccountLinkStatusEnumType",
+    "AccountModelStatusType",
+    "AgentEnforcedPolicyErrorCodeType",
+    "AgentRuntimeErrorCodeType",
+    "AgenticAccountSetupErrorCodeType",
+    "AgenticAccountSetupStatusType",
+    "AgenticConnectorActivationStatusType",
+    "AgenticConnectorAuthTypeType",
+    "AgenticConnectorErrorCodeType",
+    "AgenticConnectorServerTypeType",
+    "AgenticConnectorTargetActivationStatusType",
+    "AgenticContextErrorCodeType",
+    "AgenticContextTypeType",
+    "AgenticPersonaConfigurationErrorCodeType",
+    "AgenticRuntimeErrorCodeType",
+    "AgenticRuntimeStatusType",
     "ApplicationAssociatedResourceTypeType",
     "ApplicationSettingsStatusEnumType",
     "ApplicationType",
@@ -63,14 +78,24 @@ __all__ = (
     "DescribeWorkspacesPoolsFilterNameType",
     "DescribeWorkspacesPoolsFilterOperatorType",
     "EndpointEncryptionModeType",
+    "EnforcedPolicyErrorCodeType",
+    "EnforcedPolicySyncStatusType",
     "ImageAssociatedResourceTypeType",
     "ImageComputeTypeType",
     "ImageTypeType",
     "ImageValidationModeType",
     "InternetFallbackProtocolType",
     "ListAccountLinksPaginatorName",
+    "ListAccountModelsPaginatorName",
+    "ListAgentEnforcedPoliciesPaginatorName",
+    "ListAgenticConnectorsPaginatorName",
+    "ListAgenticContextsPaginatorName",
+    "ListAgenticPersonaConfigurationsPaginatorName",
     "ListAvailableManagementCidrRangesPaginatorName",
+    "ListSupportedModelsPaginatorName",
+    "ListWorkspaceEnforcedPoliciesPaginatorName",
     "LogUploadEnumType",
+    "ModelErrorCodeType",
     "ModificationResourceEnumType",
     "ModificationStateEnumType",
     "OSVersionType",
@@ -82,6 +107,7 @@ __all__ = (
     "ProtocolType",
     "ReconnectEnumType",
     "RegionName",
+    "ResourceOwnerTypeType",
     "ResourceServiceName",
     "RunningModeType",
     "SamlStatusEnumType",
@@ -101,8 +127,10 @@ __all__ = (
     "WorkSpaceAssociatedResourceTypeType",
     "WorkSpacesServiceName",
     "WorkspaceBundleStateType",
+    "WorkspaceCategoryType",
     "WorkspaceDirectoryStateType",
     "WorkspaceDirectoryTypeType",
+    "WorkspaceEnforcedPolicyErrorCodeType",
     "WorkspaceImageErrorDetailCodeType",
     "WorkspaceImageIngestionProcessType",
     "WorkspaceImageRequiredTenancyType",
@@ -123,6 +151,56 @@ AccessPropertyValueType = Literal["ALLOW", "DENY"]
 AccountLinkStatusEnumType = Literal[
     "LINKED", "LINKING_FAILED", "LINK_NOT_FOUND", "PENDING_ACCEPTANCE_BY_TARGET_ACCOUNT", "REJECTED"
 ]
+AccountModelStatusType = Literal["ASSOCIATED"]
+AgentEnforcedPolicyErrorCodeType = Literal["NOT_FOUND"]
+AgentRuntimeErrorCodeType = Literal["NOT_FOUND"]
+AgenticAccountSetupErrorCodeType = Literal[
+    "GATEWAY_FAILED",
+    "INFERENCE_PROVIDER_ACCESS_DENIED",
+    "INSUFFICIENT_CAPACITY",
+    "INTERNAL_ERROR",
+    "ROLE_NOT_ASSUMABLE",
+    "UNKNOWN",
+]
+AgenticAccountSetupStatusType = Literal[
+    "FAILED", "NOT_SET_UP", "READY", "SETTING_UP", "SETUP_FAILED", "UPDATE_FAILED", "UPDATING"
+]
+AgenticConnectorActivationStatusType = Literal[
+    "ACTIVATED",
+    "ACTIVATION_ERROR",
+    "DEACTIVATED",
+    "DEACTIVATION_ERROR",
+    "PENDING",
+    "PENDING_DELETE",
+]
+AgenticConnectorAuthTypeType = Literal["API_KEY", "NONE", "OAUTH"]
+AgenticConnectorErrorCodeType = Literal["NOT_FOUND"]
+AgenticConnectorServerTypeType = Literal["HOSTED", "LOCAL"]
+AgenticConnectorTargetActivationStatusType = Literal["ACTIVATED", "DEACTIVATED"]
+AgenticContextErrorCodeType = Literal["NOT_FOUND"]
+AgenticContextTypeType = Literal["SKILL", "STEERING", "WORKFLOW"]
+AgenticPersonaConfigurationErrorCodeType = Literal["NOT_FOUND"]
+AgenticRuntimeErrorCodeType = Literal[
+    "AGENT_UNREACHABLE",
+    "AGENT_UPDATE_REQUIRED",
+    "BOOT",
+    "BOOT_TIMED_OUT",
+    "CODING_AGENT_BINARY_CORRUPT",
+    "CODING_AGENT_BINARY_MISSING",
+    "CONFIG_APPLY_FAILED",
+    "CREDENTIALS_EXPIRED",
+    "CREDENTIAL_REFRESH_FAILING",
+    "DCV_CHANNEL_UNAVAILABLE",
+    "INSTALL",
+    "PERMISSION_DENIED",
+    "RECONCILE",
+    "RECONCILE_TIMED_OUT",
+    "ROLLBACK",
+    "SELF_UPDATE",
+    "SESSION_CAPACITY_EXHAUSTED",
+    "WORKSPACE_NOT_RUNNING",
+]
+AgenticRuntimeStatusType = Literal["AVAILABLE", "ERROR", "IMPAIRED", "PENDING", "UNKNOWN"]
 ApplicationAssociatedResourceTypeType = Literal["BUNDLE", "IMAGE", "WORKSPACE"]
 ApplicationSettingsStatusEnumType = Literal["DISABLED", "ENABLED"]
 ApplicationType = Literal["Microsoft_Office_2016", "Microsoft_Office_2019"]
@@ -236,14 +314,24 @@ DescribeWorkspacesPoolsFilterOperatorType = Literal[
     "CONTAINS", "EQUALS", "NOTCONTAINS", "NOTEQUALS"
 ]
 EndpointEncryptionModeType = Literal["FIPS_VALIDATED", "STANDARD_TLS"]
+EnforcedPolicyErrorCodeType = Literal["POLICY_APPLY_FAILED"]
+EnforcedPolicySyncStatusType = Literal["FAILED", "IN_SYNC", "PENDING_UPDATE"]
 ImageAssociatedResourceTypeType = Literal["APPLICATION"]
 ImageComputeTypeType = Literal["BASE", "GRAPHICS_G4DN", "GRAPHICS_G6", "GRAPHICS_G7"]
 ImageTypeType = Literal["OWNED", "SHARED"]
 ImageValidationModeType = Literal["CUSTOMER_MANAGED", "SERVICE_MANAGED"]
 InternetFallbackProtocolType = Literal["PCOIP"]
 ListAccountLinksPaginatorName = Literal["list_account_links"]
+ListAccountModelsPaginatorName = Literal["list_account_models"]
+ListAgentEnforcedPoliciesPaginatorName = Literal["list_agent_enforced_policies"]
+ListAgenticConnectorsPaginatorName = Literal["list_agentic_connectors"]
+ListAgenticContextsPaginatorName = Literal["list_agentic_contexts"]
+ListAgenticPersonaConfigurationsPaginatorName = Literal["list_agentic_persona_configurations"]
 ListAvailableManagementCidrRangesPaginatorName = Literal["list_available_management_cidr_ranges"]
+ListSupportedModelsPaginatorName = Literal["list_supported_models"]
+ListWorkspaceEnforcedPoliciesPaginatorName = Literal["list_workspace_enforced_policies"]
 LogUploadEnumType = Literal["DISABLED", "ENABLED"]
+ModelErrorCodeType = Literal["NOT_FOUND"]
 ModificationResourceEnumType = Literal[
     "COMPUTE_TYPE", "NESTED_VIRTUALIZATION", "PROTOCOL", "ROOT_VOLUME", "USER_VOLUME"
 ]
@@ -276,6 +364,7 @@ PlatformType = Literal["WINDOWS"]
 PoolsRunningModeType = Literal["ALWAYS_ON", "AUTO_STOP"]
 ProtocolType = Literal["PCOIP", "WSP"]
 ReconnectEnumType = Literal["DISABLED", "ENABLED"]
+ResourceOwnerTypeType = Literal["AMAZON", "SELF"]
 RunningModeType = Literal["ALWAYS_ON", "AUTO_STOP", "MANUAL"]
 SamlStatusEnumType = Literal["DISABLED", "ENABLED", "ENABLED_WITH_DIRECTORY_LOGIN_FALLBACK"]
 SessionConnectionStateType = Literal["CONNECTED", "NOT_CONNECTED"]
@@ -299,12 +388,14 @@ WorkSpaceApplicationLicenseTypeType = Literal["LICENSED", "UNLICENSED"]
 WorkSpaceApplicationStateType = Literal["AVAILABLE", "ERROR", "PENDING", "UNINSTALL_ONLY"]
 WorkSpaceAssociatedResourceTypeType = Literal["APPLICATION"]
 WorkspaceBundleStateType = Literal["AVAILABLE", "ERROR", "PENDING"]
+WorkspaceCategoryType = Literal["AGENTIC", "PERSONAL"]
 WorkspaceDirectoryStateType = Literal[
     "DEREGISTERED", "DEREGISTERING", "ERROR", "REGISTERED", "REGISTERING"
 ]
 WorkspaceDirectoryTypeType = Literal[
     "AD_CONNECTOR", "AWS_IAM_IDENTITY_CENTER", "CUSTOMER_MANAGED", "SIMPLE_AD"
 ]
+WorkspaceEnforcedPolicyErrorCodeType = Literal["NOT_FOUND"]
 WorkspaceImageErrorDetailCodeType = Literal[
     "AdditionalDrivesAttached",
     "AdditionalDrivesPresent",
@@ -449,12 +540,14 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
     "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -464,6 +557,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -476,6 +570,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -508,6 +603,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -551,6 +647,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -893,7 +991,14 @@ PaginatorName = Literal[
     "describe_workspaces",
     "describe_workspaces_connection_status",
     "list_account_links",
+    "list_account_models",
+    "list_agent_enforced_policies",
+    "list_agentic_connectors",
+    "list_agentic_contexts",
+    "list_agentic_persona_configurations",
     "list_available_management_cidr_ranges",
+    "list_supported_models",
+    "list_workspace_enforced_policies",
 ]
 RegionName = Literal[
     "af-south-1",

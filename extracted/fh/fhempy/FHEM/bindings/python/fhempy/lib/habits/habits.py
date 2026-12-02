@@ -68,11 +68,32 @@ AUTOMATION_TYPES = (
     - {"Weather", "PROPLANTA", "Twilight", "Astro", "dewpoint", "Calendar"}
 ) | {"WeekdayTimer", "Heating_Control", "THRESHOLD", "LightScene", "structure"}
 SKIP_EVENTS = f"^[^:]+:(?i:{classify.TECH_READINGS}): "
+# automations whose definitions name the devices they switch
+DEFINED_AUTOMATIONS = (
+    "notify",
+    "DOIF",
+    "at",
+    "watchdog",
+    "WeekdayTimer",
+    "Heating_Control",
+    "THRESHOLD",
+    "sequence",
+)
+AUTOMATION_DEFS = (
+    "do { my %r; foreach my $d (keys %defs) { my $h = $defs{$d}; "
+    "next if ($h->{TEMPORARY} || !defined($h->{DEF}) || IsDisabled($d)); "
+    "next if (($h->{TYPE} // '') !~ /^("
+    + "|".join(DEFINED_AUTOMATIONS)
+    + ")$/); $r{$d} = $h->{DEF}; } \\%r }"
+)
 ROOM = "Habits"
 
 TEXTS = {
     "EN": {
         "if": "When",
+        "idle": "When {sensor} reports no {value} for {minutes} minutes, then: "
+        "{command}. {hits}x left the room and switched off, would have "
+        "switched off too early {wrong}x while someone was there.",
         "then": "then",
         "at": "Every day at",
         "and": "and",
@@ -102,6 +123,9 @@ TEXTS = {
         "switched": "switched",
         "not_switched": "not switched",
         "busy": "habits is still learning from the history, try again later",
+        "computing": "habits is still computing this, ask again in a few seconds",
+        "computing_linked": "(linked values of the best candidates are being "
+        "computed, ask again in a minute)",
         "importing": "learning from the history: {percent} % (day {day} of "
         "{days}, {phase}{left})",
         "reading": "reading the logs",
@@ -117,6 +141,9 @@ TEXTS = {
     },
     "DE": {
         "if": "Wenn",
+        "idle": "Wenn {sensor} {minutes} Minuten lang kein {value} meldet, "
+        "dann: {command}. {hits}x beim Verlassen ausgeschaltet, hätte {wrong}x "
+        "zu früh ausgeschaltet, während jemand da war.",
         "then": "dann",
         "at": "Jeden Tag um",
         "and": "und",
@@ -147,6 +174,9 @@ TEXTS = {
         "switched": "geschaltet",
         "not_switched": "nicht geschaltet",
         "busy": "habits lernt noch aus der Historie, bitte später nochmal",
+        "computing": "habits rechnet noch, bitte in ein paar Sekunden nochmal fragen",
+        "computing_linked": "(verknüpfte Werte der besten Kandidaten werden "
+        "berechnet, bitte in einer Minute nochmal fragen)",
         "importing": "lernt aus der Historie: {percent} % (Tag {day} von {days}{left})",
         "time_left": ", noch etwa {minutes} min",
         "imported": "aus {n} protokollierten Events von {days} Tagen gelernt",
@@ -217,6 +247,14 @@ def definition(rule, name, own="habits"):
         command_text = f'{{if ({condition}) {{fhem("{_perl_dq(command_text)}")}}}}'
     if rule.kind == "time":
         return f"{name} at *{_hhmm(rule.trigger[1])}:00 {command_text}"
+    if rule.kind == "idle":
+        # every report of the sensor starts the time again
+        minutes = (rule.minutes or [10])[0]
+        delay = f"{minutes // 60:02d}:{minutes % 60:02d}:00"
+        return (
+            f"{name} notify {notify_regexp(rule.trigger)} "
+            f"defmod {name}_timer at +{delay} {command_text}"
+        )
     return f"{name} notify {notify_regexp(rule.trigger)} {command_text}"
 
 
@@ -262,6 +300,14 @@ class _Progress:
 PROGRESS_SECONDS = 5
 # replayed events between two breaks for the other modules
 REPLAY_CHUNK = 200
+# FHEM waits 3 s for the answer of a get: a longer analysis goes on and the
+# next get within ANSWER_KEEP seconds after it finished returns its result
+ANSWER_SECONDS = 2.0
+ANSWER_KEEP = 120
+# values of observations read from the history between two breaks
+CONTEXT_STEP = 10
+# candidates whose linked values are computed in the background
+CANDIDATE_DETAILS = 5
 # FileLog patterns and current files, DbLog devices: one line each
 HISTORY_SOURCES = (
     "do { require File::Spec; my $l = AttrVal('global', 'logdir', './log'); "
@@ -292,6 +338,11 @@ class habits(generic.FhemModule):
         self._loaded = False
         # live records while the history is replayed
         self._importing = None
+        # name of a get -> (task computing its answer, time it finished)
+        self._answers = {}
+        # rule key -> (number of observations, analysis with linked values)
+        self._details = {}
+        self._details_task = None
 
     # FHEM FUNCTION
     async def Define(self, hash, args, argsh):
@@ -642,6 +693,8 @@ class habits(generic.FhemModule):
                 self.hash, f"{self.hash['NAME']} suggestion_.*"
             )
             m.start_replay(ranges[0][0])
+            definitions = await fhem.sendCommandHash(self.hash, AUTOMATION_DEFS)
+            m.set_automations(definitions if isinstance(definitions, dict) else {})
             total = 0
             progress = _Progress(self, len(ranges))
             for index, (start, end) in enumerate(ranges):
@@ -696,7 +749,8 @@ class habits(generic.FhemModule):
             m.advance(time.time())
             self.logger.info(
                 f"Learned from {total} logged events of {len(ranges)} days: "
-                f"{m.user_actions} user actions"
+                f"{m.user_actions} user actions, {m.automated_changes} changes "
+                f"left out as done by {len(m.automations)} automations"
             )
             await fhem.readingsSingleUpdate(
                 self.hash,
@@ -717,6 +771,7 @@ class habits(generic.FhemModule):
         evaluates the rules which got new observations; status gets the
         progress (share of the day, step)"""
         m = self.miner
+        m.replay_day(events)
         for chunk in range(0, len(events), REPLAY_CHUNK):
             if self._stopping:
                 return 0, time.monotonic()
@@ -957,6 +1012,8 @@ class habits(generic.FhemModule):
     def describe(self, rule, analysis=None):
         analysis = analysis or self.miner.analyse(rule)
         device, command = rule.action
+        if rule.kind == "idle":
+            return self._describe_idle(rule, analysis)
         if rule.kind == "time":
             text = f"{self.text('at')} {_hhmm(rule.trigger[1])}"
         else:
@@ -985,6 +1042,20 @@ class habits(generic.FhemModule):
             lift="∞" if math.isinf(lift) else f"{lift:g}",
         )
         return text
+
+    def _describe_idle(self, rule, analysis):
+        trig_dev, reading, value = rule.trigger
+        sensor = self.alias(trig_dev) + ("" if reading == "state" else f": {reading}")
+        device, command = rule.action
+        return self.text(
+            "idle",
+            sensor=sensor,
+            value=value,
+            minutes=analysis.get("minutes") or (rule.minutes or [10])[0],
+            command=f"set {device} {command}",
+            hits=analysis["hits"],
+            wrong=analysis.get("wrong", 0),
+        )
 
     async def update_readings(self):
         open_rules = [r for r in self.miner.suggestions() if r.status == "suggested"]
@@ -1187,12 +1258,19 @@ class habits(generic.FhemModule):
 
     async def _analyse(self, rule, details, fit):
         """analysis of a rule in a worker thread: the statistics of all
-        values take seconds on a Pi, FHEM must not wait meanwhile"""
-        observations = self.miner.observations(rule)
+        values take seconds on a Pi, FHEM must not wait meanwhile. The
+        values of the observations are read from the history in small
+        steps, other events are handled in between."""
+        copied = Miner.copy_rule(rule)
+        observations = []
+        for index, (_, outcome, at) in enumerate(copied.observations):
+            observations.append((outcome, self.miner.context(at)))
+            if index % CONTEXT_STEP == CONTEXT_STEP - 1:
+                await asyncio.sleep(0)
         return await utils.run_blocking(
             functools.partial(
                 self.miner.analyse,
-                Miner.copy_rule(rule),
+                copied,
                 time.time(),
                 details,
                 observations,
@@ -1200,16 +1278,46 @@ class habits(generic.FhemModule):
             )
         )
 
+    async def _answer(self, name, compute):
+        """FHEM waits ANSWER_SECONDS for the answer of a get, with thousands
+        of readings the analysis takes longer: it goes on and the next get
+        returns its result"""
+        task, finished = self._answers.get(name, (None, 0.0))
+        if task is None or (task.done() and time.monotonic() - finished > ANSWER_KEEP):
+            task = asyncio.ensure_future(compute())
+            self._answers[name] = (task, 0.0)
+
+            def done(task, name=name):
+                if self._answers.get(name, (None,))[0] is task:
+                    self._answers[name] = (task, time.monotonic())
+
+            task.add_done_callback(done)
+        await asyncio.wait({task}, timeout=ANSWER_SECONDS)
+        if not task.done():
+            return self.text("computing")
+        if task.exception() is not None:
+            self._answers.pop(name, None)
+            self.logger.error(f"get {name} failed", exc_info=task.exception())
+            return f"error: {task.exception()}"
+        return task.result()
+
     async def get_rule(self, hash, params):
         if self.busy():
             return self.busy()
         rule = self.miner.by_suggestion(int(params["suggestion"]))
         if rule is None:
             return self.text("unknown", n=params["suggestion"])
-        analysis = await self._analyse(rule, True, True)
-        return self._analysis_text(rule, analysis)
+
+        async def compute():
+            return self._analysis_text(rule, await self._analyse(rule, True, True))
+
+        return await self._answer(f"rule {rule.key}", compute)
 
     async def get_candidates(self, hash, params):
+        """answers right away with the statistics of each candidate; the
+        linked values of the best ones need the statistics of all values
+        (seconds per rule on a Pi, longer than FHEM waits): they are
+        computed in the background and shown from the next get on"""
         if self.busy():
             return self.busy()
         rules = [
@@ -1236,24 +1344,61 @@ class habits(generic.FhemModule):
                 scenes=self.miner.scenes,
             )
         ]
-        for _, rule in scored[:15]:
-            # no new model fits here: they come with the next user action
-            analysis = await self._analyse(rule, True, False)
-            rule_conditions = rule.conditions
-            rule.conditions = analysis["conditions"]
+        missing = []
+        now = time.time()
+        for index, (_, rule) in enumerate(scored[:15]):
+            detail = self._details.get(rule.key)
+            if detail is not None and detail[0] == len(rule.observations):
+                analysis = detail[1]
+            else:
+                analysis = self.miner.quick_analysis(rule, now)
+                if index < CANDIDATE_DETAILS:
+                    missing.append(rule)
+            lines.append(self._candidate_line(rule, analysis))
+        if missing:
+            if self._details_task is None or self._details_task.done():
+                self._details_task = self.create_async_task(
+                    self._compute_details(missing)
+                )
+            lines.append(self.text("computing_linked"))
+        return "\n".join(lines)
+
+    def _candidate_line(self, rule, analysis):
+        rule_conditions = rule.conditions
+        rule.conditions = analysis["conditions"]
+        try:
             line = (
                 f"[{rule.status}] {self.describe(rule, analysis)} "
                 f"(p={analysis['p_value']:.2g})"
             )
-            if not analysis["model"] and analysis["dependencies"]:
-                linked = ", ".join(
-                    f"{self.describe_condition(dep)} {dep['strength']:.0%}"
-                    for dep in analysis["dependencies"][:3]
-                )
-                line += f" {self.text('linked')}: {linked}"
-            lines.append(line)
+        finally:
             rule.conditions = rule_conditions
-        return "\n".join(lines)
+        if not analysis["model"] and analysis["dependencies"]:
+            texts = {
+                self.describe_condition(dep): dep["strength"]
+                for dep in reversed(analysis["dependencies"])
+            }
+            linked = ", ".join(
+                f"{text} {strength:.0%}"
+                for text, strength in sorted(texts.items(), key=lambda t: -t[1])[:3]
+            )
+            line += f" {self.text('linked')}: {linked}"
+        return line
+
+    async def _compute_details(self, rules):
+        for rule in rules:
+            if self._stopping or self.busy():
+                return
+            if rule.key not in self.miner.rules:
+                continue
+            count = len(rule.observations)
+            # no new model fits here: they come with the next user action
+            analysis = await self._analyse(rule, True, False)
+            self._details[rule.key] = (count, analysis)
+        if len(self._details) > 200:
+            # only the latest ones
+            for key in list(self._details)[:-100]:
+                del self._details[key]
 
     # --- detail page ---
 

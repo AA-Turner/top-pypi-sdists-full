@@ -2575,6 +2575,8 @@ class PreviewMultiAttachResponseTypedDict(TypedDict):
     r"""Preview of the next billing cycle, if applicable. This shows what the customer will be charged in subsequent cycles."""
     requires_payment_method: NotRequired[bool]
     r"""True when this request can't be charged automatically because the customer has no payment method. Add one, or send an invoice with invoice_mode."""
+    requires_email: NotRequired[bool]
+    r"""True when invoice_mode is requested and the customer has no email, so the request would be rejected. Set the customer's email first."""
     expand: NotRequired[List[str]]
     r"""Expand the response with additional data."""
     tax: NotRequired[PreviewMultiAttachTaxTypedDict]
@@ -2625,6 +2627,9 @@ class PreviewMultiAttachResponse(BaseModel):
     requires_payment_method: Optional[bool] = None
     r"""True when this request can't be charged automatically because the customer has no payment method. Add one, or send an invoice with invoice_mode."""
 
+    requires_email: Optional[bool] = None
+    r"""True when invoice_mode is requested and the customer has no email, so the request would be rejected. Set the customer's email first."""
+
     expand: Optional[List[str]] = None
     r"""Expand the response with additional data."""
 
@@ -2641,6 +2646,7 @@ class PreviewMultiAttachResponse(BaseModel):
                 "resets_usage",
                 "next_cycle",
                 "requires_payment_method",
+                "requires_email",
                 "expand",
                 "tax",
                 "invoice_credits",

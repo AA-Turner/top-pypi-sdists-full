@@ -1,0 +1,1680 @@
+"""
+TokenSafe Batch Editor Engine (v3.5.0).
+
+Consolidates multi-hunk and multi-file code modifications into a single
+atomic or best-effort operation with an optional inline verification command.
+
+Key capabilities:
+- In-memory pre-validation across up to 50 files before touching disk.
+- Atomic mode: validation, disk-write, and inline-verify failures all roll back
+  (`rolled_back: true`); best_effort keeps successful files and reports
+  `edits_kept`.
+- Writes go through a same-directory temp file + os.replace, so a failed write
+  never leaves a truncated file. Restore points are registered before any byte
+  of a file changes.
+- Only valid UTF-8 files are edited: other encodings are rejected per file
+  instead of being rewritten as U+FFFD.
+- Line endings follow the matched region; file permission bits are preserved.
+- Secret leak prevention: detects credentials and private key fallbacks before writing.
+- Inline verify command execution (allowlisted runners, shell=False) with ANSI
+  stripping and head/tail output folding.
+"""
+
+import os
+import re
+import stat
+import sys
+import difflib
+import shlex
+import shutil
+import subprocess
+import tempfile
+import time
+from typing import Dict, Any, List, Optional, Tuple
+
+from tokensafe.call_context import check_cancelled, mark_write_phase_done
+from tokensafe.guard import TokenSafeGuard
+from tokensafe.paths import is_plugin_or_system_dir
+from tokensafe.secret_redactor import SecretRedactor
+from tokensafe.format_parsers.ansi import strip_ansi
+
+MAX_BATCH_FILES = 50
+MAX_VERIFY_OUTPUT_CHARS = 4000
+# Payload caps: a single call that re-emits libraries is a rewrite in disguise.
+MAX_REPLACEMENT_CHARS = int(os.environ.get("TOKENSAFE_MAX_REPLACEMENT_CHARS", "200000") or 200000)
+MAX_HUNKS_PER_FILE = int(os.environ.get("TOKENSAFE_MAX_HUNKS_PER_FILE", "200") or 200)
+MAX_BATCH_CHARS = int(os.environ.get("TOKENSAFE_MAX_BATCH_CHARS", "600000") or 600000)
+
+_VERIFY_SIMPLE_RUNNERS = frozenset({
+    "pytest", "py.test", "ruff", "mypy", "pyright", "flake8", "tox", "nox",
+    "vitest", "jest", "mocha", "ava", "tsc", "eslint", "prettier", "biome",
+    "oxlint", "rspec", "phpunit", "ctest",
+})
+_VERIFY_PYTHON_RUNNERS = frozenset({
+    "python", "python3", "python3.10", "python3.11", "python3.12", "python3.13",
+})
+_VERIFY_PYTHON_MODULES = frozenset({
+    "unittest", "pytest", "py_compile", "compileall", "mypy", "ruff", "flake8", "doctest",
+})
+_VERIFY_JS_PKG_MANAGERS = frozenset({"npm", "pnpm", "yarn"})
+# Project-local runners a verify command may execute directly (node_modules/.bin).
+_VERIFY_LOCAL_RUNNERS = frozenset({"vitest", "jest", "mocha", "ava"})
+_VERIFY_SAFE_SCRIPT_PREFIXES = ("test", "lint", "check", "typecheck", "build")
+_VERIFY_SUBCOMMAND_ALLOWLIST = {
+    "go": frozenset({"test", "vet", "build"}),
+    "cargo": frozenset({"test", "check", "clippy", "build"}),
+    "dotnet": frozenset({"test", "build"}),
+    "zig": frozenset({"test", "build"}),
+    "swift": frozenset({"test", "build"}),
+    "tokensafe": frozenset({"tests"}),
+}
+# Flags that execute arbitrary code or fetch packages whatever the runner. Short
+# flags are runner-specific: `-c` is `python -c` but also `pytest -c pytest.ini`,
+# `dotnet test -c Release` and `jest -c jest.config.js`; `-p` is `node -p` but
+# also `tsc -p tsconfig.json` and `cargo test -p crate`. Interpreters are already
+# limited to `python -m <module>` (and `node` is not a runner at all), so the
+# short forms are only banned where they reach a JS runtime.
+_VERIFY_FORBIDDEN_FLAGS = frozenset({
+    "--eval", "-exec", "--exec", "-toolexec", "--registry",
+})
+_VERIFY_FORBIDDEN_FLAG_PREFIXES = ("--eval=", "-exec=", "-toolexec=", "--registry=")
+# npm/pnpm/yarn/bun forward these to the JS runtime or the package fetcher.
+_VERIFY_JS_FORBIDDEN_FLAGS = frozenset({
+    "-c", "-e", "-p", "--print", "-r", "--require", "--import", "--loader",
+    "-y", "--yes", "--package", "--preload",
+})
+_VERIFY_JS_FORBIDDEN_FLAG_PREFIXES = ("--require=", "--import=", "--loader=", "--package=", "--preload=")
+_DISALLOWED_SYSTEM_DIRS = frozenset({"/etc", "/usr", "/bin", "/sbin", "/System", "/private/etc"})
+
+
+def _has_unquoted_shell_operators(cmd_str: str) -> bool:
+    """Detects shell chaining, redirection, or command substitution operators."""
+    in_single = False
+    in_double = False
+    escaped = False
+    n = len(cmd_str)
+    for i, ch in enumerate(cmd_str):
+        if ch in ("\n", "\r", "\x00"):
+            return True
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\" and not in_single:
+            escaped = True
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+            continue
+        if ch == '"' and not in_single:
+            in_double = not in_double
+            continue
+        if not in_single:
+            if ch == "`":
+                return True
+            if ch == "$" and i + 1 < n and cmd_str[i + 1] in ("(", "{"):
+                return True
+        if not in_single and not in_double and ch in (";", "|", "&", ">", "<"):
+            return True
+    return False
+
+
+def validate_verify_command(
+    verify_cmd: str, base_dir: str = ""
+) -> Tuple[Optional[List[str]], Optional[str], Optional[str]]:
+    """
+    Validates an inline verify command through TokenSafeGuard, shell-operator
+    rejection, shlex tokenization, and a strict verification-runner allowlist.
+    Returns (argv, error_reason, guard_check_name).
+    """
+    cmd_str = str(verify_cmd or "").strip()
+    if not cmd_str:
+        return None, "Verification command cannot be empty.", "VERIFY_COMMAND_BLOCKED"
+
+    guard_res = TokenSafeGuard.inspect_command(cmd_str, cwd=base_dir)
+    if guard_res.blocked:
+        return (
+            None,
+            f"TokenSafe Security Guard ({guard_res.check_name}) blocked verify command: {guard_res.reason}",
+            guard_res.check_name,
+        )
+
+    if _has_unquoted_shell_operators(cmd_str):
+        return (
+            None,
+            "Shell chaining, redirection, and command substitution operators are disallowed in apply_edits.verify.",
+            "VERIFY_COMMAND_BLOCKED",
+        )
+
+    try:
+        argv = shlex.split(cmd_str)
+    except ValueError as exc:
+        return None, f"Malformed verify command syntax: {exc}", "VERIFY_COMMAND_BLOCKED"
+
+    if not argv:
+        return None, "Verification command cannot be empty.", "VERIFY_COMMAND_BLOCKED"
+
+    raw_exe = argv[0]
+    if "/" in raw_exe or "\\" in raw_exe:
+        # The project's own runner binary is allowed: a store-broken package
+        # manager must not be the only way to run vitest/jest.
+        local_bin = os.path.realpath(os.path.join(base_dir or ".", "node_modules", ".bin"))
+        candidate = os.path.realpath(
+            raw_exe if os.path.isabs(raw_exe) else os.path.join(base_dir or ".", raw_exe)
+        )
+        runner = os.path.basename(candidate).lower()
+        if runner.endswith(".exe"):
+            runner = runner[:-4]
+        if os.path.dirname(candidate) != local_bin or runner not in _VERIFY_LOCAL_RUNNERS:
+            return (
+                None,
+                f"Path-qualified executables ('{raw_exe}') are disallowed in apply_edits.verify.",
+                "VERIFY_COMMAND_BLOCKED",
+            )
+        # Validate the runner name, not the path: argv[0] still executes the
+        # project's binary, while the allowlist check sees "vitest".
+        raw_exe = runner
+
+    exe = raw_exe.lower()
+    if exe.endswith(".exe"):
+        exe = exe[:-4]
+
+    args_rest = argv[1:]
+    banned = next(
+        (a for a in args_rest if a in _VERIFY_FORBIDDEN_FLAGS or a.startswith(_VERIFY_FORBIDDEN_FLAG_PREFIXES)),
+        None,
+    )
+    if banned is None and (exe in _VERIFY_JS_PKG_MANAGERS or exe == "bun"):
+        banned = next(
+            (a for a in args_rest
+             if a in _VERIFY_JS_FORBIDDEN_FLAGS or a.startswith(_VERIFY_JS_FORBIDDEN_FLAG_PREFIXES)),
+            None,
+        )
+    if banned is not None:
+        return (
+            None,
+            f"Flag '{banned}' is disallowed for '{exe}' in apply_edits.verify.",
+            "VERIFY_COMMAND_BLOCKED",
+        )
+
+    if exe in _VERIFY_PYTHON_RUNNERS:
+        if len(argv) >= 3 and argv[1] == "-m" and argv[2] in _VERIFY_PYTHON_MODULES:
+            return argv, None, None
+        return (
+            None,
+            f"Python verify commands must use '-m <allowed_module>' (one of {sorted(_VERIFY_PYTHON_MODULES)}).",
+            "VERIFY_COMMAND_BLOCKED",
+        )
+
+    if exe in _VERIFY_JS_PKG_MANAGERS:
+        if args_rest and args_rest[0] in ("test", "t", "lint", "check", "typecheck", "build"):
+            return argv, None, None
+        if len(args_rest) >= 2 and args_rest[0] == "run" and args_rest[1].startswith(_VERIFY_SAFE_SCRIPT_PREFIXES):
+            return argv, None, None
+        return (
+            None,
+            f"'{exe}' verify command only allows test/lint/check/typecheck/build subcommands.",
+            "VERIFY_COMMAND_BLOCKED",
+        )
+
+    if exe == "bun":
+        if args_rest and args_rest[0] == "test":
+            return argv, None, None
+        if len(args_rest) >= 2 and args_rest[0] == "run" and args_rest[1].startswith(_VERIFY_SAFE_SCRIPT_PREFIXES):
+            return argv, None, None
+        return (
+            None,
+            "'bun' verify command only allows 'bun test' or 'bun run <test|lint|check|typecheck|build>*'.",
+            "VERIFY_COMMAND_BLOCKED",
+        )
+
+    if exe in _VERIFY_SUBCOMMAND_ALLOWLIST:
+        allowed_subs = _VERIFY_SUBCOMMAND_ALLOWLIST[exe]
+        if args_rest and args_rest[0] in allowed_subs:
+            return argv, None, None
+        return (
+            None,
+            f"'{exe}' verify command only allows subcommands: {sorted(allowed_subs)}.",
+            "VERIFY_COMMAND_BLOCKED",
+        )
+
+    if exe in _VERIFY_SIMPLE_RUNNERS:
+        return argv, None, None
+
+    if exe == "npx":
+        # `npx <bin>` is how Node projects run their locally installed test tools
+        # (`npx tsx src/bin/oracle-runner.ts`, `npx vitest run`). Only a binary that
+        # already exists in this project's node_modules/.bin is allowed: that proves
+        # no package download, and the resolved path is never taken from the model —
+        # the path-qualified check above still bans `./node_modules/.bin/...`.
+        # `--no-install` is npm's "never fetch" switch, so it is allowed as a prefix.
+        rest = list(args_rest)
+        while rest and rest[0] in ("--no-install", "--no"):
+            rest.pop(0)
+        if any(
+            a in ("-y", "--call") or a.startswith(("--yes", "--package", "--registry"))
+            for a in rest
+        ):
+            return (
+                None,
+                "'npx' verify commands may not install packages (--yes/--package/--registry/--call are disallowed).",
+                "VERIFY_COMMAND_BLOCKED",
+            )
+        bin_name = rest[0] if rest else ""
+        if not bin_name or bin_name.startswith("-") or "/" in bin_name or "\\" in bin_name:
+            return (
+                None,
+                "'npx' verify commands must name a locally installed binary: npx <bin> [args].",
+                "VERIFY_COMMAND_BLOCKED",
+            )
+        project = os.path.realpath(base_dir) if base_dir else ""
+        local_bin = os.path.join(project, "node_modules", ".bin", bin_name) if project else ""
+        inside = False
+        if local_bin:
+            try:
+                inside = os.path.commonpath([os.path.realpath(local_bin), project]) == project
+            except ValueError:
+                inside = False
+        if not inside or not os.path.isfile(local_bin):
+            return (
+                None,
+                f"'{bin_name}' is not installed in this project's node_modules/.bin; "
+                "npx cannot fetch packages for apply_edits.verify.",
+                "VERIFY_COMMAND_BLOCKED",
+            )
+        return argv, None, None
+
+    return (
+        None,
+        f"Executable '{raw_exe}' is disallowed: it is not in the allowlisted verification runners for apply_edits.verify.",
+        "VERIFY_COMMAND_BLOCKED",
+    )
+
+
+def _target_occurrence_lines(content: str, target: str, limit: int = 5) -> List[str]:
+    """Start lines of the first `limit` occurrences of `target` in `content`."""
+    out: List[str] = []
+    scan = 0
+    # Occurrences ascend, so count newlines only since the previous hit:
+    # one pass over the prefix instead of a recount from 0 per occurrence.
+    line = 1
+    counted_to = 0
+    while len(out) < limit:
+        pos = content.find(target, scan)
+        if pos < 0:
+            break
+        line += content.count("\n", counted_to, pos)
+        counted_to = pos
+        out.append(str(line))
+        scan = pos + 1
+    return out
+
+
+def _count_lines(text: str) -> int:
+    """Physical lines counted the way a reader numbers them: one per ``\\n``.
+
+    ``str.splitlines()`` also breaks on ``\\x0c``, ``\\x85`` and U+2028, so a hunk
+    numbered from a read result would silently shift on any file that contains one
+    of those characters. Every line count and slice here uses this definition.
+    """
+    if not text:
+        return 0
+    return text.count("\n") + (0 if text.endswith("\n") else 1)
+
+
+def _find_closest_line_hint(target: str, content: str, max_lines_preview: int = 7) -> str:
+    """Suggest the closest block when an exact target misses.
+
+    A single-line hint cannot describe a drifted multi-line edit, so the matcher
+    slides a window of the target's length (plus/minus one line) across the file
+    and scores whole blocks with difflib. This is advisory only: the caller must
+    retry with the named range; nothing is applied automatically.
+    """
+    target_lines = [line.rstrip() for line in target.split("\n")]
+    if not target_lines:
+        return "Target string is empty."
+    file_lines = content.split("\n")
+    if not file_lines:
+        return "Target string not found anywhere in file."
+
+    target_block = "\n".join(target_lines)
+    span = len(target_lines)
+    first = target_lines[0].strip()
+    candidates = []
+    for idx, line in enumerate(file_lines):
+        if first:
+            first_ratio = difflib.SequenceMatcher(None, first, line.strip()).ratio()
+            if first_ratio < 0.45:
+                continue
+        for size in (span, max(1, span - 1), span + 1):
+            if idx + size > len(file_lines):
+                continue
+            block = "\n".join(part.rstrip() for part in file_lines[idx:idx + size])
+            ratio = difflib.SequenceMatcher(None, target_block, block).ratio()
+            candidates.append((ratio, idx, size))
+        if len(candidates) > 900:
+            break
+
+    if not candidates:
+        return "Target string not found anywhere in file."
+    candidates.sort(key=lambda item: (item[0], -item[1]), reverse=True)
+    best_ratio, best_idx, best_size = candidates[0]
+    if best_ratio < 0.55:
+        return "Target string not found anywhere in file."
+
+    start = best_idx + 1
+    end = best_idx + best_size
+    rival = next(
+        (
+            item for item in candidates[1:]
+            if item[0] >= best_ratio - 0.03 and abs(item[1] - best_idx) >= best_size
+        ),
+        None,
+    )
+    ambiguity = ""
+    if rival and best_ratio < 0.97:
+        ambiguity = f" (a second candidate is at line {rival[1] + 1}, similarity {rival[0]:.0%})"
+
+    preview_start = max(0, best_idx - 1)
+    preview_end = min(len(file_lines), best_idx + best_size + 1)
+    preview = []
+    for index in range(preview_start, preview_end):
+        marker = ">> " if best_idx <= index < best_idx + best_size else "   "
+        preview.append(f"{marker}L{index + 1}: {file_lines[index]}")
+    return (
+        f"Closest block at lines {start}-{end} (similarity {best_ratio:.0%}){ambiguity}:\n"
+        + "\n".join(preview)
+        + f"\nRetry with start_line={start}, end_line={end}."
+    )
+
+
+def _dominant_newline(text: str) -> str:
+    """Returns the newline style used most often in `text` (defaults to LF)."""
+    crlf = text.count("\r\n")
+    lf = text.count("\n") - crlf
+    return "\r\n" if crlf > lf else "\n"
+
+
+def _normalize_eol(text: str, newline: str) -> str:
+    """Rewrites every line ending in `text` to `newline`."""
+    if "\n" not in text:
+        return text
+    return text.replace("\r\n", "\n").replace("\n", newline)
+
+
+def _write_atomic(abs_path: str, content: str, mode: Optional[int]) -> None:
+    """Writes through a same-directory temp file + os.replace, so a failed write
+    never leaves a truncated target. Preserves `mode` when provided."""
+    from tokensafe.atomic_io import write_text_atomic
+    write_text_atomic(abs_path, content, mode=stat.S_IMODE(mode) if mode is not None else None)
+
+
+def _apply_hunk_to_text(
+    content: str,
+    target: str,
+    replacement: str,
+    start_line: Optional[int] = None,
+    end_line: Optional[int] = None,
+    replace_all: bool = False
+) -> Tuple[Optional[str], Optional[str], Optional[Dict[str, int]]]:
+    """Applies a single hunk to text in-memory, preserving the region's line endings.
+
+    Returns ``(new_text, error_message, relocation)``. ``relocation`` is set when a
+    unique target had to be found outside the declared range: it carries the
+    actual line so the caller can report the move instead of applying it silently.
+
+    Lines are counted exactly as a reader numbers them (one per ``\\n``), so the
+    ``start_line``/``end_line`` an agent took from a read result address the same
+    bytes here even when the file contains ``\\x0c``/``\\x85``/U+2028.
+    """
+    if not target:
+        return None, "Target string cannot be empty.", None
+
+    if start_line is not None and start_line < 1:
+        return None, f"start_line must be a positive integer (got {start_line}).", None
+    if end_line is not None and end_line < 1:
+        return None, f"end_line must be a positive integer (got {end_line}).", None
+
+    lines = content.split("\n")
+
+    def _prepare_match(region: str) -> Tuple[str, str]:
+        """Resolves the target spelling present in `region` and the newline to emit."""
+        matched = target
+        if matched not in region:
+            alt = _normalize_eol(matched, _dominant_newline(region))
+            if alt in region:
+                matched = alt
+        nl = _dominant_newline(matched) if "\n" in matched else _dominant_newline(region)
+        return matched, nl
+
+    # Line-bounded search if start_line or end_line is specified
+    if start_line is not None or end_line is not None:
+        s_idx = start_line - 1 if start_line is not None else 0
+        line_total = _count_lines(content)
+        e_idx = end_line if end_line is not None else line_total
+        if s_idx >= line_total:
+            return None, f"start_line {start_line} is outside file length ({line_total} lines).", None
+        if e_idx > line_total:
+            return None, f"end_line {end_line} is outside file length ({line_total} lines).", None
+        if s_idx >= e_idx:
+            return None, f"Inverted line range: start_line {start_line} must be <= end_line {end_line}.", None
+        # Character offsets derived from the "one line per \n" model: the slice
+        # keeps the region's own bytes (CRLF included) and no line-ending is rebuilt.
+        start_char = sum(len(part) + 1 for part in lines[:s_idx])
+        end_char = start_char + sum(len(part) + 1 for part in lines[s_idx:e_idx])
+        if e_idx >= len(lines):
+            end_char -= 1  # the final physical line has no trailing newline
+        sub_text = content[start_char:end_char]
+        match_target, nl = _prepare_match(sub_text)
+        if match_target not in sub_text:
+            # start_line/end_line disambiguate *where* a snippet lives; they are not a
+            # hard constraint on its span. A window one line short of a multi-line
+            # target used to fail the whole batch even when the snippet was unique in
+            # the file (the caller had simply mis-measured end_line). The move is
+            # reported in `relocation` so it is never silent.
+            full_target, full_nl = _prepare_match(content)
+            full_count = content.count(full_target) if full_target else 0
+            if full_count == 1:
+                prepared_replacement = _normalize_eol(replacement, full_nl)
+                occ = _target_occurrence_lines(content, full_target)
+                relocation = {
+                    "declared_start": int(start_line) if start_line is not None else 1,
+                    "declared_end": int(end_line) if end_line is not None else line_total,
+                    "actual_line": int(occ[0]) if occ else (s_idx + 1),
+                }
+                return content.replace(full_target, prepared_replacement, 1), None, relocation
+            if full_count > 1:
+                occ = _target_occurrence_lines(content, full_target)
+                retry = ""
+                if occ:
+                    first = int(occ[0])
+                    span = max(1, full_target.count("\n") + 1)
+                    retry = (
+                        f" Retry with start_line={first}, end_line={first + span - 1}, "
+                        f"or drop start_line/end_line."
+                    )
+                return None, (
+                    f"Target not found in lines {s_idx+1}..{e_idx}, but it occurs {full_count} times "
+                    f"elsewhere in the file (near lines {', '.join(occ)}).{retry}"
+                ), None
+            hint = _find_closest_line_hint(target, content)
+            return None, f"Target not found in lines {s_idx+1}..{e_idx} nor anywhere in the file: {hint}", None
+        count = sub_text.count(match_target)
+        if count > 1 and not replace_all:
+            # Report where: the caller just narrowed to a window and needs the exact
+            # sub-range (or a longer unique snippet) to finish the edit in one retry.
+            occ = _target_occurrence_lines(sub_text, match_target)
+            occ = [str(int(o) + s_idx) for o in occ]
+            locs = f" (near lines {', '.join(occ)})" if occ else ""
+            retry = ""
+            if occ:
+                first = int(occ[0])
+                span = max(1, target.count("\n") + 1)
+                retry = f" Retry with start_line={first}, end_line={first + span - 1}."
+            return None, f"Target occurs {count} times within lines {s_idx+1}..{e_idx}{locs}.{retry} Or set replace_all=True.", None
+        prepared_replacement = _normalize_eol(replacement, nl)
+        new_sub = sub_text.replace(match_target, prepared_replacement) if replace_all else sub_text.replace(match_target, prepared_replacement, 1)
+        return content[:start_char] + new_sub + content[end_char:], None, None
+
+    match_target, nl = _prepare_match(content)
+    if match_target not in content:
+        hint = _find_closest_line_hint(target, content)
+        return None, f"Target not found: {hint}", None
+
+    count = content.count(match_target)
+    if count > 1 and not replace_all:
+        # Find line numbers of occurrences
+        occ_lines = []
+        for i, l in enumerate(lines):
+            if match_target in l:
+                occ_lines.append(str(i + 1))
+        locs = f"lines {', '.join(occ_lines[:5])}" if occ_lines else "multiple locations"
+        retry = ""
+        if occ_lines:
+            first = int(occ_lines[0])
+            span = max(1, target.count("\n") + 1)
+            retry = f" Retry with start_line={first}, end_line={first + span - 1}."
+        return None, f"Target occurs {count} times (near {locs}).{retry} Or set replace_all=True.", None
+
+    prepared_replacement = _normalize_eol(replacement, nl)
+    new_content = content.replace(match_target, prepared_replacement) if replace_all else content.replace(match_target, prepared_replacement, 1)
+    return new_content, None, None
+
+
+_PY_TEST_DIRS = ("tests", "test")
+
+
+def _is_python_test_file(rel: str) -> bool:
+    """pytest's default discovery names: test_*.py and *_test.py."""
+    name = os.path.basename(rel)
+    return name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py"))
+
+
+def _python_tests_for_source(base_dir: str, rel: str) -> List[str]:
+    """Existing test files that cover one edited Python source, repo-relative.
+
+    Conventions checked, in order: `tests/test_<name>.py` (and `test/`), the
+    same under a mirror of the source's directories (`tests/pkg/test_x.py`,
+    with or without the top package), then siblings `<dir>/test_<name>.py`,
+    `<dir>/<name>_test.py` and `<dir>/tests/test_<name>.py`. A package's
+    `__init__.py` maps by the package name.
+    """
+    rel = rel.replace("\\", "/")
+    directory, name = os.path.split(rel)
+    stem = name[:-3] if name.endswith(".py") else name
+    parts = [p for p in directory.split("/") if p]
+    if stem == "__init__":
+        stem = parts[-1] if parts else ""
+    if not stem:
+        return []
+    names = (f"test_{stem}.py", f"{stem}_test.py")
+    candidates: List[str] = []
+    for test_dir in _PY_TEST_DIRS:
+        for n in names:
+            candidates.append(f"{test_dir}/{n}")
+        for i in range(len(parts)):
+            sub = "/".join(parts[i:])
+            for n in names:
+                candidates.append(f"{test_dir}/{sub}/{n}")
+    prefix = f"{directory}/" if directory else ""
+    for n in names:
+        candidates.append(f"{prefix}{n}")
+    for test_dir in _PY_TEST_DIRS:
+        candidates.append(f"{prefix}{test_dir}/test_{stem}.py")
+    found: List[str] = []
+    for cand in candidates:
+        if cand not in found and cand != rel and os.path.isfile(os.path.join(base_dir, cand)):
+            found.append(cand)
+    return found
+
+
+def _select_python_test_targets(base_dir: str, files: List[str]) -> Tuple[Optional[List[str]], str]:
+    """Which pytest file arguments verify the edited Python files.
+
+    Returns ``(targets, note)``:
+    - ``([], "")``  — run the whole suite: no Python edits (the old contract) or
+      an edited `conftest.py`, which changes every test under it;
+    - ``([...], note)`` — the edited test files plus the tests mapped from the
+      edited sources; ``note`` names sources no test file maps to;
+    - ``(None, note)`` — Python sources were edited and no test maps to any of
+      them. Passing the sources themselves made pytest collect nothing (exit
+      5, reported as a failure), and an unscoped run is what the `files`
+      narrowing exists to avoid, so verify is skipped with this note.
+    """
+    py_files: List[str] = []
+    for f in files or []:
+        if not str(f).endswith(".py"):
+            continue
+        rel = os.path.relpath(os.path.abspath(os.path.join(base_dir, f)), base_dir).replace("\\", "/")
+        if not rel.startswith("..") and rel not in py_files:
+            py_files.append(rel)
+    if not py_files:
+        return [], ""
+    if any(os.path.basename(rel) == "conftest.py" for rel in py_files):
+        return [], ""
+    targets: List[str] = []
+    unmapped: List[str] = []
+    for rel in py_files:
+        if _is_python_test_file(rel):
+            mapped = [rel]
+        else:
+            mapped = _python_tests_for_source(base_dir, rel)
+        if not mapped:
+            unmapped.append(rel)
+        for t in mapped:
+            if t not in targets:
+                targets.append(t)
+    if not targets:
+        return None, (
+            "no test file maps to the edited source(s) "
+            f"({', '.join(unmapped[:5])}{', ...' if len(unmapped) > 5 else ''}); looked for "
+            "tests/test_<name>.py, <dir>/test_<name>.py and <name>_test.py. "
+            "Pass verify='<command>' to choose the tests."
+        )
+    note = ""
+    if unmapped:
+        note = f"ran mapped tests only; no test file maps to: {', '.join(unmapped[:5])}"
+    return targets, note
+
+
+def resolve_auto_verify(base_dir: str, files: Optional[List[str]] = None) -> Tuple[Optional[List[str]], str]:
+    """`verify="auto"` resolution: ``(argv, note)``; argv None means skip, note says why."""
+    edited = [str(f) for f in (files or []) if str(f).strip()]
+    if edited and all(_is_doc_or_asset(f) for f in edited):
+        # A README or an image cannot change a test verdict; running the whole
+        # suite for it cost up to the full verify budget on every docs edit.
+        return None, (
+            "only documentation/asset files were edited; auto-verify skipped "
+            "(pass verify='<command>' to run tests anyway)"
+        )
+    argv = detect_verify_command(base_dir, files=files)
+    if argv is None:
+        skip_note = _python_verify_skip_note(base_dir, files)
+        if skip_note:
+            return None, skip_note
+        return None, (
+            "no declared test command found (go.mod / package.json scripts.test / "
+            "pytest config / a tests/ directory)"
+        )
+    note = ""
+    if _is_pytest_argv(argv):
+        targets, note = _select_python_test_targets(base_dir, list(files or []))
+        if _python_module_available("pytest", base_dir) is False:
+            # The project's interpreter has no pytest: running it only produced
+            # "No module named pytest", reported as a failed verify of a good edit.
+            fallback = _unittest_argv(base_dir, targets or [])
+            if fallback is None:
+                return None, (
+                    "pytest is not installed for python3 and the tests are not unittest-based; "
+                    "auto-verify skipped (install pytest or pass verify='<command>')"
+                )
+            argv = fallback
+            note = "; ".join(part for part in ("pytest is not installed for python3: ran unittest", note) if part)
+    return argv, note
+
+
+_DOC_ASSET_EXTS = frozenset({
+    ".md", ".mdx", ".markdown", ".rst", ".txt", ".adoc",
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico",
+})
+_DOC_BASENAMES = frozenset({"license", "notice", "authors", "changelog", "contributing", ".gitignore"})
+
+
+def _is_doc_or_asset(rel: str) -> bool:
+    name = os.path.basename(str(rel)).lower()
+    if name in _DOC_BASENAMES:
+        return True
+    return os.path.splitext(name)[1] in _DOC_ASSET_EXTS
+
+
+_MODULE_PROBE_CACHE: Dict[Tuple[str, str, str], bool] = {}
+
+
+class _VerifyCancelled(Exception):
+    """The verify command was stopped because its tools/call was cancelled."""
+
+
+def _python_module_available(module: str, base_dir: str, interpreter: str = "python3") -> Optional[bool]:
+    """Whether ``interpreter`` (as found on PATH, the one verify runs) can import ``module``.
+
+    None means the probe itself could not run; callers keep the declared command then.
+    """
+    exe = shutil.which(interpreter)
+    if not exe:
+        return False
+    key = (exe, module, os.path.realpath(base_dir or "."))
+    if key in _MODULE_PROBE_CACHE:
+        return _MODULE_PROBE_CACHE[key]
+    try:
+        # Runs inside apply_edits' write lock: cancellable, whole group stopped.
+        from tokensafe.proc_run import run_cancellable
+        proc = run_cancellable(
+            [exe, "-c", "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec(sys.argv[1]) else 1)", module],
+            cwd=base_dir or None,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.status != "exited":
+        return None
+    available = proc.returncode == 0
+    _MODULE_PROBE_CACHE[key] = available
+    return available
+
+
+_UNITTEST_IMPORT_RE = re.compile(r"^\s*(?:import\s+unittest\b|from\s+unittest\b)", re.MULTILINE)
+
+
+def _uses_unittest(path: str) -> bool:
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            return bool(_UNITTEST_IMPORT_RE.search(handle.read(200_000)))
+    except OSError:
+        return False
+
+
+def _unittest_argv(base_dir: str, targets: List[str]) -> Optional[List[str]]:
+    """``python3 -m unittest`` for the same tests, or None when they are not unittest-based.
+
+    pytest-style tests (bare ``def test_x(): assert``) collect nothing under unittest,
+    and before Python 3.12 that is exit 0 — a pass nobody earned — so they are
+    never handed to unittest.
+    """
+    if targets:
+        if not all(_uses_unittest(os.path.join(base_dir, t)) for t in targets):
+            return None
+        return ["python3", "-m", "unittest", "-q"] + list(targets)
+    for test_dir in _PY_TEST_DIRS:
+        root = os.path.join(base_dir, test_dir)
+        if not os.path.isdir(root):
+            continue
+        seen = 0
+        for dirpath, _dirs, names in os.walk(root):
+            for name in names:
+                if not _is_python_test_file(name):
+                    continue
+                seen += 1
+                if _uses_unittest(os.path.join(dirpath, name)):
+                    argv = ["python3", "-m", "unittest", "discover", "-q", "-s", test_dir]
+                    if os.path.isfile(os.path.join(root, "__init__.py")):
+                        # A package test dir imports as `tests.x`; anchor at the repo root.
+                        argv += ["-t", "."]
+                    return argv
+                if seen >= 200:
+                    return None
+        return None
+    return None
+
+
+def _python_verify_skip_note(base_dir: str, files: Optional[List[str]]) -> str:
+    if not _python_project_declared(base_dir):
+        return ""
+    targets, note = _select_python_test_targets(base_dir, list(files or []))
+    return note if targets is None else ""
+
+
+def _python_project_declared(base_dir: str) -> bool:
+    for marker in ("pytest.ini", "tox.ini", "pyproject.toml", "setup.cfg", "conftest.py"):
+        if os.path.exists(os.path.join(base_dir, marker)):
+            return True
+    return os.path.isdir(os.path.join(base_dir, "tests"))
+
+
+def _is_pytest_argv(argv: Optional[List[str]]) -> bool:
+    if not argv:
+        return False
+    head = os.path.basename(str(argv[0]))
+    if head in ("pytest", "py.test"):
+        return True
+    return "-m" in argv[:3] and argv[argv.index("-m") + 1:argv.index("-m") + 2] == ["pytest"]
+
+
+def _is_unittest_argv(argv: Optional[List[str]]) -> bool:
+    if not argv or "-m" not in argv[:3]:
+        return False
+    idx = argv.index("-m")
+    return argv[idx + 1:idx + 2] == ["unittest"]
+
+
+def detect_verify_command(base_dir: str, files: Optional[List[str]] = None) -> Optional[List[str]]:
+    """The project's own test command, for `apply_edits(verify="auto")`.
+
+    Only commands the project already declares are used (for pytest, narrowed to the
+    edited test files and the existing tests mapped from edited sources, see
+    `_select_python_test_targets`) — and only runner/flag shapes that `validate_verify_command`
+    accepts, so a resolved command can never come back blocked. Returning None is a normal
+    outcome: the caller then says "applied unverified" instead of inventing a verdict.
+
+    `files` (the paths being edited) narrows the run to the edited packages: an
+    unscoped `go test ./...` in a real module outlives the MCP tool timeout and can be
+    red on unrelated pre-existing failures, which would roll back a good edit.
+    """
+    def has(name: str) -> bool:
+        return os.path.exists(os.path.join(base_dir, name))
+
+    # Per-repo override: a project whose suite is expensive (or whose runner needs
+    # flags) names the command once instead of timing out on the default.
+    override = os.path.join(base_dir, ".tokensafe", "verify.json")
+    if os.path.isfile(override):
+        try:
+            import json as _json
+            with open(override, "r", encoding="utf-8") as handle:
+                cfg = _json.load(handle)
+            command = cfg.get("command") if isinstance(cfg, dict) else None
+            if isinstance(command, list):
+                argv = [str(item) for item in command]
+            elif isinstance(command, str) and command.strip():
+                argv = shlex.split(command)
+            else:
+                argv = []
+            if argv:
+                return argv
+        except (OSError, ValueError):
+            pass
+
+    if has("go.mod"):
+        pkgs: List[str] = []
+        for f in files or []:
+            abs_f = os.path.abspath(os.path.join(base_dir, f))
+            rel = os.path.relpath(abs_f, base_dir).replace("\\", "/")
+            if rel.startswith(".."):
+                continue
+            pkg = os.path.dirname(rel) or "."
+            pkg = "." if pkg == "." else "./" + pkg
+            if pkg not in pkgs:
+                pkgs.append(pkg)
+        return ["go", "test"] + (pkgs or ["./..."])
+    if has("Cargo.toml"):
+        return ["cargo", "test", "--quiet"] if shutil.which("cargo") else None
+    pkg = os.path.join(base_dir, "package.json")
+    if os.path.exists(pkg):
+        try:
+            import json as _json
+            with open(pkg, "r", encoding="utf-8") as f:
+                scripts = (_json.load(f) or {}).get("scripts") or {}
+            if isinstance(scripts, dict) and scripts.get("test"):
+                # Prefer the runner binary the project actually installed: a package
+                # manager that cannot start (pnpm with a root-owned store retried
+                # forever) turned every edit into a client-side timeout. Fall back to
+                # the lockfile's manager only when it is on PATH.
+                local_bin = os.path.join(base_dir, "node_modules", ".bin")
+                script = str(scripts.get("test") or "")
+                for runner, argv in (
+                    ("vitest", [os.path.join(local_bin, "vitest"), "run"]),
+                    ("jest", [os.path.join(local_bin, "jest")]),
+                    ("mocha", [os.path.join(local_bin, "mocha")]),
+                ):
+                    if runner in script and os.path.isfile(argv[0]):
+                        return argv
+                if has("bun.lock") or has("bun.lockb"):
+                    managers = ["bun", "run", "test"]
+                elif has("pnpm-lock.yaml"):
+                    managers = ["pnpm", "test"]
+                elif has("yarn.lock"):
+                    managers = ["yarn", "test"]
+                else:
+                    managers = ["npm", "test", "--silent"]
+                if shutil.which(managers[0]):
+                    return managers
+                return None
+        except (OSError, ValueError):
+            pass
+    if not _python_project_declared(base_dir):
+        return None
+    # Tests, not the edited sources: `pytest -q pkg/module.py` collects nothing
+    # and exits 5, which used to be reported as a failed verification.
+    targets, _note = _select_python_test_targets(base_dir, list(files or []))
+    if targets is None:
+        return None
+    return ["python3", "-m", "pytest", "-q"] + targets
+
+
+def _normalize_hunk_text(value: Any) -> Any:
+    """Accepts a string or an array of lines for a hunk field.
+
+    Models break JSON mostly by putting raw newlines inside a string: 16
+    apply_edits calls in sess_ba3e8135 died as SyntaxError before the request
+    ever reached this server. An array of lines removes newline escaping from
+    the payload; everything downstream keeps seeing one string.
+    """
+    if isinstance(value, list):
+        return "\n".join(str(part) for part in value)
+    return value
+
+
+def _normalize_hunks(edits: List[Any]) -> None:
+    """In-place: joins array-form target/replacement into strings."""
+    for edit in edits:
+        if not isinstance(edit, dict):
+            continue
+        hunks = edit.get("hunks")
+        if not isinstance(hunks, list):
+            continue
+        for hunk in hunks:
+            if not isinstance(hunk, dict):
+                continue
+            for key in ("target", "replacement"):
+                if isinstance(hunk.get(key), list):
+                    hunk[key] = _normalize_hunk_text(hunk[key])
+
+
+def _lock_targets(edits: Any, cwd: Optional[str]) -> List[str]:
+    """Real paths the batch may write (best-effort; validation decides the rest)."""
+    base_dir = os.path.abspath(cwd or os.getcwd())
+    targets: List[str] = []
+    if not isinstance(edits, list):
+        return targets
+    for item in edits:
+        if not isinstance(item, dict):
+            continue
+        rel_path = str(item.get("path") or "").strip()
+        if not rel_path:
+            continue
+        try:
+            joined = rel_path if os.path.isabs(rel_path) else os.path.join(base_dir, rel_path)
+            targets.append(os.path.realpath(os.path.normpath(joined)))
+        except (OSError, ValueError):
+            continue
+    return targets
+
+
+def execute_batch_edits(
+    edits: List[Dict[str, Any]],
+    best_effort: bool = False,
+    dry_run: bool = False,
+    verify: Optional[str] = None,
+    verify_timeout_sec: int = 120,
+    strict_verify: bool = False,
+    cwd: Optional[str] = None
+) -> Dict[str, Any]:
+    """Applies a batch under TokenSafe's per-file write locks.
+
+    Every target file is locked (``oumv_home.file_write_lock``, in canonical
+    order) from the first read through the last write, so a concurrent
+    ``oumv mutate`` or another ``apply_edits`` cannot land between this call's
+    read and its ``os.replace``. The locks are released before the verify
+    command runs. External editors do not take these advisory locks; the
+    write path re-compares each file with the bytes it read and refuses a
+    file that changed underneath it.
+    """
+    if dry_run:
+        return _execute_batch_edits_impl(edits, best_effort, dry_run, verify, verify_timeout_sec,
+                                         strict_verify, cwd, release_locks=None)
+    from contextlib import ExitStack
+    from tokensafe import oumv_home
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(oumv_home.file_write_locks(_lock_targets(edits, cwd)))
+        except TimeoutError as exc:
+            return {
+                "success": False,
+                "error": str(exc),
+                "applied_count": 0,
+                "applied_files": [],
+                "failed_count": 0,
+                "failed_files": [],
+                "dry_run": dry_run,
+            }
+        return _execute_batch_edits_impl(edits, best_effort, dry_run, verify, verify_timeout_sec,
+                                         strict_verify, cwd, release_locks=stack.close)
+
+
+def _execute_batch_edits_impl(
+    edits: List[Dict[str, Any]],
+    best_effort: bool,
+    dry_run: bool,
+    verify: Optional[str],
+    verify_timeout_sec: int,
+    strict_verify: bool,
+    cwd: Optional[str],
+    release_locks: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """
+    Applies multi-file, multi-hunk edits in memory, writes atomically or best-effort,
+    and optionally executes an inline verify command.
+
+    `strict_verify` only decides what a failed verify does to the tree: with it, the
+    edit is rolled back (the old atomic contract); without it, the edits stay and the
+    verdict is reported, because a red suite is information rather than an instruction
+    to discard the caller's work.
+    """
+    if not isinstance(edits, list) or not edits:
+        return {
+            "success": False,
+            "error": "Edits list must be a non-empty array of file edit objects.",
+            "applied_files": [],
+            "failed_files": []
+        }
+
+    # Array-form hunk text is the JSON-safe envelope, not a second edit language.
+    _normalize_hunks(edits)
+
+    if len(edits) > MAX_BATCH_FILES:
+        return {
+            "success": False,
+            "error": f"Batch edits exceeds maximum of {MAX_BATCH_FILES} files per call (got {len(edits)}).",
+            "applied_files": [],
+            "failed_files": []
+        }
+
+    base_dir = os.path.abspath(cwd or os.getcwd())
+    real_base = os.path.realpath(base_dir)
+    if is_plugin_or_system_dir(base_dir) or real_base in _DISALLOWED_SYSTEM_DIRS or not os.path.isdir(real_base):
+        return {
+            "success": False,
+            "error": f"Refusing batch edits in system, plugin, or non-existent directory '{cwd or base_dir}'.",
+            "applied_files": [],
+            "failed_files": []
+        }
+
+    verified_argv: Optional[List[str]] = None
+    auto_verify_note = ""
+    auto_run_note = ""
+    if verify:
+        # verify="auto" -> run the project's own declared test command. This is the
+        # tool's strongest convergence lever (edit + verdict in one call) and it was
+        # never used because agents had to type the command from the task text.
+        if str(verify).strip().lower() == "auto":
+            requested = [str(e.get("path") or "") for e in edits if isinstance(e, dict) and e.get("path")]
+            verified_argv, resolve_note = resolve_auto_verify(real_base, files=requested)
+            if verified_argv:
+                # shlex.join round-trips through validate_verify_command's shlex.split
+                # (a test path with a space stays one argument).
+                verify = shlex.join(verified_argv)
+                auto_run_note = resolve_note
+            else:
+                auto_verify_note = resolve_note
+                verify = ""
+        if verify:
+            verified_argv, verify_err, verify_check = validate_verify_command(str(verify), base_dir=real_base)
+            if verify_err or not verified_argv:
+                return {
+                    "success": False,
+                    "blocked": True,
+                    "check_name": verify_check or "VERIFY_COMMAND_BLOCKED",
+                    "error": verify_err or "Verification command blocked.",
+                    "applied_count": 0,
+                    "applied_files": [],
+                    "failed_count": 0,
+                    "failed_files": [],
+                    "dry_run": dry_run,
+                }
+
+    # Pre-validation & secret check
+    prepared_files: Dict[str, Dict[str, Any]] = {}
+    failed_files: List[Dict[str, Any]] = []
+    warnings: List[Dict[str, str]] = []
+    total_payload_chars = 0
+
+    for item in edits:
+        # Cooperative cancellation: a timed-out or cancelled call stops while it
+        # is still validating, before any byte reaches the disk.
+        check_cancelled()
+        if not isinstance(item, dict):
+            failed_files.append({"path": "unknown", "error": f"Invalid edit entry: expected object, got {type(item).__name__}"})
+            continue
+
+        rel_path = str(item.get("path") or "").strip()
+        if not rel_path:
+            failed_files.append({"path": "", "error": "Missing 'path' parameter in edit entry."})
+            continue
+
+        if os.path.isabs(rel_path):
+            # Defense in depth: the MCP wrapper rebases absolute paths that live
+            # inside one known root. A direct caller is accepted only inside the
+            # selected base, so containment remains the single write boundary.
+            abs_candidate = os.path.realpath(os.path.abspath(rel_path))
+            try:
+                inside = os.path.commonpath([real_base, abs_candidate]) == real_base
+            except ValueError:
+                inside = False
+            if not inside:
+                failed_files.append({
+                    "path": rel_path,
+                    "error": (
+                        f"absolute path '{rel_path}' is outside the working directory '{base_dir}'. "
+                        "Pass 'cwd' (the repo root) with a repo-relative 'path' value."
+                    ),
+                })
+                continue
+            rel_path = os.path.relpath(abs_candidate, real_base).replace("\\", "/")
+
+        abs_path = os.path.normpath(os.path.join(base_dir, rel_path))
+        real_target = os.path.realpath(abs_path)
+
+        # Strict containment check (blocks ../sibling, symlinks, drive escapes)
+        try:
+            contained = os.path.commonpath([real_base, real_target]) == real_base
+        except ValueError:
+            contained = False
+        if not contained or real_target == real_base:
+            failed_files.append({"path": rel_path, "error": "Path traversal outside workspace root is disallowed."})
+            continue
+        abs_path = real_target
+
+        # The OUMV policy file is the user's, not the agent's: an agent that could
+        # rewrite it could grant itself every permission it denies.
+        from tokensafe import oumv_home
+        if oumv_home.is_policy_config_path(abs_path):
+            failed_files.append({"path": rel_path, "error": oumv_home.policy_edit_refusal(abs_path)})
+            continue
+
+        # File creation vs hunk modification
+        create_content = item.get("create")
+        overwrite = bool(item.get("overwrite"))
+        hunks = item.get("hunks") or []
+        item_path = str(item.get("path") or "?")
+
+        if isinstance(create_content, str) and len(create_content) > MAX_REPLACEMENT_CHARS:
+            failed_files.append({
+                "path": item_path,
+                "error": f"'create' content is {len(create_content):,} chars (cap {MAX_REPLACEMENT_CHARS:,}). Send hunks or split the file.",
+            })
+            continue
+        if isinstance(hunks, list) and len(hunks) > MAX_HUNKS_PER_FILE:
+            failed_files.append({
+                "path": item_path,
+                "error": f"{len(hunks)} hunks in one file (cap {MAX_HUNKS_PER_FILE}). Split into smaller calls.",
+            })
+            continue
+        total_payload_chars += (
+            len(create_content) if isinstance(create_content, str)
+            else sum(len(str(h.get("target") or "")) + len(str(h.get("replacement") or "")) for h in hunks if isinstance(h, dict))
+        )
+
+        if create_content is not None:
+            # Creation mode
+            if not isinstance(create_content, str):
+                failed_files.append({"path": rel_path, "error": "'create' content must be a string."})
+                continue
+
+            # Secret check on new content
+            is_leak, leak_reason = SecretRedactor.check_secret_fallback(create_content, file_path=rel_path)
+            if is_leak:
+                failed_files.append({"path": rel_path, "error": f"TokenSafe Security Guard blocked edit: {leak_reason}"})
+                continue
+
+            if abs_path in prepared_files:
+                failed_files.append({"path": rel_path, "error": f"Path '{rel_path}' already has hunk edits in this batch. Cannot also 'create' it."})
+                continue
+
+            if os.path.exists(abs_path) and not overwrite:
+                failed_files.append({"path": rel_path, "error": f"File '{rel_path}' already exists. Set 'overwrite: true' to overwrite."})
+                continue
+
+            if os.path.exists(abs_path) and overwrite and os.environ.get("TOKENSAFE_CREATE_OVERWRITE_GUARD", "1").strip().lower() not in ("0", "false", "no"):
+                try:
+                    with open(abs_path, "rb") as bf:
+                        existing_text = bf.read().decode("utf-8")
+                    existing_lines = existing_text.splitlines()
+                    if len(existing_lines) >= 40:
+                        ratio = difflib.SequenceMatcher(None, existing_text, create_content).quick_ratio()
+                        if ratio >= 0.6:
+                            failed_files.append({
+                                "path": rel_path,
+                                "error": (
+                                    f"TokenSafe Output Guard: 'create'+overwrite re-emits ~{ratio:.0%} of "
+                                    f"'{rel_path}' ({len(existing_lines)} lines). Send hunks instead of the whole file."
+                                ),
+                            })
+                            continue
+                except (OSError, UnicodeDecodeError):
+                    pass
+
+            prepared_files[abs_path] = {
+                "rel_path": rel_path,
+                "new_content": create_content,
+                "is_create": not os.path.exists(abs_path),
+                "allow_overwrite": overwrite,
+                "hunk_count": 0,
+                "noop_hunks": 0,
+                "clamped_hunks": 0,
+            }
+            continue
+
+        # Hunk edit mode
+        if not isinstance(hunks, list) or not hunks:
+            failed_files.append({"path": rel_path, "error": "Must specify either 'create' string or non-empty 'hunks' array."})
+            continue
+
+        prior_prepared = prepared_files.get(abs_path)
+        if prior_prepared is not None:
+            current_text = prior_prepared["new_content"]
+            prev_hunk_count = prior_prepared["hunk_count"]
+            prev_noop_count = prior_prepared.get("noop_hunks", 0)
+            prev_clamped_count = prior_prepared.get("clamped_hunks", 0)
+            is_create = prior_prepared["is_create"]
+            original_chars = prior_prepared.get("original_chars", len(current_text))
+            original_lines = prior_prepared.get("original_lines", _count_lines(current_text))
+            line_shifts: List[Dict[str, Any]] = list(prior_prepared.get("line_shifts") or [])
+            relocated_hunks: List[Dict[str, Any]] = list(prior_prepared.get("relocated") or [])
+        else:
+            if not os.path.exists(abs_path):
+                failed_files.append({"path": rel_path, "error": f"File '{rel_path}' does not exist on disk."})
+                continue
+
+            try:
+                with open(abs_path, "rb") as f:
+                    current_text = f.read().decode("utf-8")
+            except UnicodeDecodeError:
+                failed_files.append({
+                    "path": rel_path,
+                    "error": "File is not valid UTF-8 (possibly cp1251/latin-1/UTF-16 or binary). "
+                             "Convert it explicitly before editing; apply_edits never rewrites non-UTF-8 bytes.",
+                })
+                continue
+            except Exception as e:
+                failed_files.append({"path": rel_path, "error": f"Failed to read file: {e}"})
+                continue
+            prev_hunk_count = 0
+            prev_noop_count = 0
+            prev_clamped_count = 0
+            is_create = False
+            original_chars = len(current_text)
+            original_lines = _count_lines(current_text)
+            line_shifts = []
+            relocated_hunks = []
+        # What was on disk when this call read the file: the write re-checks it.
+        original_text = prior_prepared.get("original_text") if prior_prepared is not None else current_text
+
+        file_failed = False
+        applied_hunk_count = 0
+        noop_hunk_count = prev_noop_count
+        clamped_hunk_count = 0
+        hunk_clamped = False
+
+        for hunk_idx, hunk in enumerate(hunks):
+            if not isinstance(hunk, dict):
+                failed_files.append({"path": rel_path, "error": f"Hunk #{hunk_idx+1} is not a valid dictionary."})
+                file_failed = True
+                break
+
+            target = hunk.get("target")
+            replacement = hunk.get("replacement")
+            start_line = hunk.get("start_line")
+            end_line = hunk.get("end_line")
+            replace_all = bool(hunk.get("replace_all"))
+
+            if target is None or replacement is None:
+                failed_files.append({"path": rel_path, "error": f"Hunk #{hunk_idx+1} missing 'target' or 'replacement'."})
+                file_failed = True
+                break
+
+            # Secret check on replacement
+            is_leak, leak_reason = SecretRedactor.check_secret_fallback(replacement, file_path=rel_path)
+            if is_leak:
+                failed_files.append({"path": rel_path, "error": f"TokenSafe Security Guard: {leak_reason}"})
+                file_failed = True
+                break
+
+            try:
+                s_val = int(start_line) if start_line is not None else None
+                e_val = int(end_line) if end_line is not None else None
+            except (TypeError, ValueError):
+                failed_files.append({"path": rel_path, "error": f"Hunk #{hunk_idx+1}: start_line/end_line must be integers."})
+                file_failed = True
+                break
+
+            # Clamp end_line beyond EOF: clients routinely read N lines and pass
+            # start+limit, and a hard error costs a whole extra turn. The result
+            # reports clamped_hunks so a shrunken region is never silent. The bound
+            # is the ORIGINAL file: start_line/end_line address the text the agent
+            # read, not the text after earlier hunks in this batch shifted it.
+            original_line_count = _count_lines(original_text)
+            if e_val is not None and e_val > 0 and e_val > original_line_count:
+                e_val = original_line_count
+                hunk_clamped = True
+
+            # Earlier hunks above this range changed the line count; rebase the
+            # original coordinates so the target is searched where the agent saw it.
+            shift = 0
+            if s_val is not None:
+                shift = sum(int(item["delta"]) for item in line_shifts if int(item["end"]) < s_val)
+                s_val += shift
+                if e_val is not None:
+                    e_val += shift
+
+            new_text, err, relocation = _apply_hunk_to_text(
+                current_text,
+                target=str(target),
+                replacement=str(replacement),
+                start_line=s_val,
+                end_line=e_val,
+                replace_all=replace_all
+            )
+
+            if err is not None:
+                failed_files.append({"path": rel_path, "error": f"Hunk #{hunk_idx+1} failed: {err}"})
+                file_failed = True
+                break
+
+            # A unique target found outside the declared range was applied anyway;
+            # record the real line so the move is reported, never silent.
+            if relocation:
+                relocated_hunks.append({"hunk": hunk_idx + 1, **relocation})
+            if s_val is not None:
+                effective_start = int(relocation["actual_line"]) if relocation else s_val - shift
+                span = max(1, _count_lines(str(target)))
+                line_shifts.append({
+                    "start": effective_start,
+                    "end": effective_start + span - 1,
+                    "delta": _count_lines(new_text) - _count_lines(current_text),
+                })
+
+            if new_text == current_text:
+                noop_hunk_count += 1
+                continue
+
+            current_text = new_text
+            applied_hunk_count += 1
+            if hunk_clamped:
+                clamped_hunk_count += 1
+                hunk_clamped = False
+
+        if not file_failed:
+            replacement_chars = sum(len(str(h.get("replacement") or "")) for h in hunks if isinstance(h, dict))
+            if original_lines >= 40 and replacement_chars and replacement_chars / max(1, original_chars) >= 0.6:
+                warnings.append({
+                    "path": rel_path,
+                    "message": (
+                        f"replacement re-emits ~{replacement_chars / original_chars:.0%} of a "
+                        f"{original_lines}-line file; hunks this wide cost like a rewrite."
+                    ),
+                })
+            prepared_files[abs_path] = {
+                "rel_path": rel_path,
+                "new_content": current_text,
+                "is_create": is_create,
+                "hunk_count": prev_hunk_count + applied_hunk_count,
+                "noop_hunks": noop_hunk_count,
+                "clamped_hunks": prev_clamped_count + clamped_hunk_count,
+                "original_chars": original_chars,
+                "original_lines": original_lines,
+                "original_text": original_text,
+                "line_shifts": line_shifts,
+                "relocated": relocated_hunks,
+            }
+
+    if total_payload_chars > MAX_BATCH_CHARS:
+        return {
+            "success": False,
+            "error": f"Batch payload is {total_payload_chars:,} chars (cap {MAX_BATCH_CHARS:,}); split into smaller calls.",
+            "applied_count": 0,
+            "applied_files": [],
+            "failed_count": len(failed_files),
+            "failed_files": failed_files,
+            "warnings": warnings,
+        }
+
+    # Atomic enforcement: if any file failed and not best_effort, reject all
+    if failed_files and not best_effort:
+        return {
+            "success": False,
+            "error": f"Batch edit validation failed on {len(failed_files)} file(s). 0 files modified.",
+            "applied_count": 0,
+            "applied_files": [],
+            "failed_count": len(failed_files),
+            "failed_files": failed_files,
+            "dry_run": dry_run
+        }
+
+    applied_files_info: List[Dict[str, Any]] = []
+    # Restore points for atomic rollback: registered BEFORE a file can be truncated.
+    backups: List[Tuple[str, Optional[bytes], Optional[bytes]]] = []
+    rolled_back = False
+    rollback_conflicts: List[str] = []
+
+    def _restore_backups() -> None:
+        # Only undo bytes this call wrote. A strict_verify rollback used to
+        # overwrite whatever was on disk, including an edit another process made
+        # between our write and the failed verify.
+        for b_path, b_bytes, written_bytes in reversed(backups):
+            try:
+                current: Optional[bytes] = None
+                if os.path.exists(b_path):
+                    with open(b_path, "rb") as cf:
+                        current = cf.read()
+                if written_bytes is not None and current != written_bytes:
+                    rollback_conflicts.append(b_path)
+                    continue
+                if b_bytes is None:
+                    if current is not None:
+                        os.remove(b_path)
+                else:
+                    with open(b_path, "wb") as rf:
+                        rf.write(b_bytes)
+            except OSError:
+                pass
+        backups.clear()
+
+    # Write files to disk if not dry_run (atomic rollback on write/verify failure when best_effort=False)
+    if not dry_run:
+        # Last cancellation point. Once the first file is written the batch runs to
+        # the end (or rolls back): never stop between a write and its rename, and
+        # never leave a multi-file edit half-applied.
+        check_cancelled()
+        write_aborted = False
+        for abs_p, p_info in prepared_files.items():
+            try:
+                if p_info["hunk_count"] == 0 and not p_info["is_create"]:
+                    # Pure no-op batch entry: report it, but never rewrite identical
+                    # bytes (that would bump mtime/inode and invalidate readers).
+                    noop_info = {
+                        "path": p_info["rel_path"],
+                        "hunks": 0,
+                        "noop_hunks": p_info.get("noop_hunks", 0),
+                        "clamped_hunks": p_info.get("clamped_hunks", 0),
+                        "is_create": False,
+                        "unchanged": True,
+                    }
+                    if p_info.get("relocated"):
+                        noop_info["relocated"] = p_info["relocated"]
+                    applied_files_info.append(noop_info)
+                    continue
+                existed = os.path.exists(abs_p)
+                orig_bytes: Optional[bytes] = None
+                orig_mode: Optional[int] = None
+                if existed:
+                    with open(abs_p, "rb") as bf:
+                        orig_bytes = bf.read()
+                    orig_mode = os.stat(abs_p).st_mode
+                # TOCTOU: a file that appeared after validation must not be clobbered.
+                if p_info.get("is_create") and existed and not p_info.get("allow_overwrite"):
+                    raise FileExistsError(
+                        f"File '{p_info['rel_path']}' appeared on disk after validation; "
+                        "refusing to overwrite without 'overwrite: true'."
+                    )
+                # Final re-check: TokenSafe writers are serialized by the lock, an
+                # external editor is not. Never overwrite bytes this call did not read.
+                snapshot = p_info.get("original_text")
+                if snapshot is not None and orig_bytes is not None and \
+                        orig_bytes.decode("utf-8", errors="replace") != snapshot:
+                    raise RuntimeError(
+                        f"'{p_info['rel_path']}' changed on disk after it was read "
+                        "(another writer); re-read it and retry"
+                    )
+                # Register the restore point before any byte of this file changes.
+                backups.append((abs_p, orig_bytes, p_info["new_content"].encode("utf-8")))
+                os.makedirs(os.path.dirname(abs_p), exist_ok=True)
+                _write_atomic(abs_p, p_info["new_content"], orig_mode)
+                written_info = {
+                    "path": p_info["rel_path"],
+                    "hunks": p_info["hunk_count"],
+                    "noop_hunks": p_info.get("noop_hunks", 0),
+                    "clamped_hunks": p_info.get("clamped_hunks", 0),
+                    "is_create": not existed,
+                }
+                if p_info.get("relocated"):
+                    written_info["relocated"] = p_info["relocated"]
+                applied_files_info.append(written_info)
+            except Exception as e:
+                failed_files.append({"path": p_info["rel_path"], "error": f"Disk write failed: {e}"})
+                if not best_effort:
+                    write_aborted = True
+                    break
+        if write_aborted:
+            _restore_backups()
+            rolled_back = True
+            applied_files_info = []
+    else:
+        for abs_p, p_info in prepared_files.items():
+            dry_info = {
+                "path": p_info["rel_path"],
+                "hunks": p_info["hunk_count"],
+                "noop_hunks": p_info.get("noop_hunks", 0),
+                "clamped_hunks": p_info.get("clamped_hunks", 0),
+                "is_create": p_info["is_create"],
+                "dry_run": True
+            }
+            if p_info.get("relocated"):
+                dry_info["relocated"] = p_info["relocated"]
+            applied_files_info.append(dry_info)
+
+    # Writes are done: the verify command must not hold other writers off.
+    if release_locks is not None:
+        release_locks()
+    if not dry_run and applied_files_info:
+        # The process just changed source files: the warm graph must re-index on
+        # the next observe/search instead of serving pre-edit symbols.
+        try:
+            from tokensafe.graph_engine import GraphEngine
+            GraphEngine.invalidate(cwd or ".")
+        except Exception:
+            pass
+    if not dry_run:
+        # The bytes are on disk; an EOF drain may stop waiting for this call now.
+        mark_write_phase_done()
+
+    total_changed_hunks = sum(int(p.get("hunk_count") or 0) for p in prepared_files.values())
+    result: Dict[str, Any] = {
+        "success": len(applied_files_info) > 0 and len(failed_files) == 0,
+        "applied_count": len(applied_files_info),
+        "applied_files": applied_files_info,
+        "changed_hunks": total_changed_hunks,
+        "failed_count": len(failed_files),
+        "failed_files": failed_files,
+        "warnings": warnings,
+        "dry_run": dry_run,
+        "rolled_back": rolled_back,
+    }
+
+    def _rollback_after_verify_failure() -> None:
+        """Report a failed verdict; only `strict_verify` restores the tree."""
+        nonlocal rolled_back
+        if best_effort:
+            return
+        if not strict_verify:
+            result["edits_kept"] = True
+            if isinstance(result.get("verify"), dict):
+                result["verify"]["rolled_back"] = False
+                result["verify"]["hint"] = (
+                    "Edits kept: a failed verify is a verdict, not a rollback. "
+                    "Pass strict_verify=true to restore the files on failure."
+                )
+            return
+        _restore_backups()
+        rolled_back = True
+        if rollback_conflicts:
+            result["rollback_conflicts"] = list(rollback_conflicts)
+        result["rolled_back"] = True
+        result["applied_count"] = 0
+        result["applied_files"] = []
+        result["edits_kept"] = False
+        if isinstance(result.get("verify"), dict):
+            result["verify"]["rolled_back"] = True
+
+    # Execute inline verify command if requested and at least one byte actually changed
+    if verified_argv and applied_files_info and not dry_run and total_changed_hunks > 0:
+        cmd_str = str(verify).strip()
+        t0 = time.time()
+        try:
+            # Own process group, polled against the tools/call context: a cancelled
+            # or timed-out call stops the whole test-runner tree within ~2 s instead
+            # of holding the workspace write lock for the full verify budget.
+            from tokensafe.proc_run import run_cancellable
+            proc = run_cancellable(
+                verified_argv,
+                cwd=real_base,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=max(1, min(verify_timeout_sec, 120)),
+            )
+            if proc.status == "timeout":
+                raise subprocess.TimeoutExpired(verified_argv, verify_timeout_sec, output=proc.stdout)
+            if proc.status == "cancelled":
+                raise _VerifyCancelled(proc.stdout or "")
+            elapsed = time.time() - t0
+            raw_out = strip_ansi(proc.stdout or "")
+            if len(raw_out) > MAX_VERIFY_OUTPUT_CHARS:
+                lines = raw_out.splitlines()
+                if len(lines) > 35:
+                    head = lines[:20]
+                    tail = lines[-15:]
+                    folded_lines = head + [f"... [{len(lines) - 35} lines folded] ..."] + tail
+                    compact_out = "\n".join(folded_lines)
+                else:
+                    half = MAX_VERIFY_OUTPUT_CHARS // 2
+                    compact_out = raw_out[:half] + "\n... [output truncated] ...\n" + raw_out[-half:]
+            else:
+                compact_out = raw_out
+
+            result["verify"] = {
+                "command": cmd_str,
+                "passed": proc.returncode == 0,
+                "exit_code": proc.returncode,
+                "duration_seconds": round(elapsed, 2),
+                "output": compact_out.strip() or "(no output)"
+            }
+            if auto_run_note:
+                result["verify"]["note"] = auto_run_note
+            # Exit 5 is pytest's (and Python 3.12+ unittest's) "no tests ran":
+            # nothing was verified, which is not the same as a red suite, so the
+            # edit is reported unverified and never rolled back for it.
+            missing = _verify_runner_missing(verified_argv, proc.returncode, raw_out)
+            if proc.returncode == 5 and (_is_pytest_argv(verified_argv) or _is_unittest_argv(verified_argv)):
+                result["verify"]["passed"] = None
+                result["verify"]["no_tests_collected"] = True
+                result["verify"]["note"] = "; ".join(
+                    part for part in ("no tests collected (exit 5): the edit is unverified, not failed", auto_run_note) if part
+                )
+            elif missing:
+                # The runner never started, so nothing was tested: unverified, not red.
+                result["verify"]["passed"] = None
+                result["verify"]["runner_missing"] = True
+                result["verify"]["note"] = "; ".join(
+                    part for part in (f"{missing}: the edit is unverified, not failed", auto_run_note) if part
+                )
+            elif proc.returncode != 0:
+                result["success"] = False
+                _rollback_after_verify_failure()
+        except subprocess.TimeoutExpired:
+            result["verify"] = {
+                "command": cmd_str,
+                "passed": False,
+                "exit_code": -1,
+                "error": f"Verification command timed out after {verify_timeout_sec}s"
+            }
+            result["success"] = False
+            _rollback_after_verify_failure()
+        except _VerifyCancelled:
+            # The call was cancelled (client) or ran out of its tool budget: the
+            # verify process group was stopped. Nothing was tested, nothing is
+            # rolled back: the edits stay on disk, unverified.
+            result["verify"] = {
+                "command": cmd_str,
+                "passed": None,
+                "exit_code": None,
+                "cancelled": True,
+                "duration_seconds": round(time.time() - t0, 2),
+                "note": "cancelled: the verify command was stopped; the edits are on disk, unverified",
+            }
+            result["edits_kept"] = True
+        except FileNotFoundError:
+            result["verify"] = {
+                "command": cmd_str,
+                "passed": None,
+                "exit_code": None,
+                "runner_missing": True,
+                "note": f"'{verified_argv[0]}' is not on PATH: the edit is unverified, not failed",
+            }
+        except Exception as e:
+            result["verify"] = {
+                "command": cmd_str,
+                "passed": False,
+                "exit_code": -1,
+                "error": f"Failed to execute verify command: {e}"
+            }
+            result["success"] = False
+            _rollback_after_verify_failure()
+
+    if auto_verify_note and applied_files_info and not dry_run:
+        # Asked to verify, could not: say so plainly instead of reporting success as a pass.
+        result["verify"] = {"command": "auto", "passed": None, "note": auto_verify_note}
+
+    if best_effort and applied_files_info:
+        result.setdefault("edits_kept", True)
+
+    # `success` folds in the verify verdict; callers that report the edit itself
+    # need to know whether bytes landed (a red verify with edits kept is not a
+    # failed edit).
+    result["edits_applied"] = bool(result.get("applied_files")) and not result.get("rolled_back") and not dry_run
+    return result
+
+
+def _verify_runner_missing(argv: Optional[List[str]], returncode: int, output: str) -> str:
+    """Why the verify runner itself never started, or "" when it ran."""
+    if not argv or returncode == 0:
+        return ""
+    head = "\n".join((output or "").strip().splitlines()[:3])
+    if "-m" in argv[:3]:
+        idx = argv.index("-m")
+        module = argv[idx + 1] if idx + 1 < len(argv) else ""
+        if module and re.search(rf"No module named {re.escape(module)}\b", head):
+            return f"'{module}' is not installed for {argv[0]}"
+    # 127 is the shell's "command not found" (npm/pnpm scripts run through sh);
+    # cmd.exe says it in words with exit 1.
+    if returncode == 127 or "is not recognized as an internal or external command" in head:
+        return "the test runner is not installed (command not found)"
+    return ""

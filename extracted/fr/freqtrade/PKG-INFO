@@ -1,20 +1,24 @@
 Metadata-Version: 2.4
 Name: freqtrade
-Version: 2026.10
+Version: 2026.11
 Summary: Freqtrade - Crypto Trading Bot
-Author: Freqtrade Team
 Author-email: Freqtrade Team <freqtrade@protonmail.com>
-License: GPLv3
-Project-URL: Homepage, https://github.com/freqtrade/freqtrade
-Project-URL: Documentation, https://freqtrade.io
-Project-URL: Bug Tracker, https://github.com/freqtrade/freqtrade/issues
+License-Expression: GPL-3.0-only
+Project-URL: Homepage, https://www.freqtrade.io
+Project-URL: Documentation, https://www.freqtrade.io
+Project-URL: Source, https://github.com/freqtrade/freqtrade
+Project-URL: Issues, https://github.com/freqtrade/freqtrade/issues
+Project-URL: Changelog, https://github.com/freqtrade/freqtrade/releases
+Keywords: trading,cryptocurrency,bot,backtesting,ccxt
+Classifier: Development Status :: 5 - Production/Stable
 Classifier: Environment :: Console
 Classifier: Intended Audience :: Science/Research
-Classifier: License :: OSI Approved :: GNU General Public License v3 (GPLv3)
+Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Operating System :: MacOS
+Classifier: Operating System :: Microsoft :: Windows
 Classifier: Operating System :: Unix
 Classifier: Topic :: Office/Business :: Financial :: Investment
 Requires-Python: >=3.12
@@ -32,7 +36,7 @@ Requires-Dist: certifi>=2026.1.4
 Requires-Dist: jsonschema
 Requires-Dist: scipy
 Requires-Dist: numpy<3.0,>2.0
-Requires-Dist: pandas<4.0,>=2.2.0
+Requires-Dist: pandas<4.0,>=3.0.0
 Requires-Dist: bottleneck>=1.5.0
 Requires-Dist: numexpr>=2.14.0
 Requires-Dist: TA-Lib<0.9
@@ -87,6 +91,7 @@ Requires-Dist: stable-baselines3; (sys_platform != "darwin" or platform_machine 
 Requires-Dist: torch; (sys_platform != "darwin" or platform_machine != "x86_64") and extra == "freqai-rl"
 Requires-Dist: tqdm; extra == "freqai-rl"
 Provides-Extra: develop
+Requires-Dist: httpx2; extra == "develop"
 Requires-Dist: mypy; extra == "develop"
 Requires-Dist: pre-commit; extra == "develop"
 Requires-Dist: pytest-asyncio; extra == "develop"

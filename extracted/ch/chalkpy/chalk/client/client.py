@@ -3864,6 +3864,8 @@ class ChalkClient:
         num_shards: int | None = None,
         plan_only: bool = False,
         store_online_summaries: bool | None = None,
+        branch: str | None = None,
+        overlay_branch_tiles: bool | None = None,
     ) -> AggregateBackfillResponse:
         """Trigger one or more aggregate backfill jobs.
 
@@ -3912,6 +3914,18 @@ class ChalkClient:
             Publish compact online aggregate summaries. Requires a server that supports
             online summaries and complete input or existing tile coverage for the summary
             window and horizon.
+        branch : str, optional
+            Plan and run the backfill with this branch's latest deployment: its resolvers,
+            aggregation definitions and engine image. Unless `overlay_branch_tiles=True`,
+            the branch's tiles are written to the environment's primary stores, overwriting
+            the tiles that production queries read. The client's own branch is never used
+            implicitly. The branch server must be running; see `await_branch_server_start`.
+        overlay_branch_tiles : bool, optional
+            With `branch`, write the branch's tiles as an overlay instead of overwriting the
+            primary's. Offline tiles and online summaries are written under the branch, and
+            only that branch's queries read them, over the primary's tiles wherever the
+            branch has backfilled. Nothing is written to the online store. Requires
+            `store_offline=True` or `store_online_summaries=True`.
 
         Returns
         -------

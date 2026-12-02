@@ -1,0 +1,65 @@
+id: heatmap-smoothing
+language: python
+severity: info
+message: zsmooth=$S blends the colors of neighboring cells, so the heatmap shows values between the cells that the data does not hold. A 2 by 2 grid of 0 and 10 drew 252 colors with "best" and 61 with "fast", where zsmooth=False drew 2. Tufte asks above all else to show the data. Use zsmooth=False, which draws each cell in its own color.
+rule:
+  kind: string
+  pattern: $S
+  any:
+    - all:
+        - regex: '^["''](best|fast)["'']$'
+        - inside: { kind: keyword_argument, field: value, all: [{ has: { field: name, regex: '^zsmooth$' } }, { inside: { kind: argument_list, inside: { kind: call, has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(Heatmap)$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] } } } }] }
+    - all:
+        - regex: '^["'']best["'']$'
+        - inside: { kind: keyword_argument, field: value, all: [{ has: { field: name, regex: '^zsmooth$' } }, { inside: { kind: argument_list, inside: { kind: call, has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(Histogram2d)$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] } } } }] }
+fix: 'False'
+metadata: { style: house, fix: unsafe }
+---
+id: heatmap-smoothing
+language: python
+severity: info
+message: zsmooth=$S blends the colors of neighboring pixels of the image in source, so it shows values between the pixels that the data does not hold. A 2 by 2 checkerboard of black and white drew 61 colors with "fast", where zsmooth=False drew 2. Tufte asks above all else to show the data. Use zsmooth=False, which draws each pixel in its own color.
+rule:
+  kind: string
+  pattern: $S
+  regex: '^["'']fast["'']$'
+  inside:
+    kind: keyword_argument
+    field: value
+    all:
+      - has: { field: name, regex: '^zsmooth$' }
+      - inside: { kind: argument_list, inside: { kind: call, all: [{ has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(Image)$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] } }, { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^(source)$' } } } }] } }
+fix: 'False'
+metadata: { style: house, fix: unsafe }
+---
+id: heatmap-smoothing
+language: python
+severity: info
+message: zsmooth=$S blends the colors of neighboring cells, so the heatmap shows values between the cells that the data does not hold. A 2 by 2 grid of 0 and 10 drew 252 colors with "best", where zsmooth=False drew 2. Tufte asks above all else to show the data. Use zsmooth=False, which draws each cell in its own color.
+rule:
+  kind: string
+  pattern: $S
+  regex: '^["'']best["'']$'
+  inside:
+    kind: keyword_argument
+    field: value
+    all:
+      - has: { field: name, regex: '^zsmooth$' }
+      - inside: { kind: argument_list, inside: { kind: call, has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^update_traces$' } }, { has: { field: object, matches: figure } }] } } }
+utils:
+  figure-type:
+    kind: type
+    has: { kind: attribute, all: [{ has: { field: attribute, regex: '^Figure(Widget)?$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+  figure-expr:
+    any:
+      - matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } }
+      - kind: call
+        all:
+          - has: { field: function, kind: attribute, has: { field: attribute, regex: '^(update_|add_|for_each_)' } }
+          - has: { stopBy: { not: { any: [{ kind: call }, { kind: attribute }] } }, matches: { new-figure: { PX: { matches: { px: { ALIAS: { pattern: $PX } } } }, GO: { matches: { go: { ALIAS: { pattern: $GO } } } } } } }
+  figure:
+    any:
+      - matches: figure-expr
+      - { kind: identifier, pattern: $FIG }
+fix: 'False'
+metadata: { style: house, fix: unsafe, holds: { FIG: { any: [{ matches: figure-expr }, { matches: figure-type }] } } }

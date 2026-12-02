@@ -1,0 +1,21 @@
+id: csv-round-trip
+language: python
+severity: warning
+message: This file writes $P with to_csv and reads it back with read_csv, which guesses every dtype again. A datetime64 column and an ordered category came back as str, and a nullable Int64 column as float64. to_parquet and read_parquet returned a frame equal to the one written, in a file 3.2 times smaller, on 1,000,000 rows.
+rule:
+  all:
+    - any:
+        - pattern: $X.to_csv($P)
+        - pattern: $X.to_csv($P, $$$A)
+    - not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: ^mode$ } } } }
+    - any:
+        - inside: { stopBy: end, kind: module, has: { stopBy: end, matches: reads-it-back, has: { field: arguments, has: { kind: string, pattern: $P } } } }
+        - inside: { stopBy: { kind: function_definition }, kind: function_definition, has: { stopBy: end, matches: reads-it-back } }
+        - inside: { stopBy: { kind: function_definition }, kind: module, has: { stopBy: end, matches: reads-it-back } }
+constraints:
+  P: { not: { any: [{ kind: keyword_argument }, { kind: none }] } }
+utils:
+  reads-it-back:
+    any:
+      - pattern: $PD.read_csv($P)
+      - pattern: $PD.read_csv($P, $$$B)

@@ -1,0 +1,34 @@
+[package]
+name = "karva_logging"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "Tracing setup, terminal output, and duration formatting for Karva."
+homepage.workspace = true
+documentation.workspace = true
+repository.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[features]
+schemars = ["dep:schemars"]
+
+[dependencies]
+karva_combine = { workspace = true }
+karva_static = { workspace = true }
+
+chrono = { workspace = true }
+clap = { workspace = true }
+colored = { workspace = true }
+schemars = { workspace = true, optional = true }
+serde = { workspace = true }
+tracing = { workspace = true, features = ["release_max_level_debug"] }
+tracing-flame = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
+tracing-tree = { workspace = true }
+
+[dev-dependencies]
+insta = { workspace = true }
+
+[lints]
+workspace = true

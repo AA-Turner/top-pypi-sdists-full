@@ -1,0 +1,64 @@
+id: apply-parse-date
+language: python
+severity: warning
+message: strptime parses one text at a time. Write pd.to_datetime($S, format=$F) on the whole column.
+rule:
+  any:
+    - pattern: "$S.apply(lambda $X: $P.strptime($X, $F))"
+    - pattern: "$S.map(lambda $X: $P.strptime($X, $F))"
+constraints:
+  P: { regex: '^((datetime|dt)\.)?datetime$' }
+  F: { not: { any: [{ pattern: $X }, { has: { stopBy: end, pattern: $X } }] } }
+fix: pd.to_datetime($S, format=$F)
+metadata: { fix: unsafe }
+---
+id: apply-parse-date
+language: python
+severity: warning
+message: This parses one text at a time. Write pd.to_datetime($S) on the whole column.
+rule:
+  any:
+    - pattern: "$S.apply(lambda $X: pd.to_datetime($X))"
+    - pattern: "$S.map(lambda $X: pd.to_datetime($X))"
+    - pattern: "$S.apply(lambda $X: pd.Timestamp($X))"
+    - pattern: "$S.map(lambda $X: pd.Timestamp($X))"
+    - pattern: "$S.apply(lambda $X: $PARSE($X))"
+    - pattern: "$S.map(lambda $X: $PARSE($X))"
+    - pattern: $S.map(pd.Timestamp)
+    - pattern: $S.map($PARSE)
+constraints:
+  PARSE: { regex: '^(dateutil\.)?parser\.parse$' }
+fix: pd.to_datetime($S)
+metadata: { fix: unsafe }
+---
+id: apply-parse-date
+language: python
+severity: warning
+message: This parses one text at a time. Write pd.to_datetime($S) on the whole column.
+rule:
+  any:
+    - pattern: $S.apply(pd.Timestamp)
+    - pattern: $S.apply($PARSE)
+constraints:
+  S: { matches: column }
+  PARSE: { regex: '^(dateutil\.)?parser\.parse$' }
+utils:
+  column: { kind: subscript, has: { field: subscript, kind: string } }
+fix: pd.to_datetime($S)
+metadata: { fix: unsafe }
+---
+id: apply-parse-date
+language: python
+severity: warning
+message: This parses one text at a time. Write pd.to_datetime($S, ...) with the same arguments on the whole column.
+rule:
+  any:
+    - pattern: "$S.apply(lambda $X: pd.to_datetime($X, $$$K))"
+    - pattern: "$S.map(lambda $X: pd.to_datetime($X, $$$K))"
+  not:
+    any:
+      - pattern: "$S.apply(lambda $X: pd.to_datetime($X))"
+      - pattern: "$S.map(lambda $X: pd.to_datetime($X))"
+      - has: { field: arguments, has: { kind: lambda, has: { field: body, has: { field: arguments, has: { kind: keyword_argument, has: { stopBy: end, pattern: $X } } } } } }
+fix: pd.to_datetime($S, $$$K)
+metadata: { fix: unsafe }

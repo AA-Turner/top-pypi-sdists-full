@@ -17,6 +17,7 @@ _PIECES = (
     "probe.sdk.client.resources.artifacts",
     "probe.sdk.client.resources.auth",
     "probe.sdk.client.resources.catalog",
+    "probe.sdk.client.resources.compute.compute",
     "probe.sdk.client.resources.decisions.decisions",
     "probe.sdk.client.resources.plans.plans",
     "probe.sdk.client.resources.delivery",
@@ -185,6 +186,8 @@ _HOMES = {
     "StrEnum": "probe.sdk.client.resources.projects.papers",
     "CitationDirection": "probe.sdk.client.resources.projects.papers",
     "ProjectRelation": "probe.sdk.client.resources.projects.papers",
+    "PART_OF_RETIRED_HINT": "probe.sdk.client.resources.projects.papers",
+    "refuse_part_of": "probe.sdk.client.resources.projects.papers",
     "_citation_direction": "probe.sdk.client.resources.projects.papers",
     # probe.sdk.client.resources.catalog
     "ArtifactVersionCreate": "probe.sdk.client.resources.catalog",
@@ -208,7 +211,6 @@ _HOMES = {
     "RunGroupPatch": "probe.sdk.client.resources.projects.experiment_admin",
     "_EXPERIMENT_PAGE_DEFAULT": "probe.sdk.client.resources.projects.experiment_admin",
     # probe.sdk.client.resources.runs.reads
-    "TrialPatch": "probe.sdk.client.resources.runs.reads",
     # probe.sdk.client.authorship
     "agent_session": "probe.sdk.client.authorship",
     "_authored_by": "probe.sdk.client.authorship",
@@ -222,7 +224,6 @@ _HOMES = {
     # probe.sdk.client.resources.projects.admin
     "canonical_tags": "probe.sdk.client.resources.projects.admin",
     "Page": "probe.sdk.client.resources.projects.admin",
-    "_UNSET": "probe.sdk.client.resources.projects.admin",
     # probe.sdk.client.resources.delivery
     "UNPLACED_PROJECT": "probe.sdk.client.resources.delivery",
     # probe.sdk.client.resources.runs.runs
@@ -299,6 +300,8 @@ _HOMES = {
     # probe.sdk.client.resources.history.events: the event log, forward sync included
     "EventFeed": "probe.sdk.client.resources.history.events",
     "EventsReadClient": "probe.sdk.client.resources.history.events",
+    # probe.sdk.client.resources.compute.compute: a node history shortened for a table or a tool (compute-agent-tools)
+    "summarize_series": "probe.sdk.client.resources.compute.compute",
 }
 #: `from <old path> import *` takes what the old module's did.
 __all__ = [name for name in _HOMES if not name.startswith("_")]

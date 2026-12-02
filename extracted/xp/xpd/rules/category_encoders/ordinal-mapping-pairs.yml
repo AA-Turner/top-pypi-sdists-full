@@ -1,0 +1,25 @@
+id: ordinal-mapping-pairs
+language: python
+severity: error
+message: 'A mapping given as a list of (category, code) pairs matches no category on category_encoders 2.11.2, so every row of the column is coded -1.0. Write the mapping as a dict, such as {"a": 1, "b": 2}.'
+rule:
+  kind: pair
+  all:
+    - has: { field: key, kind: string, regex: '^["'']mapping["'']$', pattern: $KEY }
+    - has:
+        field: value
+        kind: list
+        pattern: '[$$$PAIRS]'
+        all:
+          - has: { kind: tuple }
+          - not: { has: { any: [{ kind: list_splat }, { kind: list_comprehension }, { kind: identifier }, { kind: call }] } }
+    - inside: { kind: dictionary, has: { kind: pair, has: { field: key, kind: string, regex: '^["'']col["'']$' } } }
+rewriters:
+  - id: pair
+    rule: { kind: tuple, pattern: '($K, $V)' }
+    fix: "$K: $V"
+transform:
+  ENTRIES:
+    rewrite: { source: $$$PAIRS, rewriters: [pair], joinBy: ", " }
+fix: "$KEY: {$ENTRIES}"
+metadata: { fix: unsafe }

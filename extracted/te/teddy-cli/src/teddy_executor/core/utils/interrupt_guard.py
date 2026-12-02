@@ -1,12 +1,12 @@
 """Two-phase Ctrl+C interrupt guard.
 
-The guard installs the process SIGINT handler and exposes WAITING /
-EXECUTING phase context managers plus an `interrupted` threading.Event
-that the execution loop consults after each action to skip the remaining
-work gracefully (the report is still generated so the audit trail is
-preserved). Phase semantics (Task-Brief-approved): in WAITING (prompts,
-planning LLM call) a signal raises KeyboardInterrupt immediately — nothing
-is in flight. In EXECUTING the first signal sets the flag so the in-flight
+The guard installs the process SIGINT handler and exposes the EXECUTING
+phase context manager plus an `interrupted` threading.Event that the
+execution loop consults after each action to skip the remaining work
+gracefully (the report is still generated so the audit trail is preserved).
+Phase semantics: in the default WAITING phase (prompts, planning LLM call) a
+signal raises KeyboardInterrupt immediately — nothing is in flight. In
+EXECUTING the first signal sets the flag so the in-flight
 action can drain gracefully; a second signal within the grace window
 escalates to immediate termination; after the window the signal is
 treated as a new first signal (the window restarts).
@@ -23,7 +23,7 @@ import threading
 from collections.abc import Callable
 from contextlib import contextmanager
 from types import FrameType
-from typing import Iterator, Optional
+from typing import Any, Iterator, Optional
 
 # Grace-window duration (seconds): how long a second Ctrl+C during action
 # execution is treated as an escalation (immediate force-kill) instead of a
@@ -37,8 +37,15 @@ GRACE_WINDOW_SECONDS = 2.0
 INTERRUPT_REASON = "Interrupted by user."
 
 
+# Marks that the guard owns no SIGINT disposition. A dedicated sentinel
+# (not None) keeps the claim explicit, because signal.getsignal() may
+# legitimately return None for a handler not set from Python.
+_UNCLAIMED_DISPOSITION = object()
+
+
 class InterruptGuard:
-    """Installs the SIGINT handler and tracks the WAITING/EXECUTING phase.
+    """Installs the SIGINT handler, owns the disposition, and tracks the
+    WAITING/EXECUTING phase.
 
     Constructor-Injected dependency:
     - monotonic: the time source for grace-window bookkeeping (e.g.,
@@ -58,14 +65,49 @@ class InterruptGuard:
         self.source: Optional[str] = None
         self._executing = False
         self._first_signal_at: Optional[float] = None
+        # The disposition restore() reinstates, or the sentinel while the
+        # guard owns nothing. One guard holds at most one claim: two owners
+        # each taking their own snapshot would restore each other's handler.
+        self._previous_handler: Any = _UNCLAIMED_DISPOSITION
 
     def install(self) -> object:
-        """Registers the SIGINT handler and returns the previous disposition.
+        """Takes ownership of the SIGINT disposition and installs the handler.
 
-        The caller owns restoration: keep the returned value and pass it to
-        signal.signal(SIGINT, ...) when the guard's lifetime ends.
+        Returns the previous disposition for callers that only inspect it;
+        the guard itself owns restoration through restore(). A second install
+        without an intervening restore is a programming defect, so the
+        contract fails fast instead of taking a second snapshot.
         """
-        return signal.signal(signal.SIGINT, self._handle_signal)
+        assert self._previous_handler is _UNCLAIMED_DISPOSITION, (
+            "InterruptGuard already owns the process SIGINT disposition "
+            f"({signal.getsignal(signal.SIGINT)!r}); call restore() before "
+            "installing again."
+        )
+        self._previous_handler = signal.signal(signal.SIGINT, self._handle_signal)
+        return self._previous_handler
+
+    def restore(self) -> None:
+        """Reinstates the captured disposition and releases the claim.
+
+        Releasing (rather than latching) ownership lets one memoized-container
+        guard bracket a later command, while a genuine nested install still
+        fails its contract.
+        """
+        assert self._previous_handler is not _UNCLAIMED_DISPOSITION, (
+            "InterruptGuard.restore() requires a matching install(); "
+            "no SIGINT disposition is owned."
+        )
+        signal.signal(signal.SIGINT, self._previous_handler)
+        self._previous_handler = _UNCLAIMED_DISPOSITION
+
+    def clear_source(self) -> None:
+        """Forget which key triggered a previous run's interrupt.
+
+        Called at bracket entry: one memoized container keeps a single guard
+        alive across in-process commands, so a leftover source would name the
+        previous run's key in this run's notice.
+        """
+        self.source = None
 
     def record_source(self, source: str) -> None:
         """Record which key triggered the interrupt (e.g. ``"q"``).
@@ -95,16 +137,6 @@ class InterruptGuard:
         # the window restarts (the drain flag stays set).
         self._first_signal_at = now
         self.interrupted.set()
-
-    @contextmanager
-    def enter_waiting(self) -> Iterator["InterruptGuard"]:
-        """Marks the WAITING phase: signals raise KeyboardInterrupt."""
-        self._executing = False
-        self._first_signal_at = None
-        try:
-            yield self
-        finally:
-            self._first_signal_at = None
 
     @contextmanager
     def enter_executing(self) -> Iterator["InterruptGuard"]:

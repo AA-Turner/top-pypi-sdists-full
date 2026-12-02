@@ -136,7 +136,7 @@ class StatusHoldsMixin:
             try:
                 if retire:
                     op["last_error"] = (
-                        "retired by a takeover: the relaunch of this run owns its verdict now"
+                        f"{RETIRED_BY_TAKEOVER}: the relaunch of this run owns its verdict now"
                     )
                     self._move_op(path, path, op)
                 else:
@@ -220,3 +220,4 @@ class StatusHoldsMixin:
             pass
 from probe.sdk.client.resources.runs.reopen.reopen import _TAKEOVER_DRAIN_SECONDS  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.client.resources.runs.reopen.takeover import _env_seconds, _takeover_threshold, _takeover_wait_budget  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import RETIRED_BY_TAKEOVER  # noqa: E402 -- pieces need each other; the front door loads this one first

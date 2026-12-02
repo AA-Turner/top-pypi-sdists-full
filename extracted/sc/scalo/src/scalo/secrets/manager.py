@@ -1,0 +1,1212 @@
+"""SecretsManager - main orchestrator for secrets management."""
+
+import asyncio
+import builtins
+import json
+import logging
+import os
+import random
+import threading
+from datetime import UTC, datetime
+from typing import Any, NamedTuple
+
+from .._env_compat import control_var
+from .cache import DiskCache
+from .exceptions import (
+    ProviderError,
+    ProviderNotAvailableError,
+    ProviderNotConfiguredError,
+    SecretNotFoundError,
+    SecretPendingDeletionError,
+    SecretPermissionError,
+    SecretsError,
+    VersioningNotSupportedError,
+)
+from .providers.base import SecretProvider, VersionedProvider, mask_fault, mask_fault_off_loop
+from .providers.file import FileProvider
+from .types import (
+    AWSConfig,
+    AzureConfig,
+    CacheConfig,
+    GCPConfig,
+    KubernetesConfig,
+    OpenBaoConfig,
+    ProviderType,
+    RotationCallback,
+    RotationEvent,
+    SecretFilter,
+    SecretMetadata,
+    SecretValue,
+    SourceConfig,
+)
+
+logger = logging.getLogger(__name__)
+
+# A provider's answer about the secret itself, not an outage: it is gone, going, or no longer ours to read.
+_AUTHORITATIVE = (SecretNotFoundError, SecretPendingDeletionError, SecretPermissionError)
+
+_FAULT_LOG = "Health check of provider %s raised %s: %s"
+
+
+class _CacheKey(NamedTuple):
+    """Memory-cache key: the provider name, the path and the sub-key, "" when there is none."""
+
+    provider: str
+    path: str
+    key: str
+
+    def label(self) -> str:
+        """Name the entry in logs and rotation events, never as a cache key: colons make it ambiguous."""
+        return f"{self.provider}:{self.path}:{self.key}"
+
+
+class SecretsManager:
+    """Main secrets manager orchestrating providers, caching, and refresh.
+
+    Features:
+    - Multi-provider support (file, OpenBao/Vault, AWS)
+    - Two-tier caching (memory + disk); ``CacheConfig(enabled=False)`` turns both off
+    - Stale cache fallback when providers unavailable
+    - Background refresh with jitter
+    - Rotation detection and callbacks
+    - Backward compatible with file paths
+
+    Usage:
+        # Simple file-based usage
+        secrets = SecretsManager()
+        cert = await secrets.get("/etc/ssl/cert.pem")
+
+        # With configuration
+        secrets = SecretsManager.from_config({
+            "openbao": {"address": "https://vault:8200", ...},
+            "sources": {"api_key": {"provider": "openbao", "path": "secret/data/myapp", "key": "api_key"}}
+        })
+        api_key = await secrets.get("api_key")
+    """
+
+    def __init__(
+        self,
+        providers: dict[str, SecretProvider] | None = None,
+        sources: dict[str, SourceConfig] | None = None,
+        cache_config: CacheConfig | None = None,
+        cache: CacheConfig | None = None,  # Alias for cache_config
+        env_prefix: str | None = None,
+    ) -> None:
+        """Initialize SecretsManager.
+
+        Args:
+            providers: Map of provider name to provider instance.
+            sources: Map of secret name to source configuration.
+            cache_config: Cache configuration.
+            cache: Alias for cache_config (for convenience).
+            env_prefix: Optional prefix for automatic ENV fallback lookup.
+                When a provider fetch fails and no explicit env_fallback is set on
+                the source, the manager looks up {PREFIX}_{NAME.upper()} in the
+                environment. E.g. prefix="DFE", name="fred_key" -> DFE_FRED_KEY.
+                Without a prefix it looks up NAME.upper() directly.
+        """
+        # Default to file provider
+        self._providers: dict[str, SecretProvider] = providers.copy() if providers else {}
+        if "file" not in self._providers:
+            self._providers["file"] = FileProvider()
+
+        self._sources = sources or {}
+        self._cache = DiskCache(cache or cache_config or CacheConfig())
+        self._env_prefix = env_prefix.rstrip("_") if env_prefix else None
+        # Source name -> (that name, its ENV fallback variable), both from configuration, never from a caller.
+        self._env_fallbacks = {name: (name, self._env_fallback_var(name, src)) for name, src in self._sources.items()}
+        self._rotation_callbacks: list[tuple[RotationCallback, list[str] | None]] = []
+        self._refresh_task: asyncio.Task | None = None
+        self._refresh_stop_event: asyncio.Event | None = None
+        # Instance-scoped, so managers for different tenants never share it.
+        self._memory_cache: dict[_CacheKey, SecretValue] = {}
+        self._memory_cache_lock = threading.Lock()
+        # Provider name -> its cache identity, derived on first use.
+        self._identities: dict[str, tuple[str, ...]] = {}
+        # Bumped by every change to a path, so a read that began before the change caches nothing.
+        self._generations: dict[tuple[str, str], int] = {}
+        # Held across a generation check and the cache writes it allows, and across a change's eviction.
+        self._store_lock = threading.Lock()
+        # Provider name -> error type its health check last raised, so a probe loop logs one outage once.
+        self._health_faults: dict[str, str] = {}
+
+    @classmethod
+    def from_config(cls, config: dict[str, Any]) -> SecretsManager:
+        """Create manager from configuration dictionary.
+
+        Config structure matches docs/api/secrets.md.
+
+        A provider named in ``config`` whose SDK is not installed is logged at WARNING and left
+        out. Using it then raises ``ProviderNotConfiguredError``, or falls back to ENV for a named
+        source.
+
+        Args:
+            config: Configuration dictionary with optional keys:
+                - file: File provider config, ``root`` confining it to one directory
+                - openbao: OpenBao/Vault provider config
+                - aws: AWS Secrets Manager config
+                - cache: Cache configuration
+                - sources: Named secret sources
+
+        Returns:
+            Configured SecretsManager instance.
+        """
+        file_config = config.get("file") or {}
+        providers: dict[str, SecretProvider] = {"file": FileProvider(root=file_config.get("root"))}
+
+        # OpenBao/Vault provider. Config key is "openbao" or its alias
+        # "vault" (HashiCorp Vault speaks the same KV API).
+        ob_config_dict = config.get("openbao") or config.get("vault")
+        if ob_config_dict is not None:
+            try:
+                from .providers.openbao import OpenBaoProvider
+
+                ob_config = cls._parse_openbao_config(ob_config_dict)
+                ob_provider = OpenBaoProvider(ob_config)
+                providers["openbao"] = ob_provider
+                providers["vault"] = ob_provider  # Same provider under both keys
+            except ProviderNotAvailableError as exc:
+                logger.warning("Provider left out, SDK not installed: %s", exc)
+
+        # AWS provider
+        if "aws" in config:
+            try:
+                from .providers.aws import AWSProvider
+
+                aws_config = cls._parse_aws_config(config["aws"])
+                providers["aws"] = AWSProvider(aws_config)
+            except ProviderNotAvailableError as exc:
+                logger.warning("Provider left out, SDK not installed: %s", exc)
+
+        # GCP provider
+        if "gcp" in config:
+            try:
+                from .providers.gcp import GCPProvider
+
+                gcp_config = cls._parse_gcp_config(config["gcp"])
+                providers["gcp"] = GCPProvider(gcp_config)
+            except ProviderNotAvailableError as exc:
+                logger.warning("Provider left out, SDK not installed: %s", exc)
+
+        # Azure provider
+        if "azure" in config:
+            try:
+                from .providers.azure import AzureProvider
+
+                azure_config = cls._parse_azure_config(config["azure"])
+                providers["azure"] = AzureProvider(azure_config)
+            except ProviderNotAvailableError as exc:
+                logger.warning("Provider left out, SDK not installed: %s", exc)
+
+        # Kubernetes provider: the keys of one named Secret
+        if "kubernetes" in config:
+            try:
+                from .providers.kubernetes import KubernetesProvider
+
+                k8s_config = cls._parse_kubernetes_config(config["kubernetes"])
+                providers["kubernetes"] = KubernetesProvider(k8s_config)
+            except ProviderNotAvailableError as exc:
+                logger.warning("Provider left out, SDK not installed: %s", exc)
+
+        # Parse sources
+        sources: dict[str, SourceConfig] = {}
+        for name, source_cfg in config.get("sources", {}).items():
+            provider_type = source_cfg.get("provider", "file")
+            sources[name] = SourceConfig(
+                provider=ProviderType(provider_type),
+                path=source_cfg.get("path"),
+                secret_id=source_cfg.get("secret_id"),
+                key=source_cfg.get("key"),
+                env_fallback=source_cfg.get("env_fallback"),
+            )
+
+        # Parse cache config
+        cache_cfg = config.get("cache", {})
+        encryption_key = cls._get_encryption_key(cache_cfg)
+        cache_config = CacheConfig(
+            enabled=cache_cfg.get("enabled", True),
+            directory=cache_cfg.get("directory") or control_var("SECRETS_CACHE_DIR"),
+            ttl_secs=cache_cfg.get("ttl_secs", int(control_var("SECRETS_CACHE_TTL") or "3600")),
+            stale_grace_secs=cache_cfg.get("stale_grace_secs", 86400),
+            refresh_interval_secs=cache_cfg.get("refresh_interval_secs", 1800),
+            refresh_jitter_secs=cache_cfg.get("refresh_jitter_secs", 300),
+            encryption_key=encryption_key,
+            allow_plaintext_disk_cache=cache_cfg.get("allow_plaintext_disk_cache", False),
+        )
+
+        env_prefix = config.get("env_prefix") or control_var("SECRETS_ENV_PREFIX")
+        return cls(providers=providers, sources=sources, cache_config=cache_config, env_prefix=env_prefix)
+
+    @staticmethod
+    def _get_encryption_key(cache_cfg: dict) -> bytes | None:
+        """Get encryption key from config or environment."""
+        key = cache_cfg.get("encryption_key") or control_var("SECRETS_CACHE_KEY")
+        if key:
+            return key.encode("utf-8") if isinstance(key, str) else key
+        return None
+
+    @staticmethod
+    def _parse_openbao_config(cfg: dict) -> OpenBaoConfig:
+        """Parse OpenBao config with env var fallbacks."""
+        auth = cfg.get("auth", {})
+        return OpenBaoConfig(
+            address=cfg.get("address") or os.environ.get("VAULT_ADDR", ""),
+            auth_method=auth.get("method", "token"),
+            token=auth.get("token") or os.environ.get("VAULT_TOKEN"),
+            role_id=auth.get("role_id") or os.environ.get("VAULT_ROLE_ID"),
+            secret_id=auth.get("secret_id") or os.environ.get("VAULT_SECRET_ID"),
+            role=auth.get("role"),
+            token_path=auth.get("token_path", "/var/run/secrets/kubernetes.io/serviceaccount/token"),
+            mount=auth.get("mount"),
+            namespace=cfg.get("namespace") or os.environ.get("VAULT_NAMESPACE"),
+            ca_cert=cfg.get("ca_cert"),
+            skip_verify=cfg.get("skip_verify", False),
+            timeout_secs=cfg.get("timeout_secs", 30),
+        )
+
+    @staticmethod
+    def _parse_aws_config(cfg: dict) -> AWSConfig:
+        """Parse AWS config with env var fallbacks.
+
+        The region comes from config, then ``AWS_REGION``, then ``AWS_DEFAULT_REGION``. With none set it stays
+        None and the SDK takes it from the active profile, or cannot build a client.
+        """
+        return AWSConfig(
+            region=cfg.get("region") or os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or None,
+            access_key_id=cfg.get("access_key_id"),
+            secret_access_key=cfg.get("secret_access_key"),
+            endpoint_url=cfg.get("endpoint_url"),
+            timeout_secs=cfg.get("timeout_secs", 30),
+            kms_key_id=cfg.get("kms_key_id"),
+            recovery_window_days=cfg.get("recovery_window_days"),
+        )
+
+    @staticmethod
+    def _parse_gcp_config(cfg: dict) -> GCPConfig:
+        """Parse GCP config with env var fallbacks."""
+        return GCPConfig(
+            project_id=cfg.get("project_id") or os.environ.get("GOOGLE_CLOUD_PROJECT", ""),
+            credentials_file=cfg.get("credentials_file") or os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"),
+            timeout_secs=cfg.get("timeout_secs", 30),
+        )
+
+    @staticmethod
+    def _parse_azure_config(cfg: dict) -> AzureConfig:
+        """Parse Azure config with env var fallbacks."""
+        return AzureConfig(
+            vault_url=cfg.get("vault_url") or os.environ.get("AZURE_VAULT_URL", ""),
+            tenant_id=cfg.get("tenant_id") or os.environ.get("AZURE_TENANT_ID"),
+            client_id=cfg.get("client_id") or os.environ.get("AZURE_CLIENT_ID"),
+            client_secret=cfg.get("client_secret") or os.environ.get("AZURE_CLIENT_SECRET"),
+            timeout_secs=cfg.get("timeout_secs", 30),
+        )
+
+    @staticmethod
+    def _parse_kubernetes_config(cfg: dict) -> KubernetesConfig:
+        """Parse Kubernetes config. Every path defaults to where the kubelet mounts the pod's service account.
+
+        Raises:
+            ValueError: No ``secret_name``, or a malformed Secret name or namespace.
+        """
+        if not cfg.get("secret_name"):
+            raise ValueError("kubernetes secrets config needs secret_name, the Secret whose keys it reads and writes")
+        optional = (
+            "namespace",
+            "api_server",
+            "allow_insecure_http",
+            "token_path",
+            "ca_cert",
+            "namespace_path",
+            "timeout_secs",
+            "conflict_retries",
+        )
+        return KubernetesConfig(secret_name=cfg["secret_name"], **{name: cfg[name] for name in optional if name in cfg})
+
+    async def get(
+        self,
+        name_or_path: str,
+        key: str | None = None,
+        provider: str | None = None,
+    ) -> SecretValue:
+        """Get secret by name or file path.
+
+        If name matches a configured source, uses that source.
+        Otherwise treats as file path (backwards compatible).
+
+        Args:
+            name_or_path: Secret name or file path.
+            key: Optional key to extract from JSON secret.
+            provider: Optional provider override.
+
+        Returns:
+            SecretValue with data and metadata.
+
+        Raises:
+            SecretNotFoundError: Secret not found.
+            ProviderError: Provider communication failed.
+            ProviderNotConfiguredError: Provider not configured.
+        """
+        # Provider override takes precedence
+        if provider:
+            return await self._get_from_provider(provider, name_or_path, key)
+
+        # Check if it's a named source
+        if name_or_path in self._sources:
+            return await self._get_by_source(name_or_path)
+
+        # Treat as file path (backwards compatible)
+        return await self._get_from_provider("file", name_or_path, key)
+
+    def get_sync(
+        self,
+        name_or_path: str,
+        key: str | None = None,
+        provider: str | None = None,
+    ) -> SecretValue:
+        """Get secret synchronously.
+
+        Args:
+            name_or_path: Secret name or file path.
+            key: Optional key to extract from JSON secret.
+            provider: Optional provider override.
+
+        Returns:
+            SecretValue with data and metadata.
+        """
+        # Provider override takes precedence
+        if provider:
+            return self._get_from_provider_sync(provider, name_or_path, key)
+
+        # Check if it's a named source
+        if name_or_path in self._sources:
+            return self._get_by_source_sync(name_or_path)
+
+        # Treat as file path
+        return self._get_from_provider_sync("file", name_or_path, key)
+
+    async def get_string(self, name_or_path: str, encoding: str = "utf-8") -> str:
+        """Get secret as string.
+
+        Args:
+            name_or_path: Secret name or file path.
+            encoding: String encoding (default: utf-8).
+
+        Returns:
+            Secret data as string.
+        """
+        value = await self.get(name_or_path)
+        return value.decode(encoding)
+
+    def get_string_sync(self, name_or_path: str, encoding: str = "utf-8") -> str:
+        """Get secret as string synchronously.
+
+        Args:
+            name_or_path: Secret name or file path.
+            encoding: String encoding (default: utf-8).
+
+        Returns:
+            Secret data as string.
+        """
+        value = self.get_sync(name_or_path)
+        return value.decode(encoding)
+
+    # -------------------------------------------------------------------------
+    # List
+    # -------------------------------------------------------------------------
+
+    # Annotations in this class name `builtins.list`, because the `list` method shadows the builtin here.
+    async def list(
+        self,
+        filter: SecretFilter | None = None,
+        provider: str | None = None,
+    ) -> builtins.list[str]:
+        """List secret names/paths matching filter.
+
+        Args:
+            filter: Optional filter (prefix, tags, pattern).
+            provider: Provider name. Defaults to "file".
+
+        Returns:
+            List of secret names/paths.
+
+        Raises:
+            ProviderNotConfiguredError: Provider not configured.
+            ProviderError: Provider communication failed.
+        """
+        provider_name = provider or "file"
+        p = self._get_provider(provider_name)
+        return await p.list_async(filter)
+
+    def list_sync(
+        self,
+        filter: SecretFilter | None = None,
+        provider: str | None = None,
+    ) -> builtins.list[str]:
+        """List secret names/paths matching filter (sync)."""
+        provider_name = provider or "file"
+        p = self._get_provider(provider_name)
+        return p.list_sync(filter)
+
+    # -------------------------------------------------------------------------
+    # Metadata
+    # -------------------------------------------------------------------------
+
+    async def get_metadata(
+        self,
+        path: str,
+        provider: str | None = None,
+    ) -> SecretMetadata:
+        """Get secret metadata without fetching the value.
+
+        Args:
+            path: Secret path/name.
+            provider: Provider name. Defaults to "file".
+
+        Returns:
+            SecretMetadata with available fields populated.
+
+        Raises:
+            SecretNotFoundError: Secret does not exist.
+            ProviderNotConfiguredError: Provider not configured.
+            ProviderError: Provider communication failed.
+        """
+        provider_name = provider or "file"
+        p = self._get_provider(provider_name)
+        return await p.get_metadata_async(path)
+
+    def get_metadata_sync(
+        self,
+        path: str,
+        provider: str | None = None,
+    ) -> SecretMetadata:
+        """Get secret metadata without fetching the value (sync)."""
+        provider_name = provider or "file"
+        p = self._get_provider(provider_name)
+        return p.get_metadata_sync(path)
+
+    # -------------------------------------------------------------------------
+    # Create / Update / Delete
+    # -------------------------------------------------------------------------
+
+    async def create(
+        self,
+        path: str,
+        value: bytes,
+        tags: dict[str, str] | None = None,
+        provider: str | None = None,
+    ) -> SecretMetadata:
+        """Create a new secret.
+
+        Args:
+            path: Secret path/name.
+            value: Secret value as bytes.
+            tags: Optional tags/labels. Ignored by file-based providers.
+            provider: Provider name. Defaults to "file".
+
+        Returns:
+            SecretMetadata of the created secret.
+
+        Raises:
+            SecretAlreadyExistsError: Secret already exists.
+            SecretPermissionError: Caller lacks write permission.
+            ProviderNotConfiguredError: Provider not configured.
+            ProviderError: Write failed.
+        """
+        provider_name = provider or "file"
+        p = self._get_provider(provider_name)
+        return await p.create_async(path, value, tags)
+
+    def create_sync(
+        self,
+        path: str,
+        value: bytes,
+        tags: dict[str, str] | None = None,
+        provider: str | None = None,
+    ) -> SecretMetadata:
+        """Create a new secret (sync)."""
+        provider_name = provider or "file"
+        p = self._get_provider(provider_name)
+        return p.create_sync(path, value, tags)
+
+    async def update(
+        self,
+        path: str,
+        value: bytes,
+        provider: str | None = None,
+    ) -> SecretMetadata:
+        """Update an existing secret's value.
+
+        Args:
+            path: Secret path/name.
+            value: New secret value as bytes.
+            provider: Provider name. Defaults to "file".
+
+        Returns:
+            SecretMetadata of the updated secret.
+
+        Raises:
+            SecretNotFoundError: Secret does not exist.
+            SecretPermissionError: Caller lacks write permission.
+            ProviderNotConfiguredError: Provider not configured.
+            ProviderError: Write failed.
+        """
+        provider_name = provider or "file"
+        p = self._get_provider(provider_name)
+        try:
+            return await p.update_async(path, value)
+        finally:
+            self._forget(provider_name, path)
+
+    def update_sync(
+        self,
+        path: str,
+        value: bytes,
+        provider: str | None = None,
+    ) -> SecretMetadata:
+        """Update an existing secret's value (sync)."""
+        provider_name = provider or "file"
+        p = self._get_provider(provider_name)
+        try:
+            return p.update_sync(path, value)
+        finally:
+            self._forget(provider_name, path)
+
+    async def delete(
+        self,
+        path: str,
+        provider: str | None = None,
+    ) -> None:
+        """Delete a secret.
+
+        Args:
+            path: Secret path/name.
+            provider: Provider name. Defaults to "file".
+
+        Raises:
+            SecretNotFoundError: Secret does not exist.
+            SecretPermissionError: Caller lacks write permission.
+            ProviderNotConfiguredError: Provider not configured.
+            ProviderError: Delete failed.
+        """
+        provider_name = provider or "file"
+        p = self._get_provider(provider_name)
+        try:
+            await p.delete_async(path)
+        finally:
+            self._forget(provider_name, path)
+
+    def delete_sync(
+        self,
+        path: str,
+        provider: str | None = None,
+    ) -> None:
+        """Delete a secret (sync)."""
+        provider_name = provider or "file"
+        p = self._get_provider(provider_name)
+        try:
+            p.delete_sync(path)
+        finally:
+            self._forget(provider_name, path)
+
+    # -------------------------------------------------------------------------
+    # Batch get
+    # -------------------------------------------------------------------------
+
+    async def batch_get(
+        self,
+        paths: builtins.list[str],
+        provider: str | None = None,
+    ) -> dict[str, SecretValue]:
+        """Fetch multiple secrets concurrently.
+
+        Uses native batch API for AWS. Falls back to asyncio.gather for all
+        other providers.
+
+        Args:
+            paths: List of secret paths/names to fetch.
+            provider: Provider name. Defaults to "file".
+
+        Returns:
+            Dict mapping each path to its SecretValue. Paths that fail are
+            omitted and a warning is logged rather than raising.
+
+        Raises:
+            ProviderNotConfiguredError: Provider not configured.
+        """
+        provider_name = provider or "file"
+        p = self._get_provider(provider_name)
+
+        # AWS has a native batch API -- delegate to provider if available.
+        if provider_name == "aws" and hasattr(p, "batch_get_async"):
+            # hasattr narrows the attribute to `object`, but the AWS provider defines it as an async method.
+            return await p.batch_get_async(paths)  # ty: ignore[call-non-callable]
+
+        # Generic: concurrent gather with per-item error isolation.
+        async def _fetch(path: str) -> tuple[str, SecretValue | None]:
+            try:
+                return path, await p.get_async(path)
+            except (SecretNotFoundError, ProviderError) as e:
+                logger.warning("batch_get: failed to fetch secret", extra={"path": path, "error": str(e)})
+                return path, None
+
+        results_list = await asyncio.gather(*[_fetch(path) for path in paths])
+        return {k: v for k, v in results_list if v is not None}
+
+    def batch_get_sync(
+        self,
+        paths: builtins.list[str],
+        provider: str | None = None,
+    ) -> dict[str, SecretValue]:
+        """Fetch multiple secrets (sync). Errors are logged and omitted.
+
+        Args:
+            paths: List of secret paths/names to fetch.
+            provider: Provider name. Defaults to "file".
+
+        Returns:
+            Dict mapping each path to its SecretValue.
+
+        Raises:
+            ProviderNotConfiguredError: Provider not configured.
+        """
+        provider_name = provider or "file"
+        p = self._get_provider(provider_name)
+
+        results: dict[str, SecretValue] = {}
+        for path in paths:
+            try:
+                results[path] = p.get_sync(path)
+            except (SecretNotFoundError, ProviderError) as e:
+                logger.warning("batch_get_sync: failed to fetch secret", extra={"path": path, "error": str(e)})
+        return results
+
+    # -------------------------------------------------------------------------
+    # Versioning (VersionedProvider only)
+    # -------------------------------------------------------------------------
+
+    async def get_version(
+        self,
+        path: str,
+        version: str,
+        key: str | None = None,
+        provider: str | None = None,
+    ) -> SecretValue:
+        """Fetch a specific version of a secret.
+
+        Only available on versioned providers (OpenBao, AWS, GCP, Azure).
+
+        Args:
+            path: Secret path.
+            version: Version identifier (provider-specific format).
+            key: Optional key to extract from structured secret.
+            provider: Provider name. Defaults to "file".
+
+        Returns:
+            SecretValue for the requested version.
+
+        Raises:
+            VersioningNotSupportedError: Provider does not support versioning.
+            SecretVersionNotFoundError: Version does not exist.
+            SecretNotFoundError: Secret does not exist.
+            ProviderNotConfiguredError: Provider not configured.
+            ProviderError: Provider communication failed.
+        """
+        provider_name = provider or "file"
+        p = self._get_provider(provider_name)
+        if not isinstance(p, VersionedProvider):
+            raise VersioningNotSupportedError(provider_name)
+        return await p.get_version_async(path, version, key)
+
+    def get_version_sync(
+        self,
+        path: str,
+        version: str,
+        key: str | None = None,
+        provider: str | None = None,
+    ) -> SecretValue:
+        """Fetch a specific version of a secret (sync)."""
+        provider_name = provider or "file"
+        p = self._get_provider(provider_name)
+        if not isinstance(p, VersionedProvider):
+            raise VersioningNotSupportedError(provider_name)
+        return p.get_version_sync(path, version, key)
+
+    async def list_versions(
+        self,
+        path: str,
+        provider: str | None = None,
+    ) -> builtins.list[SecretMetadata]:
+        """List all versions of a secret, newest first.
+
+        Only available on versioned providers (OpenBao, AWS, GCP, Azure).
+
+        Args:
+            path: Secret path.
+            provider: Provider name. Defaults to "file".
+
+        Returns:
+            List of SecretMetadata, one per version.
+
+        Raises:
+            VersioningNotSupportedError: Provider does not support versioning.
+            SecretNotFoundError: Secret does not exist.
+            ProviderNotConfiguredError: Provider not configured.
+            ProviderError: Provider communication failed.
+        """
+        provider_name = provider or "file"
+        p = self._get_provider(provider_name)
+        if not isinstance(p, VersionedProvider):
+            raise VersioningNotSupportedError(provider_name)
+        return await p.list_versions_async(path)
+
+    def list_versions_sync(
+        self,
+        path: str,
+        provider: str | None = None,
+    ) -> builtins.list[SecretMetadata]:
+        """List all versions of a secret, newest first (sync)."""
+        provider_name = provider or "file"
+        p = self._get_provider(provider_name)
+        if not isinstance(p, VersionedProvider):
+            raise VersioningNotSupportedError(provider_name)
+        return p.list_versions_sync(path)
+
+    # -------------------------------------------------------------------------
+    # Internal helpers
+    # -------------------------------------------------------------------------
+
+    def _get_provider(self, provider_name: str) -> SecretProvider:
+        """Return named provider or raise ProviderNotConfiguredError."""
+        p = self._providers.get(provider_name)
+        if p is None:
+            raise ProviderNotConfiguredError(provider_name)
+        return p
+
+    def _memory_get(self, cache_key: _CacheKey) -> SecretValue | None:
+        """Return the memory-cache entry at any age, or None when absent or caching is disabled."""
+        if not self._cache.config.enabled:
+            return None
+        with self._memory_cache_lock:
+            return self._memory_cache.get(cache_key)
+
+    def _stale_fallback(self, *candidates: SecretValue | None) -> SecretValue | None:
+        """Return the most recently fetched candidate still inside the stale-grace window, or None."""
+        cfg = self._cache.config
+        freshest: SecretValue | None = None
+        for candidate in candidates:
+            if candidate is None or not candidate.is_within_grace(cfg.ttl_secs, cfg.stale_grace_secs):
+                continue
+            if freshest is None or candidate.fetched_at > freshest.fetched_at:
+                freshest = candidate
+        return freshest
+
+    def _disk_key(self, cache_key: _CacheKey) -> str:
+        """Key the shared disk tier by the provider's backend identity, the path and the sub-key, as JSON.
+
+        Every manager on a host shares the disk directory, so the provider name alone would let two
+        backends, or two principals on one backend, read each other's entries.
+
+        Raises:
+            ProviderNotConfiguredError: No provider by that name is configured.
+        """
+        identity = self._identity(cache_key.provider)
+        return json.dumps([list(identity), cache_key.path, cache_key.key], separators=(",", ":"))
+
+    def _disk_group(self, provider_name: str, path: str) -> str:
+        """Group a path's disk entries, every sub-key of it, so one change can drop them all."""
+        identity = self._identity(provider_name)
+        return json.dumps([list(identity), path], separators=(",", ":"))
+
+    def _identity(self, provider_name: str) -> tuple[str, ...]:
+        """Return a provider's cache identity, deriving it once: its credential digests cost a KDF each.
+
+        Raises:
+            ProviderNotConfiguredError: No provider by that name is configured.
+        """
+        provider = self._get_provider(provider_name)
+        identity = self._identities.get(provider_name)
+        if identity is None:
+            identity = provider.cache_identity(self._cache.salt())
+            self._identities[provider_name] = identity
+        return identity
+
+    def _forget(self, provider_name: str, path: str) -> None:
+        """Drop every cached entry for ``path`` from both tiers, after a write or delete there.
+
+        Raises:
+            OSError: A disk entry could not be removed, so it could still be served.
+        """
+        with self._store_lock:
+            self._generations[(provider_name, path)] = self._generation(provider_name, path) + 1
+            with self._memory_cache_lock:
+                for cache_key in [k for k in self._memory_cache if k.provider == provider_name and k.path == path]:
+                    del self._memory_cache[cache_key]
+            self._cache.delete_group(self._disk_group(provider_name, path))
+
+    def _generation(self, provider_name: str, path: str) -> int:
+        """How many changes the manager has made to ``path``: a read records it before it starts."""
+        return self._generations.get((provider_name, path), 0)
+
+    def _store(self, cache_key: _CacheKey, value: SecretValue, generation: int, *, fetched: bool) -> None:
+        """Cache a value read at ``generation``, unless ``path`` has changed since.
+
+        A value ``fetched`` from the provider goes to both tiers and is checked for rotation. One
+        read from the disk tier goes to memory only.
+        """
+        old_value = None
+        with self._store_lock:
+            if self._generation(cache_key.provider, cache_key.path) != generation:
+                logger.debug("Secret changed during the read, so it is not cached", extra={"key": cache_key.label()})
+                return
+            old_value = self._memory_put(cache_key, value)
+            if fetched:
+                self._cache.set(self._disk_key(cache_key), value, self._disk_group(cache_key.provider, cache_key.path))
+        if fetched:
+            self._check_rotation(cache_key.label(), old_value, value)
+
+    async def _fetch(self, cache_key: _CacheKey) -> SecretValue:
+        """Read ``cache_key`` from its provider, skipping both cache tiers, and cache the result."""
+        provider = self._get_provider(cache_key.provider)
+        generation = self._generation(cache_key.provider, cache_key.path)
+        value = await provider.get_async(cache_key.path, cache_key.key or None)
+        self._store(cache_key, value, generation, fetched=True)
+        return value
+
+    def _check_rotation(self, name: str, old_value: SecretValue | None, value: SecretValue) -> None:
+        """Emit a rotation event only when both versions are known and they differ."""
+        old_version = old_value.version if old_value is not None else None
+        if old_version is not None and value.version is not None and old_version != value.version:
+            self._emit_rotation(name, old_version, value.version)
+
+    def _memory_put(self, cache_key: _CacheKey, value: SecretValue) -> SecretValue | None:
+        """Store a value in the memory cache and return the entry it replaced.
+
+        Stores nothing and returns None when caching is disabled, so rotation
+        detection has no previous version to compare against.
+        """
+        if not self._cache.config.enabled:
+            return None
+        with self._memory_cache_lock:
+            old_value = self._memory_cache.get(cache_key)
+            self._memory_cache[cache_key] = value
+        return old_value
+
+    def _env_fallback_var(self, name: str, source: SourceConfig) -> str | None:
+        """Compute the ENV var name to use as fallback for a source.
+
+        Priority:
+        1. source.env_fallback (explicit override)
+        2. {env_prefix}_{NAME.upper()} if manager has env_prefix
+        3. NAME.upper() (auto, no prefix)
+        """
+        if source.env_fallback:
+            return source.env_fallback
+        upper = name.upper()
+        if self._env_prefix:
+            return f"{self._env_prefix}_{upper}"
+        return upper
+
+    def _resolve_env_fallback(self, name: str) -> SecretValue | None:
+        """Look up a configured source's ENV fallback, or None when it is not set.
+
+        The log names the source and the variable from configuration, so nothing a caller
+        passed in, which may be a secret's path, reaches it.
+        """
+        source_name, env_var = self._env_fallbacks[name]
+        if env_var is None:
+            return None
+        env_value = os.environ.get(env_var)
+        if env_value is None:
+            return None
+        logger.warning(
+            "Provider unavailable, using ENV fallback",
+            extra={"source": source_name, "env_var": env_var},
+        )
+        return SecretValue(data=env_value.encode("utf-8"), fetched_at=datetime.now(UTC), source="env")
+
+    async def _get_by_source(self, name: str) -> SecretValue:
+        """Get secret using configured source, with ENV fallback on failure."""
+        source = self._sources[name]
+        provider_name = source.provider.value
+        path = source.path or source.secret_id
+
+        if not path:
+            raise SecretsError(f"source '{name}' has no path or secret_id")
+
+        try:
+            return await self._get_from_provider(provider_name, path, source.key)
+        except ProviderError, ProviderNotConfiguredError, SecretNotFoundError:
+            fallback = self._resolve_env_fallback(name)
+            if fallback is not None:
+                return fallback
+            raise
+
+    def _get_by_source_sync(self, name: str) -> SecretValue:
+        """Get secret using configured source, with ENV fallback on failure (sync)."""
+        source = self._sources[name]
+        provider_name = source.provider.value
+        path = source.path or source.secret_id
+
+        if not path:
+            raise SecretsError(f"source '{name}' has no path or secret_id")
+
+        try:
+            return self._get_from_provider_sync(provider_name, path, source.key)
+        except ProviderError, ProviderNotConfiguredError, SecretNotFoundError:
+            fallback = self._resolve_env_fallback(name)
+            if fallback is not None:
+                return fallback
+            raise
+
+    async def _get_from_provider(
+        self,
+        provider_name: str,
+        path: str,
+        key: str | None,
+    ) -> SecretValue:
+        """Fetch from provider with caching and fallback."""
+        cache_key = _CacheKey(provider_name, path, key or "")
+        disk_key = self._disk_key(cache_key)
+        generation = self._generation(provider_name, path)
+
+        remembered = self._memory_get(cache_key)
+        if remembered is not None and not remembered.is_expired(self._cache.config.ttl_secs):
+            logger.debug("Memory cache hit", extra={"key": cache_key.label()})
+            return remembered
+
+        # Check disk cache
+        cached = self._cache.get(disk_key, self._disk_group(provider_name, path))
+        if cached and not cached.is_expired(self._cache.config.ttl_secs):
+            self._store(cache_key, cached, generation, fetched=False)
+            logger.debug("Disk cache hit", extra={"key": cache_key.label()})
+            return cached
+
+        try:
+            value = await self._fetch(cache_key)
+            logger.debug("Provider fetch", extra={"key": cache_key.label(), "provider": provider_name})
+            return value
+
+        except _AUTHORITATIVE:
+            self._forget(provider_name, path)
+            raise
+        except ProviderError as e:
+            stale = self._stale_fallback(remembered, cached)
+            if stale is not None:
+                logger.warning(
+                    "Provider failed, using stale cache",
+                    extra={"provider": provider_name, "error": str(e), "key": cache_key.label()},
+                )
+                return stale
+            raise
+
+    def _get_from_provider_sync(
+        self,
+        provider_name: str,
+        path: str,
+        key: str | None,
+    ) -> SecretValue:
+        """Fetch from provider with caching and fallback (sync)."""
+        cache_key = _CacheKey(provider_name, path, key or "")
+        disk_key = self._disk_key(cache_key)
+        generation = self._generation(provider_name, path)
+
+        remembered = self._memory_get(cache_key)
+        if remembered is not None and not remembered.is_expired(self._cache.config.ttl_secs):
+            return remembered
+
+        # Check disk cache
+        cached = self._cache.get(disk_key, self._disk_group(provider_name, path))
+        if cached and not cached.is_expired(self._cache.config.ttl_secs):
+            self._store(cache_key, cached, generation, fetched=False)
+            return cached
+
+        provider = self._get_provider(provider_name)
+        try:
+            value = provider.get_sync(path, key)
+            self._store(cache_key, value, generation, fetched=True)
+            return value
+
+        except _AUTHORITATIVE:
+            self._forget(provider_name, path)
+            raise
+        except ProviderError as e:
+            stale = self._stale_fallback(remembered, cached)
+            if stale is not None:
+                logger.warning(
+                    "Provider failed, using stale cache",
+                    extra={"provider": provider_name, "error": str(e)},
+                )
+                return stale
+            raise
+
+    def on_rotation(
+        self,
+        callback: RotationCallback,
+        names: builtins.list[str] | None = None,
+    ) -> None:
+        """Register rotation callback.
+
+        Args:
+            callback: Function to call when secret rotates.
+            names: Optional list of secret names to watch. None = all secrets.
+        """
+        self._rotation_callbacks.append((callback, names))
+
+    def _emit_rotation(self, name: str, old_version: str | None, new_version: str) -> None:
+        """Emit rotation event to callbacks."""
+        event = RotationEvent(
+            name=name,
+            old_version=old_version,
+            new_version=new_version,
+            rotated_at=datetime.now(UTC),
+        )
+
+        for callback, names in self._rotation_callbacks:
+            if names is None or name in names:
+                try:
+                    callback(event)
+                except Exception as e:
+                    logger.error("Rotation callback failed", extra={"error": str(e)})
+
+    async def start_refresh(self) -> None:
+        """Start background refresh task."""
+        if self._refresh_task is not None:
+            return
+
+        stop_event = asyncio.Event()
+        self._refresh_stop_event = stop_event
+        self._refresh_task = asyncio.create_task(self._refresh_loop(stop_event))
+        logger.info("Background refresh started")
+
+    async def stop_refresh(self) -> None:
+        """Stop background refresh task."""
+        # start_refresh sets the event and the task together.
+        if self._refresh_task is None or self._refresh_stop_event is None:
+            return
+
+        self._refresh_stop_event.set()
+        await self._refresh_task
+        self._refresh_task = None
+        logger.info("Background refresh stopped")
+
+    async def _refresh_loop(self, stop_event: asyncio.Event) -> None:
+        """Refresh every cached secret on a jittered interval until ``stop_event`` is set."""
+        cfg = self._cache.config
+
+        while not stop_event.is_set():
+            # Add jitter
+            jitter = random.uniform(0, cfg.refresh_jitter_secs)
+            interval = cfg.refresh_interval_secs + jitter
+
+            try:
+                await asyncio.wait_for(
+                    stop_event.wait(),
+                    timeout=interval,
+                )
+                break  # Stop event was set
+            except TimeoutError:
+                pass  # Normal timeout, do refresh
+
+            # Refresh all cached secrets
+            await self._refresh_all()
+
+    async def _refresh_all(self) -> None:
+        """Re-fetch every secret held in the memory cache from its provider, fresh entries included."""
+        with self._memory_cache_lock:
+            keys = list(self._memory_cache.keys())
+
+        for cache_key in keys:
+            try:
+                await self._fetch(cache_key)
+            except _AUTHORITATIVE:
+                self._forget(cache_key.provider, cache_key.path)
+            except Exception as e:
+                logger.warning(
+                    "Refresh failed",
+                    extra={"key": cache_key.label(), "error": str(e)},
+                )
+
+    def _record_health(self, name: str, healthy: bool) -> None:
+        """Forget a provider's earlier fault now its health check returns, and say so when it is healthy again."""
+        if self._health_faults.pop(name, None) is not None and healthy:
+            logger.info("Health check of provider %s passes again", name)
+
+    def _is_new_fault(self, name: str, fault: Exception) -> bool:
+        """Note the error type a provider's health check raised, and return whether it differs from the last one."""
+        error_type = type(fault).__name__
+        if self._health_faults.get(name) == error_type:
+            return False
+        self._health_faults[name] = error_type
+        return True
+
+    def _record_health_fault(self, name: str, fault: Exception) -> None:
+        """Log why a provider's health check raised, masked, once per error type until it stops raising."""
+        if self._is_new_fault(name, fault):
+            logger.warning(_FAULT_LOG, name, type(fault).__name__, mask_fault(str(fault)))
+
+    async def _arecord_health_fault(self, name: str, fault: Exception) -> None:
+        """Do what ``_record_health_fault`` does, masking on a worker thread so the event loop never stalls."""
+        if self._is_new_fault(name, fault):
+            try:
+                reason = await mask_fault_off_loop(str(fault))
+            except BaseException:
+                # A check cancelled while masking has written nothing, so its fault is still to be logged.
+                self._health_faults.pop(name, None)
+                raise
+            logger.warning(_FAULT_LOG, name, type(fault).__name__, reason)
+
+    async def health_check(self) -> dict[str, bool]:
+        """Check health of all configured providers.
+
+        A provider whose check raises is reported ``False``, and the reason is logged as a warning once per
+        error type, with credentials masked. A provider that returns ``False`` itself is reported as it says,
+        and the providers that catch their own errors log the reason themselves.
+
+        Returns:
+            Map of provider name to health status.
+        """
+        results = {}
+        for name, provider in self._providers.items():
+            try:
+                results[name] = await provider.health_check_async()
+            except Exception as fault:
+                await self._arecord_health_fault(name, fault)
+                results[name] = False
+            else:
+                self._record_health(name, results[name])
+        return results
+
+    def health_check_sync(self) -> dict[str, bool]:
+        """Check health of all configured providers (sync).
+
+        Logs a raised check the way ``health_check`` does.
+
+        Returns:
+            Map of provider name to health status.
+        """
+        results = {}
+        for name, provider in self._providers.items():
+            try:
+                results[name] = provider.health_check_sync()
+            except Exception as fault:
+                self._record_health_fault(name, fault)
+                results[name] = False
+            else:
+                self._record_health(name, results[name])
+        return results
+
+    def clear_cache(self) -> None:
+        """Clear all cached secrets (memory and disk)."""
+        with self._memory_cache_lock:
+            self._memory_cache.clear()
+        self._cache.clear()
+        logger.info("Cache cleared")
+
+    async def close(self) -> None:
+        """Close manager and release resources."""
+        await self.stop_refresh()
+        for provider in self._providers.values():
+            await provider.close()
+
+
+__all__ = ["SecretFilter", "SecretMetadata", "SecretsManager"]

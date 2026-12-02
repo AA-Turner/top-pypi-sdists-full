@@ -1,0 +1,35 @@
+id: percentile-of-fraction
+language: python
+severity: warning
+message: $NP.$F takes percents from 0 to 100, so $Q asks for a percentile near the minimum. For fractions write $NP.$G($A, $Q).
+rule:
+  pattern: $NP.$F($A, $Q)
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  F: { regex: '^(nan)?percentile$' }
+  Q: { matches: fractions }
+utils:
+  fraction: { kind: float, regex: '^0*\.\d*[1-9]\d*$' }
+  fractions:
+    any:
+      - matches: fraction
+      - kind: list
+        has: { matches: fraction }
+        not: { has: { matches: not-fraction } }
+      - kind: tuple
+        has: { matches: fraction }
+        not: { has: { matches: not-fraction } }
+  not-fraction:
+    any:
+      - kind: integer
+      - { kind: float, not: { matches: fraction } }
+      - kind: identifier
+      - kind: attribute
+      - kind: call
+      - kind: unary_operator
+      - kind: binary_operator
+      - kind: subscript
+transform:
+  G: { replace: { source: $F, replace: percentile, by: quantile } }
+fix: $NP.$G($A, $Q)
+metadata: { fix: unsafe }

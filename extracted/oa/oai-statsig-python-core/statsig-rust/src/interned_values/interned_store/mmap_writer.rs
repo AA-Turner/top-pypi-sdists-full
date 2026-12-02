@@ -107,6 +107,7 @@ async fn hydrate_and_resolve_mmap_response(
     previous: Option<&MmapSyncCursor>,
 ) -> Result<Option<(MmapResolvedUpdate, VerifiedRemoteConfigValues)>, StatsigErr> {
     let hydration_options = StoreHydrationOptions::new(source_url, project)
+        .with_session_update_mode(true)
         .with_sync_trigger(Some(SpecsSyncTrigger::Manual));
     let (specs, verified) = if is_compressed_protobuf_response(&data) {
         hydrate_protobuf_mmap_response(&adapter, &mut data, hydration_options).await?
@@ -121,7 +122,7 @@ async fn hydrate_and_resolve_mmap_response(
             )
             .await?;
         let Some(hydrated) = hydrated else {
-            let parse_options = SpecsResponseParseOptions::for_store(false);
+            let parse_options = SpecsResponseParseOptions::preserving_session_update_mode();
             return Ok(with_parse_options(parse_options, || {
                 resolve_json_response(&mut data, previous)
             })?

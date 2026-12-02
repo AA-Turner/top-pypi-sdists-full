@@ -32,6 +32,7 @@ from bitfab.linear_sandbox import (
 )
 from bitfab.linear_whole import run_reads, run_reads_async, whole_issue_reads
 from bitfab.recorded_states import update_recorded_state
+from bitfab.redaction import redact_fields
 from bitfab.sandbox import current_session, fail_replay_item
 
 SESSIONS_MODULE = "requests.sessions"
@@ -41,6 +42,7 @@ PATCHED_MARKER = "_bitfab_linear_patched"
 LINEAR_API_HOST = "api.linear.app"
 GRAPHQL_PATH = "/graphql"
 REQUEST_KEYS = ("query", "variables", "operationName")
+SECRET_FIELDS = frozenset({"secret"})
 
 _lock = threading.Lock()
 
@@ -73,7 +75,11 @@ def graphql_params(url: str, body: Any) -> dict[str, Any]:
         parsed = dict(parse_qsl(urlsplit(url).query))
         if isinstance(parsed.get("variables"), str):
             parsed["variables"] = _parsed_json(parsed["variables"])
-    return {key: parsed[key] for key in REQUEST_KEYS if parsed.get(key) is not None}
+    return {
+        key: redact_fields(parsed[key], SECRET_FIELDS)
+        for key in REQUEST_KEYS
+        if parsed.get(key) is not None
+    }
 
 
 def _refused(where: str) -> LinearCallRefusedError:
@@ -161,7 +167,7 @@ def record_linear_call(params: dict[str, Any], send: Any, fetch_whole: Any) -> A
             integration=LINEAR_INTEGRATION,
             method=operation_span_name(params),
             params=params,
-            send=send,
+            send=lambda: redact_fields(send(), SECRET_FIELDS),
         )
     )
     _save_call(params, output)
@@ -334,7 +340,9 @@ def _patched_httpx_async_send(original: Any, module: Any) -> Any:
                 integration=LINEAR_INTEGRATION,
                 method=operation_span_name(params),
                 params=params,
-                send=lambda: _parsed_json(response.content),
+                send=lambda: redact_fields(
+                    _parsed_json(response.content), SECRET_FIELDS
+                ),
             )
         )
         _save_call(params, output)

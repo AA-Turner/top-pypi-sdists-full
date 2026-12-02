@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import collections
+import functools
 import sys
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -12,6 +13,7 @@ from pivot import status as status_mod
 from pivot.cli import completion, console
 from pivot.cli import decorators as cli_decorators
 from pivot.cli import helpers as cli_helpers
+from pivot.cli import remote as cli_remote
 from pivot.engine import graph as engine_graph
 from pivot.remote import config as remote_config
 from pivot.storage import ownership
@@ -45,7 +47,8 @@ BLOCKED_ROW = console.ExplainRowKind("WILL BE BLOCKED", "red", "will be blocked"
 mapped stages: the run blocks it."""
 ORPHANED_ROW = console.ExplainRowKind("ORPHANED (WILL BE REMOVED)", "red", "orphaned")
 """An instance of a mapped stage whose key left its producer's listing: the run that expands
-the mapped stage removes it."""
+the mapped stage removes it. Or an instance a stage keeps from when it was mapped: the run of
+the stage removes it."""
 
 
 class DryRunShown(NamedTuple):
@@ -79,12 +82,12 @@ class Explained(NamedTuple):
     ``leave_out_dry_run._explain_rows`` gives; otherwise ``NOT_EXPANDED_ROW`` for every row, as
     0.10.4 shows them."""
     orphans: dict[str, str]
-    """Each orphaned instance the run would remove, mapped to its mapped stage."""
+    """Each orphaned instance the run would remove, mapped to its stage or mapped stage."""
     left_out_targets: dict[str, exceptions.DependencyNotFoundError]
     """Each target the run leaves out (leave-out mode), as given, with its cause."""
 
 
-@cli_decorators.pivot_command(allow_all=True)
+@cli_decorators.pivot_command(allow_all=True, fail_on_partial_discovery=True)
 @click.argument("stages", nargs=-1, shell_complete=completion.complete_stages)
 @click.option("--verbose", "-v", is_flag=True, help="Show all stages, not just stale")
 @click.option(
@@ -176,19 +179,19 @@ def status(
     if show_stages and pipeline is not None:
         all_stages = cli_helpers.get_all_stages()
         graph = engine_graph.build_graph(all_stages)
-        orphaned_locks = status_mod.find_orphaned_lock_files(all_stages, pipeline)
         not_expanded = status_mod.not_expanded_status(expansion_result, shown_templates)
-        # An instance whose key left its producer's listing: of each mapped stage a run of the
-        # same targets expands, by the run's own rule
-        orphaned = status_mod.orphaned_status(
+        # An instance whose key left its producer's listing, or that a stage keeps from when it
+        # was mapped: of each stage and mapped stage a run of the same targets reaches, by the
+        # run's own rule. The lock-file report counts every other old instance, so neither
+        # report hides one.
+        orphans = status_mod.orphaned_instances(
             pipeline,
-            status_mod.orphaned_instances(
-                pipeline,
-                expansion_result,
-                cli_helpers.eligible_templates(
-                    expansion_result, cli_helpers.run_order(given_targets)
-                ),
-            ),
+            expansion_result,
+            cli_helpers.removing_stages(expansion_result, cli_helpers.run_order(given_targets)),
+        )
+        orphaned = status_mod.orphaned_status(pipeline, orphans)
+        orphaned_locks = status_mod.find_orphaned_lock_files(
+            all_stages, pipeline, orphans, expansion_result["expanded"]
         )
 
         if explain:
@@ -231,7 +234,7 @@ def status(
 
         try:
             tracked_status = status_mod.get_tracked_files_status(
-                project_root, on_progress, skip=skip
+                project_root, on_progress, skip=skip, warned=cli_helpers.warned_in_context()
             )
         finally:
             if pbar is not None:
@@ -239,7 +242,11 @@ def status(
 
     if show_remote:
         try:
-            remote_status = status_mod.get_remote_status(None, resolved_cache_dir)
+            remote_status = status_mod.get_remote_status(
+                None,
+                resolved_cache_dir,
+                functools.partial(cli_remote.untargeted_pull_count, resolved_cache_dir),
+            )
         except exceptions.RemoteNotConfiguredError:
             if remote_only:
                 raise click.ClickException(
@@ -283,6 +290,11 @@ def status(
         missing_reads_count=missing_reads_count,
         remote_configured=missing_outputs_count + missing_reads_count > 0,
         orphaned_instances=len(orphaned),
+        # A bare pull with no pipeline found refuses without --all, and with --all here the
+        # counts cover every pipeline: the suggested pull covers what status counted.
+        pull_command="pivot pull --all"
+        if pipeline is None or cli_decorators.get_all_pipelines_from_context()
+        else "pivot pull",
     )
 
     # Quiet mode: no output, exit 1 if there are issues needing attention

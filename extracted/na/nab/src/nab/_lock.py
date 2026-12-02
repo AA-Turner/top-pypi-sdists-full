@@ -17,6 +17,7 @@ __lazy_modules__ = (
     "datetime",
     "errno",
     "nab._cli.parse",
+    "nab._legacy_groups",
     "nab._resolve",
     "nab._run",
     "nab._version",
@@ -39,6 +40,7 @@ __lazy_modules__ = (
     "nab_provider.target",
     "nab_resolver.diagnostics",
     "os",
+    "packaging.utils",
     "stat",
     "string",
 )
@@ -51,11 +53,13 @@ import stat
 import sys
 from collections import deque
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from string import Formatter
-from typing import TYPE_CHECKING, Any, NamedTuple, NoReturn
+from typing import TYPE_CHECKING, Any, NamedTuple, NoReturn, TypeVar
 
 import tomli
+from packaging.utils import InvalidName, canonicalize_name
 
 from nab_index.atomic import create_staging_file, default_file_mode
 from nab_project import toml_io
@@ -123,6 +127,8 @@ from nab_provider.value import Record, replace
 from nab_resolver.diagnostics import DiagnosticMessage, Suggestion
 
 from ._cli.parse import is_option, option_tokens
+from ._legacy_groups import legacy_group_warnings
+from ._registry_lock import RegistryLockReplay
 from ._resolve import (
     _check_targets_or_exit,
     _load_config,
@@ -165,41 +171,45 @@ from .flagtypes import (  # noqa: TC001 - get_type_hints resolves these at runti
     ModeFlag,
     ResolutionFlag,
 )
-from .output import ProgressReporter, printer
+from .output import ProgressReporter, Verbosity, printer
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 
     from nab_project.inputs import ResolveInputs
-    from nab_project.lock_preferences import LockPreferences
+    from nab_project.lock_preferences import SavedPreferences
     from nab_project.prepared_input import PreparedProjectInput
     from nab_provider.target import ResolveTarget
 
     from ._run import RunSettings
     from .config.ladder import EffectiveValue, Layer
     from .config.lock_plans import LockPlan
+    from .lock_inputs import LockPlanBatch, PlanOutputs
 
 
 _DEFAULT_PROJECT_PATH = Path("pyproject.toml")
+_NATIVE_FORMATS = frozenset(("pdm", "poetry", "uv"))
+_PROJECT_LOCK_FORMATS = _NATIVE_FORMATS | {"pylock"}
 
 TUPLE_TEMPLATE_VARS = ("{python_version}", "{platform_id}", "{selection}")
+_EmitResult = TypeVar("_EmitResult")
 
 
 def _is_stdout(output: Path | None) -> bool:
     return output is not None and str(output) == "-"
 
 
-def _emit_or_exit(emit: Callable[[], None]) -> None:
+def _emit_or_exit(emit: Callable[[], _EmitResult]) -> _EmitResult:
     """Run an emit step, mapping a write nab cannot complete to a clean exit.
 
     A lock is written as strict UTF-8, so text carrying a surrogate from an
     undecodable path or argument fails at the encode, not at the filesystem.
     """
     try:
-        emit()
+        return emit()
     except (OSError, UnicodeEncodeError) as e:
         printer().error(f"cannot write output: {e}")
-        sys.exit(1)
+        raise SystemExit(1) from None
 
 
 def _print_lock(text: str) -> None:
@@ -242,6 +252,7 @@ def lock(  # noqa: PLR0913 - one keyword per flag is the public surface
     project_metadata_policy: MetadataPolicyFlag | None = None,
     project_assume_universal_deps: bool | None = None,
     project_assume_consistent_metadata: bool | None = None,
+    project_cache_built_metadata: bool | None = None,
     project_allow_zip_sdists: bool | None = None,
     project_build_policy: BuildPolicyFlag | None = None,
     project_build_requires_depth: int | None = None,
@@ -260,6 +271,7 @@ def lock(  # noqa: PLR0913 - one keyword per flag is the public surface
     project_environment_platform: tuple[str, ...] = (),
     project_environment_implementation: ImplementationFlag | None = None,
     upgrade: bool = False,
+    upgrade_package: tuple[str, ...] = (),
     locked: bool = False,
     reproduce: bool = False,
     lock_policy: LockPolicyFlag | None = None,
@@ -292,6 +304,20 @@ def lock(  # noqa: PLR0913 - one keyword per flag is the public surface
     ``--locked`` checks the saved solution without resolving or writing.
     ``--reproduce`` resolves afresh and checks that the output is identical.
     """
+    if upgrade_package:
+        if locked or reproduce:
+            printer().error(
+                "--upgrade-package cannot be combined with --locked or --reproduce."
+            )
+            raise SystemExit(1)
+        try:
+            upgrade_package = tuple(
+                canonicalize_name(name, validate=True) for name in upgrade_package
+            )
+        except InvalidName as exc:
+            printer().error(exc, prefix="--upgrade-package: ")
+            raise SystemExit(1) from None
+
     path, input_format = select_input(path, script)
     require_pyproject_file(path, input_format=input_format)
 
@@ -319,6 +345,7 @@ def lock(  # noqa: PLR0913 - one keyword per flag is the public surface
         cli_metadata_policy=project_metadata_policy,
         cli_assume_universal_deps=project_assume_universal_deps,
         cli_assume_consistent_metadata=project_assume_consistent_metadata,
+        cli_cache_built_metadata=project_cache_built_metadata,
         cli_allow_zip_sdists=project_allow_zip_sdists,
         cli_build_policy=project_build_policy,
         cli_build_requires_depth=project_build_requires_depth,
@@ -353,33 +380,83 @@ def lock(  # noqa: PLR0913 - one keyword per flag is the public surface
         printer().error("--all-plans needs declared plans and cannot use --output")
         raise SystemExit(1)
 
-    plans: tuple[LockPlan | None, ...] = (None,)
-    if all_plans or selected_plan is not None:
-        from .config.lock_plans import read_lock_plans  # noqa: PLC0415
+    plans = _selected_plans(path, ladder, selected_plan, all_plans=all_plans)
+    if input_format is InputFormat.PROJECT:
+        _warn_legacy_groups(path, plans, ladder["format"])
 
-        try:
-            plans = read_lock_plans(
-                path,
-                ladder["plans"].value,
-                ladder["input-sources"].value,
-                settings.format,
-                selected=None if all_plans else selected_plan,
+    actions = _LockActions(python, upgrade, locked, reproduce, upgrade_package)
+    with contextlib.ExitStack() as stack:
+        batch = None
+        if len(plans) > 1:
+            from .lock_inputs import LockPlanBatch  # noqa: PLC0415 - batch locks only
+
+            batch = LockPlanBatch(
+                plans,
+                ladder["format"],
+                stack,
+                lambda: _make_resolve_transport(settings.http_backend),
+                ProgressReporter(printer()),
             )
-        except (OSError, ValueError, TypeError) as exc:
-            printer().error(exc, prefix="input error: ")
-            raise SystemExit(1) from None
 
-    actions = _LockActions(python, upgrade, locked, reproduce)
-    for declaration in plans:
-        _lock_one(
+        for declaration in plans or (None,):
+            _lock_one(
+                path,
+                overrides,
+                actions,
+                output=output,
+                input_format=input_format,
+                plan=declaration,
+                initial_ladder=ladder,
+                batch=batch,
+            )
+
+
+def _warn_legacy_groups(
+    path: Path, plans: tuple[LockPlan, ...], format_setting: EffectiveValue
+) -> None:
+    """Warn once per effective native format, including in a mixed batch."""
+    formats = (
+        {plan.effective_format(format_setting) for plan in plans}
+        if plans
+        else {str(format_setting.value)}
+    )
+    if not (native := formats & _NATIVE_FORMATS):
+        return
+
+    try:
+        document = read_input_document(path)
+    except (OSError, UnicodeError, tomli.TOMLDecodeError):
+        # Leave any project read failure to the regular input path.
+        return
+
+    for warning in legacy_group_warnings(document, sorted(native)):
+        printer().warning(warning)
+
+
+def _selected_plans(
+    path: Path,
+    ladder: dict[str, EffectiveValue],
+    selected: str | None,
+    *,
+    all_plans: bool,
+) -> tuple[LockPlan, ...]:
+    """Validate the requested declarations before starting a batch."""
+    if not all_plans and selected is None:
+        return ()
+
+    from .config.lock_plans import read_lock_plans  # noqa: PLC0415 - named plans only
+
+    try:
+        return read_lock_plans(
             path,
-            overrides,
-            actions,
-            output=output,
-            input_format=input_format,
-            plan=declaration,
-            initial_ladder=ladder,
+            ladder["plans"].value,
+            ladder["input-sources"].value,
+            ladder["format"],
+            selected=None if all_plans else selected,
         )
+    except (OSError, ValueError, TypeError) as exc:
+        printer().error(exc, prefix="input error: ")
+        raise SystemExit(1) from None
 
 
 def _checked_ladder(ladder: ConfigLadder) -> dict[str, EffectiveValue]:
@@ -396,6 +473,7 @@ class _LockActions(NamedTuple):
     upgrade: bool
     locked: bool
     reproduce: bool
+    upgrade_packages: tuple[str, ...]
 
 
 class _LockConfiguration(NamedTuple):
@@ -421,6 +499,7 @@ def _prepare_lock_configuration(
     output: Path | None,
     plan: LockPlan | None,
     ladder: dict[str, EffectiveValue],
+    peers: PlanOutputs | None = None,
 ) -> _LockConfiguration:
     """Prepare configured sources before entering the ordinary resolution phases."""
     if plan is None:
@@ -448,23 +527,30 @@ def _prepare_lock_configuration(
             "edit the plan or lock without --plan"
         )
         raise ValueError(msg)
-    settings = _layered_run_settings(ladder)
-    reader = DependencySourceReader(
-        path.parent,
-        _resolve_effective_cache_dir(settings.cache_dir, cache=settings.cache),
-        lambda url: _download_input(url, settings.http_backend),
-        offline=settings.offline,
-    )
-    document = read_input_document(path)
-    prepared = prepare_lock_input(
-        path,
-        document,
-        plan,
-        sources=ladder["input-sources"].value,
-        reader=reader,
-        workspace_discovery=settings.workspace_discovery,
-        project_overrides=project_config_overrides(overrides),
-    )
+    if peers is not None and peers.prepared is not None:
+        original = peers.prepared
+        prepared = original.with_identity({**original.identity, "plan": plan.name})
+    else:
+        settings = _layered_run_settings(ladder)
+        reader = DependencySourceReader(
+            path.parent,
+            _resolve_effective_cache_dir(settings.cache_dir, cache=settings.cache),
+            lambda url: _download_input(url, settings.http_backend),
+            offline=settings.offline,
+        )
+        document = read_input_document(path)
+        prepared = prepare_lock_input(
+            path,
+            document,
+            plan,
+            sources=ladder["input-sources"].value,
+            reader=reader,
+            workspace_discovery=settings.workspace_discovery,
+            project_overrides=project_config_overrides(overrides),
+        )
+        if peers is not None:
+            peers.prepared = prepared
+
     layer = plan.settings_layer(path)
     effective = {
         **overrides,
@@ -478,11 +564,36 @@ def _prepare_lock_configuration(
         read_config_ladder(path, effective, project_input=prepared, plan_settings=layer)
     )
     return _LockConfiguration(
-        ladder, prepared, plan, output or path.parent / plan.output
+        ladder,
+        prepared,
+        plan,
+        output or path.parent / plan.output_name(ladder["format"]),
     )
 
 
-def _lock_one(
+def _lock_inputs_for_format(
+    path: Path, config: NabProjectConfig, format_name: str, input_format: InputFormat
+) -> ResolveInputs:
+    """Resolve the renderer's package settings from the chosen configuration."""
+    inputs = config.resolve_inputs()
+    if format_name != "uv":
+        return inputs.replace(uv_packages={}) if inputs.uv_packages else inputs
+    if not config.import_uv_packages:
+        return inputs
+
+    from nab_project.native_lock import read_uv_packages  # noqa: PLC0415 - opt-in uv import
+
+    try:
+        packages = read_uv_packages(
+            path, inputs.local_sources, input_format=input_format
+        )
+    except (OSError, UnicodeError, tomli.TOMLDecodeError, LockValidationError) as exc:
+        printer().error(exc, prefix="cannot import uv packages: ")
+        raise SystemExit(1) from None
+    return inputs.replace(uv_packages=packages)
+
+
+def _lock_one(  # noqa: C901, PLR0915 - preserve project lock phase ordering
     path: Path,
     overrides: Mapping[str, object],
     actions: _LockActions,
@@ -491,10 +602,16 @@ def _lock_one(
     input_format: InputFormat,
     plan: LockPlan | None,
     initial_ladder: dict[str, EffectiveValue],
+    batch: LockPlanBatch | None = None,
 ) -> None:
     """Run one effective project selection using the normal resolver and writer."""
     _project_cli_overrides_or_exit(project_config_overrides(overrides))
 
+    peers = (
+        batch.outputs.pop(plan.name, None)
+        if batch is not None and plan is not None
+        else None
+    )
     try:
         source = _prepare_lock_configuration(
             path,
@@ -502,6 +619,7 @@ def _lock_one(
             output=output,
             plan=plan,
             ladder=initial_ladder,
+            peers=peers,
         )
     except (
         OSError,
@@ -520,6 +638,9 @@ def _lock_one(
     output = source.output
     _reject_python_flag_in_universal(ladder, actions.python)
     settings = _layered_run_settings_or_exit(ladder)
+    if actions.upgrade_packages:
+        settings = replace(settings, lock_policy=LockPolicy.PREFER_EXISTING)
+
     output = _lock_output(
         path,
         input_format,
@@ -530,12 +651,19 @@ def _lock_one(
         reproduce=actions.reproduce,
         upgrade=actions.upgrade,
     )
+    document_cache = (
+        toml_io.ReadCache()
+        if settings.lock_policy is LockPolicy.REUSE and not actions.upgrade
+        else None
+    )
     anchor = _determine_lock_anchor(
         ladder,
         output=output,
         output_format=settings.format,
         build_requirements=settings.build_requirements,
         upgrade=actions.upgrade,
+        now=batch.now if batch is not None else None,
+        document_cache=document_cache,
     )
 
     config = _load_config(
@@ -547,16 +675,12 @@ def _lock_one(
         project_input=project_input,
         plan_settings=source.anchored_settings(path, anchor),
     )
-    inputs = config.resolve_inputs()
+    inputs = _lock_inputs_for_format(path, config, settings.format, input_format)
 
     if settings.build_requirements:
         inputs = inputs_for_build_requirements(inputs)
 
     _check_targets_or_exit(config)
-    effective_cache_dir = _resolve_effective_cache_dir(
-        settings.cache_dir, cache=settings.cache
-    )
-
     selected_groups = resolve_group_selection(
         path,
         groups=settings.groups,
@@ -588,13 +712,15 @@ def _lock_one(
         offline=settings.offline,
         build_requirements=settings.build_requirements,
         workspace_discovery=settings.workspace_discovery,
-        no_emit_workspace=settings.no_emit_workspace,
+        excluded_workspace=workspace_to_drop,
         cli_overrides=overrides,
         upgrade=actions.upgrade,
         input_format=input_format,
         lock_policy=settings.lock_policy,
         project_input=project_input,
         plan_name=plan.name if plan is not None else None,
+        upgrade_packages=actions.upgrade_packages,
+        native_format=settings.format if settings.format in _NATIVE_FORMATS else None,
     )
 
     provenance = _build_provenance(
@@ -612,57 +738,67 @@ def _lock_one(
         _check_saved(run, config=config, inputs=inputs, exclude=workspace_to_drop)
         return
 
-    if actions.reproduce:
+    if actions.reproduce and run.native_format is None:
         _fast_fail_reproduction(
             run, config=config, inputs=inputs, workspace_to_drop=workspace_to_drop
         )
 
     validation = (
         _lock_snapshot(run, config, inputs, workspace_to_drop)
-        if settings.format == "pylock" and not actions.reproduce
+        if peers is not None
+        or (settings.format in _PROJECT_LOCK_FORMATS and not actions.reproduce)
         else None
     )
 
     # Try saved reuse before opening any index transport.
-    if _reuse_consistent_lock(run, inputs, validation):
+    if _reuse_consistent_lock(run, inputs, validation, document_cache):
         return
+
+    replay = None
+    if validation is not None and run.lock_policy is LockPolicy.REUSE:
+        replay = _registry_replay(
+            run,
+            settings,
+            actions,
+            (
+                strategy.value,
+                inputs.decision_order.value,
+                *(t.label for t in validation[1]),
+            ),
+        )
+    if replay is not None and validation is not None:
+        summary = _emit_or_exit(
+            partial(replay.replay, inputs, validation[0], provenance)
+        )
+        if summary is not None:
+            printer().done(f"Wrote {replay.target} ({summary})")
+            return
+
+    # A stale lock can be large. Drop the parse before starting a fresh resolve.
+    del document_cache
 
     validation_inputs = None if validation is None else validation[0]
     # A live resolve plans its own targets; retain only the input evidence.
     del validation
 
     previous_lock = _existing_lock_preferences(run)
-    transport = _make_resolve_transport(settings.http_backend)
-    result = _resolve(
-        path,
-        config=config,
-        cache_dir=effective_cache_dir,
-        offline=settings.offline,
-        transport=transport,
-        http_backend=settings.http_backend,
-        failure_prefix="cannot lock",
-        groups=selected_groups,
-        extras=selected_extras,
-        build_requirements=settings.build_requirements,
-        input_format=input_format,
-        project_input=project_input,
-        resolution_strategy=settings.resolution,
-        lock_preferences=previous_lock,
-        reconcile_build_variants=settings.format == "pylock",
-        progress=ProgressReporter(printer()),
-        max_concurrency=settings.max_concurrency,
-    )
+    capture = replay.capture() if replay is not None else contextlib.nullcontext()
+    with capture as evidence:
+        lock_input = _resolved_lock_input(
+            run,
+            config,
+            settings,
+            inputs,
+            previous_lock=previous_lock,
+            batch=batch,
+            peers=peers,
+            validation=validation_inputs,
+        )
 
-    lock_input = drop_workspace_pins(
-        build_lock_input(
-            result,
-            inputs=inputs,
-            extras=selected_extras,
-            dependency_groups=selected_groups,
-        ),
-        workspace_to_drop,
-    )
-    lock_input.provenance = provenance
+    # uv follows dependency edges, so its writer needs the omitted members' edges.
+    if settings.format != "uv":
+        lock_input = drop_workspace_pins(lock_input, workspace_to_drop)
+    lock_input = replace(lock_input, provenance=provenance)
     _attach_validation_inputs(
         lock_input,
         validation_inputs,
@@ -672,20 +808,141 @@ def _lock_one(
         exclude=workspace_to_drop,
     )
 
-    if actions.reproduce:
-        _check_reproduction(lock_input, run=run)
-        return
-
-    _emit_or_exit(
-        lambda: _emit(
+    emitted = _emit_or_exit(
+        lambda: _finish_lock(
             lock_input,
+            run,
             output_format=settings.format,
-            output=output,
-            script=path if input_format is InputFormat.SCRIPT else None,
-            build_requirements=settings.build_requirements,
             previous_lock=previous_lock,
+            reproduce=actions.reproduce,
         )
     )
+    if replay is not None and evidence is not None and emitted is not None:
+        replay.store(evidence, *emitted)
+
+
+def _registry_replay(
+    run: _LockRun,
+    settings: RunSettings,
+    actions: _LockActions,
+    selection: tuple[str, ...],
+) -> RegistryLockReplay | None:
+    """Limit saved-result reuse to ordinary fresh registry project locks."""
+    if (
+        settings.format != "pylock"
+        or settings.http_backend != "httpx2"
+        or not settings.cache
+        or settings.offline
+        or settings.build_requirements
+        or actions.upgrade
+        or actions.reproduce
+        or run.input_format is not InputFormat.PROJECT
+        or run.output is not None
+        or run.project_input is not None
+        or run.groups
+        or run.extras
+        or printer().verbosity is not Verbosity.NORMAL
+    ):
+        return None
+
+    target = _check_target_path(run)
+    if path_state(target) is not PathState.ABSENT:
+        return None
+
+    directory = _resolve_effective_cache_dir(settings.cache_dir, cache=settings.cache)
+    return (
+        None if directory is None else RegistryLockReplay(directory, target, selection)
+    )
+
+
+def _resolved_lock_input(
+    run: _LockRun,
+    config: NabProjectConfig,
+    settings: RunSettings,
+    inputs: ResolveInputs,
+    *,
+    previous_lock: SavedPreferences | None,
+    batch: LockPlanBatch | None,
+    peers: PlanOutputs | None,
+    validation: Mapping[str, Any] | None,
+) -> LockInput:
+    """Resolve the prepared selection once for all compatible output writers."""
+    reconcile = settings.format in _PROJECT_LOCK_FORMATS
+
+    def solve() -> LockInput:
+        transport = (
+            batch.fetch
+            if batch is not None
+            else _make_resolve_transport(settings.http_backend)
+        )
+        result = _resolve(
+            run.path,
+            config=config,
+            cache_dir=_resolve_effective_cache_dir(
+                settings.cache_dir, cache=settings.cache
+            ),
+            offline=settings.offline,
+            transport=transport,
+            http_backend=settings.http_backend,
+            failure_prefix="cannot lock",
+            groups=run.groups,
+            extras=run.extras,
+            build_requirements=settings.build_requirements,
+            input_format=run.input_format,
+            project_input=run.project_input,
+            resolution_strategy=settings.resolution,
+            lock_preferences=previous_lock,
+            reconcile_build_variants=reconcile,
+            include_dependency_requirements=settings.format == "uv"
+            or (peers is not None and peers.needs_edges),
+            progress=batch.progress
+            if batch is not None
+            else ProgressReporter(printer()),
+            max_concurrency=settings.max_concurrency,
+        )
+
+        return build_lock_input(
+            result,
+            inputs=inputs,
+            extras=run.extras,
+            dependency_groups=run.groups,
+        )
+
+    if peers is not None and validation is not None and previous_lock is None:
+        return peers.resolve(inputs, validation, solve, reconcile=reconcile)
+
+    return solve()
+
+
+def _finish_lock(
+    lock_input: LockInput,
+    run: _LockRun,
+    *,
+    output_format: str,
+    previous_lock: SavedPreferences | None,
+    reproduce: bool,
+) -> tuple[str, str] | None:
+    """Compare or write the resolved output using this plan's file and declarations."""
+    if run.native_format is not None:
+        _emit_project_lock(
+            lock_input,
+            run,
+            run.native_format,
+            previous_lock=previous_lock,
+            reproduce=reproduce,
+        )
+    elif reproduce:
+        _check_reproduction(lock_input, run=run)
+    else:
+        return _emit(
+            lock_input,
+            output_format=output_format,
+            output=run.output,
+            script=run.path if run.input_format is InputFormat.SCRIPT else None,
+            build_requirements=run.build_requirements,
+            previous_lock=previous_lock,
+        )
+    return None
 
 
 def _download_input(url: str, backend: str) -> bytes:
@@ -729,6 +986,15 @@ def _lock_output(
     ):
         output = _script_pylock_path(path)
 
+    if output is None and settings.format in _NATIVE_FORMATS:
+        if input_format is InputFormat.SCRIPT:
+            suffix = ".lock" if settings.format == "uv" else f".{settings.format}.lock"
+            output = path.with_name(path.name + suffix)
+        else:
+            output = _default_output_path(
+                settings.format, build_requirements=settings.build_requirements
+            )
+
     _validate_pylock_output_name(output=output, output_format=settings.format)
     _validate_lock_mode(
         output=output,
@@ -763,28 +1029,28 @@ def _emit(
     output: Path | None,
     script: Path | None = None,
     build_requirements: bool = False,
-    previous_lock: LockPreferences | None = None,
-) -> None:
+    previous_lock: SavedPreferences | None = None,
+) -> tuple[str, str] | None:
     """Write the resolved lock in the requested format."""
     default_output = _default_output_path(
         output_format, build_requirements=build_requirements
     )
     if output_format == "pylock":
-        _emit_pylock(
+        return _emit_pylock(
             lock_input,
             output=output,
             default_output=default_output,
             previous_lock=previous_lock,
         )
-    else:
-        if script is not None:
-            default_output = script.with_name(script.name + ".requirements.txt")
-        _emit_requirements(
-            lock_input,
-            output_format=output_format,
-            output=output,
-            default_output=default_output,
-        )
+    if script is not None:
+        default_output = script.with_name(script.name + ".requirements.txt")
+    _emit_requirements(
+        lock_input,
+        output_format=output_format,
+        output=output,
+        default_output=default_output,
+    )
+    return None
 
 
 def _packages_only(text: str) -> dict[str, Any]:
@@ -802,12 +1068,18 @@ def _packages_only(text: str) -> dict[str, Any]:
 
 _DEFAULT_OUTPUT: dict[str, str] = {
     "pylock": "pylock.toml",
+    "pdm": "pdm.lock",
+    "poetry": "poetry.lock",
+    "uv": "uv.lock",
     "requirements": "requirements.txt",
     "requirements-without-hashes": "requirements.txt",
 }
 
 _BUILD_DEFAULT_OUTPUT: dict[str, str] = {
     "pylock": "pylock.build.toml",
+    "pdm": "build.pdm.lock",
+    "poetry": "build.poetry.lock",
+    "uv": "build.uv.lock",
     "requirements": "build-requirements.txt",
     "requirements-without-hashes": "build-requirements.txt",
 }
@@ -891,13 +1163,15 @@ class _LockRun(Record):
         "offline",
         "build_requirements",
         "workspace_discovery",
-        "no_emit_workspace",
+        "excluded_workspace",
         "cli_overrides",
         "upgrade",
         "input_format",
         "lock_policy",
         "project_input",
         "plan_name",
+        "upgrade_packages",
+        "native_format",
     )
 
     path: Path
@@ -909,13 +1183,15 @@ class _LockRun(Record):
     offline: bool | None
     build_requirements: bool
     workspace_discovery: bool
-    no_emit_workspace: bool
+    excluded_workspace: frozenset[str]
     cli_overrides: Mapping[str, object]
     upgrade: bool
     input_format: InputFormat
     lock_policy: LockPolicy
     project_input: PreparedProjectInput | None
     plan_name: str | None
+    upgrade_packages: tuple[str, ...]
+    native_format: str | None
 
     def __init__(  # noqa: PLR0913 - One argument per record field.
         self,
@@ -929,13 +1205,15 @@ class _LockRun(Record):
         offline: bool | None,
         build_requirements: bool,
         workspace_discovery: bool,
-        no_emit_workspace: bool,
+        excluded_workspace: frozenset[str],
         cli_overrides: Mapping[str, object],
         upgrade: bool,
         lock_policy: LockPolicy,
         input_format: InputFormat = InputFormat.PROJECT,
         project_input: PreparedProjectInput | None = None,
         plan_name: str | None = None,
+        upgrade_packages: tuple[str, ...] = (),
+        native_format: str | None = None,
     ) -> None:
         self.path = path
         self.output = output
@@ -946,13 +1224,15 @@ class _LockRun(Record):
         self.offline = offline
         self.build_requirements = build_requirements
         self.workspace_discovery = workspace_discovery
-        self.no_emit_workspace = no_emit_workspace
+        self.excluded_workspace = excluded_workspace
         self.cli_overrides = cli_overrides
         self.upgrade = upgrade
         self.input_format = input_format
         self.lock_policy = lock_policy
         self.project_input = project_input
         self.plan_name = plan_name
+        self.upgrade_packages = upgrade_packages
+        self.native_format = native_format
 
     def refresh_command(self) -> str:
         """Render this run without ``--locked``, ready to paste into a shell."""
@@ -993,6 +1273,8 @@ class _LockRun(Record):
         arguments = config_override_arguments(overrides)
         if self.upgrade:
             arguments.append("--upgrade")
+        for name in self.upgrade_packages:
+            arguments.extend(("--upgrade-package", name))
         return arguments
 
 
@@ -1015,17 +1297,22 @@ def _validate_lock_mode(
         sys.exit(1)
 
     if lock_policy is not LockPolicy.RESOLVE and (
-        output_format != "pylock" or _is_stdout(output)
+        output_format not in _PROJECT_LOCK_FORMATS or _is_stdout(output)
     ):
-        printer().error("nondefault --lock-policy requires pylock output to a file.")
+        printer().error("nondefault --lock-policy requires a project lockfile on disk.")
         sys.exit(1)
 
     if lock_policy is LockPolicy.REUSE and reproduce:
         printer().error("--lock-policy reuse cannot be combined with --reproduce.")
         sys.exit(1)
 
-    if (locked or reproduce) and (output_format != "pylock" or _is_stdout(output)):
-        printer().error("lock checks are only supported for pylock output to a file.")
+    if (locked or reproduce) and (
+        output_format not in _PROJECT_LOCK_FORMATS or _is_stdout(output)
+    ):
+        printer().error(
+            "lock checks are only supported for pylock, uv, Poetry or PDM "
+            "output to a file."
+        )
         sys.exit(1)
 
 
@@ -1043,6 +1330,7 @@ def _reuse_consistent_lock(
     run: _LockRun,
     inputs: ResolveInputs,
     snapshot: tuple[dict[str, Any], tuple[ResolveTarget, ...]] | None,
+    document_cache: toml_io.ReadCache | None = None,
 ) -> bool:
     """Report a supported saved hit before constructing a resolver transport."""
     # An upgrade must emit its new anchor even when constraints are unchanged.
@@ -1062,6 +1350,8 @@ def _reuse_consistent_lock(
         build_requirements=run.build_requirements,
         input_format=run.input_format,
         project_input=run.project_input,
+        native_format=run.native_format,
+        document_cache=document_cache,
     ):
         return False
 
@@ -1069,11 +1359,16 @@ def _reuse_consistent_lock(
     return True
 
 
-def _existing_lock_preferences(run: _LockRun) -> LockPreferences | None:
+def _existing_lock_preferences(run: _LockRun) -> SavedPreferences | None:
     """Read an explicitly requested prior model under highest resolution."""
     if run.lock_policy is LockPolicy.RESOLVE:
         return None
-    return read_lock_preferences(_check_target_path(run))
+
+    return read_lock_preferences(
+        _check_target_path(run),
+        exclude=run.upgrade_packages,
+        native_format=run.native_format,
+    )
 
 
 def _check_target_path(run: _LockRun) -> Path:
@@ -1116,6 +1411,7 @@ def _check_saved(
             build_requirements=run.build_requirements,
             input_format=run.input_format,
             project_input=run.project_input,
+            native_format=run.native_format,
         )
     except (
         OSError,
@@ -1416,17 +1712,76 @@ def _check_reproduction(lock_input: LockInput, *, run: _LockRun) -> None:
     sys.exit(1)
 
 
+def _emit_project_lock(
+    lock_input: LockInput,
+    run: _LockRun,
+    output_format: str,
+    *,
+    previous_lock: SavedPreferences | None,
+    reproduce: bool,
+) -> None:
+    """Write the native file against the consuming project declarations."""
+    from nab_project.native_lock import (  # noqa: PLC0415 - native output only
+        write_pdm_lock,
+        write_poetry_lock,
+        write_uv_lock,
+    )
+
+    path = run.path
+    target = _check_target_path(run)
+    destination = None if _is_stdout(target) else target
+    if destination is not None and previous_lock is None and not reproduce:
+        previous_lock = read_lock_preferences(destination, native_format=output_format)
+    if output_format == "uv":
+        document = read_input_document(
+            path, input_format=run.input_format, project_input=run.project_input
+        )
+        text = _render_or_exit(
+            lambda: write_uv_lock(
+                lock_input,
+                document,
+                project_dir=path.parent,
+                output_path=destination,
+                reproduce=reproduce,
+                script=run.input_format is InputFormat.SCRIPT,
+                excluded_workspace=run.excluded_workspace,
+                build_requirements=run.build_requirements,
+            )
+        )
+    else:
+        # Poetry and PDM check their content hash against the on-disk project.
+        document = read_input_document(path, input_format=run.input_format)
+        write = write_pdm_lock if output_format == "pdm" else write_poetry_lock
+        text = _render_or_exit(
+            lambda: write(
+                lock_input,
+                document,
+                project_dir=path.parent,
+                output_path=destination,
+                reproduce=reproduce,
+            )
+        )
+    if reproduce:
+        printer().done(f"Lockfile {destination} is up to date.")
+    elif destination is None:
+        _print_lock(text)
+    else:
+        prior = previous_lock.summary_versions() if previous_lock is not None else None
+        summary = summarize_lock(lock_input, prior, exclude=run.excluded_workspace)
+        printer().done(f"Wrote {destination} ({summary})")
+
+
 def _emit_pylock(
     lock_input: LockInput,
     *,
     output: Path | None,
     default_output: Path,
-    previous_lock: LockPreferences | None = None,
-) -> None:
+    previous_lock: SavedPreferences | None = None,
+) -> tuple[str, str] | None:
     """Write the PEP 751 lock to a file, or print it."""
     if _is_stdout(output):
         _print_lock(_write_lock_or_exit(lock_input, target=None))
-        return
+        return None
 
     target = output if output is not None else default_output
 
@@ -1438,8 +1793,10 @@ def _emit_pylock(
     )
 
     # The emitter uses the target directory to write relative artifact paths.
-    _write_lock_or_exit(lock_input, target=target)
-    printer().done(f"Wrote {target} ({summarize_lock(lock_input, prior)})")
+    text = _write_lock_or_exit(lock_input, target=target)
+    summary = summarize_lock(lock_input, prior)
+    printer().done(f"Wrote {target} ({summary})")
+    return text, summary
 
 
 def _write_lock_or_exit(lock_input: LockInput, *, target: Path | None) -> str:
@@ -1570,8 +1927,8 @@ def _emit_requirements(
     A plain path with several targets errors clearly: there is no
     one-file shape that pip can install from across all of them.
 
-    Check that the template gives each target a distinct destination, then
-    render and stage every file before replacing the first destination.
+    Check template collisions and stage every rendered file before replacing
+    the first destination.
     """
     with_hashes = output_format == "requirements"
     multi_target = len(lock_input.targets) > 1
@@ -1594,16 +1951,9 @@ def _emit_requirements(
 
     _check_output_template(target, template)
 
-    rendered: list[_RenderedFile] = []
-    for label, path in _substituted_paths(lock_input, target, template).items():
-        text, count = _render_requirements_or_exit(
-            _for_target(lock_input, label), with_hashes
-        )
-        rendered.append(
-            _RenderedFile(path=path, label=label, text=text, pin_count=count)
-        )
-
-    _write_requirements_files(rendered)
+    _write_requirements_files(
+        _render_template_files(lock_input, target, template, with_hashes=with_hashes)
+    )
 
 
 def _refuse_untemplated(lock_input: LockInput, output: Path) -> NoReturn:
@@ -1688,28 +2038,48 @@ def _refuse_collision(
     raise SystemExit(1)
 
 
-def _substituted_paths(
-    lock_input: LockInput, output: Path, template: str
-) -> dict[str, Path]:
-    """Render the per-target output paths, refusing a template that collides."""
-    by_path: dict[Path, TargetLock] = {}
-    paths: dict[str, Path] = {}
+def _render_template_files(
+    lock_input: LockInput, output: Path, template: str, *, with_hashes: bool
+) -> list[_RenderedFile]:
+    """Render each destination once, including equivalent slices of a Python minor."""
+    files: dict[Path, _RenderedFile] = {}
     for label, lock in lock_input.targets.items():
-        path = Path(template.format(**_template_values(lock.target)))
+        target = lock.target
+        path = Path(template.format(**_template_values(target)))
         # The writer replaces a directory entry, so resolve only its parent.
         destination = realpath(path.parent) / path.name
-        if destination in by_path:
+        text, count = _render_requirements_or_exit(
+            _for_target(lock_input, label), with_hashes
+        )
+
+        if previous := files.get(destination):
+            first = lock_input.targets[previous.label]
+            # A metadata marker can split a Python minor even when both slices
+            # select exactly the same requirements, including their hashes.
+            if (
+                target.micro_clauses
+                and first.target.micro_clauses
+                and target.python_version == first.target.python_version
+                and target.implementation == first.target.implementation
+                and target.platform_spec == first.target.platform_spec
+                and target.selection == first.target.selection
+                and previous.text == text
+            ):
+                continue
+
             _refuse_collision(
                 lock_input,
-                by_path[destination],
+                first,
                 lock,
                 output=output,
                 template=template,
                 path=str(destination),
             )
-        by_path[destination] = lock
-        paths[label] = path
-    return paths
+
+        files[destination] = _RenderedFile(
+            path=path, label=label, text=text, pin_count=count
+        )
+    return list(files.values())
 
 
 def _for_target(lock_input: LockInput, label: str) -> LockInput:
@@ -1857,6 +2227,7 @@ def _reused_lock_anchor(
     output: Path | None,
     output_format: str,
     build_requirements: bool = False,
+    document_cache: toml_io.ReadCache | None = None,
 ) -> tuple[datetime | None, datetime | None]:
     """Return ``(absolute_cutoff, prior_lock_anchor)`` for the re-lock anchor.
 
@@ -1871,10 +2242,12 @@ def _reused_lock_anchor(
     absolute = lock_anchor(ladder)
     if absolute is not None:
         return absolute, None
-    if _is_stdout(output) or output_format != "pylock":
+    if _is_stdout(output) or output_format not in _PROJECT_LOCK_FORMATS:
         return None, None
     target = _default_output_path(output_format, build_requirements=build_requirements)
-    return None, read_lockfile_anchor(output if output is not None else target)
+    return None, read_lockfile_anchor(
+        output if output is not None else target, cache=document_cache
+    )
 
 
 def _determine_lock_anchor(
@@ -1884,6 +2257,8 @@ def _determine_lock_anchor(
     output_format: str,
     build_requirements: bool = False,
     upgrade: bool,
+    now: datetime | None = None,
+    document_cache: toml_io.ReadCache | None = None,
 ) -> datetime:
     """Pick the ``P<n>D`` anchor for ``nab lock``.
 
@@ -1899,9 +2274,10 @@ def _determine_lock_anchor(
         output=output,
         output_format=output_format,
         build_requirements=build_requirements,
+        document_cache=document_cache,
     )
     if upgrade:
-        fresh = datetime.now(timezone.utc)
+        fresh = now if now is not None else datetime.now(timezone.utc)
         if prior is not None:
             printer().note(
                 "--upgrade re-anchored the resolve window to"
@@ -1910,7 +2286,10 @@ def _determine_lock_anchor(
             )
         return fresh
     reused = absolute if absolute is not None else prior
-    return reused if reused is not None else datetime.now(timezone.utc)
+    if reused is not None:
+        return reused
+
+    return now if now is not None else datetime.now(timezone.utc)
 
 
 def _validate_pylock_output_name(

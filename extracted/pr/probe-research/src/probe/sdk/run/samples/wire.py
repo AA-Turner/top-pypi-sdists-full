@@ -72,6 +72,11 @@ def to_wire_item(name: BatchList, item: Mapping[str, Any]) -> tuple[dict, BaseMo
     return model.model_dump(mode="json", exclude_unset=True), model
 
 
+def is_judged_by_mark(item: Mapping[str, Any]) -> bool:
+    """A sample part with a reward and no verdict of its own: the run's pass mark judges it."""
+    return item.get("reward") is not None and item.get("passed") is None
+
+
 def to_wire_plan(plan: Mapping[str, Any]) -> dict:
     """A plan change checked against `PlanIn`: only the fields given."""
     return PlanIn.model_validate(plan).model_dump(mode="json", exclude_unset=True)

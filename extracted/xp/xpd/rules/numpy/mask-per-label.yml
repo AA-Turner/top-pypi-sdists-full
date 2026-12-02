@@ -1,0 +1,31 @@
+id: mask-per-label
+language: python
+severity: warning
+message: This compares $ARRAY with one label per pass. Compare it with all labels at once, as in $ARRAY == np.arange(n)[:, None], which gives one row per label.
+rule:
+  kind: list_comprehension
+  all:
+    - inside:
+        kind: argument_list
+        inside: { kind: call, has: { field: function, regex: '^(np|numpy)\.(array|asarray|stack|vstack)$' } }
+    - has: { kind: for_in_clause, has: { field: left, kind: identifier, pattern: $LABEL } }
+    - has:
+        field: body
+        any:
+          - pattern: $ARRAY == $LABEL
+          - has: { stopBy: end, pattern: $ARRAY == $LABEL }
+---
+id: mask-per-label
+language: python
+severity: warning
+message: This selects the values of one label per pass with $ARRAY[$LABELS == $LABEL], which scans the whole array for every label. Group by the labels once, and reduce every group in one call, as in pd.DataFrame($ARRAY).groupby($LABELS).median().
+rule:
+  kind: for_statement
+  all:
+    - has: { field: left, kind: identifier, pattern: $LABEL }
+    - has:
+        field: body
+        has:
+          stopBy: end
+          kind: subscript
+          pattern: $ARRAY[$LABELS == $LABEL]

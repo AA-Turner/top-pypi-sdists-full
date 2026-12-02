@@ -1,12 +1,11 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.1
 Name: scancode-toolkit
-Version: 32.5.0
+Version: 33.0.0
 Summary: ScanCode is a tool to scan code for license, copyright, package and their documented dependencies and other interesting facts.
-Home-page: https://github.com/aboutcode-org/scancode-toolkit
-Author: nexB. Inc. and others
-Author-email: info@aboutcode.org
-License: Apache-2.0 AND CC-BY-4.0 AND LicenseRef-scancode-other-permissive AND LicenseRef-scancode-other-copyleft
-Keywords: open source,scan,license,package,dependency,copyright,filetype,author,extract,licensing,scan,sca,SBOM,spdx,cyclonedx
+Keywords: open source,scan,license,package,dependency,copyright,filetype,author,extract,licensing,scan,sca,SBOM,spdx,cyclonedx,package-url,purl
+Author-email: "nexB. Inc. and others" <info@aboutcode.org>
+Requires-Python: >=3.10
+Description-Content-Type: text/x-rst
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Programming Language :: Python :: 3
@@ -18,95 +17,91 @@ Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Software Development
 Classifier: Topic :: Utilities
-Requires-Python: >=3.10
-Description-Content-Type: text/x-rst
-License-File: apache-2.0.LICENSE
-License-File: NOTICE
-License-File: AUTHORS.rst
-License-File: CHANGELOG.rst
-License-File: CODE_OF_CONDUCT.rst
-License-File: cc-by-4.0.LICENSE
-License-File: README.rst
-Requires-Dist: attrs!=20.1.0,>=18.1; python_version < "3.11"
-Requires-Dist: attrs>=22.1.0; python_version >= "3.11"
-Requires-Dist: Beautifulsoup4[chardet]>=4.13.0
-Requires-Dist: boolean.py>=4.0
-Requires-Dist: chardet>=3.0.0
-Requires-Dist: click!=7.0,!=8.1.8,>=6.7; python_version < "3.10"
-Requires-Dist: click>=8.2.0; python_version >= "3.10"
-Requires-Dist: colorama>=0.3.9
-Requires-Dist: commoncode>=32.4.2
-Requires-Dist: container-inspector>=31.0.0
-Requires-Dist: cyseq>=0.1.2
-Requires-Dist: debian-inspector>=31.1.0
-Requires-Dist: dparse2>=0.7.0
+Requires-Dist: licensedcode-index
+Requires-Dist: attrs >= 18.1,!=20.1.0;python_version<'3.11'
+Requires-Dist: attrs >= 22.1.0;python_version>='3.11'
+Requires-Dist: Beautifulsoup4[chardet] >= 4.13.0
+Requires-Dist: boolean.py >= 4.0
+Requires-Dist: chardet >= 3.0.0
+Requires-Dist: click >= 8.3.0
+Requires-Dist: colorama >= 0.3.9
+Requires-Dist: cyseq >= 0.1.2
+Requires-Dist: container-inspector >= 31.0.0
+Requires-Dist: debian-inspector >= 31.1.0
+Requires-Dist: dparse2 >= 0.7.0
 Requires-Dist: fasteners
-Requires-Dist: fingerprints<=1.2.3,>=0.6.0
-Requires-Dist: ftfy>=6.0.0
-Requires-Dist: gemfileparser2>=0.9.0
+Requires-Dist: fingerprints >= 0.6.0, <=1.2.3
+Requires-Dist: ftfy >=  6.0.0
+Requires-Dist: gemfileparser2 >= 0.9.0
 Requires-Dist: html5lib
 Requires-Dist: importlib_metadata
-Requires-Dist: intbitset>=4.1.0
+Requires-Dist: intbitset >= 4.1.0
 Requires-Dist: jaraco.functools
-Requires-Dist: javaproperties>=0.5
-Requires-Dist: jinja2>=2.7.0
-Requires-Dist: jsonstreams>=0.5.0
-Requires-Dist: license_expression>=30.4.4
-Requires-Dist: lxml>=5.4.0
-Requires-Dist: MarkupSafe>=2.1.2
-Requires-Dist: multiregex>=2.0.3
-Requires-Dist: normality<=2.6.1
-Requires-Dist: packageurl_python>=0.9.0
-Requires-Dist: packvers>=21.0.0
-Requires-Dist: parameter-expansion-patched>=0.3.1
-Requires-Dist: pdfminer.six>=20251227
-Requires-Dist: pefile>=2020.1.1
-Requires-Dist: pkginfo2>=30.0.0
-Requires-Dist: pip-requirements-parser>=32.0.1
-Requires-Dist: pluggy>=1.0.0
-Requires-Dist: plugincode>=32.0.0
+Requires-Dist: javaproperties >= 0.5
+Requires-Dist: jinja2 >= 2.7.0
+Requires-Dist: jsonstreams >= 0.5.0
+Requires-Dist: license_expression >= 30.4.4
+Requires-Dist: lxml >= 5.4.0
+Requires-Dist: MarkupSafe >= 2.1.2
+Requires-Dist: multiregex >= 2.0.3
+Requires-Dist: normality <= 2.6.1
+Requires-Dist: packageurl_python >= 0.9.0
+Requires-Dist: packvers >= 21.0.0
+Requires-Dist: parameter-expansion-patched >= 0.3.1
+Requires-Dist: pdfminer.six >= 20251227
+Requires-Dist: pefile >= 2020.1.1
+Requires-Dist: pip-requirements-parser >= 32.0.1
+Requires-Dist: pkginfo2 >= 30.0.0
+Requires-Dist: pluggy >= 1.0.0, < 1.7.0
+Requires-Dist: plugincode >= 32.0.0
 Requires-Dist: publicsuffix2
-Requires-Dist: pyahocorasick>=2.3.0
-Requires-Dist: pygmars>=1.0.0
-Requires-Dist: pygments
-Requires-Dist: pymaven_patch>=0.2.8
-Requires-Dist: requests>=2.7.0
-Requires-Dist: saneyaml>=0.6.0
-Requires-Dist: spdx_tools==0.8.2
-Requires-Dist: text_unidecode>=1.0
-Requires-Dist: tomli>=2; python_version < "3.11"
+Requires-Dist: pyahocorasick >= 2.3.0
+Requires-Dist: pygmars >= 1.0.0
+Requires-Dist: pygments >= 1.0.0
+Requires-Dist: pymaven_patch >= 0.2.8
+Requires-Dist: requests >= 2.7.0
+Requires-Dist: saneyaml >= 0.6.0
+Requires-Dist: spdx_tools == 0.8.2
+Requires-Dist: text_unidecode >= 1.0
+Requires-Dist: tomli >= 2
 Requires-Dist: urlpy
-Requires-Dist: xmltodict>=0.11.0
-Requires-Dist: typecode>=30.1.0
-Requires-Dist: typecode[full]>=30.1.0
-Requires-Dist: extractcode[full]>=31.0.0
-Provides-Extra: full
-Requires-Dist: typecode[full]>=30.1.0; extra == "full"
-Requires-Dist: extractcode[full]>=31.0.0; extra == "full"
+Requires-Dist: xmltodict >= 0.11.0
+Requires-Dist: zipp >= 3.0.0; python_version < "3.9"
+Requires-Dist: typecode >= 30.0.1
+Requires-Dist: typecode[full] >= 30.1.0
+Requires-Dist: extractcode[full] >= 31.0.0
+Requires-Dist: flot ; extra == "dev"
+Requires-Dist: pytest >= 6, != 7.0.0 ; extra == "dev"
+Requires-Dist: pytest-xdist >= 2 ; extra == "dev"
+Requires-Dist: aboutcode-toolkit >= 7.0.2 ; extra == "dev"
+Requires-Dist: pycodestyle >= 2.8.0 ; extra == "dev"
+Requires-Dist: twine ; extra == "dev"
+Requires-Dist: black ; extra == "dev"
+Requires-Dist: isort ; extra == "dev"
+Requires-Dist: vendorize >= 0.3.0 ; extra == "dev"
+Requires-Dist: pytest-rerunfailures ; extra == "dev"
+Requires-Dist: ruff ; extra == "dev"
+Requires-Dist: bump-my-version ; extra == "dev"
+Requires-Dist: Sphinx >= 5.0.2 ; extra == "dev"
+Requires-Dist: sphinx_rtd_theme >= 0.5.1 ; extra == "dev"
+Requires-Dist: sphinx-reredirects >= 0.1.2 ; extra == "dev"
+Requires-Dist: doc8 >= 0.8.1 ; extra == "dev"
+Requires-Dist: sphinx-autobuild ; extra == "dev"
+Requires-Dist: sphinx-rtd-dark-mode>=1.3.0 ; extra == "dev"
+Requires-Dist: sphinx-copybutton ; extra == "dev"
+Requires-Dist: extractcode[full] >= 31.0.0 ; extra == "full"
+Requires-Dist: typecode[full] >= 30.1.0 ; extra == "full"
+Requires-Dist: licensedcode-data ; extra == "licenses"
+Requires-Dist: rpm_inspector_rpm >= 4.16.1.3 ; extra == "packages" and ( platform_system == 'Linux')
+Requires-Dist: regipy >= 3.1.0 ; extra == "packages" and ( platform_system == 'Linux')
+Requires-Dist: packagedcode_msitools >= 0.101.210706 ; extra == "packages" and ( platform_system == 'Linux')
+Requires-Dist: go-inspector >= 0.5.0 ; extra == "packages" and ( platform_system == 'Linux')
+Requires-Dist: rust-inspector >= 0.2.1 ; extra == "packages" and ( platform_system == 'Linux')
+Project-URL: Homepage, https://github.com/nexB/scancode-toolkit
 Provides-Extra: dev
-Requires-Dist: pytest!=7.0.0,>=6; extra == "dev"
-Requires-Dist: pytest-xdist>=2; extra == "dev"
-Requires-Dist: aboutcode-toolkit>=7.0.2; extra == "dev"
-Requires-Dist: twine; extra == "dev"
-Requires-Dist: black; extra == "dev"
-Requires-Dist: isort; extra == "dev"
-Requires-Dist: vendorize>=0.3.0; extra == "dev"
-Requires-Dist: pytest-rerunfailures; extra == "dev"
-Requires-Dist: ruff; extra == "dev"
-Requires-Dist: Sphinx>=5.0.2; extra == "dev"
-Requires-Dist: sphinx-rtd-theme>=1.0.0; extra == "dev"
-Requires-Dist: sphinx-reredirects>=0.1.2; extra == "dev"
-Requires-Dist: doc8>=0.8.1; extra == "dev"
-Requires-Dist: sphinx-autobuild; extra == "dev"
-Requires-Dist: sphinx-rtd-dark-mode>=1.3.0; extra == "dev"
-Requires-Dist: sphinx-copybutton; extra == "dev"
+Provides-Extra: full
+Provides-Extra: licenses
 Provides-Extra: packages
-Requires-Dist: rpm_inspector_rpm>=4.16.1.3; platform_system == "Linux" and extra == "packages"
-Requires-Dist: regipy>=3.1.0; platform_system == "Linux" and extra == "packages"
-Requires-Dist: packagedcode_msitools>=0.101.210706; platform_system == "Linux" and extra == "packages"
-Requires-Dist: go-inspector>=0.5.0; platform_system == "Linux" and extra == "packages"
-Requires-Dist: rust-inspector>=0.2.1; platform_system == "Linux" and extra == "packages"
-Dynamic: license-file
 
 ================
 ScanCode Toolkit
@@ -193,6 +188,18 @@ Benefits of ScanCode
   Package URLs and extract metadata. See all available `package parsers
   <https://scancode-toolkit.readthedocs.io/en/stable/reference/index.html>`_
   for the exhaustive list.
+
+Documentation
+=============
+
+The ScanCode documentation is hosted at
+`scancode-toolkit.readthedocs.io <https://scancode-toolkit.readthedocs.io/en/latest/>`_.
+
+See also https://aboutcode.org for related companion projects and tools.
+
+To cite this repository, visit the main page and click on the 'Cite this
+repository' button for APA or BibTeX citation formats.
+
 
 Support
 =======
@@ -318,7 +325,7 @@ Communications Networks, Content and Technology under grant agreement No 1010695
     :height: 40
     :alt: Europa logo
 
-.. |aboutcode| image:: https://aboutcode.org/wp-content/uploads/2023/10/AboutCode.svg
+.. |aboutcode| image:: https://aboutcode.org/img/AboutCode.svg
     :target: https://aboutcode.org/
     :height: 30
     :alt: AboutCode logo
@@ -364,3 +371,4 @@ Communications Networks, Content and Technology under grant agreement No 1010695
     :alt: NGI Discovery logo
 
 **End of ScanCode Toolkit README**
+

@@ -1,12 +1,12 @@
+import ipaddress
 import json
 import logging
 import re
+import socket
 from typing import Any
-from typing import Dict
-from urllib.parse import urlencode
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urljoin, urlparse
 
-import requests
+from urllib3.util import parse_url
 
 from oic.exception import PyoidcError
 from oic.utils.time_util import in_a_while
@@ -17,17 +17,18 @@ logger = logging.getLogger(__name__)
 
 WF_URL = "https://%s/.well-known/webfinger"
 OIC_ISSUER = "http://openid.net/specs/connect/1.0/issuer"
+MAX_REDIRECTS = 5
 
 
 class WebFingerError(PyoidcError):
     pass
 
 
-class Base(object):
-    c_param: Dict[str, Dict[str, Any]] = {}
+class Base:
+    c_param: dict[str, dict[str, Any]] = {}
 
     def __init__(self, dic=None):
-        self._ava: Dict[str, Any] = {}
+        self._ava: dict[str, Any] = {}
         if dic is not None:
             self.load(dic)
 
@@ -39,7 +40,7 @@ class Base(object):
 
         try:
             t1, t2 = spec["type"]
-            if t1 == list:  # Should always be
+            if t1 is list:  # Should always be
                 assert not isinstance(val, str)  # nosec
                 assert isinstance(val, list)  # nosec
                 res = []
@@ -58,7 +59,7 @@ class Base(object):
     def load(self, dictionary):
         for key, spec in list(self.c_param.items()):
             if key not in dictionary and spec["required"] is True:
-                raise AttributeError("Required attribute '%s' missing" % key)
+                raise AttributeError("Required attribute '{}' missing".format(key))
 
         for key, val in list(dictionary.items()):
             if val == "" or val == [""]:
@@ -90,7 +91,7 @@ class Base(object):
         return res
 
     def __repr__(self):
-        return "%s" % self.dump()
+        return "{}".format(self.dump())
 
     def verify(self):
         pass
@@ -184,7 +185,7 @@ class JRD(Base):
 # identifier like userinfo@host:port, e.g., alice@example.com:8080.
 
 
-class URINormalizer(object):
+class URINormalizer:
     def has_scheme(self, inp):
         if "://" in inp:
             return True
@@ -211,18 +212,52 @@ class URINormalizer(object):
         if self.has_scheme(inp):
             pass
         elif self.acct_scheme_assumed(inp):
-            inp = "acct:%s" % inp
+            inp = "acct:{}".format(inp)
         else:
-            inp = "https://%s" % inp
+            inp = "https://{}".format(inp)
         return inp.split("#")[0]  # strip fragment
 
 
-class WebFinger(object):
+def _is_public_address(address: str) -> bool:
+    ip = ipaddress.ip_address(address.split("%")[0])
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_global and not ip.is_multicast
+
+
+class WebFinger:
     def __init__(self, default_rel=None, httpd=None):
         self.default_rel = default_rel
         self.httpd = httpd
         self.jrd = None
         self.events = None
+
+    @property
+    def allow_private_hosts(self) -> bool:
+        """Read `webfinger_allow_private_hosts` from the settings of the HTTP client."""
+        settings = getattr(self.httpd, "settings", None)
+        return bool(getattr(settings, "webfinger_allow_private_hosts", False))
+
+    def _verify_url(self, url: str) -> None:
+        """Verify that the URL is HTTPS and its host does not resolve to a non-public address."""
+        try:
+            parsed = parse_url(url)
+        except ValueError as err:
+            raise WebFingerError("Invalid URL: {}".format(url)) from err
+        if parsed.scheme != "https":
+            raise WebFingerError("Must be a HTTPS URL: {}".format(url))
+        host = (parsed.host or "").strip("[]")
+        if not host:
+            raise WebFingerError("Missing host in URL: {}".format(url))
+        if self.allow_private_hosts:
+            return
+        try:
+            infos = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
+        except (socket.gaierror, UnicodeError) as err:
+            raise WebFingerError("Cannot resolve host: {}".format(host)) from err
+        addresses = {str(info[4][0]) for info in infos}
+        if not addresses or not all(_is_public_address(address) for address in addresses):
+            raise WebFingerError("Host {} resolves to a non-public address".format(host))
 
     def query(self, resource, rel=None, host=None):
         resource = URINormalizer().normalize(resource)
@@ -252,7 +287,7 @@ class WebFinger(object):
             else:
                 raise WebFingerError("Unknown schema")
 
-        return "%s?%s" % (WF_URL % host, urlencode(info))
+        return "{}?{}".format(WF_URL % host, urlencode(info))
 
     @staticmethod
     def load(item):
@@ -274,19 +309,25 @@ class WebFinger(object):
         }
 
     def discovery_query(self, resource, host=None):
-        """
-        Given a resource find a OpenID connect OP to use.
+        """Given a resource find a OpenID connect OP to use.
 
         :param host: Force the host. Disable host detection on resource
         :param resource: An identifier of an entity
         :return: A URL if an OpenID Connect OP could be found
         """
-        logger.debug("Looking for OIDC OP for '%s'" % resource)
+        logger.debug("Looking for OIDC OP for '%s'", resource)
         url = self.query(resource, rel=OIC_ISSUER, host=host)
-        try:
-            rsp = self.httpd.http_request(url, allow_redirects=True)
-        except requests.ConnectionError:
-            raise
+        for _ in range(MAX_REDIRECTS + 1):
+            self._verify_url(url)
+            rsp = self.httpd.http_request(url, allow_redirects=False)
+            if rsp.status_code not in (301, 302, 303, 307, 308):
+                break
+            location = rsp.headers.get("location")
+            if not location:
+                raise WebFingerError("Redirect without location")
+            url = urljoin(url, location)
+        else:
+            raise WebFingerError("Too many redirects")
 
         if rsp.status_code == 200:
             if self.events:
@@ -297,12 +338,9 @@ class WebFinger(object):
                 self.events.store("JRD Response", self.jrd)
             for link in self.jrd["links"]:
                 if link["rel"] == OIC_ISSUER:
-                    if not link["href"].startswith("https://"):
-                        raise WebFingerError("Must be a HTTPS href")
+                    self._verify_url(link["href"])
                     return link["href"]
             return None
-        elif rsp.status_code in [302, 301, 307]:
-            return self.discovery_query(rsp.headers["location"])
         else:
             raise WebFingerError(rsp.status_code)
 

@@ -5,10 +5,13 @@
   tags:
     - always
 
+- name: Include deprecation checks
+  include_tasks: deprecation_checks.yml
+
 - name: Determine Latest Supported Zabbix Version
-  ansible.builtin.set_fact:
-    zabbix_agent_version: "{{ zabbix_valid_agent_versions[ansible_facts.distribution_major_version][0] | default(7.2) }}"
   when: zabbix_agent_version is not defined or zabbix_agent_version is none
+  ansible.builtin.set_fact:
+    zabbix_agent_version: "{{ _zabbix_agent_valid_versions[_zabbix_agent_os_key] | default(['8.0']) | first }}"
   tags:
     - always
 
@@ -16,13 +19,10 @@
   when: zabbix_agent_version_check | bool
   ansible.builtin.assert:
     that:
-      - zabbix_agent_version | float in zabbix_valid_agent_versions[ansible_facts.distribution_major_version]
-    fail_msg: Zabbix version {{ zabbix_agent_version }} is not supported on {{ ansible_facts.distribution }} {{ ansible_facts.distribution_major_version }}
+      - (zabbix_agent_version | string) in _zabbix_agent_valid_versions[_zabbix_agent_os_key]
+    fail_msg: Zabbix version {{ zabbix_agent_version }} is not supported on {{ _zabbix_agent_os_key }}
   tags:
     - always
-
-- name: Load Appropriate Defaults
-  ansible.builtin.include_vars: "{{ zabbix_agent2 | ternary('agent2', 'agent') }}_vars.yml"
 
 - when: zabbix_agent_tlspsk_auto | bool
   tags:
@@ -49,7 +49,7 @@
     name: community.zabbix.zabbix_repo
   vars:
     zabbix_repo_version: "{{ zabbix_agent_version }}"
-    zabbix_repo_package: "{{ zabbix_agent_package }}"
+    zabbix_repo_package: "{{ zabbix_agent_packages | flatten | join(' ') }} zabbix-get zabbix-sender"
   when:
     - zabbix_manage_repo | default(true)
     - not (zabbix_agent_docker | bool)
@@ -65,7 +65,6 @@
     loop_var: _install_tasks_file
 
 - name: "Configure Agent"
-  when: ansible_facts['os_family'] not in ['Darwin']
   ansible.builtin.include_tasks: "{{ _configure_tasks_file }}"
   with_first_found:
     - "configure-{{ ansible_facts['os_family'] }}.yml"

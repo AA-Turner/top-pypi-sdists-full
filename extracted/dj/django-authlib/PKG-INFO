@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: django-authlib
-Version: 0.22.0
+Version: 0.23.0
 Summary: Authentication utils for Django
 Project-URL: Homepage, http://github.com/feincms/django-authlib/
 Author-email: Matthias Kestenholz <mk@feinheit.ch>
@@ -13,14 +13,13 @@ Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: 3.15
-Requires-Python: >=3.9
+Requires-Python: >=3.10
 Requires-Dist: requests-oauthlib
 Provides-Extra: tests
 Requires-Dist: coverage; extra == 'tests'

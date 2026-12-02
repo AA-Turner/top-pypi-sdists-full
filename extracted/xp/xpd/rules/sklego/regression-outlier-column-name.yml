@@ -1,0 +1,13 @@
+id: regression-outlier-column-name
+language: python
+severity: error
+message: RegressionOutlierDetector with a column name keeps the target among the features, so the inner model predicts the target from itself. With 10 planted outliers it fitted the coefficients 0, 0 and 1 and flagged 11 rows, where column=2 on df.to_numpy() flagged the 10 planted rows. Pass the position of the column and fit on a NumPy array.
+rule:
+  pattern: $F($$$A)
+  all:
+    - has: { field: function, regex: '(^|\.)RegressionOutlierDetector$' }
+    - has:
+        field: arguments
+        any:
+          - has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^column$' } }, { has: { field: value, kind: string } }] }
+          - has: { nthChild: 2, kind: string }

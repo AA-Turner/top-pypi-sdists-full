@@ -1,0 +1,148 @@
+id: merge-on-both-indexes
+language: python
+severity: info
+message: A merge on both indexes is a join. Write $A.join(..., how=...), which says that the rows are paired by index label. merge keeps the shared labels unless how= says otherwise, which is how="inner" in join.
+rule:
+  pattern: $A.merge($B, $$$ARGS)
+  all:
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: ^left_index$ } }, { has: { field: value, regex: ^True$ } }] } }
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: ^right_index$ } }, { has: { field: value, regex: ^True$ } }] } }
+    - not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: ^how$ } } } }
+    - not: { has: { field: arguments, has: { kind: keyword_argument, not: { has: { field: name, regex: ^(left_index|right_index|how|validate|sort)$ } } } } }
+constraints:
+  A: { not: { regex: '^(pd|pandas)$' } }
+rewriters:
+  - id: drop-index-flag
+    rule: { kind: keyword_argument, has: { field: name, regex: ^(left_index|right_index)$ } }
+    fix: ""
+  - id: keep-argument
+    rule:
+      pattern: $ARG
+      not:
+        any:
+          - kind: comment
+          - kind: keyword_argument
+            has: { field: name, regex: ^(left_index|right_index)$ }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [drop-index-flag, keep-argument], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: "$", by: 'how="inner"' }
+fix: $A.join($B, $REST)
+metadata: { fix: unsafe }
+---
+id: merge-on-both-indexes
+language: python
+severity: info
+message: A merge on both indexes is a join. Write $A.join(..., how=...), which says that the rows are paired by index label. merge keeps the shared labels unless how= says otherwise, which is how="inner" in join.
+rule:
+  pattern: $A.merge($B, $$$ARGS)
+  all:
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: ^left_index$ } }, { has: { field: value, regex: ^True$ } }] } }
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: ^right_index$ } }, { has: { field: value, regex: ^True$ } }] } }
+    - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: ^how$ } } }
+    - not: { has: { field: arguments, has: { kind: keyword_argument, not: { has: { field: name, regex: ^(left_index|right_index|how|validate|sort)$ } } } } }
+constraints:
+  A: { not: { regex: '^(pd|pandas)$' } }
+rewriters:
+  - id: drop-index-flag
+    rule: { kind: keyword_argument, has: { field: name, regex: ^(left_index|right_index)$ } }
+    fix: ""
+  - id: keep-argument
+    rule:
+      pattern: $ARG
+      not:
+        any:
+          - kind: comment
+          - kind: keyword_argument
+            has: { field: name, regex: ^(left_index|right_index)$ }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [drop-index-flag, keep-argument], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: $A.join($B, $REST)
+metadata: { fix: unsafe }
+---
+id: merge-on-both-indexes
+language: python
+severity: info
+message: A merge on both indexes is a join. Write $A.join(..., how=...), which says that the rows are paired by index label. merge keeps the shared labels unless how= says otherwise, which is how="inner" in join.
+rule:
+  pattern: $PD.merge($A, $B, $$$ARGS)
+  all:
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: ^left_index$ } }, { has: { field: value, regex: ^True$ } }] } }
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: ^right_index$ } }, { has: { field: value, regex: ^True$ } }] } }
+    - not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: ^how$ } } } }
+    - not: { has: { field: arguments, has: { kind: keyword_argument, not: { has: { field: name, regex: ^(left_index|right_index|how|validate|sort)$ } } } } }
+constraints:
+  PD: { regex: '^(pd|pandas)$' }
+rewriters:
+  - id: drop-index-flag
+    rule: { kind: keyword_argument, has: { field: name, regex: ^(left_index|right_index)$ } }
+    fix: ""
+  - id: keep-argument
+    rule:
+      pattern: $ARG
+      not:
+        any:
+          - kind: comment
+          - kind: keyword_argument
+            has: { field: name, regex: ^(left_index|right_index)$ }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [drop-index-flag, keep-argument], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: "$", by: 'how="inner"' }
+fix: $A.join($B, $REST)
+metadata: { fix: unsafe }
+---
+id: merge-on-both-indexes
+language: python
+severity: info
+message: A merge on both indexes is a join. Write $A.join(..., how=...), which says that the rows are paired by index label. merge keeps the shared labels unless how= says otherwise, which is how="inner" in join.
+rule:
+  pattern: $PD.merge($A, $B, $$$ARGS)
+  all:
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: ^left_index$ } }, { has: { field: value, regex: ^True$ } }] } }
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: ^right_index$ } }, { has: { field: value, regex: ^True$ } }] } }
+    - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: ^how$ } } }
+    - not: { has: { field: arguments, has: { kind: keyword_argument, not: { has: { field: name, regex: ^(left_index|right_index|how|validate|sort)$ } } } } }
+constraints:
+  PD: { regex: '^(pd|pandas)$' }
+rewriters:
+  - id: drop-index-flag
+    rule: { kind: keyword_argument, has: { field: name, regex: ^(left_index|right_index)$ } }
+    fix: ""
+  - id: keep-argument
+    rule:
+      pattern: $ARG
+      not:
+        any:
+          - kind: comment
+          - kind: keyword_argument
+            has: { field: name, regex: ^(left_index|right_index)$ }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [drop-index-flag, keep-argument], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: $A.join($B, $REST)
+metadata: { fix: unsafe }
+---
+id: merge-on-both-indexes
+language: python
+severity: info
+message: A merge on both indexes is a join. Write $A.join(..., how=...), which says that the rows are paired by index label. merge keeps the shared labels unless how= says otherwise, which is how="inner" in join.
+rule:
+  pattern: $A.merge($B, $$$ARGS)
+  all:
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: ^left_index$ } }, { has: { field: value, regex: ^True$ } }] } }
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: ^right_index$ } }, { has: { field: value, regex: ^True$ } }] } }
+    - has: { field: arguments, has: { kind: keyword_argument, not: { has: { field: name, regex: ^(left_index|right_index|how|validate|sort)$ } } } }
+constraints:
+  A: { not: { regex: '^(pd|pandas)$' } }

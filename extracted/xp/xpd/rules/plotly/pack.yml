@@ -1,0 +1,17 @@
+defaultCategory: visualization
+workflows: [charts]
+categoryPrefixes:
+  plotly.callbacks: workflow
+  plotly.data: data
+  plotly.express.trendline_functions: models
+
+aliases:
+  px: plotly.express
+  go: plotly.graph_objects
+  pio: plotly.io
+
+alsoOn:
+  setting: { matches: pandas-draws-with-plotly }
+  standIn:
+    kind: attribute
+    has: { field: attribute, regex: '^plot$' }

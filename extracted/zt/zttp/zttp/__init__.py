@@ -8,6 +8,7 @@ from zttp._zttp import (
     HTTP3,
     NEED_DATA,
     SERVER,
+    SWITCHED_PROTOCOL,
     Connection,
     ConnectionClosed,
     Data,
@@ -27,6 +28,7 @@ from zttp._zttp import (
     RstStream,
     Settings,
     Stream,
+    SwitchedProtocol,
     WindowUpdate,
     parse_datagram_header,
 )
@@ -35,6 +37,10 @@ from zttp.endpoint import ConnectionIDFactory, QuicEndpoint
 from zttp.error_codes import H2ErrorCode
 from zttp.results import CloseInfo, DatagramHeader, LocalConnectionId, OutboundDatagram, SessionTicket
 from zttp.settings import H2Settings
+
+H1Event = Request | Response | Data | EndOfMessage | NeedData | ConnectionClosed | SwitchedProtocol
+H2Event = Request | Response | Data | EndOfMessage | RstStream | GoAway | Settings | Ping | WindowUpdate | NeedData
+H3Event = Request | Response | Data | EndOfMessage | RstStream | GoAway | Settings | NeedData | ConnectionClosed
 
 Event = (
     Request
@@ -48,6 +54,7 @@ Event = (
     | WindowUpdate
     | NeedData
     | ConnectionClosed
+    | SwitchedProtocol
 )
 
 __all__ = [
@@ -58,6 +65,7 @@ __all__ = [
     "HTTP2",
     "HTTP3",
     "NEED_DATA",
+    "SWITCHED_PROTOCOL",
     "CloseInfo",
     "Connection",
     "ConnectionClosed",
@@ -67,6 +75,9 @@ __all__ = [
     "EndOfMessage",
     "Event",
     "GoAway",
+    "H1Event",
+    "H2Event",
+    "H3Event",
     "HeaderBlock",
     "H2ErrorCode",
     "H2Settings",
@@ -89,6 +100,7 @@ __all__ = [
     "SessionTicket",
     "Settings",
     "Stream",
+    "SwitchedProtocol",
     "TlsCredentials",
     "WindowUpdate",
     "parse_datagram_header",

@@ -1,0 +1,361 @@
+[project]
+name = "agntspace"
+version = "1.289.0"
+description = "Personal AI agent that runs your life alongside you"
+requires-python = ">=3.11"
+license = { text = "Proprietary" }
+# HANDOFF §8 (community rollout): explicit classifier so PyPI renders the
+# proprietary posture — the wheel is free for personal use, closed source.
+classifiers = [
+    "License :: Other/Proprietary License",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Operating System :: OS Independent",
+]
+# The long description is supplied by `hatch_build.py` from the repository's
+# single README.md. It CANNOT be `readme = "../README.md"`: hatchling >1.29
+# rejects a readme outside the project directory, which broke every isolated
+# build (pip and CI both fetch the newest hatchling) while still succeeding
+# against an older installed one — green locally, failing everywhere else.
+# Handing the backend the CONTENT means no path crosses the boundary.
+dynamic = ["readme"]
+# License posture (CLAUDE.md Rule 6 + NOTICES.md):
+#   - Direct deps are reviewed for license. No AGPL/GPL — copyleft would
+#     force re-licensing of the proprietary AgntSpace wheel. Permissive
+#     licenses (MIT / Apache-2.0 / BSD / ISC / MPL-2.0 / LGPL) are OK.
+#   - 2026-04-28 cleanup: removed `ebooklib` (AGPL-3.0), `edge-tts` (GPL-3.0),
+#     and `mutagen` (GPL-2.0+). EPUB extraction now uses Microsoft's
+#     MarkItDown (MIT). TTS uses piper-tts (MIT) primary + pyttsx3 (MPL-2.0).
+#     MP3 duration probed via ffprobe (system dep). See CLAUDE.md Rule 6
+#     and tests/arch/test_no_copyleft_deps.py for the CI guard.
+dependencies = [
+    "fastapi>=0.115",
+    "starlette>=1.3.1,<2",  # arch:no-mit-alternative — BSD-3 ASGI toolkit, transitive of fastapi; floor constrained directly for the 2026-07-13 CVE batch: PYSEC-2026-2281 (Windows StaticFiles UNC-path SSRF — OUR exact deployment: FastAPI + StaticFiles serving ui_dist on Windows), PYSEC-2026-2280 (HTTPEndpoint non-standard-verb dispatch), PYSEC-2026-248 (request.url authority-boundary confusion), PYSEC-2026-249 (urlencoded form limits ignored) — all fixed by 1.3.1. The old `<1.0` cap guarded against starlette 1.x testclient's StarletteDeprecationWarning on the httpx fallback (warnings-as-errors → 96 e2e collection failures, 2026-06-06); that's now solved at the SOURCE by shipping `httpx2` in the dev extra (the testclient's preferred backend — no fallback, no warning). No MIT ASGI toolkit exists.
+    # CAP LIFTED 2026-08-02, deliberately, as the experiment the cap itself
+    # asked for ("lift this as a deliberate migration ... never by widening the
+    # bound to make CI green").
+    #
+    # The 2026-08-01 cap was isolated honestly: ten packages drifted between the
+    # last green run and the first red one, eight were exonerated BY MEASUREMENT
+    # over four CI rounds, and holding uvicorn alone was green. What that
+    # procedure could not distinguish is CAUSE from CORRELATION, and the same
+    # comment said so ("the mechanism is NOT confirmed").
+    #
+    # On 2026-08-02 the real defect was found and fixed: a test passed a bare
+    # `MagicMock` where a `Path` was expected, `open()` accepted it via
+    # `__index__` (which MagicMock answers with **1**), and the `with` block
+    # closed FILE DESCRIPTOR 1 — destroying stdout process-wide and killing
+    # pytest at whichever later flush() came first. That reproduces on Windows
+    # in seconds with `-s`, needs no dependency change at all, and explains
+    # every observed symptom including the moving crash offset.
+    #
+    # It also explains why capping uvicorn "worked": `open(mock)` always closes
+    # fd 1, but whether that is fatal depends on what fd 1 IS at that instant,
+    # which depends on the import graph — which changes with the dependency set.
+    # A dependency bump can therefore mask or expose the bug without being its
+    # cause, and the bisect would look identical either way.
+    #
+    # So this lift is the discriminating test, and it is cheap to reverse:
+    #   green -> uvicorn was never the cause; the cap stays gone.
+    #   red   -> uvicorn is independently broken; restore the cap, now on
+    #            EVIDENCE rather than on correlation, and reopen the upstream
+    #            question.
+    # Either outcome is informative, which is the point. Do not re-cap without
+    # reading the failure — a red run that names `MagicMock` or fd 1 is a
+    # different bug wearing the same costume.
+    #
+    # Note the local box has been running 0.52.0 all along (its env predates
+    # the cap) and the full local suite passes on it — weak evidence, since the
+    # failure was Linux-only, but it points the same way. >=0.52.1 also picks up
+    # the patch released after 0.52.0.
+    "uvicorn[standard]>=0.30",  # arch:no-mit-alternative — BSD-3 ASGI server. No MIT ASGI server exists; hypercorn is also non-MIT. FastAPI is built against uvicorn — switching means rewriting the server boot.
+    "websockets>=13",  # arch:no-mit-alternative — BSD-3 async WS lib. The Python ecosystem has no mature MIT WS server library; aioquic / wsproto are also Apache-2.0 / MIT-but-tiny-surface respectively.
+    "litellm>=1.83.7",  # GHSA-xqmj-j6mv-4862 — proxy /prompts/test sandbox escape (we don't run the proxy, but pin the floor)
+    # Floor raised to 2.0 on 2026-07-29 as a deliberate migration, NOT by
+    # widening the cap that briefly sat here. 2.0.0 removed the decorator
+    # registration (`@server.list_tools()` and friends are simply absent from
+    # `Server`) in favour of `on_*` constructor callbacks taking
+    # `(ctx, params)` and returning typed `*Result` objects; `mcp/server.py`
+    # is written against that shape and will NOT work on 1.x, hence `>=2`
+    # rather than a range spanning both.
+    #
+    # The upper bound stays. The reason it existed is the reason it remains:
+    # an unbounded `>=` is a standing bet that every future MAJOR release is
+    # compatible, and the 2.0.0 bump cashed that bet in — both cross-platform
+    # CI jobs went red while local installs at 1.27.0 kept passing.
+    #
+    # The client half (`mcp/client.py`) needed no change: `stdio_client`,
+    # `ClientSession.__init__` and `Server.run` all kept their signatures.
+    "mcp>=2,<3",
+    # 2026-04-28: dropped networkx (BSD-3) — replaced with the in-house
+    # ``agntspace.memory._graph_lite`` module (~300 LoC, exact API parity
+    # with networkx for our narrow surface: Graph + DiGraph + shortest_path).
+    # Saves ~30 MB on install, removes one BSD-3 dep from the licence
+    # surface. Locked by the existing memory test suite (565 tests).
+    "pydantic>=2.9",
+    "pydantic-settings>=2.5",
+    "typer>=0.12",
+    "rich>=13",
+    "tomli-w>=1.0",
+    "python-frontmatter>=1.1",
+    "PyYAML>=6.0",
+    "aiosqlite>=0.20",
+    "sqlite-vec>=0.1.9",  # MIT — vec0 virtual tables for vault_search.db, the primary search store (SQL-primary Phase 2). Moved from the `embeddings` extra to BASE deps in retire slice 6.0 (Design Decision A, owner-approved 2026-07-13): the legacy fallback dies at 6.1, so typical installs need vec0 out of the box. py3-none wheels cover win_amd64 / macOS x86+arm / manylinux x86+aarch64; the runtime capability gate in infra/search_db.py still degrades no-vec interpreters to keyword-only search.
+    "croniter>=6.0",  # MIT — full cron-expression parser (day-of-week/day-of-month/month). The cron scheduler PREFERS this; without it the fallback parser silently ignored the dow field, so `0 5 * * 0` (weekly REM dream) ran DAILY. See automation/cron.py:_compute_next_run.
+    "httpx[http2]>=0.27",  # arch:no-mit-alternative — BSD-3 async HTTP client. The two mainstream options (httpx BSD-3, aiohttp Apache-2.0) are both non-MIT — there's no MIT-licensed async HTTP client at our scale of usage. [http2] extra pulls h2 (MIT) so multi-call sessions to Perplexity / cloud LLM endpoints reuse one TCP connection over HTTP/2 (P1.7, shipped 2026-05-09).
+    "cryptography>=46.0.7",  # arch:no-mit-alternative — Apache-2.0/BSD Fernet AES backend for the encrypted credential store. The only MIT-only path is keyring (OS keychain delegation) which has different fragility on headless Linux.
+    "pdfplumber>=0.11",
+    "pypdfium2>=4.30",  # arch:no-mit-alternative — BSD-3-Clause/Apache-2.0 PDF renderer. Renders SCANNED (no-text-layer) receipt PDFs to images so the existing vision-OCR path can read them; before this a scanned invoice was quarantined and the user told to re-photograph a file they already had. PyMuPDF/fitz is the obvious alternative and is AGPL-3.0 — Tier 3, forbidden (it would force re-licensing the wheel). Already present transitively via pdfplumber; declared directly because finance/ingest.py imports it.
+    "watchdog>=5.0",  # arch:no-mit-alternative — Apache-2.0 cross-platform fs-events watcher. No mature MIT alternative exists for inotify/FSEvents/ReadDirectoryChangesW abstraction; rolling our own = polling (real downgrade).
+    "langdetect>=1.0.9",  # arch:no-mit-alternative — Apache-2.0 Bayesian language classifier with 50+ language profiles. Replacement options (lingua-py, pycld3) are also Apache-2.0; no MIT classifier with comparable accuracy.
+    "tzdata>=2024.1",  # arch:no-mit-alternative — Apache-2.0 IANA timezone DB for stdlib zoneinfo on Windows (Linux/macOS use system tzdata). No alternative — stdlib zoneinfo REQUIRES tzdata on Windows.
+    "python-dateutil>=2.9",  # arch:no-mit-alternative — Apache-2.0/BSD-3 dual. The RFC-5545 RRULE engine behind calendar recurrence (integrations/calendar_recurrence.py). No MIT RRULE implementation of comparable maturity exists; croniter (already above) is NOT a substitute — cron has no UNTIL/COUNT/EXDATE/BYSETPOS and no yearly-by-date semantics, so it cannot express "every year on July 18" or "last Friday of the month". Hand-rolling recurrence means owning DST folds, month-end clamps and leap-year math — a documented bug farm we must not re-derive.
+    "tzlocal>=5.0",  # MIT — resolves the OS's IANA timezone for infra/timezone.py step 2 ("auto-detect"). Not cosmetic: without it Windows has no path from the registry's TimeZoneKeyName to an IANA zone (tzdata ships the zones, NOT the CLDR windowsZones mapping), so an unconfigured install silently ran every local-day boundary on UTC. Pure-python; its only runtime dep is tzdata, already above.
+    # Transitive dep (litellm, mcp). 3.13.3 is the actual CVE fix release
+    # ("contains fixes for several vulnerabilities" per release notes); 3.13.4
+    # was just feature work. Floor at .3 so the latest litellm (which pins
+    # aiohttp==3.13.3 exactly) resolves cleanly in pip's `npm ci`-equivalent.
+    "aiohttp>=3.13.3",  # arch:no-mit-alternative — Apache-2.0, required transitively by litellm. No way to remove without dropping litellm.
+    # Transitive via huggingface-hub (filelock>=3.10.0, through litellm's
+    # tokenizers). 3.32.7 is inside CVE-2026-112940 / CVE-2026-112913 /
+    # CVE-2026-112907 (ReadWriteLock and the Windows soft lock); the first
+    # release after the vulnerable range is 4.2.1. MIT, so no licence marker.
+    "filelock>=4.2.1",
+    # Transitive dep (fastapi) — pinned floor for CVE-2026-40347
+    "python-multipart>=0.0.26",  # arch:no-mit-alternative — Apache-2.0, required by FastAPI for form parsing. Cannot drop while keeping FastAPI.
+    # Transitive dep via the [documents] extra (python-docx, python-pptx) and
+    # used by the EPUB metadata extractor (stdlib zipfile + lxml on
+    # content.opf). Pinned floor for CVE-2026-41066 (lxml stack-overflow
+    # on deeply-nested XML — fixed in 6.1.0). lxml is used here exclusively
+    # to parse trusted local files (.docx / .epub / .pptx authored or
+    # downloaded by the user) so the practical exposure is low, but a
+    # floor in pyproject is the right surface for CI gating.
+    "lxml>=6.1.0",  # arch:no-mit-alternative — BSD-3 XML parser. Stdlib xml.etree is 5-10× slower on large EPUB/DOCX/PPTX; defusedxml is Apache-2.0. No MIT XML parser at lxml's performance.
+    # ddgs (MIT) drives the DuckDuckGo metasearch path — used by web_search,
+    # research_topic local-fallback, news_watcher pipeline. Was imported by
+    # agent/tools.py + automation/news_watcher.py but never declared in
+    # pyproject.toml; CI failed on every `from ddgs import DDGS` because
+    # the package wasn't installed. Tier 1 (MIT) per Rule 6.
+    "ddgs>=9.0",
+    # NOTE: python-dotenv CVE-2026-28684 affects only set_key()/unset_key()
+    # (write paths). AgntSpace exclusively calls load_dotenv() for read-only
+    # env-var loading — verified by tests/arch/test_no_dotenv_writes.py. We
+    # cannot pin python-dotenv>=1.2.2 because every litellm version that
+    # carries the GHSA-xqmj-j6mv-4862 fix (>=1.83.7) pins python-dotenv==1.0.1
+    # exactly, and these constraints are mutually exclusive. The CVE is
+    # ignored in pip-audit (see ci.yml) with the same justification.
+    #
+    # Dock terminal (2026-07-15). Both are Tier 1 (MIT) per Rule 6, so neither
+    # needs an `arch:no-mit-alternative` justification. Marker-gated because a
+    # PTY is inherently platform-split: ConPTY on Windows, the pty(7) syscall
+    # everywhere else. Installing the wrong one is not merely useless — pywinpty
+    # ships a compiled Windows extension and does not build on Linux, so an
+    # unmarked dep would break every non-Windows install.
+    "pywinpty>=2.0; sys_platform == 'win32'",
+    "ptyprocess>=0.7; sys_platform != 'win32'",
+]
+
+[project.scripts]
+agntspace = "agntspace.cli:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# Supplies `project.readme` from the repo's single README.md — see
+# hatch_build.py for why the plain `readme = "../README.md"` cannot be used.
+[tool.hatch.metadata.hooks.custom]
+path = "hatch_build.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agntspace"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"../defaults" = "agntspace/defaults"
+"../ui/dist" = "agntspace/ui_dist"
+"../scripts/dev/codex_app_server_probe.py" = "agntspace/resources/codex_app_server_probe.py"
+"../scripts/dev/claude_code_isolation_probe.py" = "agntspace/resources/claude_code_isolation_probe.py"
+# The two in-repo clients (browser web-clipper, Outlook add-in). Without these
+# the wheel-install branch of `_find_extension_dir` can never resolve, so every
+# pip user got a 503 from a download button the /extension page showed them
+# unconditionally — and the Outlook add-in's /addin mount would 404, making the
+# add-in impossible to install at all. Absent since the web-clipper shipped;
+# found and fixed 2026-08-05 while adding the add-in.
+"../extensions" = "agntspace/extensions"
+# Apache-2.0 §4(d) requires us to redistribute NOTICE file content for every
+# Apache-2.0 dep we ship. THIRD_PARTY_LICENSES.md aggregates LICENSE +
+# NOTICE text for every direct + extras dep; bundling it in the wheel
+# means end users always have attribution alongside the binary. Generated
+# by scripts/generate_third_party_licenses.py and CI-checked for staleness.
+"../THIRD_PARTY_LICENSES.md" = "agntspace/THIRD_PARTY_LICENSES.md"
+"../NOTICES.md" = "agntspace/NOTICES.md"
+
+# The sdist carries the README at its own root so the tarball is readable on
+# its own and its PKG-INFO description matches the wheel's.
+#
+# It does NOT make the sdist buildable into a wheel, and measurement is the
+# only reason that is stated here rather than assumed: `pip wheel` on the
+# sdist fails with `Forced include not found: NOTICES.md`. The wheel target
+# force-includes five paths from OUTSIDE the project (`../defaults`,
+# `../ui/dist`, `../extensions`, and the two licence files), none of which an
+# sdist can contain — so sdist → wheel has never worked and is unrelated to
+# the readme. Users are unaffected: PyPI serves the prebuilt
+# `py3-none-any` wheel. Worth fixing separately if the sdist is ever meant to
+# be a real build input.
+[tool.hatch.build.targets.sdist.force-include]
+"../README.md" = "README.md"
+
+[project.optional-dependencies]
+# NOTE — vector EMBEDDINGS themselves run via Ollama's `/api/embed` endpoint
+# over the base `httpx` dep (BSD-3); no fastembed / numpy / tokenizers stack.
+# DEPRECATED, kept EMPTY for one release. Everything semantic search needs is
+# now a BASE dependency: `sqlite-vec` (vec0 KNN over vault_search.db) moved up
+# in retire slice 6.0, and `hnswlib` left entirely in 6.1/6.2 — the ANN index
+# it powered accelerated a linear scan over `vault_embeddings`, and that table
+# no longer exists. Retained as an empty list so install scripts pinned to
+# `agntspace[embeddings]` keep resolving; drop the key a release later.
+embeddings = []
+ocr = [
+    "pytesseract>=0.3",  # arch:no-mit-alternative — Apache-2.0 wrapper around the Tesseract OCR binary. Only mainstream Python wrapper for Tesseract; no MIT alternative.
+    "Pillow>=10.0",  # arch:no-mit-alternative — HPND (MIT-CMU equivalent — permissive, no NOTICE/copyleft). Image I/O for OCR preprocessing; no MIT alternative at Pillow's scope.
+]
+voice = [
+    # faster-whisper = CTranslate2 backend for Whisper. Smaller and faster
+    # than openai-whisper, no PyTorch dependency. Used by chat voice input
+    # and WhatsApp voice-note transcription in local mode.
+    "faster-whisper>=1.0",
+    # pocket-tts = Kyutai Labs' local neural TTS (MIT code; model weights
+    # are CC-BY-4.0 — attribution recorded in NOTICES.md). 100M params,
+    # ~6x realtime on 2 CPU cores, ~200ms first chunk, 20+ preset voices.
+    # THE license-clean local neural voice: dep chain is 100% permissive
+    # (sentencepiece tokenization — NO espeak-ng/phonemizer GPL stack that
+    # contaminates kokoro/KittenTTS/NeuTTS). Pulls torch (BSD-3, CPU wheel).
+    # Primary local TTS for the voice-conversation feature (2026-06-12).
+    "pocket-tts>=2.1",
+]
+media = [
+    # yt-dlp = universal media URL extractor/downloader (Unlicense — public
+    # domain, Tier-1-equivalent per test_no_copyleft_deps' MIT-equivalent
+    # list). Used by the media-transcription pipeline (agntspace.media) to
+    # probe video URLs, fetch caption tracks, and download best-single-format
+    # audio for whisper. Lazy-imported; the base wheel ships without it.
+    # Local STT additionally needs the `voice` extra (faster-whisper).
+    # Floor 2026.10.26: 2026.07.04's jsless YouTube clients return media URLs
+    # the CDN answers with HTTP 403. 2026.10.26 runs the player script in a
+    # local JS runtime and the same URL downloads. Measured 2026-10-27.
+    # TikTok webpage fetches still need acquisition.user_agent_overrides in
+    # the media-transcribe skill: 2026.10.21's default Chrome 145-151 identity
+    # is refused with "Unexpected response from webpage request". A newer
+    # yt-dlp does not remove that refusal.
+    "yt-dlp>=2026.10.26",
+    # Player-script solver shipped with yt-dlp (Unlicense AND MIT AND ISC).
+    # The runtime on the machine executes these scripts locally so the
+    # extractor can build a media URL. Version 0.8 matches the scripts
+    # vendored by yt-dlp 2026.10.26.
+    "yt-dlp-ejs>=0.8.0",
+]
+documents = [
+    # python-docx = Microsoft Word document reading (MIT). Used by the
+    # `docx_python_docx` extractor in the file-type registry — maps Word's
+    # internal structure (Heading 1-6 styles, paragraph blocks, tables,
+    # list items) 1:1 onto the registry's Element kinds.
+    "python-docx>=1.1",
+    # python-pptx = PowerPoint presentation reading + writing (MIT). Used
+    # by the `pptx_python_pptx` extractor (slides → headings + paragraphs +
+    # tables + speaker notes) AND by the `create_presentation` agent tool
+    # which writes themed .pptx output. Both lazy-import so the base wheel
+    # ships without it.
+    "python-pptx>=1.0",
+    # openpyxl = Excel spreadsheet reading (MIT). Used by the
+    # `xlsx_openpyxl` extractor (sheets → headings + tables / paragraphs).
+    # Reads .xlsx and .xlsm (macro-enabled — VBA NOT executed/extracted,
+    # security perimeter). Lazy-imported so the base wheel ships without it.
+    "openpyxl>=3.1",
+    # markitdown = Microsoft's multi-format → markdown converter (MIT).
+    # Used by the `epub_markitdown` extractor (EPUB body → markdown,
+    # parsed into heading/paragraph Elements). Replaced `ebooklib`
+    # (AGPL-3.0) on 2026-04-28 — see NOTICES.md for attribution. Also
+    # available as a future swiss-army-knife extractor for less common
+    # formats (PPTX/XLSX/HTML/ZIP) where we don't ship a dedicated handler.
+    # Transitive deps: beautifulsoup4 (MIT), charset-normalizer (MIT),
+    # defusedxml (PSF/MIT-compatible), magika (Apache-2.0), markdownify
+    # (MIT), requests (Apache-2.0). All permissive, no copyleft.
+    "markitdown>=0.0.1",
+]
+imports = [
+    # pyodbc = ODBC bridge for reading Microsoft Access (.accdb) databases
+    # (MIT). Used ONLY by the ENTI importer's Windows-only AccessSource
+    # adapter (imports/enti/source_access.py), which lazy-imports it and
+    # raises a clear AccessUnavailableError when absent. Needs the
+    # "Microsoft Access Driver (*.mdb, *.accdb)" ACE ODBC driver installed
+    # on Windows. The importer CORE (manifest → collections/graph/finance)
+    # runs without it on any platform from a JSON manifest.
+    "pyodbc>=5.1",
+]
+browser = [
+    # Bots B2 (2026-09-03) — the agent's own browser screens (signed-in
+    # reads, the dock's watch-it-work stream). Playwright only: patchright
+    # (Apache-2.0) is a driver-replacing swap, not an add-on; browser-use is
+    # MIT but pins anthropic/openai/mcp versions incompatible with this wheel
+    # and ships telemetry; nodriver is AGPL (Tier 3). Requires
+    # `playwright install chromium` on first use (~300 MB) — Settings →
+    # Computer offers the install.
+    "playwright>=1.40",  # arch:no-mit-alternative — Apache-2.0 headless browser automation, Microsoft's official lib. No MIT alternative for driving Chromium at this fidelity.
+]
+video = [
+    # Narrated screen-recording video generation — the `create_video` tool
+    # and the `video-producer` agent/skill. All providers are MIT/MPL/Apache:
+    #   * playwright = headless browser automation (Apache-2.0).
+    #     Requires `playwright install chromium` on first use (~300 MB).
+    #   * pocket-tts = local neural TTS (MIT code, CC-BY-4.0 weights —
+    #     see NOTICES.md). Primary local narration voice.
+    #   * pyttsx3 = OS system voices (MPL-2.0). Last-resort fallback —
+    #     always available, robotic quality.
+    #   * moviepy = video+audio compositing (MIT).
+    # ffmpeg must be on PATH for audio codec conversion AND mp3 duration
+    # probing (via `ffprobe`) — document that separately; it's a system
+    # dep, not a pip package.
+    # 2026-04-28: removed `edge-tts` (GPL-3.0) and `mutagen` (GPL-2.0+)
+    # per CLAUDE.md Rule 6 (no copyleft deps). MP3 duration is now
+    # probed via ffprobe (bundled with ffmpeg).
+    # ⚠ 2026-06-12: `piper-tts` REMOVED as a pip dep entirely. The PyPI
+    # name was taken over by the "piper1-gpl" rewrite — every version from
+    # 1.3.0 onward is GPL-3.0-or-later (Tier 3 FORBIDDEN per Rule 6), so
+    # the old unpinned `>=1.2` was silently installing GPL code on modern
+    # Python; and the last MIT release (1.2.0) depends on piper-phonemize,
+    # which has no wheels for Python ≥3.12 — pin-and-keep was simply
+    # uninstallable. Our code never imported the package anyway:
+    # `video/tts._try_piper` shells out to a `piper` CLI on PATH, which
+    # users can still install from the MIT-era GitHub release binaries.
+    # pocket-tts (MIT) is the supported local neural provider forward.
+    "playwright>=1.40",  # arch:no-mit-alternative — Apache-2.0 headless browser automation, Microsoft's official lib. No MIT alternative for driving Chromium at this fidelity.
+    "pocket-tts>=2.1",
+    "pyttsx3>=2.90",  # arch:no-mit-alternative — MPL-2.0 last-resort OS-native TTS (SAPI / NSSpeech / espeak). MPL is "weak copyleft" (only the modified MPL file, not the whole work). No MIT cross-platform OS-TTS wrapper exists.
+    "moviepy>=2.0",
+    "pyyaml>=6.0",
+]
+onenote = [
+    # Intentionally empty. The onenote-import plugin originally required
+    # pywin32 to drive the OneNote COM interface, but pywin32's dynamic
+    # dispatch can't resolve method names against modern M365 OneNote
+    # (v16.x Application2Class returns DISP_E_UNKNOWNNAME for
+    # GetIDsOfNames("GetHierarchy"), and GetTypeInfo returns E_FAIL so
+    # early binding fails too). The plugin now shells out to powershell.exe,
+    # whose .NET COM interop handles the Application2Class correctly.
+    # PowerShell ships with every supported Windows so no extra install is
+    # needed. This extra is kept for forward compatibility — future plugin
+    # features may bring back optional deps.
+]
+dev = [
+    "pytest>=9.0.3",
+    "pytest-asyncio>=0.24",  # arch:no-mit-alternative — Apache-2.0 official pytest plugin for asyncio. No MIT alternative; pytest's own ecosystem standardized on Apache-2.0.
+    "hypothesis>=6.0",  # arch:no-mit-alternative — MPL-2.0 property-based testing library. No MIT alternative at hypothesis's scope; MPL is "weak copyleft" (file-level only) and never reaches the wheel.
+    "httpx2>=2.5",  # arch:no-mit-alternative — BSD-3, same authors as httpx. starlette>=1.3 testclient's preferred backend; without it the httpx fallback raises StarletteDeprecationWarning, which pytest's warnings-as-errors turns into mass e2e collection failures. Dev-only (testclient never imports at runtime).
+    # PINNED, not a floor. CI ran `pip install ruff` unpinned and got a
+    # newer ruff than the pre-push hook used, so the local gate passed a
+    # commit CI then failed on a rule the local version did not have —
+    # the hook could not answer "can I push?" by construction.
+    # .github/workflows/ci.yml pins the SAME version; they are kept in
+    # sync by tests/arch/test_ruff_version_pinned.py.
+    "ruff==0.16.1",
+]

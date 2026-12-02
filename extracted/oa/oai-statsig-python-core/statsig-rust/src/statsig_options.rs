@@ -159,6 +159,12 @@ pub(crate) struct SnapshotEvaluationSessionInitOptions {
 }
 
 impl StatsigOptions {
+    pub(crate) fn state_read_429_retry_enabled(&self) -> bool {
+        self.experimental_flags
+            .as_ref()
+            .is_some_and(|flags| flags.contains("state_read_429_retry"))
+    }
+
     /// Suppress this client's SDK diagnostic output, including console and SDK exception
     /// reporting. Default is false. Configure before constructing any adapter with these
     /// options. Caller logging is not intercepted, but exported SDK logging helpers invoked

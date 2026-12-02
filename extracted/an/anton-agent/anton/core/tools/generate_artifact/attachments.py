@@ -1,0 +1,403 @@
+"""Files the user attached to the conversation, carried into the pipeline.
+
+Without this module the pipeline could not see them at all: the paths
+an upload gets (`.cowork/files/<uuid>/<name>` in the app, `.anton/uploads/`
+for a CLI paste) live only in the outer conversation, and the html-app task
+forbids referencing any other file of the artifact. A request over "this CSV"
+or "put my logo on it" had no path into the run.
+
+Two kinds, handled differently:
+
+- DATA files (csv, json, xlsx, ...) are read where every other source is
+  read — by the gathering step, in the scratchpad, from the absolute path
+  this module lists in the kickoff. Their content reaches the generators the
+  usual way, as `## Data` notes. They are never copied into the artifact:
+  an html-app embeds the aggregated data, and a published copy of the raw
+  file would be dead weight (or worse, more than the user meant to share).
+- ASSETS (images, fonts, anything else) are copied into the artifact folder
+  by the orchestrator right before generation — `static/` for a fullstack
+  app, the root for an html-app — and the generators are told the relative
+  name to reference. The copy is a deterministic step, not a model action:
+  a model cannot emit a binary file, and base64 in a reply is exactly the
+  size problem the write protocol exists to avoid.
+
+Which paths are accepted is decided here too, and strictly: the path comes
+from the calling model, and a wrong one is not a failed run but a leak. A
+path like `.anton/.env` has no data suffix, so without a fence it would be
+copied into the artifact folder and published with it; `.anton/secrets.json`
+would be read by the gathering step and its content carried into the PRD.
+`accept_reason` below says what qualifies — an upload the host staged, or a
+plain file inside the workspace outside any dot-directory. `resolve_attachments`
+also takes a file inside a folder anton manages (`owned_roots`: the artifacts
+root), so an image `generate_image` saved as an artifact can go into a page.
+Everything else is dropped with the reason, for both kinds of file.
+"""
+
+from __future__ import annotations
+
+import base64
+import mimetypes
+import os
+import re
+import shutil
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+from urllib.parse import quote
+
+from anton.core.artifacts.render_check import MAX_PAGE_BYTES
+from anton.core.tools import file_access
+from anton.utils.nofollow import read_bytes_nofollow
+
+if TYPE_CHECKING:
+    from anton.core.backends.sandbox import CellSandbox
+
+# Suffixes the gathering step reads as data rather than ships as an asset.
+DATA_SUFFIXES: frozenset[str] = frozenset({
+    ".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".xlsx", ".xls", ".parquet",
+    ".txt", ".md",
+})
+
+# An asset above this is not copied: the artifact folder is what gets
+# published, and the browser gate loads the page from disk in 8 seconds.
+ASSET_MAX_BYTES = 15 * 1024 * 1024
+# The single-file page carries each asset inside it as a base64 `data:` URI,
+# a third larger than the file, and the render check loads a page of at most
+# `MAX_PAGE_BYTES`. The URIs of one page may take this much of it; the rest
+# is left for the page's own markup, script and data.
+EMBED_MAX_BYTES = MAX_PAGE_BYTES - 2 * 1024 * 1024
+
+KIND_DATA = "data"
+KIND_ASSET = "asset"
+
+ATTACHMENTS_HEADER = "## Attached files"
+
+# Where each host stages a conversation upload, relative to the workspace:
+# the CLI's clipboard/paste directory and the cloud turn's shared mount.
+# The cowork app keeps its uploads OUTSIDE the workspace, under
+# `<COWORK_HOME>/files/<uuid>/<name>` where COWORK_HOME is `~/.cowork` or a
+# `~/.cowork-<kind>` dev variant — matched by that layout instead.
+UPLOAD_ROOTS_IN_WORKSPACE: tuple[tuple[str, ...], ...] = (
+    (".anton", "uploads"),
+    ("attachments",),
+)
+_COWORK_HOME_PREFIX = ".cowork"
+_COWORK_FILES_DIRNAME = "files"
+
+REFUSED_OUTSIDE = "outside the workspace and not a conversation upload"
+REFUSED_HIDDEN = "a dot-file or inside a dot-directory, which only a conversation upload may be"
+
+
+@dataclass
+class Attachment:
+    path: str  # absolute source path, as the conversation showed it
+    name: str
+    size: int
+    kind: str
+    # Relative path inside the artifact once an asset has been copied; ""
+    # for data files and for assets the staging step skipped.
+    staged: str = ""
+    # Why staging skipped this one, when it did.
+    skipped: str = ""
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, raw: object) -> "Attachment | None":
+        if not isinstance(raw, dict):
+            return None
+        try:
+            return cls(
+                path=str(raw["path"]), name=str(raw["name"]),
+                size=int(raw.get("size", 0)), kind=str(raw.get("kind", KIND_ASSET)),
+                staged=str(raw.get("staged", "")), skipped=str(raw.get("skipped", "")),
+            )
+        except (KeyError, TypeError, ValueError):
+            return None
+
+
+def _kind(path: Path) -> str:
+    return KIND_DATA if path.suffix.lower() in DATA_SUFFIXES else KIND_ASSET
+
+
+def _is_cowork_upload(resolved: Path) -> bool:
+    """`.../.cowork[-<kind>]/files/<...>/<name>` — the cowork app's upload
+    store, which lives outside any workspace."""
+    parts = resolved.parts
+    for i in range(len(parts) - 2):
+        if parts[i].startswith(_COWORK_HOME_PREFIX) and parts[i + 1] == _COWORK_FILES_DIRNAME:
+            return True
+    return False
+
+
+def refusal_reason(resolved: Path, workspace: Path | None) -> str | None:
+    """Why a RESOLVED file path may not be attached, or None when it may.
+
+    Checked on the resolved path so a symlink inside the workspace cannot
+    point the copy at something outside it. Three ways in:
+
+    - a cowork upload, by layout (see `_is_cowork_upload`);
+    - a file under one of `UPLOAD_ROOTS_IN_WORKSPACE`;
+    - a file inside the workspace with no dot-component in its relative
+      path — a user's own project file, never `.anton/`, `.git/`, `.env`.
+
+    Without a workspace only the first applies: there is nothing to be
+    "inside" of, and guessing would be the leak this function exists to
+    stop.
+    """
+    if _is_cowork_upload(resolved):
+        return None
+    if workspace is None:
+        return REFUSED_OUTSIDE
+    try:
+        rel = resolved.relative_to(workspace.resolve())
+    except (ValueError, OSError):
+        return REFUSED_OUTSIDE
+    for root in UPLOAD_ROOTS_IN_WORKSPACE:
+        if rel.parts[: len(root)] == root and len(rel.parts) > len(root):
+            return None
+    if any(part.startswith(".") for part in rel.parts):
+        return REFUSED_HIDDEN
+    return None
+
+
+def _inside_owned_root(resolved: Path, owned_roots: Sequence[Path]) -> bool:
+    """Whether `resolved` sits in one of `owned_roots` with no dot-component
+    below it, the rule `file_access.read_refusal` reads anton's folders by."""
+    for root in owned_roots:
+        try:
+            rel = resolved.relative_to(Path(root).resolve())
+        except (ValueError, OSError, RuntimeError):
+            continue
+        if rel.parts and not any(part.startswith(".") for part in rel.parts):
+            return True
+    return False
+
+
+def resolve_attachments(
+    paths,
+    *,
+    workspace: Path | None = None,
+    policy: "CellSandbox | None" = None,
+    owned_roots: Sequence[Path] = (),
+) -> tuple[list[Attachment], list[str]]:
+    """Turn the tool's `attachments` argument into records, dropping what is
+    not a readable, attachable file. Returns (kept, reasons for the dropped
+    ones).
+
+    `workspace` is the session's workspace base; `refusal_reason` says which
+    paths pass, and a file in one of `owned_roots` (the artifacts root, which
+    `refusal_reason` refuses as a dot-directory) passes too. Both are held
+    under a sandbox `policy` to what the person's own cells may read
+    (`file_access.under_policy`). Duplicates collapse on the resolved path.
+    Nothing here raises: a wrong path is the calling agent's mistake, recorded
+    in the trace, and must not cost the run.
+    """
+    kept: list[Attachment] = []
+    dropped: list[str] = []
+    seen: set[str] = set()
+    for raw in paths or ():
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        p = Path(text).expanduser()
+        try:
+            resolved = p.resolve()
+            if not p.is_file():
+                dropped.append(f"{text}: not a file")
+                continue
+            size = p.stat().st_size
+        except OSError as exc:
+            dropped.append(f"{text}: {exc.__class__.__name__}")
+            continue
+        reason = refusal_reason(resolved, workspace)
+        if reason is not None and _inside_owned_root(resolved, owned_roots):
+            reason = None
+        reason = file_access.under_policy(reason, resolved, policy, outside=REFUSED_OUTSIDE)
+        if reason is not None:
+            dropped.append(f"{text}: {reason}")
+            continue
+        key = str(resolved)
+        if key in seen:
+            continue
+        seen.add(key)
+        kept.append(Attachment(path=key, name=p.name, size=size, kind=_kind(p)))
+    return kept, dropped
+
+
+def _data_uri_prefix(name: str) -> str:
+    """What `embed_assets` writes before the base64 bytes of the file `name`."""
+    return f"data:{mimetypes.guess_type(name)[0] or 'application/octet-stream'};base64,"
+
+
+def _data_uri_bytes(att: Attachment) -> int:
+    """The length of the `data:` URI `embed_assets` writes for `att`."""
+    return len(_data_uri_prefix(att.name)) + 4 * ((att.size + 2) // 3)
+
+
+def stage_assets(attachments: list[Attachment], artifact_path: Path, *, static: bool) -> list[str]:
+    """Copy every asset into the artifact (`static/` when `static`), return
+    the relative paths written. Data files are left where they are.
+
+    Idempotent: a retry or a resumed run copies the same source over the same
+    name. Oversized assets are skipped with the reason on the record, so the
+    generator is not told to reference a file that is not there. For the
+    single-file page (not `static`), oversized means its `data:` URI, with
+    those of the assets before it, would pass `EMBED_MAX_BYTES`.
+    """
+    dest_dir = artifact_path / "static" if static else artifact_path
+    written: list[str] = []
+    embedded = 0
+    for att in attachments:
+        if att.kind != KIND_ASSET:
+            continue
+        if att.size > ASSET_MAX_BYTES:
+            att.staged = ""
+            att.skipped = f"larger than {ASSET_MAX_BYTES // (1024 * 1024)} MB, not copied"
+            continue
+        uri_bytes = 0 if static else _data_uri_bytes(att)
+        if embedded + uri_bytes > EMBED_MAX_BYTES:
+            att.staged = ""
+            if embedded:
+                att.skipped = (
+                    f"too large to embed: with the files before it, the page would carry "
+                    f"{_human_size(embedded + uri_bytes)} of attached files as text, over the "
+                    f"{_human_size(EMBED_MAX_BYTES)} one page may take, not copied"
+                )
+            else:
+                att.skipped = (
+                    f"too large to embed: the page would carry it as {_human_size(uri_bytes)} of text, "
+                    f"over the {_human_size(EMBED_MAX_BYTES)} one page may take, not copied"
+                )
+            continue
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copyfile(att.path, dest_dir / att.name)
+        except OSError as exc:
+            att.staged = ""
+            att.skipped = f"copy failed: {exc.__class__.__name__}"
+            continue
+        att.staged = (dest_dir / att.name).relative_to(artifact_path).as_posix()
+        att.skipped = ""
+        embedded += uri_bytes
+        written.append(att.staged)
+    return written
+
+
+def embed_assets(
+    html: str, attachments: list[Attachment], artifact_path: Path, *, cell_sandbox: CellSandbox | None
+) -> str:
+    """`html` with each reference to a staged asset replaced by the asset
+    itself as a `data:` URI.
+
+    For the single-file page (html-app): the app preview shows only the page
+    itself, so a file next to it never loads there (the render check fails
+    the page for asking for one). The generator still writes the relative
+    name it was given and never touches the bytes; this puts them in. A
+    reference is the name, or `./` and the name, as a quoted value
+    (`src="logo.png"`, `'logo.png'` in a script), an unquoted attribute value
+    or a CSS `url(...)`. A name inside other text is left as it is.
+
+    The staged copy sits where agent code can write, and its bytes end up in
+    a page the agent can read, so under a policy it is read only where the
+    person's cells may read, and through `read_bytes_nofollow`: a link
+    swapped in for the copy is refused, never followed. A copy that cannot be
+    read that way stays a reference.
+    """
+    for att in attachments:
+        if att.kind != KIND_ASSET or not att.staged:
+            continue
+        names = "|".join(re.escape(n) for n in dict.fromkeys((att.staged, quote(att.staged))))
+        pattern = re.compile(
+            rf"""(?P<q>["'])(?:\./)?(?:{names})(?P=q)"""
+            rf"""|(?P<eq>=)(?:\./)?(?:{names})(?=[\s>])"""
+            rf"""|(?P<url>url\(\s*)(?:\./)?(?:{names})(?P<close>\s*\))"""
+        )
+        if pattern.search(html) is None:
+            continue
+        try:
+            real = Path(os.path.realpath(artifact_path / att.staged))
+            if cell_sandbox is not None and not cell_sandbox.allows_read(real):
+                continue
+            raw = read_bytes_nofollow(real.anchor, real, limit=ASSET_MAX_BYTES)
+        except OSError:
+            continue
+        uri = _data_uri_prefix(att.name) + base64.b64encode(raw).decode("ascii")
+
+        def _embedded(m: re.Match[str], uri: str = uri) -> str:
+            if m["q"]:
+                return f"{m['q']}{uri}{m['q']}"
+            if m["eq"]:
+                return f'="{uri}"'
+            return f"{m['url']}{uri}{m['close']}"
+
+        html = pattern.sub(_embedded, html)
+    return html
+
+
+def _human_size(n: int) -> str:
+    if n < 1024:
+        return f"{n} B"
+    if n < 1024 * 1024:
+        return f"{n / 1024:.0f} KB"
+    return f"{n / (1024 * 1024):.1f} MB"
+
+
+def render_for_gathering(attachments: list[Attachment]) -> str:
+    """The `## Attached files` section of the gathering kickoff, or ""."""
+    if not attachments:
+        return ""
+    lines = [ATTACHMENTS_HEADER]
+    for att in attachments:
+        mime = mimetypes.guess_type(att.name)[0] or "unknown type"
+        role = (
+            "data file — read it in the scratchpad from this path in this step"
+            if att.kind == KIND_DATA
+            else "asset — copied into the artifact folder before generation; "
+            "the page will reference it by file name"
+        )
+        lines.append(f"- `{att.path}` ({mime}, {_human_size(att.size)}): {role}")
+    return "\n".join(lines)
+
+
+def render_for_generation(attachments: list[Attachment]) -> str:
+    """The `## Attached files` section of the generation kickoff, or "".
+
+    Lists what the page may reference (staged assets, by relative name) and
+    what it may not (data files, which arrive as `## Data`; assets the staging
+    step skipped). The relative name is the same whether the page is opened
+    from disk or served: for a fullstack app both the page and the asset sit
+    in `static/`.
+    """
+    if not attachments:
+        return ""
+    lines = [ATTACHMENTS_HEADER]
+    for att in attachments:
+        mime = mimetypes.guess_type(att.name)[0] or "unknown type"
+        if att.kind == KIND_DATA:
+            lines.append(
+                f"- `{att.name}` ({mime}): data file, read during gathering — "
+                "use its content from `## Data`; it is not in the artifact folder."
+            )
+        elif att.staged:
+            lines.append(
+                f"- `{att.name}` ({mime}, {_human_size(att.size)}): already in the "
+                f"artifact folder next to the page — reference it as `{att.name}` "
+                f'(for example `<img src="{att.name}">`).'
+            )
+        else:
+            lines.append(
+                f"- `{att.name}` ({mime}): NOT available — {att.skipped or 'not copied'}. "
+                "Do not reference it."
+            )
+    return "\n".join(lines)
+
+
+__all__ = [
+    "ASSET_MAX_BYTES", "ATTACHMENTS_HEADER", "Attachment", "DATA_SUFFIXES", "EMBED_MAX_BYTES",
+    "KIND_ASSET", "KIND_DATA", "REFUSED_HIDDEN", "REFUSED_OUTSIDE",
+    "UPLOAD_ROOTS_IN_WORKSPACE", "embed_assets", "refusal_reason", "render_for_gathering",
+    "render_for_generation", "resolve_attachments", "stage_assets",
+]

@@ -17,10 +17,12 @@ use crate::{
 ///
 /// ```no_run
 /// use databricks_zerobus_ingest_sdk::ZerobusSdkBuilder;
+/// let server_endpoint = std::env::var("ZEROBUS_SERVER_ENDPOINT").expect("endpoint must be set");
+/// let workspace_url = std::env::var("DATABRICKS_WORKSPACE_URL").expect("workspace URL must be set");
 ///
 /// let sdk = ZerobusSdkBuilder::new()
-///     .endpoint("https://workspace.zerobus.databricks.com")
-///     .unity_catalog_url("https://workspace.cloud.databricks.com")
+///     .endpoint(server_endpoint)
+///     .unity_catalog_url(workspace_url)
 ///     .build()?;
 /// # Ok::<(), databricks_zerobus_ingest_sdk::ZerobusError>(())
 /// ```
@@ -60,13 +62,14 @@ impl ZerobusSdkBuilder {
     ///
     /// # Arguments
     ///
-    /// * `endpoint` - The Zerobus endpoint URL (e.g., "https://workspace-id.zerobus.region.cloud.databricks.com")
+    /// * `endpoint` - The Zerobus endpoint URL. See the repository's
+    ///   [connection URL table](https://github.com/databricks/zerobus-sdk/blob/main/README.md#1-connection-urls-and-workspace-id).
     pub fn endpoint(mut self, endpoint: impl Into<String>) -> Self {
         self.zerobus_endpoint = Some(endpoint.into());
         self
     }
 
-    /// Sets the Unity Catalog endpoint URL.
+    /// Sets the Databricks workspace URL, used for Unity Catalog and OAuth.
     ///
     /// This is required when using OAuth authentication via `StreamBuilder::oauth()`
     /// or federated authentication via `StreamBuilder::federated_auth()` (the
@@ -76,7 +79,7 @@ impl ZerobusSdkBuilder {
     ///
     /// # Arguments
     ///
-    /// * `url` - The Unity Catalog URL (e.g., "https://workspace.cloud.databricks.com")
+    /// * `url` - The Databricks workspace URL used for Unity Catalog.
     pub fn unity_catalog_url(mut self, url: impl Into<String>) -> Self {
         self.unity_catalog_url = Some(url.into());
         self
@@ -118,7 +121,8 @@ impl ZerobusSdkBuilder {
     /// do not compete for throughput on one HTTP/2 connection. Set it to `false`
     /// to multiplex all JSON and protobuf streams from this SDK over one shared
     /// connection. Arrow Flight streams already use dedicated connections and
-    /// are unaffected by this option.
+    /// are unaffected by this option. Unary clients are unaffected too: they
+    /// always share one connection of their own, separate from streams.
     pub fn connection_per_stream(mut self, enabled: bool) -> Self {
         self.connection_per_stream = enabled;
         self

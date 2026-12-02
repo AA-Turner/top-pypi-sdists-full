@@ -13,6 +13,7 @@ from ....foundation.durable import durable
 from probe.sdk.delivery.outbox.drainers.detached import _own_credential_queue, maybe_spawn
 from probe.sdk.delivery.outbox.lease import _asked_to_stop, _drop_caps, _lease_path, _stop_path, _write_caps
 from probe.sdk.delivery.outbox.linger import LingerEnd, _linger, _work_arrived
+from probe.sdk.delivery.journal.failures.dead_letters import cap_causes, count_cause
 from probe.sdk.delivery.outbox.rescuer import rescue
 from probe.sdk.delivery.status_fields import StatusField
 
@@ -230,6 +231,7 @@ def _run_episode(journal, episode: "_WorkerEpisode", drain) -> int:
             priority_runs=episode.waited_runs(),
             set_best_effort_aside=True,
             senders=episode.senders,
+            should_take_unreported=True,  # only this pass reports `outbox.drained` (D1)
         )
         episode.count(report)
         released = episode.release_held_on_recovery(report)
@@ -297,6 +299,8 @@ class _WorkerEpisode:
         self.dead_lettered_no_such_run = 0
         self.dead_lettered_invalid_request = 0
         self.dead_lettered_in_trash = 0
+        #: Each dead letter's cause (`dead_letters.get_cause_key`): status, route and reason.
+        self.dead_lettered_by_cause: dict[str, int] = {}
         self.remaining = 0
         self.stalled_reported = False
         from .progress import ProgressTracker
@@ -322,6 +326,7 @@ class _WorkerEpisode:
                 dead_lettered_no_such_run=self.dead_lettered_no_such_run,
                 dead_lettered_invalid_request=self.dead_lettered_invalid_request,
                 dead_lettered_in_trash=self.dead_lettered_in_trash,
+                dead_lettered_by_cause=cap_causes(self.dead_lettered_by_cause),
                 remaining=self.remaining,
                 passes=self.passes,
                 duration_s=time.monotonic() - self.started,
@@ -422,6 +427,7 @@ class _WorkerEpisode:
             self.dead_lettered_no_such_run += bool(record.get("no_such_run"))
             self.dead_lettered_invalid_request += bool(record.get("invalid_request"))
             self.dead_lettered_in_trash += bool(record.get("in_trash"))
+            count_cause(self.dead_lettered_by_cause, record)
         self.remaining = report.remaining
 
     def handle_report(self, report, before: set) -> int | None:

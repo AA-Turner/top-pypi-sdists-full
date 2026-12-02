@@ -22,6 +22,7 @@ from datetime import datetime
 from typing import Union
 
 from .literals import (
+    CopyIntervalUnitValuesType,
     DefaultPoliciesTypeValuesType,
     DefaultPolicyTypeValuesType,
     GettablePolicyStateValuesType,
@@ -46,11 +47,15 @@ __all__ = (
     "ActionTypeDef",
     "ArchiveRetainRuleTypeDef",
     "ArchiveRuleTypeDef",
+    "CopyIntervalTypeDef",
     "CreateLifecyclePolicyRequestTypeDef",
     "CreateLifecyclePolicyResponseTypeDef",
     "CreateRuleOutputTypeDef",
     "CreateRuleTypeDef",
     "CrossRegionCopyActionTypeDef",
+    "CrossRegionCopyConfigurationOutputTypeDef",
+    "CrossRegionCopyConfigurationTypeDef",
+    "CrossRegionCopyConfigurationUnionTypeDef",
     "CrossRegionCopyDeprecateRuleTypeDef",
     "CrossRegionCopyRetainRuleTypeDef",
     "CrossRegionCopyRuleTypeDef",
@@ -100,6 +105,11 @@ class RetentionArchiveTierTypeDef(TypedDict):
     Count: NotRequired[int]
     Interval: NotRequired[int]
     IntervalUnit: NotRequired[RetentionIntervalUnitValuesType]
+
+
+class CopyIntervalTypeDef(TypedDict):
+    Interval: int
+    IntervalUnit: CopyIntervalUnitValuesType
 
 
 class CrossRegionCopyTargetTypeDef(TypedDict):
@@ -197,6 +207,7 @@ class GetLifecyclePoliciesRequestTypeDef(TypedDict):
     TargetTags: NotRequired[Sequence[str]]
     TagsToAdd: NotRequired[Sequence[str]]
     DefaultPolicyType: NotRequired[DefaultPoliciesTypeValuesType]
+    PolicyClass: NotRequired[Literal["MULTI_AVAILABILITY_ZONE_POLICY"]]
 
 
 class LifecyclePolicySummaryTypeDef(TypedDict):
@@ -206,6 +217,7 @@ class LifecyclePolicySummaryTypeDef(TypedDict):
     Tags: NotRequired[dict[str, str]]
     PolicyType: NotRequired[PolicyTypeValuesType]
     DefaultPolicy: NotRequired[bool]
+    PolicyClass: NotRequired[Literal["MULTI_AVAILABILITY_ZONE_POLICY"]]
 
 
 class GetLifecyclePolicyRequestTypeDef(TypedDict):
@@ -246,6 +258,16 @@ class UntagResourceRequestTypeDef(TypedDict):
 
 class ArchiveRetainRuleTypeDef(TypedDict):
     RetentionArchiveTier: RetentionArchiveTierTypeDef
+
+
+class CrossRegionCopyConfigurationOutputTypeDef(TypedDict):
+    CopyInterval: NotRequired[CopyIntervalTypeDef]
+    Destinations: NotRequired[list[CrossRegionCopyTargetTypeDef]]
+
+
+class CrossRegionCopyConfigurationTypeDef(TypedDict):
+    CopyInterval: NotRequired[CopyIntervalTypeDef]
+    Destinations: NotRequired[Sequence[CrossRegionCopyTargetTypeDef]]
 
 
 class CreateLifecyclePolicyResponseTypeDef(TypedDict):
@@ -341,6 +363,11 @@ class ArchiveRuleTypeDef(TypedDict):
     RetainRule: ArchiveRetainRuleTypeDef
 
 
+CrossRegionCopyConfigurationUnionTypeDef = Union[
+    CrossRegionCopyConfigurationTypeDef, CrossRegionCopyConfigurationOutputTypeDef
+]
+
+
 class ActionOutputTypeDef(TypedDict):
     Name: str
     CrossRegionCopy: list[CrossRegionCopyActionTypeDef]
@@ -397,6 +424,7 @@ class PolicyDetailsOutputTypeDef(TypedDict):
     RetainInterval: NotRequired[int]
     CopyTags: NotRequired[bool]
     CrossRegionCopyTargets: NotRequired[list[CrossRegionCopyTargetTypeDef]]
+    CrossRegionCopyConfiguration: NotRequired[CrossRegionCopyConfigurationOutputTypeDef]
     ExtendDeletion: NotRequired[bool]
     Exclusions: NotRequired[ExclusionsOutputTypeDef]
 
@@ -416,6 +444,7 @@ class PolicyDetailsTypeDef(TypedDict):
     RetainInterval: NotRequired[int]
     CopyTags: NotRequired[bool]
     CrossRegionCopyTargets: NotRequired[Sequence[CrossRegionCopyTargetTypeDef]]
+    CrossRegionCopyConfiguration: NotRequired[CrossRegionCopyConfigurationTypeDef]
     ExtendDeletion: NotRequired[bool]
     Exclusions: NotRequired[ExclusionsTypeDef]
 
@@ -432,6 +461,7 @@ class LifecyclePolicyTypeDef(TypedDict):
     Tags: NotRequired[dict[str, str]]
     PolicyArn: NotRequired[str]
     DefaultPolicy: NotRequired[bool]
+    PolicyClass: NotRequired[Literal["MULTI_AVAILABILITY_ZONE_POLICY"]]
 
 
 PolicyDetailsUnionTypeDef = Union[PolicyDetailsTypeDef, PolicyDetailsOutputTypeDef]
@@ -449,11 +479,13 @@ class CreateLifecyclePolicyRequestTypeDef(TypedDict):
     PolicyDetails: NotRequired[PolicyDetailsUnionTypeDef]
     Tags: NotRequired[Mapping[str, str]]
     DefaultPolicy: NotRequired[DefaultPolicyTypeValuesType]
+    PolicyClass: NotRequired[Literal["MULTI_AVAILABILITY_ZONE_POLICY"]]
     CreateInterval: NotRequired[int]
     RetainInterval: NotRequired[int]
     CopyTags: NotRequired[bool]
     ExtendDeletion: NotRequired[bool]
     CrossRegionCopyTargets: NotRequired[Sequence[CrossRegionCopyTargetTypeDef]]
+    CrossRegionCopyConfiguration: NotRequired[CrossRegionCopyConfigurationUnionTypeDef]
     Exclusions: NotRequired[ExclusionsUnionTypeDef]
 
 
@@ -468,4 +500,5 @@ class UpdateLifecyclePolicyRequestTypeDef(TypedDict):
     CopyTags: NotRequired[bool]
     ExtendDeletion: NotRequired[bool]
     CrossRegionCopyTargets: NotRequired[Sequence[CrossRegionCopyTargetTypeDef]]
+    CrossRegionCopyConfiguration: NotRequired[CrossRegionCopyConfigurationUnionTypeDef]
     Exclusions: NotRequired[ExclusionsUnionTypeDef]

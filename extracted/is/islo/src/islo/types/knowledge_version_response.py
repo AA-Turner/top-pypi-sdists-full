@@ -10,14 +10,20 @@ from .knowledge_link_response import KnowledgeLinkResponse
 
 
 class KnowledgeVersionResponse(UniversalBaseModel):
-    id: str
-    version_number: int
-    level: KnowledgeLevel
-    format: str
-    body: str
-    metadata: typing.Dict[str, typing.Any]
-    links: typing.List[KnowledgeLinkResponse]
+    body: str = pydantic.Field()
+    """
+    Text content; empty for image, video, audio, document, and HTML resources. Use the content endpoint for files.
+    """
+
+    byte_size: typing.Optional[int] = None
     content_hash: str
     created_at: dt.datetime
+    format: str
+    id: str
+    level: KnowledgeLevel
+    links: typing.List[KnowledgeLinkResponse]
+    metadata: typing.Dict[str, typing.Any]
+    type: KnowledgeLevel
+    version_number: int
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)

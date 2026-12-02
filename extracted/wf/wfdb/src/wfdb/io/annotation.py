@@ -8,7 +8,8 @@ import pandas as pd
 
 from wfdb.io import _header, download, record, util
 from wfdb.io._cloud import check_cloud_write, is_cloud_path, staged_cloud_write
-from wfdb.io._coreio import _fsspec_open
+from wfdb.io._coreio import _fsspec_open, warn_deprecated_pn_dir
+from wfdb.io._deprecation import deprecated_legacy_name
 from wfdb.io.archive import WFDBArchive, is_archive_path
 
 
@@ -27,7 +28,7 @@ class Annotation:
     annotation as specified by:
     https://www.physionet.org/physiotools/wag/annot-5.htm
 
-    Call `show_ann_labels()` to see the list of standard annotation codes. Any
+    Call `show_annotation_labels()` to see the standard annotation codes. Any
     text used to label annotations that are not one of these codes should go in
     the 'aux_note' field rather than the 'sym' field.
 
@@ -119,26 +120,46 @@ class Annotation:
     sample : ndarray
         A numpy array containing the annotation locations in samples relative to
         the beginning of the record.
+    sample_indices : ndarray
+        Readable alias for ``sample``. These are positions, not signal values.
     symbol : list, numpy array, optional
         The symbols used to display the annotation labels. List or numpy array.
         If this field is present, `label_store` must not be present.
+    symbols : list, numpy array, optional
+        Readable alias for ``symbol``.
     subtype : ndarray, optional
         A numpy array containing the marked class/category of each annotation.
+    subtypes : ndarray, optional
+        Readable alias for ``subtype``.
     chan : ndarray, optional
         A numpy array containing the signal channel associated with each
         annotation.
+    channels : ndarray, optional
+        Readable alias for ``chan``. Both names refer to the same array. The
+        new name accepts a one-dimensional NumPy array of whole numbers from
+        0 through 255, or ``None``.
     num : ndarray, optional
         A numpy array containing the labelled annotation number for each
         annotation.
+    numbers : ndarray, optional
+        Readable alias for ``num``.
     aux_note : list, optional
         A list containing the auxiliary information string (or None for
         annotations without notes) for each annotation.
+    notes : list, optional
+        Readable alias for ``aux_note``.
     fs : int, float, optional
         The sampling frequency of the record.
     label_store : ndarray, optional
         The integer value used to store/encode each annotation label
+    label_codes : ndarray, optional
+        Readable alias for ``label_store``.
     description : list, optional
         A list containing the descriptive string of each annotation label.
+    descriptions : list, optional
+        Readable alias for ``description``.
+    n_annotations : int
+        Current number of annotations, computed from ``sample``.
     custom_labels : pandas dataframe, optional
         The custom annotation labels defined in the annotation file. Maps
         the relationship between the three label fields. The data type is a
@@ -150,10 +171,12 @@ class Annotation:
 
     Examples
     --------
+    >>> import numpy as np
     >>> import wfdb
     >>> ann1 = wfdb.Annotation(record_name='rec1', extension='atr',
-    ...                        sample=[10, 20, 400], symbol=['N', 'N', '['],
-    ...                        aux_note=[None, None, 'Serious Vfib'])
+    ...                        sample_indices=np.array([10, 20, 400]),
+    ...                        symbols=['N', 'N', '['],
+    ...                        notes=[None, None, 'Serious Vfib'])
 
     """
 
@@ -161,7 +184,7 @@ class Annotation:
         self,
         record_name,
         extension,
-        sample,
+        sample=None,
         symbol=None,
         subtype=None,
         chan=None,
@@ -172,7 +195,31 @@ class Annotation:
         description=None,
         custom_labels=None,
         contained_labels=None,
+        *,
+        sample_indices=None,
+        symbols=None,
+        subtypes=None,
+        channels=None,
+        numbers=None,
+        notes=None,
+        label_codes=None,
+        descriptions=None,
     ):
+        aliases = (
+            ("sample", sample, "sample_indices", sample_indices),
+            ("symbol", symbol, "symbols", symbols),
+            ("subtype", subtype, "subtypes", subtypes),
+            ("chan", chan, "channels", channels),
+            ("num", num, "numbers", numbers),
+            ("aux_note", aux_note, "notes", notes),
+            ("label_store", label_store, "label_codes", label_codes),
+            ("description", description, "descriptions", descriptions),
+        )
+        for old_name, old_value, new_name, new_value in aliases:
+            if old_value is not None and new_value is not None:
+                raise TypeError(f"cannot specify both {old_name} and {new_name}")
+        if sample is None and sample_indices is None:
+            raise TypeError("missing required argument: sample or sample_indices")
         self.record_name = record_name
         self.extension = extension
 
@@ -191,9 +238,133 @@ class Annotation:
         self.custom_labels = custom_labels
         self.contained_labels = contained_labels
 
+        for _, _, new_name, new_value in aliases:
+            if new_value is not None:
+                setattr(self, new_name, new_value)
+
         self.ann_len = len(self.sample)
 
         # __label_map__: (storevalue, symbol, description) hidden attribute
+
+    def _set_checked_alias(self, legacy_name, alias_name, value):
+        """Set a new spelling, preserving the legacy field if validation fails."""
+        if (
+            legacy_name in {"sample", "subtype", "num", "label_store"}
+            and isinstance(value, np.ndarray)
+            and value.dtype.kind == "O"
+            and any(isinstance(item, (bool, np.bool_)) for item in value)
+        ):
+            raise TypeError(f"{alias_name} must contain whole numbers")
+        previous = getattr(self, legacy_name)
+        checked_value = value
+        if legacy_name in {"symbol", "description"} and isinstance(
+            value, (list, np.ndarray)
+        ):
+            # Raw label codes can have symbols or descriptions that the reader
+            # cannot map. The writer accepts these missing values when codes
+            # are present, so validate only the known labels here.
+            if any(_is_missing_label(item) for item in value):
+                checked_value = [item for item in value if not _is_missing_label(item)]
+        setattr(self, legacy_name, checked_value)
+        if value is not None:
+            try:
+                self.check_field(legacy_name)
+            except (TypeError, ValueError) as exc:
+                setattr(self, legacy_name, previous)
+                raise type(exc)(f"{alias_name}: {exc}") from exc
+        setattr(self, legacy_name, value)
+
+    @property
+    def sample_indices(self):
+        """Return annotation positions in samples, also available as ``sample``."""
+        return self.sample
+
+    @sample_indices.setter
+    def sample_indices(self, value):
+        if value is None:
+            raise TypeError("sample_indices must be a one-dimensional NumPy array")
+        self._set_checked_alias("sample", "sample_indices", value)
+        self.ann_len = len(self.sample)
+
+    @property
+    def symbols(self):
+        """Return annotation label symbols, also available as ``symbol``."""
+        return self.symbol
+
+    @symbols.setter
+    def symbols(self, value):
+        self._set_checked_alias("symbol", "symbols", value)
+
+    @property
+    def subtypes(self):
+        """Return annotation subtypes, also available as ``subtype``."""
+        return self.subtype
+
+    @subtypes.setter
+    def subtypes(self, value):
+        self._set_checked_alias("subtype", "subtypes", value)
+
+    @property
+    def channels(self):
+        """Return the per-annotation channel array, also available as ``chan``."""
+        return self.chan
+
+    @channels.setter
+    def channels(self, value):
+        if value is not None:
+            if not isinstance(value, np.ndarray) or value.ndim != 1:
+                raise TypeError("channels must be a one-dimensional NumPy array")
+            if value.dtype.kind not in "iufO":
+                raise TypeError("channels must contain whole numbers")
+            if value.dtype.kind == "O" and any(
+                isinstance(item, (bool, np.bool_)) for item in value
+            ):
+                raise TypeError("channels must contain whole numbers")
+            _check_whole_numbers(value, "channels")
+            if len(value) and (min(value) < 0 or max(value) > 255):
+                raise ValueError("channels must contain values from 0 through 255")
+        self.chan = value
+
+    @property
+    def numbers(self):
+        """Return annotation numbers, also available as ``num``."""
+        return self.num
+
+    @numbers.setter
+    def numbers(self, value):
+        self._set_checked_alias("num", "numbers", value)
+
+    @property
+    def notes(self):
+        """Return auxiliary notes, also available as ``aux_note``."""
+        return self.aux_note
+
+    @notes.setter
+    def notes(self, value):
+        self._set_checked_alias("aux_note", "notes", value)
+
+    @property
+    def label_codes(self):
+        """Return encoded annotation labels, also available as ``label_store``."""
+        return self.label_store
+
+    @label_codes.setter
+    def label_codes(self, value):
+        self._set_checked_alias("label_store", "label_codes", value)
+
+    @property
+    def descriptions(self):
+        """Return annotation label descriptions, also available as ``description``."""
+        return self.description
+
+    @descriptions.setter
+    def descriptions(self, value):
+        self._set_checked_alias("description", "descriptions", value)
+
+    @property
+    def n_annotations(self):
+        """Return the current number of annotation sample positions."""
+        return len(self.sample)
 
     def __eq__(self, other):
         """Equal comparison operator for objects of this type.
@@ -288,6 +459,31 @@ class Annotation:
         if self.contained_labels is not None:
             self.get_contained_labels()
 
+    def write(self, path: str | os.PathLike[str], *, write_fs: bool = True) -> None:
+        """Write this annotation to a destination filename.
+
+        This uses :func:`write_annotations` and leaves this object unchanged.
+        The path must include the annotator extension, such as ``"100.atr"``.
+        An empty annotation writes no events but can still store its sampling
+        frequency and custom label definitions.
+        The legacy ``wrann`` method retains its existing signature.
+
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Complete local or supported cloud annotation filename.
+        write_fs : bool, optional
+            Store this annotation's sampling frequency if available. Defaults
+            to True, as in ``write_annotations``; ``wrann`` defaults to False.
+
+        Returns
+        -------
+        None
+
+        """
+        write_annotations(path, self, write_fs=write_fs)
+
+    @deprecated_legacy_name("Annotation.wrann", "Annotation.write")
     def wrann(self, write_fs=False, write_dir=""):
         """Write a WFDB annotation file from this object.
 
@@ -303,6 +499,8 @@ class Annotation:
         N/A
 
         """
+        check_cloud_write(write_dir)
+
         # A read may contain raw codes without a known symbol or description.
         # Resolve each available label before falling back to its raw code.
         if self.label_store is not None:
@@ -369,16 +567,13 @@ class Annotation:
 
         for field in ["record_name", "extension"]:
             if getattr(self, field) is None:
-                raise Exception(
-                    "Missing required field for writing annotation file: ",
-                    field,
-                )
+                raise ValueError(f"The {field} field is required to write annotations")
 
         present_label_fields = self.get_label_fields()
-        if not present_label_fields:
-            raise Exception(
-                "At least one annotation label field is required to write the annotation: ",
-                ann_label_fields,
+        if not present_label_fields and len(self.sample):
+            raise ValueError(
+                "A non-empty annotation needs at least one label field: "
+                "label_store, symbol, or description"
             )
 
         # Check the validity of individual fields
@@ -392,6 +587,10 @@ class Annotation:
 
         # Check the cohesion of fields
         self.check_field_cohesion(present_label_fields)
+
+        if len(self.sample) == 0:
+            self.wr_ann_file(write_fs=write_fs, write_dir=write_dir)
+            return
 
         # Calculate the label_store field if necessary
         if "label_store" not in present_label_fields:
@@ -468,21 +667,18 @@ class Annotation:
         item = getattr(self, field)
 
         if not isinstance(item, ALLOWED_TYPES[field]):
-            raise TypeError(
-                "The " + field + " field must be one of the following types:",
-                ALLOWED_TYPES[field],
-            )
+            raise TypeError(f"The {field} field must be {_FIELD_TYPE_NAMES[field]}")
 
-        # Numerical integer annotation fields: sample, label_store, sub,
-        # chan, num
-        if ALLOWED_TYPES[field] == (np.ndarray):
-            record.check_np_array(
-                item=item,
-                field_name=field,
-                ndim=1,
-                parent_class=np.integer,
-                channel_num=None,
-            )
+        # Numerical annotation fields: sample, label_store, subtype, chan, num.
+        # Whole-number floats (for example, the output of a detector) and
+        # object arrays of numbers are accepted, as the writer converts them
+        # to integers. Any other value would be truncated when written.
+        if ALLOWED_TYPES[field] == (np.ndarray,):
+            if item.ndim != 1:
+                raise TypeError(f"The {field} field must be {_FIELD_TYPE_NAMES[field]}")
+            if item.dtype.kind not in "iufO":
+                raise TypeError(f"The {field} field must contain integers")
+            _check_whole_numbers(item, field)
 
         # Field specific checks
         if field == "record_name":
@@ -659,67 +855,49 @@ class Annotation:
                         )
 
         elif field == "sample":
-            # Sample numbers may be stored as floats (for example, the
-            # output of a detector), as long as they are whole numbers.
-            # NaN and infinity are rejected before rounding, so that no
-            # floating-point exception is raised for them.
-            if np.issubdtype(self.sample.dtype, np.floating):
-                if not np.all(np.isfinite(self.sample)) or np.any(
-                    self.sample != np.round(self.sample)
-                ):
-                    raise ValueError(
-                        "The 'sample' field must only contain whole numbers"
-                    )
-            # Object arrays may hold any type of number. Check that
-            # converting them to integers does not change any value.
-            elif self.sample.dtype == object:
-                try:
-                    int_sample = self.sample.astype(np.int64)
-                except (TypeError, ValueError, OverflowError):
-                    raise ValueError(
-                        "The 'sample' field must only contain whole numbers"
-                    ) from None
-                if np.any(int_sample != self.sample):
-                    raise ValueError(
-                        "The 'sample' field must only contain whole numbers"
-                    )
-            if len(self.sample) == 1:
-                sampdiffs = np.array([self.sample[0]])
-            elif len(self.sample) > 1:
-                sampdiffs = np.concatenate(([self.sample[0]], np.diff(self.sample)))
-            else:
+            if len(self.sample) == 0:
+                return
+            # Larger sample numbers would lose precision as floats, and would
+            # need millions of SKIP elements (one per 2**31 - 1 samples).
+            if max(self.sample) >= MAX_ANNOTATION_SAMPLE:
                 raise ValueError(
-                    "The 'sample' field must be a numpy array with length greater than 0"
+                    "The 'sample' field must only contain values below 2**53"
                 )
             if min(self.sample) < 0:
                 raise ValueError(
                     "The 'sample' field must only contain non-negative integers"
                 )
+            # Signed integers, so that differences of unsigned values cannot
+            # wrap around
+            sample = self.sample.astype(np.int64)
+            sampdiffs = np.diff(sample, prepend=0)
             if min(sampdiffs) < 0:
                 raise ValueError(
                     "The 'sample' field must contain monotonically increasing sample numbers"
                 )
 
         elif field == "label_store":
-            if min(item) < 1 or max(item) > 49:
+            if len(item) and (min(item) < 1 or max(item) > 49):
                 raise ValueError("The label_store values must be between 1 and 49")
 
         # The C WFDB library stores num/sub/chan as chars.
         elif field == "subtype":
             # signed character
-            if min(self.subtype) < -128 or max(self.subtype) > 127:
+            if len(self.subtype) and (
+                min(self.subtype) < -128 or max(self.subtype) > 127
+            ):
                 raise ValueError(
                     "The 'subtype' field must only contain integers from -128 to 127"
                 )
         elif field == "chan":
             # un_signed character
-            if min(self.chan) < 0 or max(self.chan) > 255:
+            if len(self.chan) and (min(self.chan) < 0 or max(self.chan) > 255):
                 raise ValueError(
                     "The 'chan' field must only contain non-negative integers up to 255"
                 )
         elif field == "num":
             # signed character
-            if min(self.num) < 0 or max(self.num) > 127:
+            if len(self.num) and (min(self.num) < 0 or max(self.num) > 127):
                 raise ValueError(
                     "The 'num' field must only contain non-negative integers up to 127"
                 )
@@ -774,7 +952,7 @@ class Annotation:
                             "\nThe "
                             + field
                             + " field contains elements not encoded in the stardard WFDB annotation labels, or this object's custom_labels field",
-                            "- To see the standard WFDB annotation labels, call: show_ann_labels()",
+                            "- To see the standard WFDB annotation labels, call: show_annotation_labels()",
                             "- To transfer non-encoded symbol items into the aux_note field, call: self.sym_to_aux()",
                             "- To define custom labels, set the custom_labels field as a list of tuple triplets with format: (label_store, symbol, description)",
                         ]
@@ -1278,6 +1456,9 @@ class Annotation:
             All of the bytes to be written to the annotation file.
 
         """
+        if len(self.sample) == 0:
+            return np.array([], dtype="u1")
+
         # The difference sample to write. Sample numbers stored as floats
         # have been checked to be whole numbers.
         sample = self.sample.astype(np.int64)
@@ -1797,10 +1978,10 @@ def field2bytes(field, value, typecodes):
         #  - Bytes 2-3 contain the high 16 bits of the sample difference
         #  - Bytes 4-5 contain the low 16 bits of the sample difference
         # If the total difference exceeds 2**31 - 1, multiple skips must
-        # be used.
-        while sd > 1023:
-            n = min(sd, 0x7FFFFFFF)
-            data_bytes += [
+        # be used. The full-size skips are identical, so they are repeated
+        # rather than built one at a time.
+        def skip_bytes(n):
+            return [
                 0,
                 59 << 2,
                 (n >> 16) & 255,
@@ -1808,7 +1989,14 @@ def field2bytes(field, value, typecodes):
                 (n >> 0) & 255,
                 (n >> 8) & 255,
             ]
-            sd -= n
+
+        sd = int(sd)
+        if sd > 1023:
+            n_full, sd = divmod(sd, 0x7FFFFFFF)
+            data_bytes += skip_bytes(0x7FFFFFFF) * n_full
+            if sd > 1023:
+                data_bytes += skip_bytes(sd)
+                sd = 0
 
         # Annotation type itself is stored as a single word:
         #  - bits 0 to 9 store the sample difference (0 to 1023)
@@ -1850,8 +2038,9 @@ def write_annotations(
 
     The source object is not changed. This writes a local file or a supported
     cloud URI; ``physionet://`` destinations and ``.wfdb`` archives are not
-    supported. The legacy ``wrann`` function and ``Annotation.wrann`` method
-    keep their existing signatures and behavior.
+    supported. Empty annotations are valid and can still store sampling
+    frequency and custom label definitions. The legacy ``wrann`` function and
+    ``Annotation.wrann`` method keep their existing signatures.
 
     Parameters
     ----------
@@ -2040,7 +2229,7 @@ def wrann(
     annotation.wrann(write_fs=True, write_dir=write_dir)
 
 
-def show_ann_labels():
+def show_annotation_labels():
     """Display the standard WFDB annotation label mapping.
 
     Parameters
@@ -2053,14 +2242,23 @@ def show_ann_labels():
 
     Examples
     --------
-    >>> from wfdb import show_ann_labels
-    >>> show_ann_labels()
+    >>> from wfdb import show_annotation_labels
+    >>> show_annotation_labels()
 
     """
     print(ann_label_table)
 
 
-def show_ann_classes():
+@deprecated_legacy_name("show_ann_labels", "show_annotation_labels")
+def show_ann_labels():
+    """Display the standard WFDB annotation label mapping.
+
+    Deprecated legacy name for :func:`show_annotation_labels`.
+    """
+    show_annotation_labels()
+
+
+def show_annotation_classes():
     """Display the standard WFDB annotation classes.
 
     Parameters
@@ -2073,11 +2271,20 @@ def show_ann_classes():
 
     Examples
     --------
-    >>> from wfdb import show_ann_classes
-    >>> show_ann_classes()
+    >>> from wfdb import show_annotation_classes
+    >>> show_annotation_classes()
 
     """
     print(ann_class_table)
+
+
+@deprecated_legacy_name("show_ann_classes", "show_annotation_classes")
+def show_ann_classes():
+    """Display the standard WFDB annotation classes.
+
+    Deprecated legacy name for :func:`show_annotation_classes`.
+    """
+    show_annotation_classes()
 
 
 _NON_ANNOTATION_EXTENSIONS = {".hea", ".dat", ".mat", ".csv", ".edf", ".wav"}
@@ -2098,6 +2305,7 @@ def _split_annotation_filename(path: str) -> tuple[str, str]:
     return stem, extension[1:]
 
 
+@warn_deprecated_pn_dir
 def read_annotations(
     path: str | os.PathLike[str],
     *,
@@ -2117,8 +2325,8 @@ def read_annotations(
     Parameters
     ----------
     path : str or os.PathLike
-        Local annotation filename, supported cloud or ``physionet://`` URI,
-        or local ``.wfdb`` archive path. A record stem is also accepted when
+        Local annotation filename, HTTP URL, supported cloud or ``physionet://`` URI,
+        or ``.wfdb`` archive path or URI. A record stem is also accepted when
         ``annotator`` is supplied.
     annotator : str, optional
         Annotation extension, such as ``"atr"``. Required for an archive or
@@ -2205,6 +2413,8 @@ def read_annotations(
 
 
 # todo: return as df option?
+@deprecated_legacy_name("rdann", "read_annotations")
+@warn_deprecated_pn_dir
 def rdann(
     record_name,
     extension,
@@ -2944,6 +3154,187 @@ def rm_last(*args):
     return
 
 
+def merge_annotations(
+    first: Annotation,
+    second: Annotation,
+    *,
+    start: int = 0,
+    stop: int | None = None,
+) -> Annotation:
+    """Combine two annotations in a selected sample range.
+
+    Samples from both inputs in ``[start, stop)`` are sorted together. Equal
+    sample numbers retain their original order, with entries from ``first``
+    before entries from ``second``. Duplicates are retained. The inputs are
+    unchanged and no file is written. Use ``Annotation.write`` to save the
+    result. The legacy ``mrgann`` interface is unchanged.
+
+    Both inputs must describe the same record and sampling frequency when
+    those fields are set. They must have compatible label fields and custom
+    label definitions, so labels cannot silently change meaning. When one
+    input lacks numeric label codes, known symbols or descriptions are used
+    to fill them in.
+    Optional channel, number, subtype, and note fields that are absent from
+    one input use their WFDB defaults in the result.
+
+    Parameters
+    ----------
+    first, second : Annotation
+        Annotations to combine. The result uses the first annotation's
+        extension, or the second's if the first has none.
+    start : int, optional
+        First sample number to include, default 0.
+    stop : int, optional
+        Exclusive final sample number. If None, include all later samples.
+
+    Returns
+    -------
+    Annotation
+        A new annotation containing the selected entries from both inputs.
+
+    """
+    if not isinstance(first, Annotation) or not isinstance(second, Annotation):
+        raise TypeError("first and second must be Annotation objects")
+    record._check_new_read_range(start, stop)
+
+    for field in ("record_name", "fs"):
+        left, right = getattr(first, field), getattr(second, field)
+        if left is not None and right is not None and left != right:
+            raise ValueError(f"first and second have different {field} values")
+
+    left_labels = {
+        field for field in ann_label_fields if getattr(first, field) is not None
+    }
+    right_labels = {
+        field for field in ann_label_fields if getattr(second, field) is not None
+    }
+    if (
+        not left_labels
+        or not right_labels
+        or left_labels.symmetric_difference(right_labels) - {"label_store"}
+        or not (left_labels & right_labels)
+    ):
+        raise ValueError("first and second must have compatible label fields")
+
+    def normalized_custom_labels(annotation):
+        if annotation.custom_labels is None:
+            return None
+        temporary = copy.copy(annotation)
+        temporary.custom_labels = copy.deepcopy(annotation.custom_labels)
+        temporary.standardize_custom_labels()
+        return tuple(
+            sorted(
+                (int(row.label_store), row.symbol, row.description)
+                for row in temporary.custom_labels.itertuples(index=False)
+            )
+        )
+
+    left_custom = normalized_custom_labels(first)
+    right_custom = normalized_custom_labels(second)
+    if left_custom != right_custom:
+        raise ValueError("first and second must have the same custom labels")
+
+    label_codes = None
+    if left_labels != right_labels:
+        label_map = ann_label_table.copy()
+        if left_custom is not None:
+            for code, symbol, description in left_custom:
+                label_map.loc[code] = (code, symbol, description)
+        label_codes = {
+            field: dict(zip(label_map[field], label_map["label_store"]))
+            for field in ("symbol", "description")
+        }
+        if left_custom is not None:
+            for code, symbol, description in left_custom:
+                label_codes["symbol"][symbol] = code
+                label_codes["description"][description] = code
+
+    selections = []
+    for annotation in (first, second):
+        samples = np.asarray(annotation.sample)
+        if samples.size == 0:
+            samples = samples.astype(np.int64)
+        if samples.ndim != 1 or not np.issubdtype(samples.dtype, np.integer):
+            raise TypeError("annotation samples must be a 1D integer array")
+        if np.any(samples < 0):
+            raise ValueError("annotation samples must be non-negative")
+        if samples.size and np.max(samples) > np.iinfo(np.int64).max:
+            raise ValueError("annotation samples exceed the supported range")
+        samples = samples.astype(np.int64, copy=False)
+        for field in (*ann_label_fields, "subtype", "chan", "num", "aux_note"):
+            values = getattr(annotation, field)
+            if values is not None and (
+                np.ndim(values) != 1 or len(values) != len(samples)
+            ):
+                raise ValueError(f"{field} must have one value per annotation")
+            if values is not None and field in (
+                "label_store",
+                "subtype",
+                "chan",
+                "num",
+            ):
+                array = np.asarray(values)
+                if array.size and not np.issubdtype(array.dtype, np.integer):
+                    raise TypeError(f"{field} must contain integers")
+        selected = samples >= start
+        if stop is not None:
+            selected &= samples < stop
+        selections.append((samples, np.flatnonzero(selected)))
+
+    samples = np.concatenate([values[indices] for values, indices in selections])
+    order = np.argsort(samples, kind="stable")
+    samples = samples[order]
+
+    fields = {}
+    for field in (*ann_label_fields, "subtype", "chan", "num", "aux_note"):
+        left, right = getattr(first, field), getattr(second, field)
+        if left is None and right is None:
+            fields[field] = None
+            continue
+        numeric = field in ("label_store", "subtype", "chan", "num")
+        default = 0 if numeric else ""
+        selected_values = []
+        for annotation, values, (_, indices) in zip(
+            (first, second), (left, right), selections
+        ):
+            if values is None:
+                if field == "label_store":
+                    for index in indices:
+                        for source_field in ("symbol", "description"):
+                            source = getattr(annotation, source_field)
+                            if (
+                                source is not None
+                                and source[index] in label_codes[source_field]
+                            ):
+                                selected_values.append(
+                                    label_codes[source_field][source[index]]
+                                )
+                                break
+                        else:
+                            raise ValueError(
+                                "Cannot derive label_store from the available labels"
+                            )
+                else:
+                    selected_values.extend([default] * len(indices))
+            elif numeric:
+                selected_values.extend(np.asarray(values)[indices].tolist())
+            else:
+                selected_values.extend(values[index] for index in indices)
+        selected_values = [selected_values[index] for index in order]
+        fields[field] = (
+            np.asarray(selected_values, dtype=np.int64) if numeric else selected_values
+        )
+
+    return Annotation(
+        record_name=first.record_name or second.record_name,
+        extension=first.extension or second.extension,
+        sample=samples,
+        fs=first.fs if first.fs is not None else second.fs,
+        custom_labels=copy.deepcopy(first.custom_labels),
+        **fields,
+    )
+
+
 def mrgann(
     ann_file1,
     ann_file2,
@@ -2956,12 +3347,13 @@ def mrgann(
     record_only=True,
     verbose=False,
 ):
-    """Merge two annotation files of a record into a third annotation file.
+    """Merge two annotation files, returning an Annotation by default.
 
     This function reads a pair of annotation files (specified by `ann_file1` and
-    `ann_file2`) for the specified record and writes a third annotation file (specified
-    by `out_file_name`) for the same record. The header (.hea) file should be included
-    in the same directory as each annotation file so that the sampling rate can be read.
+    `ann_file2`) for the specified record. Set `record_only=False` to write a
+    third annotation file at `out_file_name`. The header (.hea) file should be
+    included in the same directory as each annotation file so that the sampling
+    rate can be read.
     Typical applications of `mrgann` include combining annotation files that apply to
     different signals within a multi-signal record, and replacing a segment of an
     annotation file with annotations from another file. For example, setting
@@ -2973,11 +3365,11 @@ def mrgann(
 
     Parameters
     ----------
-    ann_file1 : string
+    ann_file1 : str or os.PathLike
         The file path of the first annotation file (with extension included).
-    ann_file2 : string
+    ann_file2 : str or os.PathLike
         The file path of the second annotation file (with extension included).
-    out_file_name : string
+    out_file_name : str or os.PathLike
         The name of the output file name (with extension included). The
         default is 'merged_ann.atr'.
     merge_method : string, optional
@@ -3024,8 +3416,13 @@ def mrgann(
         output. Else, create the WFDB-formatted annotation file.
 
     """
-    ann1 = rdann(ann_file1.split(".")[0], ann_file1.split(".")[1])
-    ann2 = rdann(ann_file2.split(".")[0], ann_file2.split(".")[1])
+    first_stem, first_extension = _split_annotation_filename(os.fspath(ann_file1))
+    second_stem, second_extension = _split_annotation_filename(os.fspath(ann_file2))
+    output_stem, output_extension = _split_annotation_filename(os.fspath(out_file_name))
+    output_dir, output_record = os.path.split(output_stem)
+
+    ann1 = rdann(first_stem, first_extension)
+    ann2 = rdann(second_stem, second_extension)
     if ann1.fs != ann2.fs:
         raise Exception(
             "Annotation sample rates do not match up: samples "
@@ -3243,8 +3640,8 @@ def mrgann(
         if verbose:
             print("Returning Annotation object")
         return Annotation(
-            record_name=out_file_name.split(".")[0],
-            extension=out_file_name.split(".")[1],
+            record_name=output_record,
+            extension=output_extension,
             sample=both_sample,
             symbol=ann_attr["symbol"],
             subtype=ann_attr["subtype"],
@@ -3258,8 +3655,8 @@ def mrgann(
         if verbose:
             print(f"Creating annotation file called: {out_file_name}")
         wrann(
-            out_file_name.split(".")[0],
-            out_file_name.split(".")[1],
+            output_record,
+            output_extension,
             sample=both_sample,
             symbol=ann_attr["symbol"],
             subtype=ann_attr["subtype"],
@@ -3268,6 +3665,7 @@ def mrgann(
             aux_note=ann_attr["aux_note"],
             label_store=ann_attr["label_store"],
             fs=ann1.fs,
+            write_dir=output_dir,
         )
 
 
@@ -3354,6 +3752,52 @@ ALLOWED_TYPES = {
     "description": (list, np.ndarray),
     "custom_labels": (pd.DataFrame, list, tuple),
     "contained_labels": (pd.DataFrame, list, tuple),
+}
+
+
+# Sample numbers written to annotation files must be below this. Above it,
+# float64 cannot represent every integer, and a file would need millions of
+# SKIP elements, each covering at most 2**31 - 1 samples.
+MAX_ANNOTATION_SAMPLE = 2**53
+
+
+def _check_whole_numbers(values, field):
+    """Raise ValueError unless a numeric array holds only whole numbers.
+
+    NaN and infinity are rejected before rounding, so that no floating-point
+    warning is raised for them. Object arrays may hold any type of number;
+    converting each to a Python integer must not change its value. Range
+    limits are checked separately for each field.
+    """
+    message = f"The '{field}' field must only contain whole numbers"
+    if np.issubdtype(values.dtype, np.floating):
+        if not np.all(np.isfinite(values)) or np.any(values != np.round(values)):
+            raise ValueError(message)
+    elif values.dtype == object:
+        for value in values:
+            try:
+                whole = int(value) == value
+            except (TypeError, ValueError, OverflowError):
+                whole = False
+            if not whole:
+                raise ValueError(message)
+
+
+# How each field's allowed types are described in error messages
+_FIELD_TYPE_NAMES = {
+    "record_name": "a string",
+    "extension": "a string",
+    "sample": "a one-dimensional NumPy array",
+    "symbol": "a list or NumPy array of strings",
+    "subtype": "a one-dimensional NumPy array",
+    "chan": "a one-dimensional NumPy array",
+    "num": "a one-dimensional NumPy array",
+    "aux_note": "a list or NumPy array of strings",
+    "fs": "a number",
+    "label_store": "a one-dimensional NumPy array",
+    "description": "a list or NumPy array of strings",
+    "custom_labels": "a pandas DataFrame, list, or tuple",
+    "contained_labels": "a pandas DataFrame, list, or tuple",
 }
 
 str_types = (str, np.str_)

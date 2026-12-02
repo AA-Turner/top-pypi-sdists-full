@@ -78,7 +78,9 @@ def resource_snapshot():
 
 
 class IdListHTTPFixture:
-    def __init__(self, initial_lists=None, counts=None, host="127.0.0.1", port=0):
+    def __init__(self, initial_lists=None, counts=None, host="127.0.0.1", port=0,
+                 *, poll_interval=0.01):
+        self.poll_interval = poll_interval
         self.lock = threading.RLock()
         self.files = {}
         self.manifest = {}
@@ -274,7 +276,12 @@ class IdListHTTPFixture:
         return Handler
 
     def start(self):
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        # shutdown() waits for serve_forever's next poll when the server is idle.
+        self.thread = threading.Thread(
+            target=self.server.serve_forever,
+            kwargs={"poll_interval": self.poll_interval},
+            daemon=True,
+        )
         self.thread.start()
         return self
 
@@ -298,7 +305,8 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     counts = list(map(int, args.counts.read_text().split())) if args.counts else None
-    with IdListHTTPFixture(counts=counts, host=args.host, port=args.port) as fixture:
+    # Keep the standard polling interval for long-running standalone benchmarks.
+    with IdListHTTPFixture(counts=counts, host=args.host, port=args.port, poll_interval=0.5) as fixture:
         print(json.dumps({"ready": True, "url": fixture.url(""), "pid": os.getpid(),
                           "lists": len(fixture.manifest)}), flush=True)
         threading.Event().wait()

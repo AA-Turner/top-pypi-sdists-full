@@ -1,0 +1,53 @@
+id: formula-without-constant
+language: python
+severity: warning
+message: linearmodels adds no intercept to the formula of a panel or system model, where statsmodels and R add one, and $F has no 1 term. On the wage panel PooledOLS gave exper a coefficient of 0.2184 for "lwage ~ exper" and 0.0338 for "lwage ~ 1 + exper". Write 1 + after the tilde, or - 1 to say that no intercept is meant.
+rule:
+  kind: string
+  pattern: $F
+  all:
+    - not: { has: { kind: interpolation } }
+    - regex: '~'
+    - not: { regex: '[~+]\s*1\s*([+\[\]}"'']|$)|-\s*1\b|[~+]\s*0\s*([+\[\]}"'']|$)|\b([Cc]onst|[Cc]onstant|[Ii]ntercept|ones|cons|_cons)\b|\b(EntityEffects|FixedEffects|TimeEffects)\b|\bC\(' }
+    - not: { inside: { kind: argument_list, has: { kind: keyword_argument, has: { field: name, regex: '^other_effects$' } } } }
+    - any:
+        - { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, inside: { kind: argument_list, inside: { kind: call, matches: { lm-from-formula: { CLASS: { matches: lm-class } } } } } }
+        - { inside: { kind: keyword_argument, has: { field: name, regex: '^formula$' }, inside: { kind: argument_list, inside: { kind: call, matches: { lm-from-formula: { CLASS: { matches: lm-class } } } } } } }
+        - { inside: { kind: pair, inside: { kind: dictionary, nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, inside: { kind: argument_list, inside: { kind: call, matches: { lm-from-formula: { CLASS: { matches: lm-class } } } } } } } }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(PanelOLS|PooledOLS|RandomEffects|BetweenOLS|FamaMacBeth|IV3SLS|IVSystemGMM)$' }, { all: [{ regex: '(^|\.)(SUR)$' }, { matches: from-linearmodels }] }] }
+transform:
+  FIXED:
+    replace:
+      source: $F
+      replace: '^([^~]+~)\s*'
+      by: '${1} 1 + '
+fix: $FIXED
+metadata: { fix: unsafe }
+---
+id: formula-without-constant
+language: python
+severity: warning
+message: linearmodels adds no intercept to a formula with an instrument block in brackets, where it adds one to a formula without the block, and $F has no 1 term. On the mroz data IV2SLS gave educ a coefficient of 0.0769 for "lwage ~ exper + [educ ~ fatheduc + motheduc]" and 0.0664 for "lwage ~ 1 + exper + [educ ~ fatheduc + motheduc]". Write 1 + after the tilde, or - 1 to say that no intercept is meant.
+rule:
+  kind: string
+  pattern: $F
+  all:
+    - not: { has: { kind: interpolation } }
+    - regex: '\[[^\]]*~'
+    - not: { regex: '[~+]\s*1\s*([+\[\]}"'']|$)|-\s*1\b|[~+]\s*0\s*([+\[\]}"'']|$)|\b([Cc]onst|[Cc]onstant|[Ii]ntercept|ones|cons|_cons)\b|\b(EntityEffects|FixedEffects|TimeEffects)\b|\bC\(' }
+    - not: { inside: { kind: argument_list, has: { kind: keyword_argument, has: { field: name, regex: '^other_effects$' } } } }
+    - any:
+        - { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, inside: { kind: argument_list, inside: { kind: call, matches: { lm-from-formula: { CLASS: { matches: lm-class } } } } } }
+        - { inside: { kind: keyword_argument, has: { field: name, regex: '^formula$' }, inside: { kind: argument_list, inside: { kind: call, matches: { lm-from-formula: { CLASS: { matches: lm-class } } } } } } }
+        - { inside: { kind: pair, inside: { kind: dictionary, nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, inside: { kind: argument_list, inside: { kind: call, matches: { lm-from-formula: { CLASS: { matches: lm-class } } } } } } } }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(IVLIML|IVGMMCUE|IVJIVE)$' }, { all: [{ regex: '(^|\.)(OLS|IV2SLS|IVGMM)$' }, { matches: from-linearmodels }] }] }
+transform:
+  FIXED:
+    replace:
+      source: $F
+      replace: '^([^~]+~)\s*'
+      by: '${1} 1 + '
+fix: $FIXED
+metadata: { fix: unsafe }

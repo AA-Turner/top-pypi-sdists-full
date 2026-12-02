@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ... import errors
 from .. import sink as _sink
 from ..sink import HeldClient, SinkKind
 
@@ -43,7 +44,9 @@ class FanOutSink:
             # append_http normalizes, NUL-checks (a bad body becomes a rejected_http op that
             # dead-letters) and scrubs, as write() does.
             client.journal.append_http(method, path, body, blocking=False, best_effort=True)
-        except OutboxFull:
+        except (OutboxFull, errors.ForeignRunWrite):
+            # A run token's hardware write for another run is refused like one without room:
+            # best effort is not the user's data (`Journal._append_locked`).
             return False
         client._after_enqueue()
         return True

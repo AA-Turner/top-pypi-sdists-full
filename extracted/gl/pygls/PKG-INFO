@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pygls
-Version: 2.1.1
+Version: 3.0.0
 Summary: A pythonic generic language server (pronounced like 'pie glass')
 License-Expression: Apache-2.0
 License-File: LICENSE.txt
@@ -8,14 +8,15 @@ Author: Open Law Library
 Author-email: info@openlawlib.org
 Maintainer: Tom BH
 Maintainer-email: tom@tombh.co.uk
-Requires-Python: >=3.9
+Requires-Python: >=3.11
+Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Provides-Extra: ws
 Requires-Dist: attrs (>=24.3.0)
 Requires-Dist: cattrs (>=23.1.2)

@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2023 The Naja authors <https://github.com/najaeda/naja/blob/main/AUTHORS>
+#
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+# najaPythonPropertyTests is a plain C++ executable (not a Python-loaded
+# extension), so unlike naja.so it can't defer Python API symbol
+# resolution to a running interpreter via -undefined dynamic_lookup --
+# it needs a real, fully linked libpython, i.e. @rules_python//python/cc:current_py_cc_libs (matching
+# CMake's default, non-BUILD_NAJA_PYTHON `Python3::Python` linkage for
+# naja_python -- see src/nl/python/naja_wrapping/CMakeLists.txt's
+# if/else). @rules_python//python/cc:current_py_cc_headers (naja_python's own dep, for compiling
+# against Python.h) doesn't provide that; adding @rules_python//python/cc:current_py_cc_libs directly
+# here supplies the missing linkopts at final-link time without needing
+# a second, embed-linked copy of the whole naja_python library.
+
+cc_test(
+    name = "najaPythonPropertyTests",
+    srcs = [
+        "NajaPythonPropertyTest.cpp",
+        "NajaPythonLogTest.cpp",
+        "//src/nl/python/naja_wrapping:PyNaja.cpp",
+    ],
+    # Embedding needs the interpreter's standard library as well as libpython.
+    data = ["@rules_python//python:current_py_toolchain"],
+    env = {"NAJA_TEST_PYTHON_EXECUTABLE": "$(PYTHON3_ROOTPATH)"},
+    toolchains = ["@rules_python//python:current_py_toolchain"],
+    deps = [
+        "//src/core:naja_core",
+        "//src/nl/python/naja_wrapping:naja_python",
+        "@googletest//:gtest_main",
+        "@rules_python//python/cc:current_py_cc_libs",
+    ],
+)
+
+# Run the same raw binding tests against Bazel's extension and hermetic Python.
+[
+    sh_test(
+        name = name,
+        srcs = ["run_binding_tests.sh"],
+        args = [
+            "$(rootpath //src/nl/python/naja_wrapping:naja.so)",
+            "$(rootpath //src/nl/python/naja_wrapping:naja_runtime)",
+            "$(PYTHON3_ROOTPATH)",
+            "test/nl/python/naja_wrapping",
+            pattern,
+        ],
+        toolchains = ["@rules_python//python:current_py_toolchain"],
+        data = glob(["test*.py"]) + [
+            "//src/nl/python/naja_wrapping:naja.so",
+            "//src/nl/python/naja_wrapping:naja_runtime",
+            "//test/nl/formats/verilog:benchmarks",
+            "//test/nl/formats/systemverilog:benchmarks",
+            "//test/nl/formats/liberty:benchmarks",
+            "//test/nl/formats/vhdl:fixtures",
+            "@rules_python//python:current_py_toolchain",
+        ],
+        size = "large",
+    )
+    for name, pattern in [
+        ("naja_python_tests", "test*.py"),
+        ("timing_python_tests", "test_timing_analysis.py"),
+    ]
+]

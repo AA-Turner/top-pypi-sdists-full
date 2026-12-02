@@ -1,0 +1,22 @@
+from typing import Mapping as TypeMap
+
+# historical api identity set 2 keeps pickle globals stable after module splits
+KLegacyApiTwo: TypeMap[str, tuple[str, str]] = {
+    "HoleFeature": ("HoleFeature", "interchange.history"),
+    "ChamferFeature": ("ChamferFeature", "interchange.history"),
+    "ShellFeature": ("ShellFeature", "interchange.history"),
+    "LinearPattern": ("LinearPatternFeature", "interchange.history"),
+    "CirclePattern": ("CircularPatternFeature", "interchange.history"),
+    "RefPlaneFeature": ("ReferencePlaneFeature", "interchange.history"),
+    "DomeFeature": ("DomeFeature", "interchange.history"),
+    "MoveBodyFeature": ("MoveBodyFeature", "interchange.history"),
+    "CombineFeature": ("CombineFeature", "interchange.history"),
+    "ScaleFeature": ("ScaleFeature", "interchange.history"),
+    "NativeFeature": ("NativeFeatureDefinition", "interchange.history"),
+    "FeatureStep": ("FeatureStep", "interchange.history"),
+    "TopologyCounts": ("TopologySummary", "interchange.history"),
+    "DesignBody": ("Body", "interchange.history"),
+    "BrepPayload": ("BrepPayload", "interchange.history"),
+    "AdapterCaps": ("AdapterCapabilities", "interchange.history"),
+    "SurfaceMesh": ("Mesh", "interchange.mesh"),
+}

@@ -1,0 +1,49 @@
+# Project:   scalo
+# File:      deployment/waves.py
+# Purpose:   Shared ArgoCD sync-wave constants (mirrors scalo-rs)
+# Language:  Python
+#
+# License:   Apache-2.0
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+"""ArgoCD sync-wave constants.
+
+Convention for the order in which ArgoCD applies resources during a
+sync. Lower waves run first. Used as the ``argocd.argoproj.io/sync-wave``
+annotation on Application resources.
+
+The numeric values are gaps wide enough that consumer projects can
+slot custom waves (e.g. ``-15`` for "between operators and CRDs",
+``-3`` for "before topics but after CRDs"). Stick to the canonical
+bands where possible -- operators install order is genuinely
+dependency-driven.
+
+Mirrors ``scalo::deployment::waves`` for byte-level
+cross-language parity. The numeric values match.
+"""
+
+WAVE_OPERATORS: int = -20
+"""Operators that must install before everything else (Strimzi, ESO).
+Their CRDs are prerequisites for later waves."""
+
+WAVE_CRDS: int = -10
+"""Custom Resource Definitions that other resources depend on.
+Runs after operators (which often install their own CRDs)."""
+
+WAVE_TOPICS: int = -5
+"""Cross-application Kafka topology: KafkaTopic, KafkaUser, etc."""
+
+WAVE_APPS: int = 0
+"""Application services themselves. The default for Applications without an
+explicit sync wave."""
+
+WAVE_POST: int = 10
+"""Post-deployment work: smoke tests, notification webhooks,
+observability registrations."""
+
+__all__ = [
+    "WAVE_APPS",
+    "WAVE_CRDS",
+    "WAVE_OPERATORS",
+    "WAVE_POST",
+    "WAVE_TOPICS",
+]

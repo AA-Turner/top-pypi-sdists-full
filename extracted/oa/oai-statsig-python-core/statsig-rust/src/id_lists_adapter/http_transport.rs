@@ -13,9 +13,8 @@ use crate::id_lists_adapter::{
     id_list_propagation::downloaded_range,
 };
 use crate::networking::HttpMethod;
-use crate::networking::retry::{
-    PrimaryOutcome, RefreshFailureTracker, RetryPolicy, retryable_state_error,
-};
+use crate::networking::ReadKind;
+use crate::networking::retry::{PrimaryOutcome, RefreshFailureTracker, RetryDecision, RetryPolicy};
 use crate::networking::{
     DEFAULT_CDN_ID_LISTS_MANIFEST_URL_PREFIX, NetworkClient, NetworkError, RequestArgs, Response,
     ResponseData, default_cdn_id_lists_manifest_url, is_default_cdn_id_lists_manifest_url,
@@ -94,6 +93,11 @@ impl IdListHttpTransport {
         }
     }
 
+    pub(super) fn retry_decision(&self, error: &StatsigErr) -> RetryDecision {
+        self.network
+            .read_retry_decision(error, self.retry_policy.attempts)
+    }
+
     pub(super) fn can_download_snapshots(&self) -> bool {
         self.snapshot_enabled && self.network.supports_response_headers_without_redirects()
     }
@@ -131,14 +135,14 @@ impl IdListHttpTransport {
                             },
                             None,
                             false,
-                            true,
+                            ReadKind::Manifest,
                             index,
                         )
                         .await
                         .map_err(StatsigErr::NetworkError)?;
                     self.parse_response(response.data)
                 },
-                |error| retryable_state_error(error).then_some(u32::MAX),
+                |error| self.retry_decision(error),
                 |outcome| {
                     let eligible = self.manifest_failures.record(outcome, background);
                     if outcome == PrimaryOutcome::Exhausted
@@ -207,7 +211,7 @@ impl IdListHttpTransport {
                         build,
                     )
                 },
-                |error| retryable_state_error(error).then_some(u32::MAX),
+                |error| self.retry_decision(error),
                 |_| false,
                 || StatsigErr::NetworkError(NetworkError::ShutdownError(job.primary_url.clone())),
             )
@@ -225,12 +229,10 @@ impl IdListHttpTransport {
         let download_permit = self.download_permits.clone().acquire_owned().await;
         id_list_load_timing::end_phase(Phase::DownloadPermitWait, started);
         let download_permit = download_permit.map_err(|_| publication_stopped())?;
-        let download_url = if is_fallback {
+        if is_fallback {
             self.network.log_fallback("id_list_file", true);
-            &job.metadata.url
-        } else {
-            &job.primary_url
-        };
+        }
+        let download_url = job.url(is_fallback);
         // Only carry a fragment when this attempt has yet to receive a whole record.
         // A retry, fallback, or new manifest starts from the listener's committed cursor.
         let mut pending = PartialIdListRecord::default();
@@ -248,7 +250,7 @@ impl IdListHttpTransport {
                     request,
                     None,
                     is_fallback || job.can_download_snapshots,
-                    true,
+                    ReadKind::File,
                     index,
                 )
                 .await;

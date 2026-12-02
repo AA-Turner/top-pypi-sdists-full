@@ -940,6 +940,9 @@ _HIT_FIELDS: frozenset[str] = frozenset(
         "media_type",
         "media_file",
         "capture_date_source",
+        "label",
+        "pictures",
+        "pictures_truncated",
         "clip_match_at",
         "scene_frame",
         "scene_match_at",
@@ -995,7 +998,7 @@ _UNIT_FIELDS: frozenset[str] = frozenset(
 
 # Fields whose value may name one or more vault paths, and how to read them.
 _PATH_LIST_FIELDS = ("superseded_by", "parent_superseded_by")
-_PATH_DICT_LIST_FIELDS = ("matched_units",)
+_PATH_DICT_LIST_FIELDS = ("matched_units", "pictures")
 
 
 # ---------------------------------------------------------------------------
@@ -1046,6 +1049,7 @@ _FULL_ONLY_PROJECTORS: frozenset[str] = frozenset(
         "record_template",
         "record_mutation",
         "record_history",
+        "record_timeline",
         "planning_query",
         "planning_inspection",
         "planning_mutation",
@@ -3496,6 +3500,67 @@ def _withhold_borrowed(
     return frozenset(refused)
 
 
+def _lends(decision: Decision | None) -> bool:
+    """Whether a page decided so may supply content to another page's hit.
+
+    A page released only with some identities stripped cannot lend its text: a borrowed excerpt is not stripped.
+    """
+    return decision is not None and decision.level >= RELEASE_FLOOR and not decision.release_strip
+
+
+def releases_body(decision: Decision | None) -> bool:
+    """Whether a hit released so shows its reader the whole body; no decision means no policy applies."""
+    return decision is None or (decision.level >= LEVEL_FULL and not decision.release_strip)
+
+
+def pointer_release(
+    vault_root: Path,
+    *,
+    principal: RequestPrincipal | None = None,
+    purpose: str | None = None,
+) -> Callable[[str, str | None], bool]:
+    """Whether this caller may receive, on another page's hit, a pointer that names a page and shows its label and file.
+
+    The verdict is the one `annotate_hits` gives a page that lent a hit its content, and it is
+    decided for each pointer on its own: a refused pointer is dropped and nothing else on the hit
+    changes. The second argument pins the page's snapshot, as a lent page's pin does. Policy,
+    caller and tombstones are read once.
+    """
+    vault_root = Path(vault_root)
+    policy = policy_module.load(vault_root)
+    who = principal if principal is not None else effective_principal()
+    tombstones = lifecycle.tombstoned_paths(vault_root)
+
+    def floored(path: str) -> bool:
+        return lifecycle.is_tombstoned_in(tombstones, path) or not content_permits(vault_root, path, who)
+
+    if _file_policy_empty(vault_root, policy):
+        return lambda path, _pin: not floored(path)
+    if policy.blocked or not who.resolved:
+        return lambda _path, _pin: False
+    declared_purpose = _declared_purpose(vault_root, who, purpose)
+    grants_hash = _grants_hash(policy)
+
+    def releasable(path: str, pin: str | None) -> bool:
+        # `_decide_path` applies the tombstone and content floors itself.
+        return _lends(
+            _decide_path(
+                vault_root,
+                path,
+                policy=policy,
+                principal=who, audience=who.audience_id,
+                purpose=declared_purpose,
+                grants_hash=grants_hash,
+                authorization_session=who.authorization_session_id,
+                authorization_context=who.verified_authorization_session,
+                expected_content_hash=pin,
+                tombstones=tombstones,
+            )
+        )
+
+    return releasable
+
+
 def annotate_hits(
     vault_root: Path,
     hits: list[Any],
@@ -3624,9 +3689,7 @@ def annotate_hits(
     released = permitted[:effective_limit]
 
     def releasable(path: str, pin: str | None) -> bool:
-        decision = decide(path, pin)
-        # A page released only with some identities stripped cannot lend its text: a borrowed excerpt is not stripped.
-        return decision is not None and decision.level >= RELEASE_FLOOR and not decision.release_strip
+        return _lends(decide(path, pin))
 
     refused_sources = _withhold_borrowed(released, releasable)
     # D4: notices occupy a slot only once the over-fetch pool is exhausted —
@@ -7143,8 +7206,51 @@ def _postfilter(
 
         if cleaned != title_projection or title_lookup.release_expired():
             return title_lookup.unavailable("QUERY_RELEASE_CHANGED")
+    # Status added below is not release-filtered content, so it comes after the title projection comparison.
+    cleaned = _release_pending_write_refs(command_name, vault_root, cleaned, request_kwargs or {})
+    if command_name == "activate_context":
+        from ..write_intake import with_unsettled_writes
+
+        # A recall reply names the caller's saves that are not confirmed, as a save reply does.
+        cleaned = with_unsettled_writes(vault_root, cleaned)
     return (canonical_governance._seal_metadata_projection(cleaned, metadata_evidence)
             if metadata_evidence is not None else cleaned)
+
+
+def _release_pending_write_refs(command, vault_root, result, arguments):
+    """Append scoped status at release without adding proposed content to the read."""
+    # nosemgrep: ep-word-set -- fixed tool names in the read protocol.
+    if command not in {"ask_memory", "activate_context", "read_memory"} or not isinstance(result, dict):
+        return result
+    refs = arguments.get("pending_write_refs")
+    direct = False
+    if command == "read_memory":
+        from ..write_intake import REF_PREFIX
+
+        path = arguments.get("path")
+        if isinstance(path, str) and path.startswith(REF_PREFIX):
+            refs, direct = [path], True
+    if refs is None:
+        return result
+    from ..write_intake import MODE, pending_refs
+
+    pending = pending_refs(vault_root, refs, principal=effective_principal())
+    result = {**result, "pending_write_refs": pending}
+    if direct:
+        from .. import capabilities
+
+        # The read reports only waiting saves, so every summary names the receipt route that gives the outcome.
+        # Each summary is the same for every ref in its state, so the reply differs only where the status does.
+        route = capabilities.active_call_text("review_memory", {"mode": MODE})
+        if pending is None:
+            summary = (f"Evermatter could not read whether this save is still waiting. "
+                       f"Check it with {route} and this ref.")
+        elif pending:
+            summary = f"Evermatter accepted this save and it is still waiting. Check its outcome with {route} and this ref."
+        else:
+            summary = f"No save of yours is waiting under this ref. Check whether it landed with {route} and this ref."
+        result["user_summary"] = summary
+    return result
 
 
 #: An error's human-readable payload, wherever the codebase parks it —
@@ -7315,6 +7421,7 @@ _METADATA_ONLY_COMMANDS: frozenset[str] = frozenset(
         # Server/lease/health state — no vault items named.
         "coordination_status",
         "configure_memory",
+        "memory_settings",
         "bootstrap",
         "connect_memory",
         # Governance inspection returns policy ids/counts only; authoring
@@ -7545,6 +7652,8 @@ _SELECTOR_ADAPTERS: dict[tuple[str, str], dict[str, str]] = {
         "download": "binary",
         # A cancellation releases this session's held uploads; `invocation_writes_outside_writer` keeps it off the lease.
         "cancel": "mutation",
+        # A status read returns only the bound session's own record fields.
+        "status": "structure",
     },
     ("process_media", "operation"): {
         "process": "mutation",

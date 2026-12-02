@@ -20,7 +20,7 @@ use crate::{
         InternedStore,
         interned_store::MmapProjectId,
         mmap_data_v2::{
-            ArchivedMmapDynamicString, ArchivedMmapReturnable, ArchivedMmapRule, ArchivedMmapSpec,
+            ArchivedMmapDynamicString, ArchivedMmapReturnable, ArchivedMmapRule, MmapSpecHandle,
         },
     },
     log_e,
@@ -304,39 +304,21 @@ fn decode_raw_specs<E: SerdeError, R: Borrow<RawValue>>(
 
         let mut preloaded = None;
         if InternedStore::has_preloaded_mmap_v2() {
-            if preserve_session_update_mode {
-                if let Ok(identity) =
-                    serde_json::from_str::<SpecIdentityWithSessionUpdateMode<'_>>(json_string)
-                {
-                    preloaded =
-                        InternedStore::try_get_preloaded_spec(&key, identity.entity.as_ref());
-                    if let Some(spec) = &preloaded {
-                        let existing_checksum = spec.view().checksum().map(|value| value.as_str());
-                        match (identity.checksum.as_deref(), existing_checksum) {
-                            (Some(checksum), Some(existing)) if existing == checksum => {
-                                if let Some(spec) = spec.with_session_update_mode(
-                                    identity.session_update_mode.as_deref(),
-                                ) {
-                                    result.insert(key, spec);
-                                    continue;
-                                }
-                            }
-                            (None, None) => {}
-                            _ => preloaded = None,
-                        }
-                    }
-                }
-            } else if let Ok(identity) = serde_json::from_str::<SpecIdentity<'_>>(json_string) {
-                preloaded = InternedStore::try_get_preloaded_spec(&key, identity.entity.as_ref());
-                if let Some(spec) = &preloaded {
-                    let existing_checksum = spec.view().checksum().map(|value| value.as_str());
-                    match (identity.checksum.as_deref(), existing_checksum) {
-                        (Some(checksum), Some(existing)) if existing == checksum => {
-                            result.insert(key, preloaded.expect("preloaded spec must exist"));
-                            continue;
-                        }
-                        (None, None) => {}
-                        _ => preloaded = None,
+            if let Ok(identity) = SpecIdentity::parse(json_string, preserve_session_update_mode) {
+                preloaded = InternedStore::try_get_preloaded_spec(&key, &identity.entity)
+                    .filter(|spec| {
+                        let view = spec.view();
+                        view.served_version() == identity.served_version
+                            && view.checksum().map(|value| value.as_str())
+                                == identity.checksum.as_deref()
+                    })
+                    .and_then(|spec| {
+                        spec.with_session_update_mode(identity.session_update_mode.as_deref())
+                    });
+                if identity.checksum.is_some() {
+                    if let Some(spec) = preloaded {
+                        result.insert(key, spec);
+                        continue;
                     }
                 }
             }
@@ -350,28 +332,24 @@ fn decode_raw_specs<E: SerdeError, R: Borrow<RawValue>>(
             }
         };
 
-        if preloaded
-            .as_ref()
-            .is_some_and(|preloaded| preloaded.matches_owned_spec(&spec))
-        {
-            let preloaded = preloaded.take().expect("preloaded spec must exist");
-            if !preserve_session_update_mode {
-                result.insert(key, preloaded);
-                continue;
-            }
-
-            if let Some(preloaded) =
-                preloaded.with_session_update_mode(spec.session_update_mode.as_deref())
-            {
-                result.insert(key, preloaded);
-                continue;
-            }
-        }
-
-        result.insert(key, SpecPointer::Pointer(Arc::new(spec)));
+        // Without a checksum, verify the decoded rules and values before reuse.
+        let pointer = preloaded
+            .filter(|p| p.matches_owned_spec(&spec))
+            .unwrap_or_else(|| SpecPointer::from_spec(spec));
+        result.insert(key, pointer);
     }
 
     Ok(result)
+}
+
+#[derive(Deserialize)]
+struct SpecIdentityWithoutMode<'a> {
+    #[serde(borrow)]
+    checksum: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    entity: Cow<'a, str>,
+    #[serde(rename = "servedVersion")]
+    served_version: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -380,16 +358,25 @@ struct SpecIdentity<'a> {
     checksum: Option<Cow<'a, str>>,
     #[serde(borrow)]
     entity: Cow<'a, str>,
-}
-
-#[derive(Deserialize)]
-struct SpecIdentityWithSessionUpdateMode<'a> {
-    #[serde(borrow)]
-    checksum: Option<Cow<'a, str>>,
-    #[serde(borrow)]
-    entity: Cow<'a, str>,
+    #[serde(rename = "servedVersion")]
+    served_version: Option<u32>,
     #[serde(rename = "sessionUpdateMode", borrow)]
     session_update_mode: Option<Cow<'a, str>>,
+}
+
+impl<'a> SpecIdentity<'a> {
+    fn parse(json: &'a str, preserve_mode: bool) -> serde_json::Result<Self> {
+        if preserve_mode {
+            return serde_json::from_str(json);
+        }
+        let identity: SpecIdentityWithoutMode = serde_json::from_str(json)?;
+        Ok(Self {
+            checksum: identity.checksum,
+            entity: identity.entity,
+            served_version: identity.served_version,
+            session_update_mode: None,
+        })
+    }
 }
 
 impl Serialize for SpecsHashMap {
@@ -444,21 +431,6 @@ impl SpecsHashMap {
     }
 }
 
-#[derive(Clone, Copy)]
-struct MmapSpecHandle {
-    spec: &'static ArchivedMmapSpec,
-}
-
-impl MmapSpecHandle {
-    pub(crate) fn new(spec: &'static ArchivedMmapSpec) -> Self {
-        Self { spec }
-    }
-
-    pub(crate) fn archived(self) -> &'static ArchivedMmapSpec {
-        self.spec
-    }
-}
-
 #[derive(Clone /* Clone Ok because Arc or process-lifetime mmap */)]
 pub struct SpecPointer {
     inner: SpecPointerInner,
@@ -468,8 +440,7 @@ pub struct SpecPointer {
 enum SpecPointerInner {
     Pointer(Arc<Spec>),
     Static(&'static Spec),
-    Mmap(MmapSpecHandle),
-    MmapLive(MmapSpecHandle),
+    Mmap(MmapSpecHandle<'static>),
 }
 
 impl SpecPointer {
@@ -491,12 +462,10 @@ impl SpecPointer {
         match &self.inner {
             SpecPointerInner::Pointer(spec) => spec,
             SpecPointerInner::Static(spec) => spec,
-            SpecPointerInner::Mmap(handle) => {
-                InternedStore::materialize_mmap_spec(handle.archived())
+            SpecPointerInner::Mmap(handle) if handle.is_live() => {
+                InternedStore::materialize_mmap_live_spec(*handle)
             }
-            SpecPointerInner::MmapLive(handle) => {
-                InternedStore::materialize_mmap_live_spec(handle.archived())
-            }
+            SpecPointerInner::Mmap(handle) => InternedStore::materialize_mmap_spec(*handle),
         }
     }
 
@@ -505,8 +474,7 @@ impl SpecPointer {
         match &self.inner {
             SpecPointerInner::Pointer(spec) => spec.session_update_mode.as_deref(),
             SpecPointerInner::Static(spec) => spec.session_update_mode.as_deref(),
-            SpecPointerInner::Mmap(_) => None,
-            SpecPointerInner::MmapLive(_) => Some("live"),
+            SpecPointerInner::Mmap(handle) => handle.is_live().then_some("live"),
         }
     }
 
@@ -514,53 +482,43 @@ impl SpecPointer {
         match &self.inner {
             SpecPointerInner::Pointer(spec) => SpecView::Owned(spec),
             SpecPointerInner::Static(spec) => SpecView::Owned(spec),
-            SpecPointerInner::Mmap(handle) => SpecView::Archived(handle.archived()),
-            SpecPointerInner::MmapLive(handle) => SpecView::Archived(handle.archived()),
+            SpecPointerInner::Mmap(handle) => SpecView::Archived(*handle),
         }
     }
 
-    pub(crate) fn from_mmap(spec: &'static ArchivedMmapSpec) -> Self {
+    pub(crate) fn from_mmap(spec: MmapSpecHandle<'static>) -> Self {
         Self {
-            inner: SpecPointerInner::Mmap(MmapSpecHandle::new(spec)),
+            inner: SpecPointerInner::Mmap(spec),
         }
+    }
+
+    // Response parsers opt in to the incoming mode, even for an unchanged checksum.
+    pub(crate) fn without_archived_mode(mut self) -> Self {
+        if let SpecPointerInner::Mmap(handle) = &mut self.inner {
+            *handle = handle.with_live(false);
+        }
+        self
     }
 
     pub(crate) fn with_session_update_mode(&self, mode: Option<&str>) -> Option<Self> {
-        match (&self.inner, mode) {
-            (SpecPointerInner::Mmap(handle) | SpecPointerInner::MmapLive(handle), None) => {
-                Some(Self {
-                    inner: SpecPointerInner::Mmap(*handle),
-                })
+        match &self.inner {
+            SpecPointerInner::Mmap(handle) => {
+                let live = match mode {
+                    None => false,
+                    Some("live") => true,
+                    _ => return None,
+                };
+                Some(Self::from_mmap(handle.with_live(live)))
             }
-            (SpecPointerInner::Mmap(handle) | SpecPointerInner::MmapLive(handle), Some("live")) => {
-                Some(Self {
-                    inner: SpecPointerInner::MmapLive(*handle),
-                })
-            }
-            (SpecPointerInner::Pointer(spec), mode)
-                if spec.session_update_mode.as_deref() == mode =>
-            {
-                Some(Self::Pointer(Arc::clone(spec)))
-            }
-            (SpecPointerInner::Static(spec), mode)
-                if spec.session_update_mode.as_deref() == mode =>
-            {
-                Some(Self::Static(spec))
-            }
-            _ => None,
+            _ => (self.session_update_mode() == mode).then(|| self.clone()),
         }
     }
 
     pub(crate) fn matches_owned_spec(&self, spec: &Spec) -> bool {
         match &self.inner {
             SpecPointerInner::Mmap(handle) => {
-                handle.archived().content_hash.to_native()
-                    == crate::interned_values::mmap_data_v2::spec_content_hash(spec)
-            }
-            SpecPointerInner::MmapLive(handle) => {
-                spec.session_update_mode.as_deref() == Some("live")
-                    && handle.archived().content_hash.to_native()
-                        == crate::interned_values::mmap_data_v2::spec_content_hash(spec)
+                (!handle.is_live() || spec.session_update_mode.as_deref() == Some("live"))
+                    && handle.matches(spec)
             }
             SpecPointerInner::Pointer(existing) => existing.as_ref() == spec,
             SpecPointerInner::Static(existing) => *existing == spec,
@@ -570,17 +528,12 @@ impl SpecPointer {
     pub(crate) fn into_pointer(self) -> Option<Arc<Spec>> {
         match self.inner {
             SpecPointerInner::Pointer(spec) => Some(spec),
-            SpecPointerInner::Static(_)
-            | SpecPointerInner::Mmap(_)
-            | SpecPointerInner::MmapLive(_) => None,
+            SpecPointerInner::Static(_) | SpecPointerInner::Mmap(_) => None,
         }
     }
 
     pub(crate) fn is_mmap(&self) -> bool {
-        matches!(
-            self.inner,
-            SpecPointerInner::Mmap(_) | SpecPointerInner::MmapLive(_)
-        )
+        matches!(self.inner, SpecPointerInner::Mmap(_))
     }
 }
 
@@ -593,80 +546,65 @@ impl Serialize for SpecPointer {
             SpecPointerInner::Pointer(spec) => spec.serialize(serializer),
             SpecPointerInner::Static(spec) => spec.serialize(serializer),
             SpecPointerInner::Mmap(handle) => handle.serialize(serializer),
-            SpecPointerInner::MmapLive(handle) => {
-                handle.serialize_with_session_update_mode(serializer, Some("live"))
-            }
         }
     }
 }
 
-impl Serialize for MmapSpecHandle {
+impl Serialize for MmapSpecHandle<'_> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        self.serialize_with_session_update_mode(serializer, None)
-    }
-}
-
-impl MmapSpecHandle {
-    fn serialize_with_session_update_mode<S>(
-        &self,
-        serializer: S,
-        session_update_mode: Option<&str>,
-    ) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        let spec = self.spec;
+        let spec = self;
+        let session_update_mode = spec.is_live().then_some("live");
         let field_count = 7
-            + usize::from(spec.checksum.is_some())
-            + usize::from(spec.explicit_parameters.is_some())
-            + usize::from(spec.has_shared_params.is_some())
-            + usize::from(spec.is_active.is_some())
-            + usize::from(spec.version.is_some())
-            + usize::from(spec.served_version.is_some())
-            + usize::from(spec.target_app_ids.is_some())
-            + usize::from(spec.forward_all_exposures.is_some())
-            + usize::from(spec.fields_used.is_some())
-            + usize::from(spec.use_new_layer_eval.is_some())
+            + usize::from(spec.checksum().is_some())
+            + usize::from(spec.explicit_parameters().is_some())
+            + usize::from(spec.has_shared_params().is_some())
+            + usize::from(spec.is_active().is_some())
+            + usize::from(spec.version().is_some())
+            + usize::from(spec.served_version().is_some())
+            + usize::from(spec.target_app_ids().is_some())
+            + usize::from(spec.forward_all_exposures().is_some())
+            + usize::from(spec.fields_used().is_some())
+            + usize::from(spec.use_new_layer_eval().is_some())
             + usize::from(session_update_mode.is_some());
         let mut state = serializer.serialize_struct("Spec", field_count)?;
-        if let Some(checksum) = spec.checksum.as_ref() {
+        if let Some(checksum) = spec.checksum().as_ref() {
             state.serialize_field("checksum", &MmapString(checksum))?;
         }
-        state.serialize_field("type", &MmapString(&spec.spec_type))?;
-        state.serialize_field("salt", &MmapString(&spec.salt))?;
-        state.serialize_field("defaultValue", &MmapReturnable(&spec.default_value))?;
-        state.serialize_field("enabled", &spec.enabled)?;
-        state.serialize_field("rules", &MmapRules(&spec.rules))?;
-        state.serialize_field("idType", &MmapString(&spec.id_type))?;
-        if let Some(parameters) = spec.explicit_parameters.as_ref() {
+        state.serialize_field("type", &MmapString(spec.spec_type()))?;
+        state.serialize_field("salt", &MmapString(spec.salt()))?;
+        state.serialize_field("defaultValue", &MmapReturnable(spec.default_value()))?;
+        state.serialize_field("enabled", spec.enabled())?;
+        state.serialize_field("rules", &MmapRules(spec.rules()))?;
+        state.serialize_field("idType", &MmapString(spec.id_type()))?;
+        if let Some(parameters) = spec.explicit_parameters().as_ref() {
             state.serialize_field("explicitParameters", &MmapStrings(parameters))?;
         }
-        state.serialize_field("entity", &MmapString(&spec.entity))?;
-        if let Some(value) = spec.has_shared_params.as_ref() {
+        state.serialize_field("entity", &MmapString(spec.entity()))?;
+        if let Some(value) = spec.has_shared_params().as_ref() {
             state.serialize_field("hasSharedParams", value)?;
         }
-        if let Some(value) = spec.is_active.as_ref() {
+        if let Some(value) = spec.is_active().as_ref() {
             state.serialize_field("isActive", value)?;
         }
-        if let Some(value) = spec.version.as_ref() {
+        if let Some(value) = spec.version().as_ref() {
             state.serialize_field("version", &value.to_native())?;
         }
-        if let Some(value) = spec.served_version.as_ref() {
-            state.serialize_field("servedVersion", &value.to_native())?;
+        if let Some(value) = spec.served_version() {
+            state.serialize_field("servedVersion", &value)?;
         }
-        if let Some(values) = spec.target_app_ids.as_ref() {
+        if let Some(values) = spec.target_app_ids().as_ref() {
             state.serialize_field("targetAppIDs", &MmapStrings(values))?;
         }
-        if let Some(value) = spec.forward_all_exposures.as_ref() {
+        if let Some(value) = spec.forward_all_exposures().as_ref() {
             state.serialize_field("forwardAllExposures", value)?;
         }
-        if let Some(values) = spec.fields_used.as_ref() {
+        if let Some(values) = spec.fields_used().as_ref() {
             state.serialize_field("fieldsUsed", &MmapStrings(values))?;
         }
-        if let Some(value) = spec.use_new_layer_eval.as_ref() {
+        if let Some(value) = spec.use_new_layer_eval().as_ref() {
             state.serialize_field("useNewLayerEval", value)?;
         }
         if let Some(value) = session_update_mode {
@@ -798,16 +736,9 @@ impl PartialEq for SpecPointer {
     fn eq(&self, other: &Self) -> bool {
         match (&self.inner, &other.inner) {
             (SpecPointerInner::Mmap(left), SpecPointerInner::Mmap(right))
-            | (SpecPointerInner::MmapLive(left), SpecPointerInner::MmapLive(right))
-                if std::ptr::eq(left.archived(), right.archived()) =>
+                if left.address() == right.address() =>
             {
-                true
-            }
-            (SpecPointerInner::Mmap(left), SpecPointerInner::MmapLive(right))
-            | (SpecPointerInner::MmapLive(left), SpecPointerInner::Mmap(right))
-                if std::ptr::eq(left.archived(), right.archived()) =>
-            {
-                false
+                left.is_live() == right.is_live()
             }
             _ => self.as_spec_ref() == other.as_spec_ref(),
         }
@@ -821,8 +752,8 @@ impl std::fmt::Debug for SpecPointer {
                 formatter.debug_tuple("Pointer").field(spec).finish()
             }
             SpecPointerInner::Static(spec) => formatter.debug_tuple("Static").field(spec).finish(),
+            SpecPointerInner::Mmap(handle) if handle.is_live() => formatter.write_str("MmapLive"),
             SpecPointerInner::Mmap(_) => formatter.write_str("Mmap"),
-            SpecPointerInner::MmapLive(_) => formatter.write_str("MmapLive"),
         }
     }
 }

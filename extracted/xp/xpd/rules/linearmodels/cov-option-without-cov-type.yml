@@ -1,0 +1,161 @@
+id: cov-option-without-cov-type
+language: python
+severity: error
+message: $K belongs to cov_type="clustered", and this fit call asks for another covariance, so linearmodels raises an error instead of clustering. Add cov_type="clustered".
+rule:
+  kind: call
+  all:
+    - pattern: $C($$$ARGS)
+    - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, pattern: $K, regex: '^(cluster_entity|cluster_time|clusters)$' } } }
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - not: { has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(cov_type)$' } }] } } }
+    - not: { has: { field: arguments, has: { any: [{ kind: dictionary_splat }, { kind: list_splat }] } } }
+    - not: { matches: expected-to-raise }
+rewriters:
+  - id: keep
+    rule: { pattern: $ARG, not: { any: [{ kind: comment }, { kind: line_continuation }] } }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [keep], joinBy: "" }
+fix: $C($KEPTcov_type="clustered")
+metadata: { fix: unsafe }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(PanelOLS|PooledOLS|RandomEffects|BetweenOLS|FirstDifferenceOLS|IVLIML|IVGMMCUE|IVJIVE|AbsorbingLS|IV3SLS|IVSystemGMM)$' }, { all: [{ regex: '(^|\.)(OLS|IV2SLS|IVGMM|SUR)$' }, { matches: from-linearmodels }] }] }
+---
+id: cov-option-without-cov-type
+language: python
+severity: error
+message: $K belongs to cov_type="clustered", and this fit call asks for another covariance, so linearmodels raises an error instead of clustering. Write cov_type="clustered" in place of the other cov_type, or take $K out.
+rule:
+  kind: call
+  all:
+    - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, pattern: $K, regex: '^(cluster_entity|cluster_time|clusters)$' } } }
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - { has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(cov_type)$' } }, { has: { field: value, kind: string, regex: '^[a-zA-Z]*["'']+(?i:unadjusted|homoskedastic|conventional|robust|heteroskedastic|kernel|driscoll-kraay|dk|ac|autocorrelated|hac|homo|hccm)["'']+$' } }] } } }
+    - not: { has: { field: arguments, has: { any: [{ kind: dictionary_splat }, { kind: list_splat }] } } }
+    - not: { matches: expected-to-raise }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(PanelOLS|PooledOLS|RandomEffects|BetweenOLS|FirstDifferenceOLS|IVLIML|IVGMMCUE|IVJIVE|AbsorbingLS|IV3SLS|IVSystemGMM)$' }, { all: [{ regex: '(^|\.)(OLS|IV2SLS|IVGMM|SUR)$' }, { matches: from-linearmodels }] }] }
+---
+id: cov-option-without-cov-type
+language: python
+severity: error
+message: $K belongs to cov_type="kernel", and this fit call asks for another covariance, so linearmodels raises an error. Add cov_type="kernel".
+rule:
+  kind: call
+  all:
+    - pattern: $C($$$ARGS)
+    - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, pattern: $K, regex: '^(bandwidth|kernel)$' } } }
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - not: { has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(cov_type)$' } }] } } }
+    - not: { has: { field: arguments, has: { any: [{ kind: dictionary_splat }, { kind: list_splat }] } } }
+    - not: { matches: expected-to-raise }
+rewriters:
+  - id: keep
+    rule: { pattern: $ARG, not: { any: [{ kind: comment }, { kind: line_continuation }] } }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [keep], joinBy: "" }
+fix: $C($KEPTcov_type="kernel")
+metadata: { fix: unsafe }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(PanelOLS|PooledOLS|RandomEffects|BetweenOLS|FirstDifferenceOLS|IVLIML|IVGMMCUE|IVJIVE|AbsorbingLS|IV3SLS|IVSystemGMM)$' }, { all: [{ regex: '(^|\.)(OLS|IV2SLS|IVGMM|SUR)$' }, { matches: from-linearmodels }] }] }
+---
+id: cov-option-without-cov-type
+language: python
+severity: error
+message: $K belongs to cov_type="kernel", and this fit call asks for another covariance, so linearmodels raises an error. Write cov_type="kernel" in place of the other cov_type, or take $K out.
+rule:
+  kind: call
+  all:
+    - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, pattern: $K, regex: '^(bandwidth|kernel)$' } } }
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - { has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(cov_type)$' } }, { has: { field: value, kind: string, regex: '^[a-zA-Z]*["'']+(?i:unadjusted|homoskedastic|conventional|robust|heteroskedastic|clustered|one-way|homo|hccm)["'']+$' } }] } } }
+    - not: { has: { field: arguments, has: { any: [{ kind: dictionary_splat }, { kind: list_splat }] } } }
+    - not: { matches: expected-to-raise }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(PanelOLS|PooledOLS|RandomEffects|BetweenOLS|FirstDifferenceOLS|IVLIML|IVGMMCUE|IVJIVE|AbsorbingLS|IV3SLS|IVSystemGMM)$' }, { all: [{ regex: '(^|\.)(OLS|IV2SLS|IVGMM|SUR)$' }, { matches: from-linearmodels }] }] }
+---
+id: cov-option-without-cov-type
+language: python
+severity: error
+message: In linearmodels, FamaMacBeth reads $K only with cov_type="kernel", and without it the keyword does nothing. The standard error on the wage panel was 0.2037 with and without bandwidth=3, against 0.3002 with cov_type="kernel", bandwidth=3. Add cov_type="kernel".
+rule:
+  kind: call
+  all:
+    - pattern: $C($$$ARGS)
+    - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, pattern: $K, regex: '^(bandwidth|kernel)$' } } }
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - not: { has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(cov_type)$' } }] } } }
+    - not: { has: { field: arguments, has: { any: [{ kind: dictionary_splat }, { kind: list_splat }] } } }
+    - not: { has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, not: { kind: keyword_argument } } } }
+rewriters:
+  - id: keep
+    rule: { pattern: $ARG, not: { any: [{ kind: comment }, { kind: line_continuation }] } }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [keep], joinBy: "" }
+fix: $C($KEPTcov_type="kernel")
+metadata: { fix: unsafe }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(FamaMacBeth)$' }] }
+---
+id: cov-option-without-cov-type
+language: python
+severity: error
+message: In linearmodels, FamaMacBeth reads $K only with cov_type="kernel", and without it the keyword does nothing. The standard error on the wage panel was 0.2037 with and without bandwidth=3, against 0.3002 with cov_type="kernel", bandwidth=3. Write cov_type="kernel" in place of the other cov_type, or take $K out.
+rule:
+  kind: call
+  all:
+    - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, pattern: $K, regex: '^(bandwidth|kernel)$' } } }
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - { has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(cov_type)$' } }, { has: { field: value, kind: string, regex: '^[a-zA-Z]*["'']+(?i:unadjusted|homoskedastic|conventional|robust|heteroskedastic|clustered|one-way|homo|hccm)["'']+$' } }] } } }
+    - not: { has: { field: arguments, has: { any: [{ kind: dictionary_splat }, { kind: list_splat }] } } }
+    - not: { has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, not: { kind: keyword_argument } } } }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(FamaMacBeth)$' }] }
+---
+id: cov-option-without-cov-type
+language: python
+severity: error
+message: $K belongs to cov_type="kernel" on a factor model. Without that cov_type, linearmodels 7.1 raises ValueError and 7.0 ignored the keyword and returned the robust standard errors. Add cov_type="kernel".
+rule:
+  kind: call
+  all:
+    - pattern: $C($$$ARGS)
+    - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, pattern: $K, regex: '^(bandwidth|kernel)$' } } }
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - not: { has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(cov_type)$' } }] } } }
+    - not: { has: { field: arguments, has: { any: [{ kind: dictionary_splat }, { kind: list_splat }] } } }
+    - not: { has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, not: { kind: keyword_argument } } } }
+    - not: { matches: expected-to-raise }
+rewriters:
+  - id: keep
+    rule: { pattern: $ARG, not: { any: [{ kind: comment }, { kind: line_continuation }] } }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [keep], joinBy: "" }
+fix: $C($KEPTcov_type="kernel")
+metadata: { fix: unsafe }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(TradedFactorModel|LinearFactorModel|LinearFactorModelGMM)$' }] }
+---
+id: cov-option-without-cov-type
+language: python
+severity: error
+message: $K belongs to cov_type="kernel" on a factor model. Without that cov_type, linearmodels 7.1 raises ValueError and 7.0 ignored the keyword and returned the robust standard errors. Write cov_type="kernel" in place of the other cov_type, or take $K out.
+rule:
+  kind: call
+  all:
+    - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, pattern: $K, regex: '^(bandwidth|kernel)$' } } }
+    - matches: { lm-fit: { CLASS: { matches: lm-class } } }
+    - { has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(cov_type)$' } }, { has: { field: value, kind: string, regex: '^[a-zA-Z]*["'']+(?i:robust|heteroskedastic)["'']+$' } }] } } }
+    - not: { has: { field: arguments, has: { any: [{ kind: dictionary_splat }, { kind: list_splat }] } } }
+    - not: { has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, not: { kind: keyword_argument } } } }
+    - not: { matches: expected-to-raise }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(TradedFactorModel|LinearFactorModel|LinearFactorModelGMM)$' }] }

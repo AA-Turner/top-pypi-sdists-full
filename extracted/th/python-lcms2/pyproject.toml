@@ -1,0 +1,260 @@
+[build-system]
+requires = [
+    "setuptools>=77",
+    "wheel",
+    "numpy>=2.0; implementation_name != 'pypy'",
+    "numpy>=2.0,<2.5; implementation_name == 'pypy'",
+]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "python-lcms2"
+dynamic = ["version"]
+authors = [
+    { name = "Josue N Rivera", email = "josuevaldez1.com@gmail.com" },
+]
+description = "Color management for NumPy: LittleCMS2 bindings, color spaces, ICC profile authoring and colormaps"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE", "vendor/Little-CMS/LICENSE"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Environment :: WebAssembly :: Emscripten",
+    "Operating System :: OS Independent",
+    "Programming Language :: C",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: Free Threading :: 3 - Stable",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Python :: Implementation :: PyPy",
+    "Topic :: Multimedia :: Graphics :: Graphics Conversion",
+    "Topic :: Scientific/Engineering :: Image Processing",
+    "Typing :: Typed",
+]
+keywords = ["color management", "lcms2", "littlecms", "icc", "color profile", "colorspace",
+            "oklab", "colormap", "delta e", "ciecam02"]
+# NumPy 2.5 publishes no PyPy wheels.
+dependencies = [
+    "numpy>=2.0; implementation_name != 'pypy'",
+    "numpy>=2.0,<2.5; implementation_name == 'pypy'",
+]
+
+[project.optional-dependencies]
+plot = ["matplotlib>=3.7"]
+test = [
+    "pytest>=7.0",
+    "pillow>=10",
+    "typer>=0.12",
+]
+docs = [
+    "sphinx>=7.0",
+    "furo>=2024.1.29",
+]
+dev = [
+    "python-lcms2[docs,test,plot]",
+    "pytest-cov",
+    "ruff>=0.6",
+    "typer>=0.12",
+    "stubpy>=1.1.1",
+    "nbformat>=5",
+    "nbclient>=0.10",
+    "ipykernel>=6",
+    "build",
+    "tomli; python_version < '3.11'",
+]
+
+[project.urls]
+Homepage = "https://github.com/wzjoriv/python-lcms2"
+Repository = "https://github.com/wzjoriv/python-lcms2"
+"Bug Tracker" = "https://github.com/wzjoriv/python-lcms2/issues"
+
+[tool.setuptools.dynamic]
+version = { attr = "lcms2.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["lcms2*"]
+
+[tool.setuptools.package-data]
+lcms2 = [
+    "py.typed",
+    "*.pyi",
+    "**/*.pyi",
+    "_data/*",
+    "**/_data/*",
+]
+
+[tool.setuptools.exclude-package-data]
+"*" = ["*.c", "*.h"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--tb=short"
+
+[tool.coverage.run]
+source = ["lcms2"]
+omit = ["tests/*"]
+
+[tool.coverage.report]
+show_missing = true
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+include = [
+    "lcms2/**/*.py",
+    "lcms2/**/*.pyi",
+    "tests/**/*.py",
+    "scripts/**/*.py",
+    "examples/**/*.py",
+]
+extend-exclude = [
+    "build",
+    "*.egg-info",
+    "scripts/devkit",
+    ".venv",
+    ".venvs",
+    "vendor",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",
+    "F",
+    "W",
+    "I",
+    "UP",
+    "B",
+    "C4",
+]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/**/*.py" = ["B008"]
+"tests/**/*.py" = [
+    "UP006",
+    "UP007",
+    "UP035",
+    "UP037",
+    "UP045",
+    "E701",
+    "E702",
+    "E741",
+]
+
+[tool.devkit]
+tools = ["lcms2_tools:app"]
+
+[tool.devkit.check]
+lint = [
+    "lcms2",
+    "scripts",
+    "tests",
+    "examples",
+]
+tests = ["-q", "-p", "no:cacheprovider"]
+docs = "docs"
+
+[tool.devkit.docs]
+source = "docs"
+out = "docs/_build/html"
+
+[tool.devkit.version]
+file = "lcms2/__init__.py"
+tag = "{version}"
+
+[tool.devkit.stub]
+targets = ["lcms2"]
+output = ""
+docstring_args = ["lcms2/_lcms2.pyi"]
+
+[tool.devkit.notebooks]
+source = "examples"
+
+[tool.devkit.tiers]
+default = "quick"
+log_dir = "build/test-logs"
+
+[tool.devkit.tiers.quick]
+help = "The whole suite, quiet."
+args = [
+    "tests",
+    "-q",
+    "-p",
+    "no:cacheprovider",
+]
+
+[tool.devkit.tiers.cov]
+help = "The whole suite with a coverage report."
+args = [
+    "tests",
+    "-q",
+    "--cov=lcms2",
+    "--cov-report=term-missing",
+]
+
+[tool.devkit.tiers.py310]
+help = "The whole suite on the local py310 venv."
+args = [
+    "tests",
+    "-q",
+    "-p",
+    "no:cacheprovider",
+]
+runner = [
+    "{venv:.venvs/py310}",
+    "-m",
+    "pytest",
+]
+
+[tool.devkit.tiers.py313]
+help = "The whole suite on the local py313 venv."
+args = [
+    "tests",
+    "-q",
+    "-p",
+    "no:cacheprovider",
+]
+runner = [
+    "{venv:.venvs/py313}",
+    "-m",
+    "pytest",
+]
+
+[tool.devkit.tiers.py314]
+help = "The whole suite on the local py314 venv."
+args = [
+    "tests",
+    "-q",
+    "-p",
+    "no:cacheprovider",
+]
+runner = [
+    "{venv:.venvs/py314}",
+    "-m",
+    "pytest",
+]
+
+[tool.devkit.tiers.interpreters]
+help = "The suite on every local interpreter."
+parts = [
+    "py310",
+    "py313",
+    "py314",
+]
+
+[tool.cibuildwheel]
+build = "cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-* pp311-*"
+enable = ["pypy"]
+skip = ["cp310-win_arm64", "*-musllinux_i686", "*-manylinux_i686"]
+build-frontend = "build"
+test-requires = ["pytest"]
+test-command = "python -c \"import lcms2, numpy as np; t = lcms2.Transform(lcms2.Profile('sRGB'), 'RGB_8', lcms2.Profile('Lab'), 'Lab_DBL'); print(t.apply(np.array([255, 255, 255], np.uint8)))\""

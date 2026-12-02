@@ -59,7 +59,7 @@ from raindrop._state import ClientState
 from raindrop.handoff import TraceContext
 from raindrop.interaction import Interaction
 from raindrop.local_debugger import UNSET
-from raindrop.models import Attachment, FlushResult, PartialTrackAIEvent
+from raindrop.models import Attachment, FlushResult, PartialTrackAIEvent, ToolCall
 from raindrop.prompt_tools import ToolsInput
 from raindrop.subagent import SubagentRun
 
@@ -222,6 +222,7 @@ class Raindrop:
         properties: Optional[Dict[str, Union[str, int, bool, float]]] = None,
         timestamp: Optional[str] = None,
         attachments: Optional[List[Attachment]] = None,
+        tool_calls: Optional[List[Union[ToolCall, Dict[str, Any]]]] = None,
     ) -> str | None:
         return _analytics.track_ai(
             user_id=user_id,
@@ -235,6 +236,7 @@ class Raindrop:
             timestamp=timestamp,
             attachments=attachments,
             state=self._state,
+            tool_calls=tool_calls,
         )
 
     def track_signal(

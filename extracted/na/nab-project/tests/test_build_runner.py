@@ -28,18 +28,20 @@ from functools import partial
 from importlib.util import cache_from_source, module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import Any, NoReturn
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import build
 import httpx
 import pyproject_hooks
 import pytest
+import respx
 import tomli
 from installer.utils import SCHEME_NAMES, Scheme
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
+from nab_index.cache import OnDiskCache
 from nab_index.client import SdistFile, WheelFile
 from nab_index.httpx2_async_transport import Httpx2AsyncTransport
 from nab_index.httpx_async_transport import HttpxAsyncTransport
@@ -65,8 +67,10 @@ from nab_project._build.runner import (
     build_wheel_for_install,
     run_build_backend,
 )
+from nab_project._resolve.cache import resolve_cache_scope
 from nab_project.build_backend import extract_metadata
 from nab_project.download import DownloadError, DownloadResult, iter_artifacts
+from nab_project.fetch import FetchCoordinator
 from nab_project.inputs import ResolveInputs
 from nab_project.lockfile import (
     IndexPin,
@@ -79,6 +83,7 @@ from nab_project.lockfile import (
 )
 from nab_project.resolve import ResolveResult, TargetResult, resolve_for_targets
 from nab_provider._provider.metadata_resolver import pick_dist
+from nab_provider.fetch_port import PrefetchSettings
 from nab_provider.overrides import IndexOverride, PackageOverride
 from nab_provider.policy import MetadataPolicy
 from nab_provider.provider import (
@@ -347,12 +352,174 @@ def _make_buildable_sdist(
             name=name, version=version, requires_python=repr(python_header)
         ),
     }
+    if path.suffix == ".zip":
+        with zipfile.ZipFile(path, "w") as archive:
+            for member, text in members.items():
+                archive.writestr(f"{root}/{member}", text)
+        return
+
     with tarfile.open(path, "w:gz") as tf:
         for member, text in members.items():
             data = text.encode()
             info = tarfile.TarInfo(f"{root}/{member}")
             info.size = len(data)
             tf.addfile(info, io.BytesIO(data))
+
+
+def _build_remote_python_requirement(
+    cache_dir: Path, url: str, digest: str, *, enabled: bool = True, name: str = "demo"
+) -> str:
+    hashes = (("sha256", digest),) if digest else ()
+    with FetchCoordinator(
+        HttpxAsyncTransport(), cache_dir=cache_dir, build_config=ResolveInputs()
+    ) as coordinator:
+        coordinator.index.store_listing_index(name, "pypi")
+        result = coordinator.build_sdist_metadata(
+            name, "1.0", url, hashes, cache_built_metadata=enabled
+        )
+    return str(result.requires_python)
+
+
+@respx.mock
+def test_build_metadata_reuse_follows_the_archive_and_clear(tmp_path: Path) -> None:
+    archive = tmp_path / "demo-1.0.zip"
+    url = "https://files.example.com/demo-1.0.zip"
+    _make_buildable_sdist(archive, "demo", "1.0", requires_python=">=3.10")
+    data = archive.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    source = respx.get(url).mock(return_value=httpx.Response(200, content=data))
+    build = partial(_build_remote_python_requirement, tmp_path / "cache", url)
+
+    assert build(digest) == ">=3.10"
+    assert build(digest) == ">=3.10"
+    assert source.call_count == 1
+
+    cache = OnDiskCache(tmp_path / "cache", "https://pypi.org/simple")
+    wheel_url = "https://files.example.com/other.whl.metadata"
+    cache.put_metadata("other", wheel_url, "Name: other\n")
+    cache.clear_cache(kind="build-metadata")
+
+    assert cache.get_metadata("other", wheel_url) == "Name: other\n"
+    assert build(digest) == ">=3.10"
+    assert source.call_count == 2
+
+    _make_buildable_sdist(archive, "demo", "1.0", requires_python=">=3.12")
+    updated = archive.read_bytes()
+    source.mock(return_value=httpx.Response(200, content=updated))
+
+    assert build(hashlib.sha256(updated).hexdigest()) == ">=3.12"
+    assert source.call_count == 3
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    ("enabled", "hashed", "name"),
+    [(False, True, "demo"), (True, False, "demo"), (True, True, "other")],
+)
+def test_metadata_is_rebuilt_without_a_matching_cache_identity(
+    tmp_path: Path, *, enabled: bool, hashed: bool, name: str
+) -> None:
+    archive = tmp_path / "demo-1.0.zip"
+    url = "https://files.example.com/demo-1.0.zip"
+    _make_buildable_sdist(archive, "demo", "1.0", requires_python=">=3.10")
+    data = archive.read_bytes()
+    digest = hashlib.sha256(data).hexdigest() if hashed else ""
+    source = respx.get(url).mock(return_value=httpx.Response(200, content=data))
+
+    for _ in range(2):
+        assert (
+            _build_remote_python_requirement(
+                tmp_path / "cache", url, digest, enabled=enabled, name=name
+            )
+            == ">=3.10"
+        )
+
+    assert source.call_count == 2
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    ("cache_default", "package_rule", "index_rule", "builds"),
+    [
+        pytest.param(True, None, None, 1, id="project-default"),
+        pytest.param(
+            False, None, IndexOverride(cache_built_metadata=True), 1, id="index-opt-in"
+        ),
+        pytest.param(
+            False,
+            pkg_override("demo<2", cache_built_metadata=True),
+            None,
+            1,
+            id="matching-rule",
+        ),
+        pytest.param(
+            False,
+            pkg_override("demo>=2", cache_built_metadata=True),
+            None,
+            2,
+            id="outside-rule",
+        ),
+        pytest.param(
+            True,
+            pkg_override("demo<2", cache_built_metadata=False),
+            None,
+            2,
+            id="package-opt-out",
+        ),
+        pytest.param(
+            True, None, IndexOverride(cache_built_metadata=False), 2, id="index-opt-out"
+        ),
+    ],
+)
+def test_cached_build_metadata_in_a_resolve(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    cache_default: bool,
+    package_rule: PackageOverride | None,
+    index_rule: IndexOverride | None,
+    builds: int,
+) -> None:
+    archive = tmp_path / "demo-1.0.zip"
+    _make_buildable_sdist(archive, "demo", "1.0", requires_python=">=3.10")
+    data = archive.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    url = f"https://files.example.com/{archive.name}"
+    respx.get("https://pypi.org/simple/demo/").mock(
+        return_value=httpx.Response(
+            200,
+            headers={"content-type": "text/html"},
+            text=f'<a href="{url}#sha256={digest}">{archive.name}</a>',
+        ),
+    )
+    respx.get(url).mock(return_value=httpx.Response(200, content=data))
+    backend = Mock(wraps=extract_metadata)
+    monkeypatch.setattr("nab_project.build_backend.extract_metadata", backend)
+    project = tmp_path / "pyproject.toml"
+    project.write_text(
+        '[project]\nname = "consumer"\nversion = "1"\ndependencies = ["demo"]\n',
+        encoding="utf-8",
+    )
+    inputs = ResolveInputs(
+        build_policy=BuildPolicy.BUILD_REMOTE,
+        cache_built_metadata=cache_default,
+        allow_zip_sdists=True,
+        package_overrides=(package_rule,) if package_rule is not None else (),
+        index_overrides={"pypi": index_rule} if index_rule is not None else {},
+    )
+
+    for _ in range(2):
+        result = resolve_for_targets(
+            project,
+            HttpxAsyncTransport(),
+            targets=(ResolveTarget.for_host(),),
+            inputs=inputs,
+            cache_dir=tmp_path / "cache",
+        )
+        result.raise_for_failure()
+        assert result.target_results[0].pins == {"demo": Version("1.0")}
+
+    assert backend.call_count == builds
 
 
 def _make_local_index(
@@ -1828,7 +1995,10 @@ class TestRunBuildBackendDefaults:
         config = ResolveInputs(indexes=(IndexConfig("local", index_dir.as_uri()),))
 
         def fake_download_lock(
-            lock_input: LockInput, _transport: object, wheel_dir: Path, *_a: object
+            lock_input: LockInput,
+            _transport: object,
+            wheel_dir: Path,
+            **_kwargs: object,
         ) -> DownloadResult:
             written = []
             for lock in lock_input.targets.values():
@@ -2730,7 +2900,10 @@ class TestResolveAndDownloadSiblingWheels:
         requested: list[str] = []
 
         def _fake_download(
-            lock_input: LockInput, _transport: object, output_dir: Path
+            lock_input: LockInput,
+            _transport: object,
+            output_dir: Path,
+            **_kwargs: object,
         ) -> DownloadResult:
             written = []
             for entry in iter_artifacts(lock_input):
@@ -3385,7 +3558,10 @@ class TestDistPolicyExcludesAWheelTheHostCanInstall:
         planned: list[PinShape] = []
 
         def fake_download_lock(
-            lock_input: LockInput, _transport: object, _wheel_dir: Path, *_a: object
+            lock_input: LockInput,
+            _transport: object,
+            _wheel_dir: Path,
+            **_kwargs: object,
         ) -> DownloadResult:
             for lock in lock_input.targets.values():
                 planned.extend(lock.pins.values())
@@ -3662,7 +3838,10 @@ class TestBuildRequirementNeedingItsOwnBuild:
         """
 
         def fake_download_lock(
-            lock_input: LockInput, _transport: object, wheel_dir: Path, *_a: object
+            lock_input: LockInput,
+            _transport: object,
+            wheel_dir: Path,
+            **_kwargs: object,
         ) -> DownloadResult:
             written = []
             for lock in lock_input.targets.values():
@@ -3974,12 +4153,23 @@ class TestBuildRequirementPythonFallback:
         failure = ResolutionLimitError("resolution work budget exhausted")
         calls = 0
 
-        def limited_resolve(synthetic: Path, inputs: ResolveInputs) -> LockInput:
+        def limited_resolve(
+            synthetic: Path,
+            inputs: ResolveInputs,
+            *,
+            prefetch: PrefetchSettings | None,
+            prepared_metadata: OnDiskCache | None = None,
+        ) -> LockInput:
             nonlocal calls
             if calls == completed_solves:
                 raise failure
             calls += 1
-            return real_resolve(synthetic, inputs)
+            return real_resolve(
+                synthetic,
+                inputs,
+                prefetch=prefetch,
+                prepared_metadata=prepared_metadata,
+            )
 
         monkeypatch.setattr(env, "_resolve_requirements", limited_resolve)
         with pytest.raises(ResolutionLimitError) as caught, env:
@@ -5426,6 +5616,143 @@ def test_build_backend_uses_selected_transport_for_nested_and_extra_requirements
     assert any(
         request.endswith("/extradep-1.0-py3-none-any.whl") for request in requests
     )
+
+
+def test_isolated_builds_reuse_index_records_and_verified_wheels(
+    build_index_url: str, tmp_path: Path
+) -> None:
+    _make_local_index(tmp_path / "index", "basedep", "1.0")
+    config = ResolveInputs(indexes=(IndexConfig("fixture", build_index_url),))
+    cache_dir = tmp_path / "cache"
+
+    def install(directory: Path | None) -> list[str]:
+        factory = _BuildTransportFactory(Httpx2AsyncTransport)
+        with (
+            resolve_cache_scope(directory),
+            NabBuildEnv(["basedep"], config=config, transport_factory=factory),
+        ):
+            pass
+        return factory.clients[-1].requests
+
+    cold = install(cache_dir)
+    warm = install(cache_dir)
+    uncached = install(None)
+
+    assert OnDiskCache(cache_dir, build_index_url).get_simple("basedep") is not None
+    assert any(url.endswith(".whl") for url in cold)
+    assert warm == []
+    assert any(url.endswith(".whl") for url in uncached)
+
+
+@pytest.mark.parametrize("additional_root", [False, True])
+def test_single_build_requirement_prefetches_one_root_sidecar(
+    build_index_url: str, tmp_path: Path, additional_root: bool
+) -> None:
+    index = tmp_path / "index"
+    directory = index / "basedep"
+    directory.mkdir(parents=True)
+    links = []
+    for version in ("1.0", "2.0", "3.0"):
+        filename = f"basedep-{version}-py3-none-any.whl"
+        wheel = directory / filename
+        _make_installable_wheel(wheel, "basedep", version)
+        with zipfile.ZipFile(wheel) as archive:
+            metadata = archive.read(f"basedep-{version}.dist-info/METADATA")
+        wheel.with_name(filename + ".metadata").write_bytes(metadata)
+        digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+        links.append(
+            f'<a data-core-metadata="true" href="{filename}#sha256={digest}">{filename}</a>'
+        )
+    (directory / "index.html").write_text(
+        "<!DOCTYPE html><html><body>" + "\n".join(links) + "</body></html>",
+        encoding="utf-8",
+    )
+    requires = ["basedep>=1"]
+    if additional_root:
+        _make_local_index(index, "extradep", "1.0")
+        requires.append("extradep")
+
+    config = ResolveInputs(indexes=(IndexConfig("fixture", build_index_url),))
+    factory = _BuildTransportFactory(Urllib3AsyncTransport)
+    with NabBuildEnv(requires, config=config, transport_factory=factory):
+        pass
+
+    resolve, download = factory.clients
+    expected = ("1.0", "2.0", "3.0") if additional_root else ("3.0",)
+    assert {url for url in resolve.requests if url.endswith(".metadata")} == {
+        f"{build_index_url}basedep/basedep-{version}-py3-none-any.whl.metadata"
+        for version in expected
+    }
+    assert any(
+        url.endswith("/basedep-3.0-py3-none-any.whl") for url in download.requests
+    )
+
+
+def test_local_builds_share_a_preparation_worker(
+    build_index_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nab_project._build.preparation import BuildInputPreparation
+
+    index = tmp_path / "index"
+    _make_local_index(index, "click", "8.0")
+    names = ("first", "later")
+    declarations = []
+    for name in names:
+        requirement = f"{name}builder"
+        _make_local_index(index, requirement, "1.0")
+        source = tmp_path / name
+        source.mkdir()
+        _write_fake_backend_project(source)
+        manifest = source / "pyproject.toml"
+        manifest.write_text(
+            manifest.read_text().replace(
+                "requires = []", f'requires = ["{requirement}>=1"]'
+            )
+        )
+        backend = source / "nab_test_backend.py"
+        backend.write_text(backend.read_text().replace("fake-pkg", name))
+        declarations.append(LocalSource(name, str(source)))
+
+    project = tmp_path / "pyproject.toml"
+    project.write_text(
+        '[project]\nname="root"\nversion="1"\ndependencies=["first","later"]\n'
+    )
+    workers = []
+    start = BuildInputPreparation._start
+
+    def observe(self: BuildInputPreparation, source: Path, requirement: str) -> None:
+        start(self, source, requirement)
+        if self._process is not None:
+            workers.append(self._process)
+
+    monkeypatch.setattr(BuildInputPreparation, "_start", observe)
+    inputs = ResolveInputs(
+        indexes=(IndexConfig("fixture", build_index_url),),
+        local_sources=tuple(declarations),
+    )
+    result = resolve_for_targets(
+        project,
+        Urllib3AsyncTransport(),
+        targets=(ResolveTarget.for_host(),),
+        inputs=inputs,
+        cache_dir=tmp_path / "cache",
+    )
+
+    result.raise_for_failure()
+    assert set(result.target_results[0].pins) == {"first", "later", "click"}
+    [worker] = workers
+    assert worker.poll() is not None
+
+    warm = resolve_for_targets(
+        project,
+        Urllib3AsyncTransport(),
+        targets=(ResolveTarget.for_host(),),
+        inputs=inputs,
+        cache_dir=tmp_path / "cache",
+    )
+    warm.raise_for_failure()
+    assert warm.target_results[0].pins == result.target_results[0].pins
+    assert workers == [worker]
 
 
 def test_explicit_build_transport_factory_reaches_nested_builds(

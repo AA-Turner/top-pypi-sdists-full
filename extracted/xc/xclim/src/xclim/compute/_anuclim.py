@@ -1,0 +1,593 @@
+"""ANUCLIM index function definitions."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Literal, cast
+
+import numpy as np
+import xarray as xr
+
+from xclim.compute.generic import difference_statistics, extreme_range, statistics
+from xclim.compute.run_length import lazy_indexing
+from xclim.core import Freq, Quantified
+from xclim.core.units import (
+    convert_units_to,
+    declare_units,
+    rate2amount,
+    units,
+    units2pint,
+)
+from xclim.core.utils import ensure_chunk_size
+
+# Frequencies : YS: year start, QS-DEC: seasons starting in december, MS: month start
+# See http://pandas.pydata.org/pandas-docs/stable/timeseries.html#offset-aliases
+
+# -------------------------------------------------- #
+# ATTENTION: ASSUME ALL INDICES WRONG UNTIL TESTED ! #
+# -------------------------------------------------- #
+
+__all__ = [
+    "isothermality",
+    "prcptot",
+    "prcptot_warmcold_quarter",
+    "prcptot_wetdry_period",
+    "prcptot_wetdry_quarter",
+    "precip_seasonality",
+    "temperature_seasonality",
+    "tg_mean_warmcold_quarter",
+    "tg_mean_wetdry_quarter",
+]
+
+_xr_argops = {
+    "wettest": xr.DataArray.argmax,
+    "warmest": xr.DataArray.argmax,
+    "dryest": xr.DataArray.argmin,  # "dryest" is a common enough spelling mistake
+    "driest": xr.DataArray.argmin,
+    "coldest": xr.DataArray.argmin,
+}
+
+_np_ops: dict[str, str] = {
+    "wettest": "max",
+    "warmest": "max",
+    "dryest": "min",  # "dryest" is a common enough spelling mistake
+    "driest": "min",
+    "coldest": "min",
+}
+
+
+@declare_units(tasmin="[temperature]", tasmax="[temperature]")
+def isothermality(tasmin: xr.DataArray, tasmax: xr.DataArray, freq: Freq = "YS") -> xr.DataArray:
+    r"""
+    Isothermality.
+
+    The mean diurnal temperature range divided by the annual temperature range.
+
+    Parameters
+    ----------
+    tasmin : xr.DataArray
+        Average daily minimum temperature at daily, weekly, or monthly frequency.
+    tasmax : xr.DataArray
+        Average daily maximum temperature at daily, weekly, or monthly frequency.
+    freq : Freq
+        Resampling frequency. Default: "YS".
+
+    Returns
+    -------
+    xr.DataArray, [%]
+       Isothermality.
+
+    Notes
+    -----
+    According to the ANUCLIM user-guide (:cite:t:`xu_anuclim_2010`, ch. 6), input values should be at a weekly
+    (or monthly) frequency.  However, the xclim.compute implementation here will calculate the output with input data
+    with daily frequency as well. As such weekly or monthly input values, if desired, should be calculated prior to
+    calling the function.
+
+    References
+    ----------
+    :cite:cts:`xu_anuclim_2010`
+    """
+    dtr = difference_statistics(tasmin, tasmax, statistic="mean", freq=freq)
+    etr = extreme_range(tasmin, tasmax, freq=freq)
+    iso = dtr / etr * 100
+    iso = iso.assign_attrs(units="%")
+    return iso
+
+
+@declare_units(tas="[temperature]")
+def temperature_seasonality(tas: xr.DataArray, freq: Freq = "YS") -> xr.DataArray:
+    r"""
+    Temperature seasonality (coefficient of variation).
+
+    The annual temperature coefficient of variation expressed in percent. Calculated as the standard deviation
+    of temperature values for a given year expressed as a percentage of the mean of those temperatures.
+
+    Parameters
+    ----------
+    tas : xr.DataArray
+        Mean temperature at daily, weekly, or monthly frequency.
+    freq : Freq
+        Resampling frequency. Default: "YS".
+
+    Returns
+    -------
+    xr.DataArray, [%]
+        Mean temperature coefficient of variation.
+
+    Notes
+    -----
+    For this calculation, the mean in degrees Kelvin is used. This avoids the possibility of having to
+    divide by zero, but it does mean that the values are usually quite small.
+
+    According to the ANUCLIM user-guide (:cite:t:`xu_anuclim_2010`, ch. 6), input values should be at a weekly
+    (or monthly) frequency. However, the xclim.compute implementation here will calculate the result with input data
+    with daily frequency as well. As such weekly or monthly input values, if desired, should be calculated prior to
+    calling the function.
+
+    References
+    ----------
+    :cite:cts:`xu_anuclim_2010`
+    """
+    _tas = convert_units_to(tas, "K")
+
+    seas = 100 * _anuclim_coeff_var(_tas, freq=freq)
+    seas.attrs["units"] = "%"
+    return seas
+
+
+@declare_units(pr="[precipitation]")
+def precip_seasonality(pr: xr.DataArray, freq: Freq = "YS") -> xr.DataArray:
+    r"""
+    Precipitation Seasonality (C of V).
+
+    The annual precipitation Coefficient of Variation (C of V) expressed in percent. Calculated as the standard
+    deviation of precipitation values for a given year expressed as a percentage of the mean of those values.
+
+    Parameters
+    ----------
+    pr : xr.DataArray
+        Total precipitation rate at daily, weekly, or monthly frequency.
+        Units need to be defined as a rate (e.g. mm d-1, mm week-1).
+    freq : Freq
+        Resampling frequency. Default: "YS".
+
+    Returns
+    -------
+    xr.DataArray, [%]
+        Precipitation coefficient of variation.
+
+    Notes
+    -----
+    According to the ANUCLIM user-guide (:cite:t:`xu_anuclim_2010`, ch. 6), input values should be at a weekly
+    (or monthly) frequency. However, the xclim.compute implementation here will calculate the result with input data
+    with daily frequency as well. As such weekly or monthly input values, if desired, should be calculated prior to
+    calling the function.
+
+    If input units are in mm s-1 (or equivalent), values are converted to mm/day to avoid potentially small denominator
+    values.
+
+    References
+    ----------
+    :cite:cts:`xu_anuclim_2010`
+    """
+    # If units in mm/sec convert to mm/days to avoid potentially small denominator
+    if units2pint(pr) == units("mm / s"):
+        pr = convert_units_to(pr, "mm d-1")
+
+    seas = 100 * _anuclim_coeff_var(pr, freq=freq)
+    seas.attrs["units"] = "%"
+    return seas
+
+
+@declare_units(tas="[temperature]")
+def tg_mean_warmcold_quarter(
+    tas: xr.DataArray,
+    op: Literal["warmest", "coldest"],
+    freq: Freq = "YS",
+) -> xr.DataArray:
+    r"""
+    Mean temperature of warmest/coldest quarter.
+
+    The warmest (or coldest) quarter of the year is determined, and the mean temperature of this period is calculated.
+    If the input data frequency is daily ("D") or weekly ("W"), quarters are defined as 13-week periods, otherwise as
+    three (3) months.
+
+    Parameters
+    ----------
+    tas : xr.DataArray
+        Mean temperature at daily, weekly, or monthly frequency.
+    op : {"warmest", "coldest"}
+        Operation to perform:
+        "warmest" calculates the warmest quarter.
+        "coldest" calculates the coldest quarter.
+    freq : Freq
+        Resampling frequency. Default: "YS".
+
+    Returns
+    -------
+    xr.DataArray, [same as tas]
+       Mean temperature of {op} quarter.
+
+    Notes
+    -----
+    According to the ANUCLIM user-guide (:cite:t:`xu_anuclim_2010`, ch. 6), input values should be at a weekly
+    (or monthly) frequency. However, the xclim.compute implementation here will calculate the result with input data
+    with daily frequency as well. As such weekly or monthly input values, if desired, should be calculated prior to
+    calling the function.
+
+    References
+    ----------
+    :cite:cts:`xu_anuclim_2010`
+
+    Examples
+    --------
+    The following would compute for each grid cell of file `tas.day.nc` the annual temperature of the
+    warmest quarter mean temperature:
+
+    >>> from xclim.compute import tg_mean_warmcold_quarter
+    >>> t = xr.open_dataset(path_to_tas_file)
+    >>> t_warm_qrt = tg_mean_warmcold_quarter(tas=t.tas, op="warmest")
+    """
+    out = _to_quarter(tas=tas)
+
+    if op not in ["warmest", "coldest"]:
+        raise NotImplementedError("`op` parameter may only be one of 'warmest' or 'coldest'")
+    np_op = _np_ops[op]
+
+    return statistics(out, statistic=np_op, freq=freq)  # type: ignore[arg-type]
+
+
+@declare_units(tas="[temperature]", pr="[precipitation]")
+def tg_mean_wetdry_quarter(
+    tas: xr.DataArray,
+    pr: xr.DataArray,
+    op: Literal["wettest", "driest", "dryest"],
+    freq: Freq = "YS",
+) -> xr.DataArray:
+    r"""
+    Mean temperature of wettest/driest quarter.
+
+    The wettest (or driest) quarter of the year is determined, and the mean temperature of this period is calculated.
+    If the input data frequency is daily ("D") or weekly ("W"), quarters are defined as 13-week periods,
+    otherwise as three (3) months.
+
+    Parameters
+    ----------
+    tas : xr.DataArray
+        Mean temperature at daily, weekly, or monthly frequency.
+    pr : xr.DataArray
+        Total precipitation rate at daily, weekly, or monthly frequency.
+    op : {"wettest", "driest", "dryest"}
+        Operation to perform:
+        "wettest" calculates the wettest quarter.
+        "driest" or "dryest" calculates the driest quarter.
+    freq : Freq
+        Resampling frequency. Default: "YS".
+
+    Returns
+    -------
+    xr.DataArray, [same as tas]
+       Mean temperature of {op} quarter.
+
+    Notes
+    -----
+    According to the ANUCLIM user-guide (:cite:t:`xu_anuclim_2010`, ch. 6), input values should be at a weekly
+    (or monthly) frequency. However, the xclim.compute implementation here will calculate the result with input data
+    with daily frequency as well. As such, weekly or monthly input values, if desired, should be calculated before
+    calling the function.
+
+    References
+    ----------
+    :cite:cts:`xu_anuclim_2010`
+    """
+    # determine input data frequency
+    tas_qrt = _to_quarter(tas=tas)
+    # returns mm values
+    pr_qrt = _to_quarter(pr=pr)
+
+    if op not in ["wettest", "driest", "dryest"]:
+        raise NotImplementedError("`op` parameter may only be one of 'wettest' or 'driest''")
+    xr_op = _xr_argops[op]
+
+    out = _from_other_arg(criteria=pr_qrt, output=tas_qrt, op=xr_op, freq=freq)
+    return out.assign_attrs(units=tas.units)
+
+
+@declare_units(pr="[precipitation]")
+def prcptot_wetdry_quarter(
+    pr: xr.DataArray, op: Literal["wettest", "driest", "dryest"], freq: Freq = "YS"
+) -> xr.DataArray:
+    r"""
+    Total precipitation of wettest/driest quarter.
+
+    The wettest (or driest) quarter of the year is determined, and the total precipitation of this period is calculated.
+    If the input data frequency is daily ("D") or weekly ("W") quarters are defined as 13-week periods, otherwise as
+    three (3) months.
+
+    Parameters
+    ----------
+    pr : xr.DataArray
+        Total precipitation rate at daily, weekly, or monthly frequency.
+    op : {"wettest", "driest", "dryest"}
+        Operation to perform:
+        "wettest" calculates the wettest quarter.
+        "driest" or "dryest" calculates the driest quarter.
+    freq : Freq
+        Resampling frequency. Default: "YS".
+
+    Returns
+    -------
+    xr.DataArray, [length]
+       Precipitation of {op} quarter.
+
+    Notes
+    -----
+    According to the ANUCLIM user-guide (:cite:t:`xu_anuclim_2010`, ch. 6), input values should be at a weekly
+    (or monthly) frequency. However, the xclim.compute implementation here will calculate the result with input data
+    with daily frequency as well. As such, weekly or monthly input values, if desired, should be calculated before
+    calling the function.
+
+    References
+    ----------
+    :cite:cts:`xu_anuclim_2010`
+
+    Examples
+    --------
+    The following would compute for each grid cell of file `pr.day.nc` the annual wettest quarter total precipitation:
+
+    >>> from xclim.compute import prcptot_wetdry_quarter
+    >>> p = xr.open_dataset(path_to_pr_file)
+    >>> pr_warm_qrt = prcptot_wetdry_quarter(pr=p.pr, op="wettest")
+    """
+    # returns mm values
+    pr_qrt = _to_quarter(pr=pr)
+
+    if op not in ["wettest", "driest", "dryest"]:
+        raise NotImplementedError("`op` parameter may only be one of 'wettest' or 'driest'")
+    np_op = _np_ops[op]
+
+    return statistics(pr_qrt, statistic=np_op, freq=freq)  # type: ignore[arg-type]
+
+
+@declare_units(pr="[precipitation]", tas="[temperature]")
+def prcptot_warmcold_quarter(
+    pr: xr.DataArray,
+    tas: xr.DataArray,
+    op: Literal["warmest", "coldest"],
+    freq: Freq = "YS",
+) -> xr.DataArray:
+    r"""
+    Total precipitation of warmest/coldest quarter.
+
+    The warmest (or coldest) quarter of the year is determined, and the total precipitation of this period is
+    calculated. If the input data frequency is daily ("D") or weekly ("W"), quarters are defined as 13-week periods,
+    otherwise as three (3) months.
+
+    Parameters
+    ----------
+    pr : xr.DataArray
+        Total precipitation rate at daily, weekly, or monthly frequency.
+    tas : xr.DataArray
+        Mean temperature at daily, weekly, or monthly frequency.
+    op : {"warmest", "coldest"}
+        Operation to perform:
+        "warmest" calculates for the warmest quarter.
+        "coldest" calculates for the coldest quarter.
+    freq : Freq
+        Resampling frequency. Default: "YS".
+
+    Returns
+    -------
+    xr.DataArray, [mm]
+       Precipitation of {op} quarter.
+
+    Notes
+    -----
+    According to the ANUCLIM user-guide (:cite:t:`xu_anuclim_2010`, ch. 6), input values should be at a weekly
+    (or monthly) frequency. However, the xclim.compute implementation here will calculate the result with input data
+    with daily frequency as well. As such, weekly or monthly input values, if desired, should be calculated prior to
+    calling the function.
+
+    References
+    ----------
+    :cite:cts:`xu_anuclim_2010`
+    """
+    # determine input data frequency
+    tas_qrt = _to_quarter(tas=tas)
+    # returns mm values
+    pr_qrt = _to_quarter(pr=pr)
+
+    if op not in ["warmest", "coldest"]:
+        raise NotImplementedError("`op` parameter may only be one of 'warmest' or 'coldest'")
+    xr_op = _xr_argops[op]
+
+    out = _from_other_arg(criteria=tas_qrt, output=pr_qrt, op=xr_op, freq=freq)
+    out.attrs = pr_qrt.attrs
+    return out
+
+
+@declare_units(pr="[precipitation]", thresh="[precipitation]")
+def prcptot(pr: xr.DataArray, thresh: Quantified = "0 mm/d", freq: Freq = "YS") -> xr.DataArray:
+    r"""
+    Accumulated total precipitation.
+
+    The total accumulated precipitation from days where precipitation exceeds a given amount. A threshold is provided
+    to allow the option of reducing the impact of days with trace precipitation amounts on period totals.
+
+    Parameters
+    ----------
+    pr : xr.DataArray
+        Total precipitation flux [mm d-1], [mm week-1], [mm month-1] or similar.
+    thresh : Quantified
+        Threshold over which precipitation starts being cumulated. Default: "0 mm/d".
+    freq : Freq
+        Resampling frequency. Default: "YS".
+
+    Returns
+    -------
+    xr.DataArray, [length]
+       Total {freq} precipitation.
+    """
+    thresh = convert_units_to(thresh, pr, context="hydro")
+    pr = rate2amount(pr.where(pr >= thresh, 0))
+    pram = pr.resample(time=freq).sum().assign_attrs(units=pr.units)
+    return pram
+
+
+@declare_units(pr="[precipitation]")
+def prcptot_wetdry_period(
+    pr: xr.DataArray, *, op: Literal["wettest", "driest", "dryest"], freq: Freq = "YS"
+) -> xr.DataArray:
+    r"""
+    Precipitation of the wettest/driest day, week, or month, depending on the time step.
+
+    The wettest (or driest) period is determined, and the total precipitation of this period is calculated.
+
+    Parameters
+    ----------
+    pr : xr.DataArray
+        Total precipitation flux [mm d-1], [mm week-1], [mm month-1] or similar.
+    op : {"wettest", "driest", "dryest"}
+        Operation to perform:
+        "wettest" calculates the wettest quarter.
+        "driest" or "dryest" calculates the driest quarter.
+    freq : Freq
+        Resampling frequency. Default: "YS".
+
+    Returns
+    -------
+    xr.DataArray, [length]
+        Precipitation of {op} period.
+
+    Notes
+    -----
+    According to the ANUCLIM user-guide (:cite:t:`xu_anuclim_2010`, ch. 6), input values should be at a weekly
+    (or monthly) frequency. However, the xclim.compute implementation here will calculate the result with input data
+    with daily frequency as well. As such, weekly or monthly input values, if desired, should be calculated prior to
+    calling the function.
+
+    References
+    ----------
+    :cite:cts:`xu_anuclim_2010`
+    """
+    pram = rate2amount(pr)
+
+    if op not in ["wettest", "driest", "dryest"]:
+        raise NotImplementedError("`op` parameter may only be one of 'wettest' or 'driest'")
+    np_op = _np_ops[op]
+
+    pwp = getattr(pram.resample(time=freq), np_op)(dim="time")
+    pwp = pwp.assign_attrs(units=pram.units)
+    return pwp
+
+
+def _anuclim_coeff_var(arr: xr.DataArray, freq: Freq = "YS") -> xr.DataArray:
+    """Calculate the annual coefficient of variation for ANUCLIM indices."""
+    std = arr.resample(time=freq).std(dim="time")
+    mu = arr.resample(time=freq).mean(dim="time")
+    return std / mu
+
+
+def _from_other_arg(criteria: xr.DataArray, output: xr.DataArray, op: Callable, freq: Freq) -> xr.DataArray:
+    """
+    Pick values from output based on operation returning an index from criteria.
+
+    Parameters
+    ----------
+    criteria : xr.DataArray
+        Series on which operation returning index is applied.
+    output : xr.DataArray
+        Series to be indexed.
+    op : Callable
+        Function returning an index, for example, `np.argmin`, `np.argmax`, `np.nanargmin`, `np.nanargmax`.
+    freq : Freq
+        Temporal grouping.
+
+    Returns
+    -------
+    xr.DataArray
+        Output values where criteria are met at the given frequency.
+    """
+    ds = xr.Dataset(data_vars={"criteria": criteria, "output": output})
+    dim = "time"
+
+    def _get_other_op(dataset: xr.Dataset) -> xr.DataArray:
+        all_nans = dataset.criteria.isnull().all(dim=dim)
+        index = op(dataset.criteria.where(~all_nans, 0), dim=dim)
+        other_op = lazy_indexing(dataset.output, index=index, dim=dim).where(~all_nans)
+        return other_op
+
+    resampled = ds.resample(time=freq)
+    # Manually casting here since the mapping returns a DataArray and not a Dataset
+    out = cast(xr.DataArray, resampled.map(_get_other_op))
+    return out
+
+
+def _to_quarter(
+    pr: xr.DataArray | None = None,
+    tas: xr.DataArray | None = None,
+) -> xr.DataArray:
+    """
+    Convert daily, weekly or monthly time series to quarterly time series according to ANUCLIM specifications.
+
+    Parameters
+    ----------
+    pr : xr.DataArray, optional
+        Total precipitation flux [mm d-1], [mm week-1], [mm month-1] or similar.
+    tas : xr.DataArray, optional
+        Mean temperature at daily, weekly, or monthly frequency.
+
+    Returns
+    -------
+    xr.DataArray
+        Quarterly time series.
+    """
+    # ts_var: xarray.DataArray
+    if pr is not None and tas is not None:
+        raise ValueError("Supply only one variable, `tas` (exclusive) or `pr`.")
+    if tas is not None:
+        ts_var = tas
+    elif pr is not None:
+        ts_var = pr
+    else:
+        raise ValueError("Supply one variable, `tas` or `pr`.")
+
+    freq = xr.infer_freq(ts_var.time)
+    if freq is None:
+        raise ValueError("Cannot infer sampling frequency of the input data.")
+    freq_upper = freq.upper()
+
+    if freq_upper.startswith("D"):
+        if tas is not None:
+            ts_var = statistics(ts_var, statistic="mean", freq="7D")
+        else:
+            # Accumulate on a week
+            # Ensure units are back to a "rate" for rate2amount below
+            pram = rate2amount(ts_var)
+            ts_var = statistics(pram, statistic="sum", freq="7D")
+            ts_var = convert_units_to(ts_var, "mm", context="hydro")
+            ts_var = ts_var.assign_attrs(units="mm/week")
+        freq_upper = "W"
+    if freq_upper.startswith("W"):
+        window = 13
+    elif freq_upper.startswith("M"):
+        window = 3
+    else:
+        raise NotImplementedError("Unknown input time frequency: must be one of 'D', 'W' or 'M'.")
+
+    ts_var = ensure_chunk_size(ts_var, time=np.ceil(window / 2))
+    if tas is not None:
+        out = ts_var.rolling(time=window, center=False).mean(skipna=False)
+        out_units = ts_var.units
+    elif pr is not None:
+        pram = rate2amount(ts_var)
+        out = pram.rolling(time=window, center=False).sum()
+        out_units = pram.units
+    else:
+        raise ValueError("No variables supplied.")
+
+    out = out.assign_attrs(ts_var.attrs)
+    out = out.assign_attrs(units=out_units)
+    out = ensure_chunk_size(out, time=-1)
+    return out

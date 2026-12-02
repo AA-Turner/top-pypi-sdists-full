@@ -1,0 +1,47 @@
+id: frame-column-write
+language: python
+severity: info
+message: $F[$K] = ... changes the frame that the caller passed in, so the caller's frame gets the column too. Return a new frame instead, as in return $F.assign(name=value) with one keyword for each column, which leaves the caller's frame as it was.
+rule:
+  kind: expression_statement
+  all:
+    - has: { pattern: '$F[$K] = $V' }
+    - inside: { stopBy: end, kind: function_definition }
+    - not:
+        follows:
+          stopBy: { matches: ladder-end }
+          kind: expression_statement
+          has: { pattern: '$F[$K0] = $V0' }
+constraints:
+  F: { kind: identifier }
+  K: { kind: string, not: { has: { kind: interpolation } } }
+  K0: { kind: string, not: { has: { kind: interpolation } } }
+metadata: { style: house, frame: { F: parameter } }
+---
+id: frame-column-write
+language: python
+severity: info
+message: $F gets three or more columns in a row, each in its own statement, so every line leaves a half-built frame under the final name. Add them in one call, as in $F = $F.assign(name=value, ...) with one keyword for each column.
+rule:
+  kind: expression_statement
+  not: { inside: { kind: block } }
+  all:
+    - has: { pattern: '$F[$K1] = $V1' }
+    - precedes:
+        stopBy: { matches: ladder-end }
+        kind: expression_statement
+        all:
+          - has: { pattern: '$F[$K2] = $V2' }
+          - precedes: { stopBy: { matches: ladder-end }, kind: expression_statement, has: { pattern: '$F[$K3] = $V3' } }
+    - not:
+        follows:
+          stopBy: { matches: ladder-end }
+          kind: expression_statement
+          has: { pattern: '$F[$K0] = $V0' }
+constraints:
+  F: { kind: identifier }
+  K1: { kind: string, not: { has: { kind: interpolation } } }
+  K2: { kind: string, not: { has: { kind: interpolation } } }
+  K3: { kind: string, not: { has: { kind: interpolation } } }
+  K0: { kind: string, not: { has: { kind: interpolation } } }
+metadata: { style: house, frame: { F: any } }

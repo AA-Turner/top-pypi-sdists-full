@@ -1,0 +1,417 @@
+"""Drive an agent over the Agent Client Protocol: JSON-RPC, newline-delimited, on its stdio.
+
+One protocol instead of a dialect per CLI. `clis.py` is that dialect today - claude takes `-p`,
+codex takes `exec`, devin spells its approval bypass as a mode - and the session half is worse:
+gemini and cursor hand out no id at all, so `sessionfiles` hashes a project root and reads the
+vendor's own temp directory to learn what conversation just happened. `session/new` returns it.
+
+The shape is `mcp.py`'s - spawn, a pump thread reading NDJSON, requests matched by id - with one
+real difference. MCP as we use it is one-way: we ask, the server answers, and every inbound
+message is a reply. ACP is BIDIRECTIONAL. Mid-turn the agent sends requests to US, and an
+unanswered one is not an error, it is a hang - the same deadlock `clis.py` documents for a
+headless run with no approval flag, one layer up. So the pump dispatches three kinds:
+
+    id + result/error   our reply          -> hand to the waiting caller
+    method, no id       a notification     -> session/update, streamed into the run trace
+    method + id         the agent asking   -> MUST be answered, here, immediately
+
+Answering happens on the pump thread on purpose: the caller is blocked in `request()` waiting for
+the turn to end, so anything that routed the answer back through it would deadlock on itself.
+
+Scope: every headless CLI run of the general agent, on a CLI that speaks ACP natively or through an
+adapter (claude, codex: clis.ADAPTERS), and a coding session on claude or codex (acpcoding.py - the pty
+stays its fallback). See docs/acp-transport.md.
+"""
+import json, os, queue, subprocess, threading, time, weakref
+from loguru import logger
+
+from . import spawn
+from .clipool import MID_TURN, PartWay
+
+VERSION = 1
+# what we tell the agent we can do. Omitted means UNSUPPORTED per the spec, and `fs` is omitted on
+# purpose: declaring it would route the agent's file reads through Taskuary, which is a different
+# project. Under `-p` today it uses its own hands, and this keeps that true.
+CLIENT_CAPS = {'fs': {'readTextFile': False, 'writeTextFile': False}, 'terminal': False}
+# ONCE, never always: an allow_always ("don't ask again for commands that start with git") would stop the next call reaching us
+ALLOW_KINDS, REJECT_KINDS = ('allow_once', 'allow_always'), ('reject_once', 'reject_always')
+
+
+# the session/update kinds that are the session's state - {kind: (where it is kept, the field that carries it)}
+SESSION_STATE = {'available_commands_update': ('commands', 'availableCommands'), 'current_mode_update': ('mode', 'currentModeId'),
+                 'usage_update': ('usage', None), 'config_option_update': ('options', 'configOptions')}      # ...None: the update is the state
+
+
+class ACPAgentError(RuntimeError):
+    """The agent answered with an error, or died holding a turn."""
+
+
+class DiedMidTurn(ACPAgentError, PartWay):
+    "The agent died holding a turn: said in the one sentence for it (clipool.MID_TURN), with the conversation it was on."
+
+
+class ACPStartError(ACPAgentError):
+    """The agent never got as far as a session: it did not start, or failed initialize. Nothing of the turn ran, so the
+    caller may take another road (agents.run_cli falls back to the argv one)."""
+
+
+def asked_update(params: dict) -> dict:
+    """A session/request_permission as the update of its call it is (the spec: its toolCall IS a ToolCallUpdate for that call), marked as the
+    ask - it fills only the gaps of a call the agent announced, and is never a row of its own (conversation.acp_steps). {} without a call."""
+    tc = (params or {}).get('toolCall') or {}
+    if not isinstance(tc, dict) or not tc.get('toolCallId'): return {}
+    meta = {**(tc.get('_meta') or {}), 'taskuary': {'ask': True}}
+    return {**{k: v for k, v in tc.items() if k != 'status'}, 'sessionUpdate': 'tool_call_update', '_meta': meta}
+
+
+# EVERY CONNECTION OF OURS THAT IS UP: its session's permission asks come to us as request_permission and are answered in code (gate.answerer).
+# Claude fires its PermissionRequest hook for the same ask beside canUseTool (claude-agent-acp: whichever answers first wins) - so the hook reads
+# here whether this ask is already ours to answer, and steps aside (hooks.asked_in_code): one road per ask, never a second card
+_OPEN = weakref.WeakSet()
+def answers(sid: str) -> bool:
+    "Is this CLI session one a live ACP connection of ours holds - its asks answered in code, never by a hook?"
+    return bool(sid) and any(c.session_id == sid and c.alive() for c in list(_OPEN))
+
+
+class Later:
+    """A permission the owner answers on his card (presswait): run(gone) waits for his press - `gone()` true ends the wait, the session or
+    its turn being over - and returns the outcome to send."""
+    def __init__(self, run): self.run = run
+
+
+def pick(options: list, allow: bool) -> dict:
+    "The outcome for a permission request: the first option of the wanted kind, in ALLOW_KINDS/REJECT_KINDS order."
+    kinds = ALLOW_KINDS if allow else REJECT_KINDS
+    o = next((o for k in kinds for o in options or [] if o.get('kind') == k), None)
+    return {'outcome': 'selected', 'optionId': o['optionId']} if o else {'outcome': 'cancelled'}
+
+
+class ACPClient:
+    """One connection to one agent process: one session, one task's. A kept conversation holds it between turns (clipool)."""
+
+    def __init__(self, cmd, args=None, cwd=None, env=None, timeout=1200, on_update=None, permit=None):
+        self.timeout, self.on_update, self.session_id, self.permit = timeout, on_update, None, permit
+        # ...a reply goes to ITS caller by id: a steer (steer) waits beside the turn's own session/prompt, and one shared queue handed
+        # each caller the other's reply to drop
+        self._id, self._waiters, self._idlock, self._alive = 0, {}, threading.Lock(), True
+        self._caps, self._meta, self._write_lock, self.options, self.last_turn = {}, {}, threading.Lock(), [], {}
+        self.unnamed_own = False         # a chunk with no message id is the adapter's own line, not the model's (clis.ADAPTERS `unnamed_own`)
+        self.state = {}                  # the session's own state as it says it: commands, mode, usage (SESSION_STATE)
+        self.cancels = 0                 # turns cancelled - a permission waiting for his press ends with its turn (Later)
+        try:
+            self.p = spawn.popen([cmd] + list(args or []), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace',
+                                 cwd=cwd, env=env, shell=False)
+        except PermissionError: raise
+        except OSError as e: raise ACPStartError(f'{cmd} did not start: {e}') from e
+        self._err = []
+        _OPEN.add(self)
+        threading.Thread(target=self._pump, daemon=True).start()
+        self._err_reader = threading.Thread(target=lambda: self._err.append(self.p.stderr.read()), daemon=True); self._err_reader.start()
+
+    # ── wire ────────────────────────────────────────────────────────────────────────────────
+    def _send(self, msg):
+        with self._write_lock:
+            self.p.stdin.write(json.dumps(msg) + '\n'); self.p.stdin.flush()
+
+    def _pump(self):
+        try:
+            for line in self.p.stdout:
+                line = line.strip()
+                if not line: continue
+                try: m = json.loads(line)
+                except ValueError:
+                    logger.debug(f'acp: not JSON, ignored: {line[:200]}'); continue
+                method, mid = m.get('method'), m.get('id')
+                if method is None:                                      # a reply to us - to whoever is still waiting on it
+                    if (q := self._waiters.get(m.get('id'))): q.put(m)
+                elif mid is None: self._notified(m)                     # a notification
+                else: self._asked(m)                                    # a request TO us
+        except Exception as e:
+            logger.debug(f'acp: pump ended - {e}')
+        finally:
+            self._alive = False
+            for q in list(self._waiters.values()): q.put(None)      # wake anyone waiting rather than let them hang
+
+    def _notified(self, m):
+        if m.get('method') != 'session/update': return
+        u = (m.get('params') or {}).get('update') or {}
+        # ...WHAT THE SESSION IS, NOT WHAT IT SAID (the owner, 2026-11-23: adopt the open-source model - Zed, agent-shell): its commands, its mode,
+        # its usage and its options are its state, kept here as they change - never a line of the chat (chatlog.feed draws no row of them)
+        if (kind := u.get('sessionUpdate')) in SESSION_STATE:
+            key, val = SESSION_STATE[kind]; got = u.get(val) if val else {k: v for k, v in u.items() if k != 'sessionUpdate'}
+            if got is not None: self.state[key] = got
+            if kind == 'config_option_update' and isinstance(got, list): self.options = got
+        if not self.on_update: return
+        try: self.on_update(u)
+        except Exception as e: logger.debug(f'acp: update handler raised - {e}')
+
+    def _asked(self, m):
+        """Answer the agent's own request. Silence here is a hang, so every branch replies. A permission the owner answers on his card (Later)
+        is answered off this thread once he has pressed - the reader goes on reading meanwhile."""
+        method, mid = m.get('method'), m.get('id')
+        if method == 'session/request_permission':
+            out = self._permit(m.get('params') or {})
+            if isinstance(out, Later):
+                n0 = self.cancels
+                def answer():
+                    try: got = out.run(lambda: not self.alive() or self.cancels != n0)
+                    except Exception as e:
+                        logger.warning(f'acp: the wait for his press raised, so the call is refused - {e}'); got = pick((m.get('params') or {}).get('options'), False)
+                    if self.alive():
+                        try: self._send({'jsonrpc': '2.0', 'id': mid, 'result': {'outcome': got}})
+                        except Exception as e: logger.debug(f'acp: the answer after his press was not sent - {e}')
+                threading.Thread(target=answer, daemon=True, name='acp-press').start()
+            else: self._send({'jsonrpc': '2.0', 'id': mid, 'result': {'outcome': out}})
+        else:
+            # fs/* and anything else we never advertised. Refusing explicitly beats a hang, and
+            # names the capability in the log rather than leaving a silent stall to diagnose.
+            logger.debug(f'acp: refused {method} - not a capability we advertise')
+            self._send({'jsonrpc': '2.0', 'id': mid,
+                        'error': {'code': -32601, 'message': f'{method} is not supported by this client'}})
+
+    def _permit(self, params):
+        """The answer to one permission request. `permit` (gate.answerer: Taskuary's own rules) decides when it is set; a
+        bare client allows once, which is what a headless argv run does with its bypass flag. A rule that raises refuses -
+        an error is no yes."""
+        if not self.permit: return pick(params.get('options'), True)
+        try: return self.permit(params)
+        except Exception as e:
+            logger.warning(f'acp: the permission rule raised, so the call is refused - {e}')
+            return pick(params.get('options'), False)
+
+    def _last_words(self) -> str:
+        """Why the adapter went, for the log: its exit code and the tail of what it wrote to stderr - read to its end first. The reader thread
+        finishes only at the stream's end, so a death noticed at once logged just "the agent exited" (the walk, 2026-11-22: a Codex adapter
+        died 0.3 s after a command was allowed, and nothing said why)."""
+        r = getattr(self, '_err_reader', None)
+        if r is not None: r.join(1.0)
+        code = self.p.poll() if getattr(self, 'p', None) is not None else None
+        tail = ''.join(self._err).strip()[-600:]
+        return ' - '.join(x for x in (f'exit code {code}' if code is not None else '', tail) if x)
+
+    def request(self, method, params=None, timeout=None, sent=None):
+        with self._idlock: self._id += 1; mine = self._id; q = self._waiters[mine] = queue.Queue()
+        try:
+            if not self._alive: q.put(None)
+            else:
+                self._send({'jsonrpc': '2.0', 'id': mine, 'method': method, **({'params': params} if params else {})})
+                if sent: sent()                           # ...once it is on its way: a cancel then is this request's (prompt)
+            m = q.get(timeout=timeout or self.timeout)
+            if m is None:
+                err = self._last_words()
+                # ...a turn it died holding is said as a chat CLI's that died mid-turn (clipool.MID_TURN): one sentence for one fact, whatever the agent
+                # ...and nothing of the process after it, which the chat drew as "(the agent exited)" - that detail is the log's
+                if method == 'session/prompt': logger.warning(f"acp: died mid-turn - {err or 'the agent exited'}"); raise DiedMidTurn(MID_TURN, self.session_id)
+                raise ACPAgentError(f'the agent stopped during {method}' + (f': {err[-300:]}' if err else ''))
+            if 'error' in m:
+                e = ACPAgentError(f"{method}: {m['error'].get('message', m['error'])}"); e.method = method; raise e   # ...read by agents.prompt_failure
+            return m.get('result')
+        finally: self._waiters.pop(mine, None)            # a reply to a request we gave up on is dropped by the pump
+
+    # ── protocol ────────────────────────────────────────────────────────────────────────────
+    def connect(self) -> dict:
+        "initialize. Any failure here is a start failure (ACPStartError): no session exists yet, so nothing has run."
+        try:
+            r = self.request('initialize', {'protocolVersion': VERSION, 'clientCapabilities': CLIENT_CAPS,
+                                            'clientInfo': {'name': 'taskuary', 'version': '1'}}, timeout=90) or {}
+        except queue.Empty: raise ACPStartError(f'no answer to initialize in 90s{self._said()}')
+        except ACPStartError: raise
+        except ACPAgentError as e: raise ACPStartError(str(e)) from e
+        self._caps, self._meta = r.get('agentCapabilities') or {}, r.get('_meta') or {}
+        return self._caps
+
+    def _said(self) -> str: return f': {"".join(self._err)[:300]}' if self._err else ''
+    def can(self, capability) -> bool: return bool(self._caps.get(capability))
+    def can_resume(self) -> bool: return 'resume' in (self._caps.get('sessionCapabilities') or {})
+    def can_steer(self) -> bool: return bool(((self._meta or {}).get('steering') or {}).get('supported'))
+
+    # MID-TURN INPUT (the steering extension both coding adapters advertise at initialize as _meta.steering.supported - claude-agent-acp
+    # 0.101.0 and codex-acp 2.5.0, read from their code 2026-11-06): `_session/steering` puts words INTO the running turn instead of
+    # queueing a session/prompt behind it. With idleBehavior promptRequired an idle session takes nothing and says so - the words stay ours
+    # to send as the next session/prompt, never a turn the adapter starts on its own that nobody is waiting on.
+    STEER = '_session/steering'
+    def steer(self, text, timeout: float = 60) -> str:
+        "'injected' when the words joined the running turn; else what the adapter said ('promptRequired': no turn runs; 'failed'), or ''."
+        from .redact import scrub
+        r = self.request(self.STEER, {'sessionId': self.session_id, 'prompt': [{'type': 'text', 'text': scrub(text)}],
+                                      '_meta': {'steering': {'idleBehavior': 'promptRequired'}}}, timeout=timeout) or {}
+        return str(r.get('outcome') or '')
+
+    def _opened(self, r, session_id=None) -> str:
+        r = r or {}
+        self.session_id, self.options = r.get('sessionId') or session_id, r.get('configOptions') or self.options
+        return self.session_id
+
+    def new_session(self, cwd, mcp=None, meta=None, dirs=None) -> str:
+        "`dirs`: folders the session works in beside `cwd` (the spec's additionalDirectories - codex-acp's writable roots of its sandbox)."
+        r = self.request('session/new', {'cwd': str(cwd or os.getcwd()), 'mcpServers': list(mcp or []),
+                                         **({'additionalDirectories': list(dirs)} if dirs else {}), **({'_meta': meta} if meta else {})}, timeout=120)
+        return self._opened(r)
+
+    def load_session(self, session_id, cwd, mcp=None, meta=None, dirs=None) -> str:
+        """Continue the agent's OWN conversation. session/resume where it is offered: the same conversation, nothing replayed.
+        Else session/load, which replays the whole thread as session/update first - muted here, or every step of every earlier
+        turn would be traced again as this turn's work."""
+        p = {'sessionId': session_id, 'cwd': str(cwd or os.getcwd()), 'mcpServers': list(mcp or []),
+             **({'additionalDirectories': list(dirs)} if dirs else {}), **({'_meta': meta} if meta else {})}
+        if self.can_resume(): return self._opened(self.request('session/resume', p, timeout=120), session_id)
+        outer, self.on_update = self.on_update, None
+        try: return self._opened(self.request('session/load', p), session_id)
+        finally: self.on_update = outer
+
+    def rename(self, command: str, title: str) -> bool:
+        """The session named `title` by the adapter's own command (`command`, '{title}' in it), which it answers itself - no model is asked,
+        and nothing of it joins the conversation. Its updates are muted, as a replay's are. False where it was not taken."""
+        outer, self.on_update = self.on_update, None
+        try: self.request('session/prompt', {'sessionId': self.session_id, 'prompt': [{'type': 'text', 'text': command.format(title=title)}]}, timeout=30); return True
+        except (ACPAgentError, queue.Empty) as e: logger.info(f'acp: the session was not named - {e}'); return False
+        finally: self.on_update = outer
+
+    def option(self, want) -> dict:
+        "A session config option by its id or its category ('model', 'thought_level', 'mode'); {} when the agent offers none."
+        return next((o for o in self.options if want in (o.get('id'), o.get('category'))), {})
+
+    def values(self, want) -> list:
+        "The values option `want` offers - a select's options, flat or in the protocol's groups ({group, options})."
+        return [x.get('value') for g in self.option(want).get('options') or [] if isinstance(g, dict)
+                for x in (g.get('options') if isinstance(g.get('options'), list) else [g]) if isinstance(x, dict) and x.get('value')]
+
+    def set_option(self, want, value) -> bool:
+        """session/set_config_option. False, and nothing sent, when the agent has no such option or not that value - a model
+        it does not list is said, never sent to fail the session. Both adapters list their models and efforts here."""
+        o = self.option(want)
+        if not o or value in (None, '') or (o.get('options') and value not in self.values(want)): return False
+        if o.get('currentValue') == value: return True
+        r = self.request('session/set_config_option', {'sessionId': self.session_id, 'configId': o['id'], 'value': value}, timeout=60)
+        self.options = (r or {}).get('configOptions') or self.options
+        return True
+
+    def prompt(self, text, sent=None) -> tuple:
+        """(stopReason, what the agent answered). Text is collected from the same agent_message_chunk updates that stream to the
+        trace - one pass, two consumers.
+
+        THE ANSWER IS WHAT IT SAID LAST, after its last tool call - what claude's `result` and codex's last agent_message are on the
+        argv road. Its words before are steps in the trace (agents.ACPSteps); joined into the answer they read "I'll list the
+        files... There are 3 files" as one reply. All of it when it said nothing after its last call."""
+        said, cut, of, own, tail = [], [0], [None], [], []     # tail: the adapter's own lines since the model's last word or call
+        self.last_turn = {}
+        outer = self.on_update
+        t0, first = time.time(), [None]          # ...the wait before the model's first word, in the log (a slow start read, never guessed)
+        def collect(u):
+            kind = u.get('sessionUpdate')
+            if first[0] is None: first[0] = time.time(); logger.info(f'acp: first update {first[0] - t0:.1f}s after the prompt ({kind})')
+            # ...THE ADAPTER'S OWN LINE IS NEVER THE AGENT'S WORDS (clis.ADAPTERS `unnamed_own`): Codex's "Warning: Model metadata ... not found"
+            # stood above every answer, and a turn's provider error stood as its answer, raw JSON and all (the gateway walk, 2026-11-20). It
+            # goes to the log; a turn that said nothing else failed, in those words (say.turn_failed reads them for him)
+            # ...AND SO DID ONE IT ENDED (walk 12, 2026-11-23): the gateway's budget 422 came after "I'll check the workspace..." and a call,
+            # was dropped for the words before it, and the task read "agent done". A line the model went on past (a warning) is not the end
+            if kind == 'agent_message_chunk' and self.unnamed_own and not u.get('messageId'):
+                own.append(_text_of(u.get('content'))); tail.append(own[-1]); logger.info(f'acp: the adapter said: {own[-1].strip()[:400]}'); return
+            if kind in ('agent_message_chunk', 'tool_call', 'plan'): tail.clear()
+            # a message resumed after a tool call is a new paragraph: copilot and devin both stream
+            # "Hello!" / tool_call / "What would you like..." and the result read "Hello!What would you"
+            if kind == 'agent_message_chunk':
+                # ...but A PIECE OF THE SAME MESSAGE GOES ON WITH IT (walk 2, 2026-11-21, Codex): a shell call left running posted an update
+                # mid-message, the answer was cut there, and only its tail - '_left": false}' - was filed, question and summary lost
+                if said and said[-1] is None and u.get('messageId') and u.get('messageId') == of[0]: said.pop()
+                elif said and said[-1] is None: said[-1] = chr(10); cut[0] = len(said)
+                # ...and so is a new message said straight after another (the adapter names each chunk's message): they ran together
+                elif said and u.get('messageId') != of[0]: said.append(chr(10) * 2)
+                of[0] = u.get('messageId')
+                said.append(_text_of(u.get('content')))
+            elif kind in ('tool_call', 'tool_call_update', 'plan') and said and said[-1] is not None: said.append(None)
+            if outer: outer(u)
+        self.on_update = collect
+        try:
+            r = self.request('session/prompt', {'sessionId': self.session_id, 'prompt': blocks(text, getattr(self, '_caps', None))}, sent=sent) or {}
+        finally:
+            self.on_update = outer
+        self.last_turn = r              # ...the whole PromptResponse: its `usage` and _meta are what the turn used (aiusage.acp)
+        if own and r.get('stopReason') != 'cancelled' and (tail or not ''.join(x for x in said if x).strip()): raise ACPAgentError(''.join(tail or own).strip())
+        last = ''.join(x for x in said[cut[0]:] if x).strip()
+        if not last: return r.get('stopReason'), ''.join(x for x in said if x).strip()
+        # ...and what it wrote FOR THE APP before its last tool call goes with the answer (selfclose.carried): a question asked, then one more
+        # call (a tick, a card), was never recorded, and the turn read "agent done" over it (the agent audit, 2026-11-22)
+        from .selfclose import carried
+        more = carried(''.join(x for x in said[:cut[0]] if x), last)
+        return r.get('stopReason'), f'{last}\n\n{more}' if more else last
+
+    def cancel(self):
+        self.cancels += 1                # ...a call that waited for his press is over with the turn (Later)
+        if not (self._alive and self.session_id): return
+        try: self._send({'jsonrpc': '2.0', 'method': 'session/cancel', 'params': {'sessionId': self.session_id}})
+        except Exception as e: logger.debug(f'acp: could not cancel - {e}')
+
+    def alive(self) -> bool: return self._alive and self.p.poll() is None
+
+    def close(self):
+        self._alive = False
+        try:
+            if self.p.poll() is not None: return
+            # an adapter is node under npx under cmd.exe, and the CLI's commands run under it: all of it ends (spawn.end) - and the process we
+            # hold all the same: left running, the agent went on working a task its owner had closed and filed its answer there
+            spawn.end(self.p)
+            if self.p.poll() is None: self.p.kill()
+        except Exception: pass
+
+
+class Conversation:
+    """A connected session kept between turns - clipool's entry for the ACP road, in the shape its claude processes have (one turn at a
+    time, an idle clock, the session id), so New chat, the idle reaper and shutdown close it like any other."""
+    def __init__(self, client: ACPClient, sig: tuple):
+        self.client, self.sig, self.lock, self.turns, self.used = client, sig, threading.Lock(), 0, time.time()
+    @property
+    def sid(self): return self.client.session_id
+    def alive(self) -> bool: return self.client.alive()
+    def close(self): self.client.close()
+
+
+# HIS FILES REACH EVERY BRAIN AS FILES (the walk, 2026-11-21: Codex answered "I can't read the whiteboard photo - please attach it" with the
+# path in its prompt and no call made; Claude had read it with its own Read). The words keep their ATTACHED block - the path is what the
+# agent acts on - and each file it names also rides as a content block, as far as the agent's promptCapabilities (initialize) allow: a
+# picture as an image, any other file as its text read here (attachtext) in an embedded resource, else a resource_link, which every ACP
+# agent takes. One road for Claude, Codex and a card's model on the Codex harness
+IMAGE_TYPES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp'}
+IMAGE_MAX = 5 * 1024 * 1024              # the largest picture a model's API takes inline
+FILE_CHARS = 20_000                      # what one embedded file carries of its text (attachtext.KEEP_CHARS)
+
+
+def file_block(path, caps: dict) -> dict:
+    "One file the prompt names, as the content block the agent can take."
+    import base64, mimetypes
+    from pathlib import Path
+    p = Path(str(path)); pc = (caps or {}).get('promptCapabilities') or {}
+    uri, mime = p.resolve().as_uri() if p.is_absolute() else f'file:///{p.as_posix()}', mimetypes.guess_type(p.name)[0] or 'application/octet-stream'
+    try: size = p.stat().st_size
+    except OSError: size = None
+    if pc.get('image') and p.suffix.lower() in IMAGE_TYPES and size is not None and size <= IMAGE_MAX:
+        return {'type': 'image', 'mimeType': IMAGE_TYPES[p.suffix.lower()], 'data': base64.b64encode(p.read_bytes()).decode('ascii'), 'uri': uri}
+    if pc.get('embeddedContext') and size is not None and p.suffix.lower() not in IMAGE_TYPES:
+        from . import attachtext
+        e = (attachtext.of_paths([p]) or [{}])[0]
+        if e.get('text'):
+            return {'type': 'resource', 'resource': {'uri': uri, 'mimeType': 'text/plain', 'text': '\n'.join(attachtext.lines([e], FILE_CHARS, FILE_CHARS))}}
+    return {'type': 'resource_link', 'uri': uri, 'name': p.name, 'mimeType': mime, **({'size': size} if size is not None else {})}
+
+
+def blocks(text, caps: dict = None) -> list:
+    "A prompt as ACP content: its words, then each file its own ATTACHED block names (general.prompt_files) as a block the agent takes."
+    from pathlib import Path
+    from .general import prompt_files
+    from .redact import scrub
+    out = [{'type': 'text', 'text': scrub(text)}]          # ...the prompt's words as they leave for the agent's provider (redact.py)
+    # ...only a line that IS a file on this computer (the Codex walk, 2026-11-21: a seed whose next lines ran on under the block with no blank
+    # line between sent "STATUS: in_progress" and each checklist line as links to files)
+    for f in dict.fromkeys(x for x in prompt_files(text) if Path(x).is_absolute() and Path(x).is_file()):
+        try: out.append(file_block(f, caps or {}))
+        except Exception as e: logger.debug(f'acp: {f} rides as its path only - {e}')
+    return out
+
+
+def _text_of(content) -> str:
+    if isinstance(content, dict): return str(content.get('text') or '')
+    if isinstance(content, list): return ''.join(_text_of(c) for c in content)
+    return str(content or '')
+
+

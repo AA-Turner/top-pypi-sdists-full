@@ -3,7 +3,7 @@ import os
 import subprocess  # nosec
 import sys
 import time
-from typing import Optional, Dict, List, Any, cast
+from typing import Optional, Dict, List, Any, Callable, cast
 
 from teddy_executor.core.domain.models.shell_output import ShellOutput
 from teddy_executor.core.ports.outbound.shell_executor import IShellExecutor
@@ -17,6 +17,12 @@ import re
 # constant (not configurable) per explicit product decision.
 _POLL_INTERVAL_SECONDS = 0.1
 
+# How long a Windows tree kill may take before the direct child is killed
+# instead. A code constant (not configurable) per the same product decision: it
+# bounds a recovery step rather than a preference, so a setting could turn a
+# bounded wait into an unbounded one.
+_TASKKILL_TIMEOUT_SECONDS = 10.0
+
 
 class ShellAdapter(IShellExecutor):
     TIMEOUT_EXIT_CODE = 124
@@ -27,10 +33,20 @@ class ShellAdapter(IShellExecutor):
         command_builder: ShellCommandBuilder = None,  # type: ignore
         max_execute_lines: int = 100,
         interrupt_guard: Any = None,
+        platform: Optional[str] = None,
+        popen: Optional[Callable[..., Any]] = None,
     ):
         self._command_builder = command_builder or ShellCommandBuilder()
         self.max_execute_lines = max_execute_lines
-        self._popen = subprocess.Popen
+        # One spawn seam covers every process this adapter launches: the command
+        # itself and the Windows tree kill. Resolving a spawn primitive from a
+        # module global mid-logic would let a globally patched `subprocess.Popen`
+        # intercept behaviour the adapter owns.
+        self._popen = popen or subprocess.Popen
+        # The host platform is injected so both the POSIX and the Windows
+        # termination branch are drivable on any runner, as an
+        # ambient-environment gate must be.
+        self._platform = platform or sys.platform
         # Optional two-phase interrupt guard (Bug 58 Option B): when injected, an
         # in-flight command is terminated promptly on a user interrupt; when
         # absent (None) the legacy single blocking communicate() is used, so
@@ -184,19 +200,7 @@ class ShellAdapter(IShellExecutor):
         max_lines: Optional[int] = None,
     ) -> ShellOutput:
         """Handles a subprocess timeout by terminating the process and gathering output."""
-        if sys.platform != "win32":
-            import signal
-
-            try:
-                # Jidoka/Poka-Yoke: Anti-Suicide Guard.
-                if not isinstance(process.pid, int) or process.pid <= 1:
-                    process.kill()
-                else:
-                    os.killpg(process.pid, signal.SIGKILL)
-            except OSError:
-                pass
-        else:
-            process.kill()
+        self._terminate_process_group(process)
 
         try:
             # Give the OS a moment to close pipes naturally after SIGKILL.
@@ -236,24 +240,55 @@ class ShellAdapter(IShellExecutor):
         }
 
     def _terminate_process_group(self, process: subprocess.Popen) -> None:
-        """Terminate the child's isolated process group (POSIX) or the child.
+        """Terminate the whole command tree the child started.
 
-        Mirrors ``_handle_timeout``: the child was launched into its own session
-        (``preexec_fn`` -> ``os.setsid()``) so its process-group id equals its
-        pid and ``killpg`` reaches the whole command tree.
+        On POSIX the child runs in its own session (``preexec_fn`` ->
+        ``os.setsid()``), so its process-group id equals its pid and ``killpg``
+        reaches every process the command spawned. Windows has no process-group
+        kill, so the tree is killed with ``taskkill /T``: a shell-hosted command
+        leaves the program itself as a grandchild of ``cmd.exe``, and killing
+        only the direct child leaves that grandchild running while it still
+        holds the command's stdout pipe.
         """
-        if sys.platform != "win32":
-            import signal
+        if self._platform == "win32":
+            self._kill_windows_tree(process)
+            return
+        import signal
 
-            try:
-                # Anti-suicide guard: never signal our own process group.
-                if not isinstance(process.pid, int) or process.pid <= 1:
-                    process.kill()
-                else:
-                    os.killpg(process.pid, signal.SIGKILL)
-            except OSError:
-                pass
-        else:
+        try:
+            # Anti-suicide guard: never signal our own process group.
+            if not isinstance(process.pid, int) or process.pid <= 1:
+                process.kill()
+            else:
+                os.killpg(process.pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+    def _kill_windows_tree(self, process: subprocess.Popen) -> None:
+        """Kill a Windows command tree, falling back to the direct child.
+
+        The tree must die before the timeout handler drains the pipes, because a
+        surviving grandchild keeps the stdout write end open and the output the
+        command already flushed unreadable. ``taskkill`` can be missing, refuse
+        the kill, or hang, in which case the direct child is killed instead:
+        less than the whole tree, but the command still ends.
+        """
+        try:
+            killer = self._popen(
+                ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError:
+            process.kill()
+            return
+        try:
+            return_code = killer.wait(timeout=_TASKKILL_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            killer.kill()
+            process.kill()
+            return
+        if return_code != 0:
             process.kill()
 
     def _await_process(

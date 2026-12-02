@@ -120,6 +120,19 @@ class LingbotUnits(PresetUnits):
             parts.append(f"RTC {rtc}")
         return " · ".join(parts)
 
+    def _preset_robot(self, camera, joint_unit) -> dict | None:
+        """The xArm 7 named by its own cameras, in order, and joint unit, which its fixed preset
+        keeps; None for any other (its server refuses them)."""
+        if (camera and list(camera) != [f"{key}={role}" for key, role in C.XARM7_CAMERAS]
+                or joint_unit not in (None, self.joint_unit)):
+            return None
+        robot: dict = {"preset": C.XARM7_PRESET}
+        if camera:
+            robot["cameras"] = _role_cameras(camera)
+        if joint_unit is not None:
+            robot["joint_unit"] = joint_unit
+        return robot
+
     def create(self, *, repo, given, preset, camera, hz, path, executed, steps, joint_unit, rtc,
                rtc_prefix, revision, name, hf_token, region, wait, keep_warm, slug,
                region_fallback=None) -> None:

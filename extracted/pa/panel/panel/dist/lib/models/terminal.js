@@ -45,7 +45,7 @@ export class TerminalView extends HTMLBoxView {
                 this.fit();
             }
         });
-        this.write();
+        this.write(this.model.history);
         this.shadow_el.appendChild(this.container);
     }
     getNewTerminal() {
@@ -64,8 +64,7 @@ export class TerminalView extends HTMLBoxView {
     handleOnData(value) {
         this.model.trigger_event(new KeystrokeEvent(value));
     }
-    write() {
-        const text = this.model.output;
+    write(text = this.model.output) {
         if (text == null || !text.length) {
             return;
         }
@@ -113,6 +112,7 @@ export class Terminal extends HTMLBox {
         this.define(({ Any, Int, Str }) => ({
             _clears: [Int, 0],
             options: [Any, {}],
+            history: [Str, ""],
             output: [Str, ""],
             ncols: [Int, 0],
             nrows: [Int, 0],

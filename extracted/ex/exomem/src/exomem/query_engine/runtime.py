@@ -137,6 +137,8 @@ class Deadline:
 
 
 class _QueryCheckpoint(request_budget.ReadCheckpoint):
+    waits_for_store_locks = True
+
     def __init__(self, query: Deadline, *, releasing: bool, queued: bool = False) -> None:
         budget = request_budget.RequestBudget(seconds=query.wall_ms / 1000, entry=query._wall)
         super().__init__(budget, bound_disclosure=releasing or queued, bound_store_reads=True,
@@ -342,6 +344,9 @@ class ReadSession:
         self._estimated_visits = 0
         # Fields the projection can change; `project_with` is the only way to install one.
         self._projected_fields = frozenset()
+        # The `record_governance.LinkText` that `route.run` shares among this session's link projectors,
+        # related rows' included, so the reply lists every value shown as text and the reader is decided once.
+        self.link_text = None
         self._attached = False  # whether the derived-rows file is attached read-only as ``derived``
         self._sources = {}
 

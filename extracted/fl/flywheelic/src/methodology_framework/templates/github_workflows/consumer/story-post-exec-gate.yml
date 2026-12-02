@@ -1,0 +1,20 @@
+# Adopter-side consumer workflow for the story post-execution-notes gate.
+#
+# This file is materialized and managed by Flywheel; do not edit it by hand.
+#
+# It runs on every pull request and delegates to the local Flywheel wrapper at
+# .github/workflows/flywheel-story-post-exec-gate.yml, which forwards to the
+# pinned reusable gate. The gate fails a PR that merges a story file still
+# carrying the unmodified template post-execution-notes block while that PR is
+# the story's closure artifact.
+
+name: Story post-exec notes gate (caller)
+
+on:
+  pull_request:
+
+jobs:
+  post-exec-gate:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/flywheel-story-post-exec-gate.yml

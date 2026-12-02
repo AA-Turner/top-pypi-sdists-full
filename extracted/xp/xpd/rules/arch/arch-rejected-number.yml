@@ -1,0 +1,253 @@
+id: arch-rejected-number
+language: python
+severity: error
+message: $K counts something, so arch 9.0 takes only an int for it, and $V is a float. arch 9.0.0 raises TypeError, "$K must be an integer". Write the number without the decimal point.
+rule:
+  kind: keyword_argument
+  all:
+    - has: { field: value, kind: float, pattern: $V, regex: '^[0-9][0-9_]*\.0*$' }
+    - any:
+        - all:
+            - has: { field: name, pattern: $K, regex: '^(p|o|q)$' }
+            - inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '(^|\.)(GARCH|EGARCH|APARCH)$' } } }
+        - all:
+            - has: { field: name, pattern: $K, regex: '^p$' }
+            - inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '(^|\.)(ARCH|FIGARCH)$' } } }
+        - all:
+            - has: { field: name, pattern: $K, regex: '^(p|o|q)$' }
+            - inside:
+                kind: argument_list
+                all:
+                  - inside: { kind: call, has: { field: function, regex: '(^|\.)arch_model$' } }
+                  - not: { has: { kind: dictionary_splat } }
+                  - not: { has: { nthChild: { position: 5, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, not: { kind: keyword_argument } } }
+                  - not: { has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^vol$' } }, { not: { has: { field: value, kind: string, regex: '(?i)^[rbu]{0,2}(''|")(garch|egarch|aparch|fiaparch|ngarch)(''|")$' } } }] } }
+        - all:
+            - has: { field: name, pattern: $K, regex: '^lags$' }
+            - inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '(^|\.)(ADF|DFGLS|KPSS|PhillipsPerron|ZivotAndrews|VarianceRatio|ARX)$' } } }
+        - all:
+            - has: { field: name, pattern: $K, regex: '^max_lags$' }
+            - inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '(^|\.)(ADF|DFGLS|ZivotAndrews)$' } } }
+  not: { matches: expected-to-raise }
+transform:
+  N: { replace: { source: $V, replace: '\.0*$', by: '' } }
+fix: $K=$N
+metadata: { fix: unsafe, since: "9.0" }
+---
+id: arch-rejected-number
+language: python
+severity: error
+message: $K counts something, so arch 9.0 takes only an int for it, and $V is a float. arch 9.0.0 raises TypeError, "$K must be an integer". Write a whole number.
+rule:
+  kind: keyword_argument
+  all:
+    - has: { field: value, kind: float, pattern: $V, not: { regex: '^[0-9][0-9_]*\.0*$' } }
+    - any:
+        - all:
+            - has: { field: name, pattern: $K, regex: '^(p|o|q)$' }
+            - inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '(^|\.)(GARCH|EGARCH|APARCH)$' } } }
+        - all:
+            - has: { field: name, pattern: $K, regex: '^p$' }
+            - inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '(^|\.)(ARCH|FIGARCH)$' } } }
+        - all:
+            - has: { field: name, pattern: $K, regex: '^(p|o|q)$' }
+            - inside:
+                kind: argument_list
+                all:
+                  - inside: { kind: call, has: { field: function, regex: '(^|\.)arch_model$' } }
+                  - not: { has: { kind: dictionary_splat } }
+                  - not: { has: { nthChild: { position: 5, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, not: { kind: keyword_argument } } }
+                  - not: { has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^vol$' } }, { not: { has: { field: value, kind: string, regex: '(?i)^[rbu]{0,2}(''|")(garch|egarch|aparch|fiaparch|ngarch)(''|")$' } } }] } }
+        - all:
+            - has: { field: name, pattern: $K, regex: '^lags$' }
+            - inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '(^|\.)(ADF|DFGLS|KPSS|PhillipsPerron|ZivotAndrews|VarianceRatio|ARX)$' } } }
+        - all:
+            - has: { field: name, pattern: $K, regex: '^max_lags$' }
+            - inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '(^|\.)(ADF|DFGLS|ZivotAndrews)$' } } }
+  not: { matches: expected-to-raise }
+metadata: { since: "9.0" }
+---
+id: arch-rejected-number
+language: python
+severity: error
+message: reps is the number of bootstrap draws, so arch takes only an int for it, and $V is a float. arch 9.0.0 raises TypeError, "reps must be an integer >= 1", and 8.0.0 raised TypeError as well. Write the number without the decimal point.
+rule:
+  kind: keyword_argument
+  all:
+    - has: { field: name, regex: '^reps$' }
+    - has: { field: value, kind: float, pattern: $V, regex: '^[0-9][0-9_]*\.0*$' }
+    - inside:
+        kind: argument_list
+        inside:
+          kind: call
+          any:
+            - has: { field: function, kind: attribute, has: { field: attribute, regex: '^(conf_int|var|cov|apply|bootstrap)$' } }
+            - has: { field: function, regex: '(^|\.)(SPA|StepM|MCS|RealityCheck)$' }
+  not: { matches: expected-to-raise }
+transform:
+  N: { replace: { source: $V, replace: '\.0*$', by: '' } }
+fix: reps=$N
+metadata: { fix: unsafe }
+---
+id: arch-rejected-number
+language: python
+severity: error
+message: reps is the number of bootstrap draws, so arch takes only an int for it, and $V is a float. arch 9.0.0 raises TypeError, "reps must be an integer >= 1", and 8.0.0 raised TypeError as well. Write a whole number.
+rule:
+  kind: keyword_argument
+  all:
+    - has: { field: name, regex: '^reps$' }
+    - has: { field: value, kind: float, pattern: $V, not: { regex: '^[0-9][0-9_]*\.0*$' } }
+    - inside:
+        kind: argument_list
+        inside:
+          kind: call
+          any:
+            - has: { field: function, kind: attribute, has: { field: attribute, regex: '^(conf_int|var|cov|apply|bootstrap)$' } }
+            - has: { field: function, regex: '(^|\.)(SPA|StepM|MCS|RealityCheck)$' }
+  not: { matches: expected-to-raise }
+---
+id: arch-rejected-number
+language: python
+severity: error
+message: $K counts something, so arch takes only an int for it, and $V is a float. arch 9.0.0 raises TypeError, "$K must be an integer >= 1", and 8.0.0 raised as well. Write the number without the decimal point.
+rule:
+  kind: keyword_argument
+  all:
+    - has: { field: name, pattern: $K, regex: '^(horizon|simulations)$' }
+    - has: { field: value, kind: float, pattern: $V, regex: '^[0-9][0-9_]*\.0*$' }
+    - inside:
+        kind: argument_list
+        inside: { kind: call, has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(forecast|hedgehog_plot)$' } }, { has: { field: object, matches: result } }] } }
+  not: { matches: expected-to-raise }
+utils:
+  model-call: { kind: call, has: { field: function, regex: '(^|\.)arch_model$' } }
+  model:
+    any:
+      - matches: model-call
+      - kind: identifier
+        pattern: $M
+        all:
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $M } }, { has: { field: right, matches: model-call } }] } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $M } }, { not: { has: { field: right, matches: model-call } } }] } } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, has: { field: left, kind: attribute, all: [{ has: { field: attribute, regex: '^volatility$' } }, { has: { field: object, pattern: $M } }] } } } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $M } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $M } }, { kind: named_expression, has: { field: name, pattern: $M } }] } } }
+  fit-call: { kind: call, has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(fit|fix)$' } }, { has: { field: object, matches: model } }] } }
+  result:
+    any:
+      - matches: fit-call
+      - kind: identifier
+        pattern: $R
+        all:
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $R } }, { has: { field: right, matches: fit-call } }] } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $R } }, { not: { has: { field: right, matches: fit-call } } }] } } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $R } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $R } }, { kind: named_expression, has: { field: name, pattern: $R } }] } } }
+transform:
+  N: { replace: { source: $V, replace: '\.0*$', by: '' } }
+fix: $K=$N
+metadata: { fix: unsafe }
+---
+id: arch-rejected-number
+language: python
+severity: error
+message: $K counts something, so arch takes only an int for it, and $V is a float. arch 9.0.0 raises TypeError, "$K must be an integer >= 1", and 8.0.0 raised as well. Write a whole number.
+rule:
+  kind: keyword_argument
+  all:
+    - has: { field: name, pattern: $K, regex: '^(horizon|simulations)$' }
+    - has: { field: value, kind: float, pattern: $V, not: { regex: '^[0-9][0-9_]*\.0*$' } }
+    - inside:
+        kind: argument_list
+        inside: { kind: call, has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(forecast|hedgehog_plot)$' } }, { has: { field: object, matches: result } }] } }
+  not: { matches: expected-to-raise }
+utils:
+  model-call: { kind: call, has: { field: function, regex: '(^|\.)arch_model$' } }
+  model:
+    any:
+      - matches: model-call
+      - kind: identifier
+        pattern: $M
+        all:
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $M } }, { has: { field: right, matches: model-call } }] } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $M } }, { not: { has: { field: right, matches: model-call } } }] } } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, has: { field: left, kind: attribute, all: [{ has: { field: attribute, regex: '^volatility$' } }, { has: { field: object, pattern: $M } }] } } } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $M } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $M } }, { kind: named_expression, has: { field: name, pattern: $M } }] } } }
+  fit-call: { kind: call, has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(fit|fix)$' } }, { has: { field: object, matches: model } }] } }
+  result:
+    any:
+      - matches: fit-call
+      - kind: identifier
+        pattern: $R
+        all:
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $R } }, { has: { field: right, matches: fit-call } }] } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $R } }, { not: { has: { field: right, matches: fit-call } } }] } } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $R } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $R } }, { kind: named_expression, has: { field: name, pattern: $R } }] } } }
+---
+id: arch-rejected-number
+language: python
+severity: error
+message: size is the coverage of the interval as a fraction between 0 and 1, and $V is not. arch 9.0.0 raises ValueError, "size must be a finite float in (0, 1)". Write size=0.$V for a $V% interval.
+rule:
+  kind: keyword_argument
+  all:
+    - has: { field: name, regex: '^size$' }
+    - has: { field: value, kind: integer, pattern: $V, regex: '^[1-9][0-9]$' }
+    - inside: { kind: argument_list, inside: { kind: call, has: { field: function, kind: attribute, has: { field: attribute, regex: '^conf_int$' } } } }
+  not: { matches: expected-to-raise }
+fix: size=0.$V
+metadata: { fix: unsafe }
+---
+id: arch-rejected-number
+language: python
+severity: error
+message: size is the coverage of the interval as a fraction between 0 and 1, and $V is not. arch 9.0.0 raises ValueError, "size must be a finite float in (0, 1)". Write 0.95 for a 95% interval.
+rule:
+  kind: keyword_argument
+  all:
+    - has: { field: name, regex: '^size$' }
+    - has: { field: value, any: [{ kind: integer }, { kind: float }], pattern: $V, regex: '^[1-9][0-9]*(\.[0-9]*)?$' }
+    - not: { has: { field: value, kind: integer, regex: '^[1-9][0-9]$' } }
+    - inside: { kind: argument_list, inside: { kind: call, has: { field: function, kind: attribute, has: { field: attribute, regex: '^conf_int$' } } } }
+  not: { matches: expected-to-raise }
+---
+id: arch-rejected-number
+language: python
+severity: error
+message: arch_model needs o of at least 1 with vol="ngarch", where o is the number of shifted innovations, and o is 0 here, which is its default. arch 9.0.0 raises ValueError, "o must be at least 1 when vol='ngarch'". Pass o=1.
+rule:
+  kind: string
+  pattern: $V
+  regex: '(?i)^[rbu]{0,2}(''|")ngarch(''|")$'
+  inside:
+    kind: keyword_argument
+    has: { field: name, regex: '^vol$' }
+    inside:
+      kind: argument_list
+      all:
+        - inside: { kind: call, has: { field: function, regex: '(^|\.)arch_model$' } }
+        - not: { has: { kind: dictionary_splat } }
+        - not: { has: { kind: keyword_argument, has: { field: name, regex: '^o$' } } }
+        - not: { has: { nthChild: { position: 7, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, not: { kind: keyword_argument } } }
+  not: { matches: expected-to-raise }
+fix: $V, o=1
+metadata: { fix: unsafe, since: "9.0" }
+---
+id: arch-rejected-number
+language: python
+severity: error
+message: arch_model needs o of at least 1 with vol="ngarch", where o is the number of shifted innovations, and o is 0 here. arch 9.0.0 raises ValueError, "o must be at least 1 when vol='ngarch'". Write o=1.
+rule:
+  kind: string
+  regex: '(?i)^[rbu]{0,2}(''|")ngarch(''|")$'
+  inside:
+    kind: keyword_argument
+    has: { field: name, regex: '^vol$' }
+    inside:
+      kind: argument_list
+      all:
+        - inside: { kind: call, has: { field: function, regex: '(^|\.)arch_model$' } }
+        - not: { has: { kind: dictionary_splat } }
+        - has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^o$' } }, { has: { field: value, kind: integer, regex: '^0$' } }] }
+        - not: { has: { nthChild: { position: 7, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, not: { kind: keyword_argument } } }
+  not: { matches: expected-to-raise }
+metadata: { since: "9.0" }

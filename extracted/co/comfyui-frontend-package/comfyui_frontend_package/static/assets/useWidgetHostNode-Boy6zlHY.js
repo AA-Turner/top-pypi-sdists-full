@@ -1,0 +1,1 @@
+import"./rolldown-runtime-CM1DJQSe.js";import{P as e,Ut as t}from"./vendor-vue-core-k_I8bHBE.js";import{_ as n}from"./graphTraversalUtil-b9lBdZPr.js";import{n as r}from"./app-C2t937bR.js";function useWidgetHostNode(i,a){return e(()=>{let e=t(i);return e&&n(r.rootGraph,e)||r.canvas.graph?.getNodeById(t(a))})}export{useWidgetHostNode as t};

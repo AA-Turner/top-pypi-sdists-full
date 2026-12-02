@@ -1,6 +1,6 @@
 [project]
 name = "telegramify-markdown"
-version = "1.4.2"
+version = "1.4.4"
 description = "Convert Markdown to Telegram plain text + MessageEntity pairs"
 authors = [
     { name = "sudoskys", email = "coldlando@hotmail.com" },
@@ -25,6 +25,7 @@ tests = [
     "PyYAML>=6.0.3",
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
+    "hypothesis>=6.168.5",
 ]
 
 [project.urls]
@@ -55,6 +56,12 @@ cmd = "python -m unittest tests.test_server.TelegramStreamDraftLiveTest"
 
 [tool.pdm.scripts.test-live-stream.env]
 TELEGRAM_LIVE_REQUIRED = "1"
+
+[tool.pdm.scripts.test-fuzz]
+cmd = "python -m unittest tests.test_fuzz"
+
+[tool.pdm.scripts.test-fuzz.env]
+HYPOTHESIS_PROFILE = "thorough"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

@@ -14,7 +14,6 @@ from probe.sdk import errors
 from probe.sdk.secret_gate import CredentialBlocked
 
 
-_DEAD_LETTER_ERROR_CHARS = 300
 
 #: ...AND at least this many attempts. Time alone would dead-letter a laptop's whole queue on
 #: the first blip after a day asleep; attempts alone let the poll rate decide. Both must be
@@ -267,10 +266,18 @@ class DrainSettleMixin:
             verdict == "idempotent"
             and _attempts(op) > 0
             and not op.get("correlation")
+            # A conflict letter sent again by itself: its 409 never landed (`_is_conflict_letter`).
+            and not (is_auto_retry(op) and _is_conflict_letter(op))
         ):
             return self._settle_already_there(path, op, exc, lane)
         op["attempts"] = _attempts(op) + 1
         op["last_error"] = _redact(f"{type(exc).__name__}: {exc}")
+        if verdict == "transient" and is_auto_retry(op):
+            # An automatic retry is one attempt: back to failed/, never parked; a server down for
+            # everyone still ends the pass, or a pass would try the whole due backlog. Before the
+            # transient budget, which a letter that once spent it would spend again at once.
+            self._move_to_failed(path, op, exc, lane, "permanent")
+            return "break" if self._is_unreachable(exc) else "continue"
         verdict = self._apply_transient_budget(verdict, exc, op)
         if verdict == "auth":
             return self._settle_refusal(path, op, exc, lane)
@@ -411,10 +418,13 @@ class DrainSettleMixin:
         """A permanent failure: the op moves to failed/ (an upload keeps a reference row first,
         a multipart upload drops its staged bytes) and the queue flows on."""
         report = self.report
+        retried = is_auto_retry(op)  # a dead letter sent again by itself, refused again
         if (
             verdict == "permanent"
             and op.get("kind") in ("upload", "multipart_upload")
             and not op.get("correlation")
+            # Recorded when it first failed: once per letter, not once per retry.
+            and not retried
             # An adopted credential's refused upload: nothing may write for it with the
             # adopting login, a fallback row included.
             and not isinstance(exc, (CredentialBlocked, AdoptedRouteRefused))
@@ -429,6 +439,11 @@ class DrainSettleMixin:
                 multipart_storage("multipart").on_dead_letter(self.journal, self.choose_client, op)
             except Exception:  # noqa: BLE001 -- cleanup never breaks the drain
                 pass
+        if verdict == "idempotent":
+            # A first-attempt 409 naming `existing_id`: kept on the letter, which a later failure's
+            # `last_error` does not overwrite (`_is_conflict_letter`).
+            op[CONFLICT_KEY] = True
+        stamp_dead_letter(op, time.time())  # its automatic retry's backoff starts now
         # Update in place, then MOVE atomically: writing a failed/ copy before unlinking
         # the original leaves the op in both queues across a crash (codex).
         write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
@@ -440,25 +455,18 @@ class DrainSettleMixin:
         os.replace(path, failed_dir / path.name)
         fsync_directory(failed_dir)
         fsync_directory(path.parent)
-        report.dead_lettered += 1
         report.progressed_runs.add(lane)
         report.note_run_progress(op, delivered=False)
         report.errors.append(op["last_error"])
-        report.dead_letter_records.append(
-            {
-                "run_ref": op.get("run_ref"),
-                "op_id": op.get("op_id"),
-                "error": str(op["last_error"])[:_DEAD_LETTER_ERROR_CHARS],
-                "status": getattr(exc, "status", None),
-                # The server's own "run not found", told apart from every other 404 (a run
-                # token's refusal, a swept upload, R2): those lose writes for our reasons.
-                "no_such_run": errors.names_no_such_run(exc),
-                # ...and the server's refusal of the values the caller sent (a malformed name).
-                "invalid_request": errors.names_invalid_request(exc),
-                # ...and the server's trash notice: the caller trashed what the write was for.
-                "in_trash": errors.is_trash_refusal(exc),
-            }
-        )
+        record = make_dead_letter(op, error=str(op["last_error"]), reason=get_refusal_reason(exc), exc=exc)
+        if retried:
+            # Its loss was counted when it first failed (telemetry, the stall report, a training
+            # process's warning): kept for `probe outbox status`, never counted again.
+            record[RETRIED_KEY] = True
+            report.retried_letter_records.append(record)
+        else:
+            report.dead_lettered += 1
+            report.dead_letter_records.append(record)
         self.settled_upload = self.settled_upload or op.get("kind") == "upload"
         return "continue"
 
@@ -515,6 +523,26 @@ class DrainSettleMixin:
             # blocking (`Run._queued_ops`).
             op["blocking"] = False
 
+    def _is_unreachable(self, exc: Exception) -> bool:
+        """Whether ``exc`` says nobody's op can land, so the pass stops (`report.unreachable`)."""
+        if getattr(exc, "unreachable", False):
+            # Nobody's op can land: stop the pass, as before lanes.
+            self.report.unreachable = True
+            return True
+        if (
+            isinstance(exc, errors.TransportError)
+            and getattr(exc, "status", None) is None
+            and not isinstance(exc, errors.DeadlineExceeded)
+        ):
+            # Sent, and no answer came. Once may be this op; twice in one pass is a server
+            # that accepts and hangs, and trying every run's head would hold the drain lock
+            # (`finish()` waits on it) for one read timeout per run (review of #2051).
+            self.lost_responses += 1
+            if self.lost_responses >= 2:
+                self.report.unreachable = True
+                return True
+        return False
+
     def _hold_transient(self, path: Path, op: dict, exc: Exception, lane: Any) -> str:
         """Transient: park in place, order preserved; its run waits, or the pass ends when the
         server is unreachable for everyone."""
@@ -530,22 +558,8 @@ class DrainSettleMixin:
         retry_after = getattr(exc, "retry_after", None)
         if retry_after is not None:
             report.retry_after = max(report.retry_after or 0.0, float(retry_after))
-        if getattr(exc, "unreachable", False):
-            # Nobody's op can land: stop the pass, as before lanes.
-            report.unreachable = True
+        if self._is_unreachable(exc):
             return "break"
-        if (
-            isinstance(exc, errors.TransportError)
-            and getattr(exc, "status", None) is None
-            and not isinstance(exc, errors.DeadlineExceeded)
-        ):
-            # Sent, and no answer came. Once may be this op; twice in one pass is a server
-            # that accepts and hangs, and trying every run's head would hold the drain lock
-            # (`finish()` waits on it) for one read timeout per run (review of #2051).
-            self.lost_responses += 1
-            if self.lost_responses >= 2:
-                report.unreachable = True
-                return "break"
         if (
             self.options.set_best_effort_aside
             and is_best_effort(op)
@@ -575,7 +589,7 @@ from probe.sdk.delivery.ops.ops import _attempts  # noqa: E402 -- pieces need ea
 from probe.sdk.delivery.ops.ingest_queue import get_data_pending_points  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.coalesce import _count_producers  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.op_handler import _delivery_scope  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.ops.classify import _edge_already_there  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.classify import CONFLICT_KEY, _edge_already_there, _is_conflict_letter  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.classify import _failing_for_seconds  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import _is_multipart  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import _lane_of  # noqa: E402 -- pieces need each other; the front door loads this one first
@@ -600,3 +614,9 @@ from probe.sdk.delivery.outbox.held import (  # noqa: E402 -- pieces need each o
     was_held,
 )
 from probe.sdk.delivery.outbox.drain.lock import holding_run_lock  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.failures.dead_letters import (  # noqa: E402 -- pieces need each other; the front door loads this one first
+    DEAD_LETTER_ERROR_CHARS as _DEAD_LETTER_ERROR_CHARS,  # noqa: F401 -- the journal front door re-exports it
+    get_refusal_reason,
+    make_dead_letter,
+)
+from probe.sdk.delivery.journal.failures.auto_retries import RETRIED_KEY, is_auto_retry, stamp_dead_letter  # noqa: E402 -- pieces need each other; the front door loads this one first

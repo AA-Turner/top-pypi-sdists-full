@@ -36,8 +36,10 @@ async fn explicit_fetch_reports_destination_is_not_a_directory() {
 }
 
 async fn setup(test_name: &str) -> (MockScrapi, String) {
-    let test_path = create_test_path(test_name);
+    (mock_specs_server().await, create_test_path(test_name))
+}
 
+async fn mock_specs_server() -> MockScrapi {
     let mock_scrapi = MockScrapi::new().await;
     let dcs = load_contents("eval_proj_dcs.json");
 
@@ -49,7 +51,7 @@ async fn setup(test_name: &str) -> (MockScrapi, String) {
         })
         .await;
 
-    (mock_scrapi, test_path)
+    mock_scrapi
 }
 
 fn create_test_path(test_name: &str) -> String {
@@ -80,24 +82,31 @@ async fn test_statsig_local_file_specs_adapter() {
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
 async fn test_concurrent_access() {
-    let (mock_scrapi, test_path) = setup("test_concurrent_access").await;
+    let mock_scrapi = mock_specs_server().await;
+    let dir = tempfile::tempdir().unwrap();
     let url = mock_scrapi.url_for_endpoint(Endpoint::DownloadConfigSpecs);
 
     let tasks: Vec<_> = (0..10)
         .map(|_| {
             let url = url.clone();
-            let test_path = test_path.clone();
+            let test_path = dir.path().to_str().unwrap().to_owned();
             tokio::task::spawn(async move {
                 let adapter =
                     StatsigLocalFileSpecsAdapter::new(SDK_KEY, &test_path, Some(url), false, false);
+                let listener = Arc::new(MockSpecsListener::default());
+                adapter.initialize(listener.clone());
                 adapter.fetch_and_write_to_file().await.unwrap();
-                let _ = adapter.resync_from_file();
+                adapter.resync_from_file().unwrap();
+                let mut update = listener.force_get_most_recent_update();
+                let replayed: Value = update.data.deserialize_into().unwrap();
+                assert_eq!(replayed["time"], json!(1767981029384_i64));
             })
         })
         .collect();
 
-    let results = futures::future::join_all(tasks).await;
-    assert_eq!(results.len(), 10);
+    for result in futures::future::join_all(tasks).await {
+        result.unwrap();
+    }
 }
 
 #[tokio::test]

@@ -5,30 +5,69 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import UniversalBaseModel
+from .artifact_summary import ArtifactSummary
+from .line_run_actor import LineRunActor
 from .line_run_failure import LineRunFailure
+from .line_run_open_question import LineRunOpenQuestion
 from .line_run_retry_action import LineRunRetryAction
 from .line_run_stage_detail import LineRunStageDetail
-from .trigger_summary import TriggerSummary
+from .line_run_stop import LineRunStop
+from .line_run_version_response import LineRunVersionResponse
+from .src_lines_schemas_runs_trigger_summary import SrcLinesSchemasRunsTriggerSummary
+from .subscription_session_summary import SubscriptionSessionSummary
+from .subscription_usage_summary import SubscriptionUsageSummary
+from .subscription_window_payload import SubscriptionWindowPayload
+from .tenant_chat_settings import TenantChatSettings
+from .user_ref import UserRef
+from .waiting_machine import WaitingMachine
 
 
 class LineRunDetail(UniversalBaseModel):
-    id: str
-    line_name: str
-    line_version_id: str
-    workflow_run_id: str
-    status: str
-    trigger: TriggerSummary
-    region: typing.Optional[str] = None
-    run_params: typing.Optional[typing.Dict[str, typing.Any]] = None
-    result_payload: typing.Optional[typing.Dict[str, typing.Any]] = None
-    error_message: typing.Optional[str] = None
-    iteration_count: typing.Optional[int] = None
+    active_seconds: typing.Optional[float] = None
+    artifact_count: typing.Optional[int] = None
+    artifacts: typing.Optional[typing.List[ArtifactSummary]] = None
     budget_used_usd: typing.Optional[str] = None
-    retry: typing.Optional[LineRunRetryAction] = None
-    stages: typing.Optional[typing.List[LineRunStageDetail]] = None
-    failure: typing.Optional[LineRunFailure] = None
-    started_at: typing.Optional[dt.datetime] = None
+    chat_settings: typing.Optional[TenantChatSettings] = None
     completed_at: typing.Optional[dt.datetime] = None
+    compute_cost_cents: typing.Optional[int] = None
+    cost_rated_at: typing.Optional[dt.datetime] = None
     created_at: dt.datetime
+    error_message: typing.Optional[str] = None
+    factory_id: typing.Optional[str] = None
+    factory_name: typing.Optional[str] = None
+    failure: typing.Optional[LineRunFailure] = None
+    id: str
+    inference_cost_cents: typing.Optional[int] = None
+    iteration_count: typing.Optional[int] = None
+    limits: typing.Optional[typing.Dict[str, typing.Any]] = None
+    line_name: typing.Optional[str] = None
+    line_version: typing.Optional[LineRunVersionResponse] = None
+    line_version_id: typing.Optional[str] = None
+    name: str
+    open_question: typing.Optional[LineRunOpenQuestion] = None
+    park_kind: typing.Optional[str] = None
+    parked_at: typing.Optional[dt.datetime] = None
+    quota_parked_seconds: typing.Optional[int] = None
+    quota_reset_at: typing.Optional[dt.datetime] = None
+    quota_retry_at: typing.Optional[dt.datetime] = None
+    region: typing.Optional[str] = None
+    result_payload: typing.Optional[typing.Dict[str, typing.Any]] = None
+    retry: typing.Optional[LineRunRetryAction] = None
+    run_as: typing.Optional[UserRef] = None
+    run_params: typing.Optional[typing.Dict[str, typing.Any]] = None
+    stages: typing.Optional[typing.List[LineRunStageDetail]] = None
+    started_at: typing.Optional[dt.datetime] = None
+    status: str
+    stop: typing.Optional[LineRunStop] = None
+    subscription_sessions: typing.Optional[typing.List[SubscriptionSessionSummary]] = None
+    subscription_usage: typing.Optional[SubscriptionUsageSummary] = None
+    subscription_window_timeline: typing.Optional[typing.List[SubscriptionWindowPayload]] = None
+    total_cost_cents: typing.Optional[int] = None
+    trigger: SrcLinesSchemasRunsTriggerSummary
+    triggered_by_actor: typing.Optional[LineRunActor] = None
+    usage_reset_at: typing.Optional[dt.datetime] = None
+    waiting_for_answer: typing.Optional[bool] = None
+    waiting_machine: typing.Optional[WaitingMachine] = None
+    workflow_run_id: typing.Optional[str] = None
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)

@@ -601,12 +601,14 @@ fn provenance_is_never_returned_for_a_replaced_archive() {
 }
 
 #[test]
-fn empty_remote_values_write_the_original_manifest_shape() {
+fn empty_remote_values_remove_the_sidecar_reference() {
     let directory = tempfile::tempdir().unwrap();
     let manifest = directory.path().join("manifest.json");
     let (_, file) = artifact(directory.path());
-    write_mmap_manifest(&manifest, &file).unwrap();
-    let original = std::fs::read(&manifest).unwrap();
+    let expected = serde_json::json!({
+        "v2": MmapArtifactIdentity::from_file(&file).unwrap(),
+        "session_update_modes": true,
+    });
     write_mmap_manifest_with_remote_values(
         &manifest,
         &file,
@@ -621,7 +623,9 @@ fn empty_remote_values_write_the_original_manifest_shape() {
         Vec::new(),
     )
     .unwrap();
-    assert_eq!(std::fs::read(&manifest).unwrap(), original);
+    let published: serde_json::Value =
+        serde_json::from_reader(File::open(manifest).unwrap()).unwrap();
+    assert_eq!(published, expected);
 }
 
 #[test]

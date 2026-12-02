@@ -1,0 +1,60 @@
+# Copyright (c) 2025 Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the BSD-style license found in the
+# LICENSE file in the root directory of this source tree.
+
+"""KDA bound to the delta-rule context-parallel recipe."""
+
+from __future__ import annotations
+
+from functools import partial
+
+import torch
+import torch.distributed as dist
+
+from attn_gym.linear.context_parallel import (
+    ContextParallelRouting,
+    StagedOp,
+    context_parallel_chunk,
+)
+from attn_gym.linear.kda.stages import chunk_kda_prepare, chunk_kda_prepare_backward
+from attn_gym.linear.types import KernelOptions
+
+
+def context_parallel_kda(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    gate: torch.Tensor,
+    beta: torch.Tensor,
+    *,
+    routing: ContextParallelRouting,
+    group: dist.ProcessGroup,
+    scale: float | None = None,
+    fastmath: bool = True,
+    kernel_options: KernelOptions | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Run ``chunk_kda`` over this rank's span with state exchanged by all-gather.
+
+    See ``attn_gym.linear.context_parallel.context_parallel_chunk`` for the argument contract;
+    ``scale``, ``fastmath``, and ``kernel_options`` follow ``chunk_kda``.
+    Forward, backward, and their summaries share the same math policy.
+    ``kernel_options={"backend": "cudnn"}`` selects cuDNN for the local pass and summaries
+    and requires ``fastmath=True``.
+    """
+    stages = _kda_stages(scale, fastmath, kernel_options)
+    return context_parallel_chunk(stages, q, k, v, gate, beta, routing=routing, group=group)
+
+
+def _kda_stages(
+    scale: float | None, fastmath: bool, kernel_options: KernelOptions | None
+) -> StagedOp:
+    """Bind ``chunk_kda``'s options to its staged entry points."""
+    return StagedOp(
+        partial(chunk_kda_prepare, scale=scale, fastmath=fastmath, kernel_options=kernel_options),
+        partial(chunk_kda_prepare_backward, fastmath=fastmath, kernel_options=kernel_options),
+    )
+
+
+__all__ = ["context_parallel_kda"]

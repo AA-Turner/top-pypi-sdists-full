@@ -108,13 +108,8 @@ class ArtifactClient:
         try:
             if isinstance(targets, ArtifactError):
                 raise targets
-            selected = None
-            if includes or excludes:
-                manifest = self._api.get_manifest(job_id, metadata=metadata)
-                selected = select_files(manifest, includes, excludes, ap_export=self._layout == 'ap_export')
-                if not selected and self._layout != 'ap_export':
-                    raise NoMatchingFiles('no matching artifact files')
-            elif targets is None:
+            selective = bool(includes or excludes)
+            if not selective and targets is None:
                 raw = {}
                 try:
                     signed, link_mode = _archive_targets(self._api, [job_id], link_mode, raw)
@@ -122,9 +117,11 @@ class ArtifactClient:
                 finally:
                     metadata['artifacts_response'] = raw.get(job_id)
             output = JobOutput(job_dir, overwrite,
-                               private_selected=selected is not None and self._layout == 'ap_export')
-            if selected is not None:
-                channel = self._download_selected(job_id, selected, output, probe)
+                               private_selected=selective and self._layout == 'ap_export')
+            if selective:
+                channel, selected = self._download_selected(job_id, includes, excludes, output, probe, metadata)
+                if not selected and self._layout != 'ap_export':
+                    raise NoMatchingFiles('no matching artifact files')
                 relative_files = tuple(sorted(Path(logical) for _, logical in selected))
                 mode = 'selected'
             else:
@@ -193,20 +190,26 @@ class ArtifactClient:
             raise
         return targets.get('oss')
 
-    def _download_selected(self, job_id: str, selected: list[tuple[str, str]],
-                           output: JobOutput, probe: DownloadProbe | None) -> Literal['oss', 'proxy']:
-        if not selected:
-            return 'proxy'
+    def _download_selected(self, job_id: str, includes: list[str], excludes: list[str],
+                           output: JobOutput, probe: DownloadProbe | None,
+                           metadata: dict) -> tuple[Literal['oss', 'proxy'], list[tuple[str, str]]]:
         target = self._selected_archive_target(job_id)
         if target is not None and (probe is None or probe.reachable(target.url)):
-            if self._try_selected_archive(job_id, selected, output, target):
-                return 'oss'
-        self._download_selected_files(job_id, selected, output.files_temp)
-        return 'proxy'
+            listing = self._try_selected_archive(job_id, includes, excludes, output, target)
+            if listing is not None:
+                rows, selected = listing
+                metadata['manifest_response'] = {'job_id': job_id, 'manifest': rows, 'source': 'archive'}
+                return 'oss', selected
 
-    def _try_selected_archive(self, job_id: str, selected: list[tuple[str, str]],
-                              output: JobOutput, target: DownloadTarget) -> bool:
-        """Return False only when individual file downloads may replace OSS."""
+        manifest = self._api.get_manifest(job_id, metadata=metadata)
+        selected = select_files(manifest, includes, excludes, ap_export=self._layout == 'ap_export')
+        self._download_selected_files(job_id, selected, output.files_temp)
+        return 'proxy', selected
+
+    def _try_selected_archive(self, job_id: str, includes: list[str], excludes: list[str],
+                              output: JobOutput, target: DownloadTarget
+                              ) -> tuple[list[dict], list[tuple[str, str]]] | None:
+        """Return None only when individual file downloads may replace OSS."""
         def refresh() -> DownloadTarget:
             renewed = self._selected_archive_target(job_id)
             if renewed is None:
@@ -215,13 +218,13 @@ class ArtifactClient:
 
         try:
             download_with_refresh(target, output.archive_temp, refresh, self._timeout)
-            extract_selected(output.archive_temp, selected, output.files_temp)
+            return extract_selected(output.archive_temp, output.files_temp, includes, excludes,
+                                    ap_export=self._layout == 'ap_export')
         except (NetworkError, HTTPStatusError, ArtifactNotFound,
                 _RemoteDownloadError, ArchiveSelectionUnavailable):
             # AP access denial, unsafe paths and local I/O errors propagate.
             output.reset_selected()
-            return False
-        return True
+            return None
 
     def _download_selected_files(self, job_id: str, selected: list[tuple[str, str]],
                                  directory: Path) -> None:

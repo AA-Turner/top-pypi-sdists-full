@@ -1,0 +1,136 @@
+from typing import Annotated, Any
+
+from dateutil.relativedelta import relativedelta, weekday as weekdaytype
+from pydantic import Field, GetCoreSchemaHandler
+from pydantic_core.core_schema import (
+    CoreSchema,
+    int_schema,
+    is_instance_schema,
+    json_or_python_schema,
+    model_field,
+    model_fields_schema,
+    no_info_plain_validator_function,
+    none_schema,
+    plain_serializer_function_ser_schema,
+    union_schema,
+)
+
+__all__ = (
+    "RelativeDelta",
+    "Weekday",
+)
+
+
+class WeekdayType:
+    weekday: int = Field(ge=0, le=6)
+    n: int | None
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, _source_type: Any, _handler: GetCoreSchemaHandler) -> CoreSchema:
+        types_schema = model_fields_schema(
+            {
+                "weekday": model_field(union_schema([int_schema(), none_schema()])),
+                "n": model_field(union_schema([int_schema(), none_schema()])),
+            },
+            model_name="Weekday",
+        )
+        schema = union_schema([is_instance_schema(weekdaytype), types_schema, no_info_plain_validator_function(cls._validate, ref=cls.__name__)])
+        return json_or_python_schema(
+            json_schema=schema,
+            python_schema=schema,
+            serialization=plain_serializer_function_ser_schema(cls._serialize, when_used="json"),
+        )
+
+    @classmethod
+    def _validate(cls, v) -> weekdaytype:
+        return weekdaytype(**v)
+
+    @classmethod
+    def _serialize(cls, value: weekdaytype) -> dict:
+        ret = {}
+        for key in WeekdayType.__annotations__:
+            val = getattr(value, key, None)
+            if val is not None:
+                ret[key] = val
+        return ret
+
+
+Weekday = Annotated[weekdaytype, WeekdayType]
+
+
+class RelativeDeltaType:
+    years: int | None = None
+    months: int | None = None
+    days: int | None = None
+    hours: int | None = None
+    minutes: int | None = None
+    seconds: int | None = None
+    microseconds: int | None = None
+
+    year: int | None = None
+    month: int | None = Field(ge=1, le=12)
+    day: int | None = Field(ge=1, le=31)
+    hour: int | None = Field(ge=0, le=23)
+    minute: int | None = Field(ge=0, le=59)
+    second: int | None = Field(ge=0, le=59)
+    microsecond: int | None = Field(ge=0, le=999999)
+    weekday: Weekday | None = None
+    leapdays: int | None = None
+
+    # validation only fields
+    yearday: int | None = Field(None, exclude=True)
+    nlyearday: int | None = Field(None, exclude=True)
+    weeks: int | None = Field(None, exclude=True)
+    dt1: int | None = Field(None, exclude=True)
+    dt2: int | None = Field(None, exclude=True)
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, _source_type: Any, _handler: GetCoreSchemaHandler) -> CoreSchema:
+        types_schema = model_fields_schema(
+            {
+                "years": model_field(union_schema([int_schema(), none_schema()])),
+                "months": model_field(union_schema([int_schema(), none_schema()])),
+                "days": model_field(union_schema([int_schema(), none_schema()])),
+                "hours": model_field(union_schema([int_schema(), none_schema()])),
+                "minutes": model_field(union_schema([int_schema(), none_schema()])),
+                "seconds": model_field(union_schema([int_schema(), none_schema()])),
+                "microseconds": model_field(union_schema([int_schema(), none_schema()])),
+                "year": model_field(union_schema([int_schema(), none_schema()])),
+                "month": model_field(union_schema([int_schema(), none_schema()])),
+                "day": model_field(union_schema([int_schema(), none_schema()])),
+                "hour": model_field(union_schema([int_schema(), none_schema()])),
+                "minute": model_field(union_schema([int_schema(), none_schema()])),
+                "second": model_field(union_schema([int_schema(), none_schema()])),
+                "microsecond": model_field(union_schema([int_schema(), none_schema()])),
+                "weekday": model_field(union_schema([int_schema(), none_schema()])),
+                "leapdays": model_field(union_schema([int_schema(), none_schema()])),
+                "yearday": model_field(union_schema([int_schema(), none_schema()])),
+                "nlyearday": model_field(union_schema([int_schema(), none_schema()])),
+                "weeks": model_field(union_schema([int_schema(), none_schema()])),
+                "dt1": model_field(union_schema([int_schema(), none_schema()])),
+                "dt2": model_field(union_schema([int_schema(), none_schema()])),
+            },
+            model_name="RelativeDelta",
+        )
+        schema = union_schema([is_instance_schema(relativedelta), types_schema, no_info_plain_validator_function(cls._validate, ref=cls.__name__)])
+        return json_or_python_schema(
+            json_schema=schema,
+            python_schema=schema,
+            serialization=plain_serializer_function_ser_schema(cls._serialize, when_used="json"),
+        )
+
+    @classmethod
+    def _validate(cls, v) -> relativedelta:
+        return relativedelta(**v)
+
+    @classmethod
+    def _serialize(cls, value: relativedelta) -> dict:
+        ret = {}
+        for key in RelativeDeltaType.__annotations__:
+            val = getattr(value, key, None)
+            if val is not None:
+                ret[key] = val
+        return ret
+
+
+RelativeDelta = Annotated[relativedelta, RelativeDeltaType]

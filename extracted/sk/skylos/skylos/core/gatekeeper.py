@@ -247,7 +247,12 @@ def _is_advisory_quality_finding(finding):
 
 def _gate_quality_findings(quality, *, explicit_rules=(), use_listing_policy=False):
     from skylos.reporting.finding_types import get_finding_type
-    from skylos.reporting.listing import is_listed, listing_decision
+    from skylos.reporting.listing import (
+        POSTGRESQL_QUALITY_ADVISORIES,
+        is_informational_quality_finding,
+        is_listed,
+        listing_decision,
+    )
 
     def included(finding):
         rule = (
@@ -255,6 +260,11 @@ def _gate_quality_findings(quality, *, explicit_rules=(), use_listing_policy=Fal
             if isinstance(finding, dict)
             else ""
         )
+        if (
+            rule in POSTGRESQL_QUALITY_ADVISORIES
+            or is_informational_quality_finding(finding)
+        ):
+            return False
         if rule in explicit_rules:
             return True
         if use_listing_policy or listing_decision(finding) is not None:
@@ -1751,7 +1761,9 @@ def _append_failure_reasons(lines, reasons, *, heading="Failure Reasons"):
 def _summary_status(passed, *, advisory, incomplete):
     if incomplete:
         return "⚠️", "INCOMPLETE - COULD NOT DECIDE", "Incomplete Analysis"
-    if advisory and not passed:
+    if advisory:
+        if passed:
+            return "✅", "PASSED (advisory)", "Advisory Reasons"
         return "⚠️", "ADVISORY - WOULD FAIL", "Advisory Reasons"
     if passed:
         return "✅", "PASSED", "Failure Reasons"
@@ -1761,6 +1773,7 @@ def _summary_status(passed, *, advisory, incomplete):
 def build_summary_markdown(
     results, passed, reasons, *, advisory=False, incomplete=False, coverage_gaps=()
 ):
+    from skylos.cicd.scan_summary import scan_coverage_notice
     from skylos.reporting.issue_summary import (
         gate_only_counts,
         issue_summary,
@@ -1781,9 +1794,11 @@ def build_summary_markdown(
         passed, advisory=advisory, incomplete=incomplete
     )
 
-    lines = [
-        "## Skylos Analysis Results",
-        "",
+    lines = ["## Skylos Analysis Results", ""]
+    coverage_notice = scan_coverage_notice(results)
+    if coverage_notice:
+        lines.extend([coverage_notice, ""])
+    lines += [
         "| Category | Count |",
         "|----------|-------|",
         *_build_summary_rows(
@@ -1923,6 +1938,25 @@ def _handle_incomplete_gate(
     return 2
 
 
+def _write_advisory_policy_result(passed, incomplete):
+    # The check can succeed while policy would fail. Export only the decision
+    # made here; finding text and repository paths never enter Actions outputs.
+    raw_path = os.environ.get("SKYLOS_GATE_OUTPUT")
+    if not raw_path:
+        return
+    from skylos.commands.defend_cmd import (
+        _append_github_step_summary,
+        _github_step_summary_path,
+    )
+
+    status = "advisory-passed" if passed else "advisory-would-fail"
+    if incomplete:
+        status = "incomplete"
+    path = _github_step_summary_path(raw_path)
+    if path is None or not _append_github_step_summary(path, f"policy_result={status}"):
+        console.print("[yellow]Could not save the advisory verdict for the PR summary.[/yellow]")
+
+
 def run_gate_interaction(
     *,
     results=None,
@@ -1978,6 +2012,8 @@ def run_gate_interaction(
             coverage_gaps=coverage_gaps,
         )
         write_github_summary(md)
+        if advisory:
+            _write_advisory_policy_result(passed, bool(incomplete_reasons))
 
     if incomplete_reasons:
         return _handle_incomplete_gate(console, incomplete_reasons)

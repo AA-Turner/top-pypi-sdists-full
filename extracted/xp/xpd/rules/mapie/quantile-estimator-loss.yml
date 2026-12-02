@@ -1,0 +1,95 @@
+id: quantile-estimator-loss
+language: python
+severity: error
+message: $E is built without the quantile loss, and fit raises "You need to set the loss/objective argument of your base model to `quantile`". Pass loss="quantile", and MAPIE then sets the quantile itself.
+rule:
+  kind: call
+  pattern: $E($$$EARGS)
+  all:
+    - has: { field: function, regex: '(^|\.)(Hist)?GradientBoostingRegressor$' }
+    - not: { has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, not: { any: [{ kind: keyword_argument }, { kind: dictionary_splat }] } } } }
+    - not: { has: { field: arguments, has: { any: [{ kind: keyword_argument, all: [{ has: { field: name, regex: '^(loss|objective)$' } }, { not: { has: { field: value, kind: string, not: { regex: '^["'']quantile["'']$' } } } }] }, { kind: dictionary_splat }] } } }
+    - matches: quantile-estimator-argument
+  not: { matches: expected-to-raise }
+utils:
+  quantile-estimator-argument:
+    any:
+      - nthChild: 1
+        inside:
+          kind: argument_list
+          inside: { kind: call, has: { field: function, regex: '(^|\.)(Cross)?ConformalizedQuantileRegressor$' } }
+      - inside:
+          kind: keyword_argument
+          field: value
+          has: { field: name, regex: '^estimator$' }
+          inside:
+            kind: argument_list
+            inside: { kind: call, has: { field: function, regex: '(^|\.)(Cross)?ConformalizedQuantileRegressor$' } }
+rewriters:
+  - id: drop
+    rule: { kind: keyword_argument, has: { field: name, regex: '^loss$' } }
+    fix: ""
+  - id: keep
+    rule: { pattern: $ARG, not: { any: [{ kind: comment }, { kind: line_continuation }] } }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$EARGS, rewriters: [drop, keep], joinBy: "" }
+  ARGUMENTS:
+    replace: { source: $KEPT, replace: "$", by: 'loss="quantile"' }
+fix: $E($ARGUMENTS)
+metadata: { fix: unsafe }
+---
+id: quantile-estimator-loss
+language: python
+severity: error
+message: $E is built without the quantile loss, and fit raises "You need to set the loss/objective argument of your base model to `quantile`". Pass loss="quantile" to GradientBoostingRegressor and HistGradientBoostingRegressor, and objective="quantile" with an alpha to LGBMRegressor. MAPIE then sets the quantile itself.
+rule:
+  kind: call
+  pattern: $E($$$EARGS)
+  all:
+    - has: { field: function, regex: '(^|\.)(Hist)?GradientBoostingRegressor$|(^|\.)LGBMRegressor$' }
+    - not: { all: [{ has: { field: function, regex: '(^|\.)(Hist)?GradientBoostingRegressor$' } }, { not: { has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, not: { any: [{ kind: keyword_argument }, { kind: dictionary_splat }] } } } } }] }
+    - not: { has: { field: arguments, has: { any: [{ kind: keyword_argument, all: [{ has: { field: name, regex: '^(loss|objective)$' } }, { not: { has: { field: value, kind: string, not: { regex: '^["'']quantile["'']$' } } } }] }, { kind: dictionary_splat }] } } }
+    - matches: quantile-estimator-argument
+  not: { matches: expected-to-raise }
+utils:
+  quantile-estimator-argument:
+    any:
+      - nthChild: 1
+        inside:
+          kind: argument_list
+          inside: { kind: call, has: { field: function, regex: '(^|\.)(Cross)?ConformalizedQuantileRegressor$' } }
+      - inside:
+          kind: keyword_argument
+          field: value
+          has: { field: name, regex: '^estimator$' }
+          inside:
+            kind: argument_list
+            inside: { kind: call, has: { field: function, regex: '(^|\.)(Cross)?ConformalizedQuantileRegressor$' } }
+---
+id: quantile-estimator-loss
+language: python
+severity: error
+message: $E has no quantile loss, and fit raises ValueError, because MAPIE knows only QuantileRegressor, GradientBoostingRegressor, HistGradientBoostingRegressor and LGBMRegressor as quantile estimators. Use one of them, with loss="quantile" or objective="quantile" on the last three.
+rule:
+  kind: call
+  pattern: $E($$$EARGS)
+  all:
+    - has: { field: function, regex: '(^|\.)(LinearRegression|Ridge|RidgeCV|Lasso|LassoCV|ElasticNet|ElasticNetCV|SGDRegressor|HuberRegressor|RandomForestRegressor|ExtraTreesRegressor|DecisionTreeRegressor|AdaBoostRegressor|BaggingRegressor|KNeighborsRegressor|SVR|MLPRegressor|GaussianProcessRegressor)$' }
+    - matches: quantile-estimator-argument
+  not: { matches: expected-to-raise }
+utils:
+  quantile-estimator-argument:
+    any:
+      - nthChild: 1
+        inside:
+          kind: argument_list
+          inside: { kind: call, has: { field: function, regex: '(^|\.)(Cross)?ConformalizedQuantileRegressor$' } }
+      - inside:
+          kind: keyword_argument
+          field: value
+          has: { field: name, regex: '^estimator$' }
+          inside:
+            kind: argument_list
+            inside: { kind: call, has: { field: function, regex: '(^|\.)(Cross)?ConformalizedQuantileRegressor$' } }

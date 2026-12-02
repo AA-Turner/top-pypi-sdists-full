@@ -1,0 +1,142 @@
+id: alpha-as-confidence-level
+language: python
+severity: warning
+message: confidence_level is the share of rows to cover, which is 1 - alpha, and $V looks like an alpha. With confidence_level=0.1 the intervals covered 0.108 of the test rows, against 0.907 with 0.9. Write confidence_level=1 - $V, such as 0.9 for alpha=0.1.
+rule:
+  kind: keyword_argument
+  all:
+    - has: { field: name, regex: '^confidence_level$' }
+    - has:
+        field: value
+        pattern: $V
+        kind: float
+        regex: '^0?\.[0-4]\d*$'
+    - inside:
+        kind: argument_list
+        inside:
+          kind: call
+          has:
+            field: function
+            any:
+              - regex: '(^|\.)((Split|Cross)Conformal(Regressor|Classifier)|JackknifeAfterBootstrapRegressor|(Cross)?ConformalizedQuantileRegressor|ConditionalSplitConformal(Regressor|Classifier))$'
+              - kind: attribute
+                has: { field: attribute, regex: '^predict$' }
+fix: confidence_level=1 - $V
+metadata: { fix: unsafe }
+---
+id: alpha-as-confidence-level
+language: python
+severity: warning
+message: confidence_level is the share of rows to cover, which is 1 - alpha, and $V looks like an alpha. With confidence_level=0.1 the intervals covered 0.108 of the test rows, against 0.907 with 0.9. Write 1 minus each value, such as 0.9 for alpha=0.1.
+rule:
+  kind: keyword_argument
+  all:
+    - has: { field: name, regex: '^confidence_level$' }
+    - has: { field: value, pattern: '[$$$ITEMS]' }
+    - has:
+        field: value
+        pattern: $V
+        kind: list
+        regex: '^\[\s*(0?\.[0-4]\d*\s*,?\s*)+\]$'
+    - inside:
+        kind: argument_list
+        inside:
+          kind: call
+          has:
+            field: function
+            any:
+              - regex: '(^|\.)((Split|Cross)Conformal(Regressor|Classifier)|JackknifeAfterBootstrapRegressor|(Cross)?ConformalizedQuantileRegressor|ConditionalSplitConformal(Regressor|Classifier))$'
+              - kind: attribute
+                has: { field: attribute, regex: '^predict$' }
+rewriters:
+  - id: level
+    rule: { any: [{ kind: float }, { kind: integer }], pattern: $X }
+    fix: "1 - $X, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ITEMS, rewriters: [level], joinBy: "" }
+  LEVELS:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: confidence_level=[$LEVELS]
+metadata: { fix: unsafe }
+---
+id: alpha-as-confidence-level
+language: python
+severity: warning
+message: confidence_level is the share of rows to cover, and $V is named as the share to miss. With confidence_level=0.1 the intervals covered 0.108 of the test rows, against 0.907 with 0.9. Pass 1 - $V for one value, or one minus each value of a list.
+rule:
+  kind: keyword_argument
+  all:
+    - has: { field: name, regex: '^confidence_level$' }
+    - has: { field: value, pattern: $V, kind: identifier, regex: '^(alphas?|ALPHAS?|alpha_\w+|ALPHA_\w+|deltas?|DELTAS?)$' }
+---
+id: alpha-as-confidence-level
+language: python
+severity: warning
+message: $F takes confidence_level here since MAPIE 1.0, where 0.x took alpha, and $V looks like an alpha. Write 1 - $V, so that the score is computed for the level the intervals were built for.
+rule:
+  pattern: $F($Y, $P, $V)
+constraints:
+  F: { regex: '(^|\.)(regression_mwi_score|coverage_width_based)$' }
+  V:
+    any:
+      - kind: float
+        regex: '^0?\.[0-4]\d*$'
+      - kind: identifier
+        regex: '^(alphas?|ALPHAS?|alpha_\w+|ALPHA_\w+)$'
+fix: $F($Y, $P, 1 - $V)
+metadata: { fix: unsafe }
+---
+id: alpha-as-confidence-level
+language: python
+severity: warning
+message: $F takes confidence_level here since MAPIE 1.0, where 0.x took alpha, and $V looks like an alpha. Write 1 - $V, so that the score is computed for the level the intervals were built for.
+rule:
+  pattern: $F($Y, $LOW, $UP, $ETA, $V)
+constraints:
+  F: { regex: '(^|\.)(regression_mwi_score|coverage_width_based)$' }
+  V:
+    any:
+      - kind: float
+        regex: '^0?\.[0-4]\d*$'
+      - kind: identifier
+        regex: '^(alphas?|ALPHAS?|alpha_\w+|ALPHA_\w+)$'
+fix: $F($Y, $LOW, $UP, $ETA, 1 - $V)
+metadata: { fix: unsafe }
+---
+id: alpha-as-confidence-level
+language: python
+severity: error
+message: confidence_level is a share between 0 and 1, and $V raises ValueError, on a conformal class only once predict_interval or predict_set runs. Write confidence_level=0.$V for $V percent.
+rule:
+  kind: keyword_argument
+  all:
+    - has: { field: name, regex: '^confidence_level$' }
+    - has:
+        field: value
+        pattern: $V
+        kind: integer
+        regex: '^[1-9][0-9]$'
+  not: { matches: expected-to-raise }
+fix: confidence_level=0.$V
+metadata: { fix: unsafe }
+---
+id: alpha-as-confidence-level
+language: python
+severity: error
+message: confidence_level is a share between 0 and 1, and $V raises ValueError, on a conformal class only once predict_interval or predict_set runs. Write the share, such as 0.9 for 90 percent.
+rule:
+  kind: keyword_argument
+  all:
+    - has: { field: name, regex: '^confidence_level$' }
+    - has:
+        field: value
+        pattern: $V
+        any:
+          - kind: integer
+            regex: '^([2-9]|[1-9]\d+)$'
+          - kind: float
+            regex: '^([2-9]|[1-9]\d+)\.\d*$'
+    - not: { has: { field: value, kind: integer, regex: '^[1-9][0-9]$' } }
+
+  not: { matches: expected-to-raise }

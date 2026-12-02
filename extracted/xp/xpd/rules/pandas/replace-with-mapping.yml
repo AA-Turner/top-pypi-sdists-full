@@ -1,0 +1,10 @@
+id: replace-with-mapping
+language: python
+severity: warning
+message: 'replace takes longer with every key in the mapping. Write $S.map(lambda v: $M.get(v, v)), which keeps the values and the dtype.'
+rule: { pattern: $S.replace($M) }
+constraints:
+  M: { kind: identifier, matches: dict-name }
+  S: { not: { regex: '\.str$' } }
+fix: '$S.map(lambda v: $M.get(v, v))'
+metadata: { fix: unsafe }

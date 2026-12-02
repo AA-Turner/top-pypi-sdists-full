@@ -78,7 +78,7 @@ def is_poetry_without_pep_621_support(data) -> bool:
     return repo.is_poetry(data) and (not repo.is_pep_621_ready(data))
 
 def get_project_package_includes(namespace: str, data) -> List[dict]:
-    if is_poetry_without_pep_621_support(data):
+    if is_poetry_without_pep_621_support(data) or repo.is_poetry_with_pep_621_format_and_bricks_in_packages_section(data):
         return data['tool']['poetry'].get('packages', [])
     includes = get_hatch_project_packages(data) if repo.is_hatch(data) else get_project_packages_from_polylith_section(data)
     return [transform_to_package(namespace, key) for key in includes.keys()]
@@ -118,7 +118,7 @@ def get_pep_621_optional_dependencies(data) -> List[str]:
     return sum(matrix, [])
 
 def parse_project_dependencies(data) -> dict:
-    if is_poetry_without_pep_621_support(data):
+    if is_poetry_without_pep_621_support(data) or repo.is_poetry_with_pep_621_format_and_bricks_in_packages_section(data):
         deps = data['tool']['poetry'].get('dependencies', {})
         res: dict = reduce(parse_poetry_dependency, deps.items(), {})
         return res

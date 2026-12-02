@@ -3,15 +3,23 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime
 from typing import Any
 
 from pydantic import ConfigDict
 from typing_extensions import deprecated
 
+from application_sdk.credentials.errors import CredentialValidationError
 from application_sdk.credentials.types import (
     BearerTokenCredential,
     OAuthClientCredential,
+    _coerce_expires_at,
 )
+
+__all__ = [
+    "AtlanApiToken",
+    "AtlanOAuthClient",
+]
 
 
 class AtlanApiToken(BearerTokenCredential, frozen=True):
@@ -30,10 +38,6 @@ class AtlanApiToken(BearerTokenCredential, frozen=True):
         return "atlan_api_token"
 
     async def validate(self) -> None:
-        from application_sdk.credentials.errors import (  # noqa: PLC0415 — circular: credentials/__init__.py loads sibling modules
-            CredentialValidationError,
-        )
-
         if not self.token:
             raise CredentialValidationError(
                 "AtlanApiToken.token must not be empty",
@@ -153,23 +157,19 @@ class AtlanOAuthClient(OAuthClientCredential, frozen=True):
     def with_new_token(
         self,
         access_token: str,
-        expires_at: str = "",
+        expires_at: datetime | str | None = "",
         refresh_token: str = "",
     ) -> AtlanOAuthClient:
         """Return a new instance with updated token fields, preserving AtlanOAuthClient type."""
         return self.model_copy(
             update={
                 "access_token": access_token,
-                "expires_at": expires_at,
+                "expires_at": _coerce_expires_at(expires_at),
                 "refresh_token": refresh_token or self.refresh_token,
             }
         )
 
     async def validate(self) -> None:
-        from application_sdk.credentials.errors import (  # noqa: PLC0415 — circular: credentials/__init__.py loads sibling modules
-            CredentialValidationError,
-        )
-
         if not self.client_id:
             raise CredentialValidationError(
                 "AtlanOAuthClient.client_id must not be empty",
@@ -215,20 +215,19 @@ class AtlanOAuthClient(OAuthClientCredential, frozen=True):
 def _parse_atlan_api_token(data: dict[str, Any]) -> AtlanApiToken:
     return AtlanApiToken(
         token=data.get("token", ""),
-        expires_at=data.get("expires_at", ""),
+        expires_at=data.get("expires_at"),
         base_url=data.get("base_url", ""),
     )
 
 
 def _parse_atlan_oauth_client(data: dict[str, Any]) -> AtlanOAuthClient:
-    scopes = data.get("scopes", [])
     return AtlanOAuthClient(
         client_id=data.get("client_id", ""),
         client_secret=data.get("client_secret", ""),
         token_url=data.get("token_url", ""),
-        scopes=tuple(scopes) if isinstance(scopes, list) else tuple(),
+        scopes=data.get("scopes", ()),
         access_token=data.get("access_token", ""),
         refresh_token=data.get("refresh_token", ""),
-        expires_at=data.get("expires_at", ""),
+        expires_at=data.get("expires_at"),
         base_url=data.get("base_url", ""),
     )

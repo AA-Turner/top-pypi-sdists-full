@@ -12,14 +12,20 @@ import uuid
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
+from rocksdict import Rdict
+
 from application_sdk.observability.logger_adaptor import get_logger
 
-logger = get_logger(__name__)
+__all__ = [
+    "close_states_db",
+    "create_states_db",
+    "ProbeableStatesStore",
+    "RocksStatesStore",
+    "StatesStore",
+]
 
-try:
-    from rocksdict import Rdict
-except ImportError:  # conformance: ignore[E008,E009] optional dep rocksdict not installed; sentinel fallback
-    Rdict = None
+
+logger = get_logger(__name__)
 
 
 class StatesStore(Protocol):
@@ -69,9 +75,6 @@ def create_states_db() -> RocksStatesStore:
     Returns:
         Rdict instance for storing table qualified name -> state mappings
     """
-    if Rdict is None:
-        raise ImportError("rocksdict is required for create_states_db")
-
     path = Path(tempfile.gettempdir()).joinpath(f"table_states_{uuid.uuid4().hex}")
     return Rdict(str(path))
 

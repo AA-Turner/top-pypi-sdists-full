@@ -3307,10 +3307,10 @@ class TestVcs:
         assert vcs.allowed_repos == ("github.com/me/x",)
         assert vcs.require_pin is False
 
-    def test_default_block(self, tmp_path: Path) -> None:
+    def test_default_declared(self, tmp_path: Path) -> None:
         path = write(tmp_path, "[tool.nab.vcs]\n")
         vcs = read_pyproject_config(path).vcs
-        assert vcs.policy is VcsPolicy.BLOCK
+        assert vcs.policy is VcsPolicy.DECLARED
         assert vcs.require_pin is True
 
     def test_must_be_table(self, tmp_path: Path) -> None:
@@ -3564,6 +3564,31 @@ class TestLocalSources:
         assert source.name == "My_Fork"
 
 
+@pytest.mark.parametrize(
+    ("table", "declaration"),
+    [
+        ("local-sources", 'path="./pkg"'),
+        ("vcs-sources", 'url="git+https://example.com/pkg.git@main"'),
+        (
+            "archive-sources",
+            'url="https://example.com/pkg.tar.gz#sha256=' + "a" * 64 + '"',
+        ),
+    ],
+)
+def test_declared_source_metadata_cache_setting(
+    tmp_path: Path, table: str, declaration: str
+) -> None:
+    setting = f'[[tool.nab.{table}]]\nname="pkg"\n{declaration}\ncache-built-metadata='
+    path = write(tmp_path, setting + "true\n")
+    config = read_pyproject_config(path)
+    [source] = (*config.local_sources, *config.vcs_sources, *config.archive_sources)
+    assert source.cache_built_metadata
+
+    path = write(tmp_path, setting + '"yes"\n')
+    with pytest.raises(ConfigError, match="cache-built-metadata must be a boolean"):
+        read_pyproject_config(path)
+
+
 class TestVcsSources:
     def test_round_trip(self, tmp_path: Path) -> None:
         path = write(
@@ -3581,10 +3606,13 @@ class TestVcsSources:
     def test_declared_under_block_policy_rejected(self, tmp_path: Path) -> None:
         path = write(
             tmp_path,
+            '[tool.nab.vcs]\npolicy = "block"\n'
             '[[tool.nab.vcs-sources]]\nname = "pkg"\n'
             'url = "git+https://github.com/org/pkg.git@abc"\n',
         )
-        with pytest.raises(ConfigError, match=r'\[tool\.nab\.vcs\]\.policy = "allow"'):
+        with pytest.raises(
+            ConfigError, match=r'\[tool\.nab\.vcs\]\.policy = "declared"'
+        ):
             read_pyproject_config(path)
 
     def test_nab_toml_sources_under_block_named_at_top_level(
@@ -3597,14 +3625,14 @@ class TestVcsSources:
             '[[vcs-sources]]\nname = "pkg"\n'
             'url = "git+https://github.com/org/pkg.git@abc"\n'
         )
-        nab_toml.write_text(sources, encoding="utf-8")
+        nab_toml.write_text(sources + '[vcs]\npolicy = "block"\n', encoding="utf-8")
 
         with pytest.raises(ConfigError) as excinfo:
             read_pyproject_config(path, discover_workspace=False)
 
         message = str(excinfo.value)
         assert "[[vcs-sources]] is declared" in message
-        assert '[vcs].policy = "allow"' in message
+        assert '[vcs].policy = "declared"' in message
         assert "tool.nab" not in message
 
         nab_toml.write_text(sources + '[vcs]\npolicy = "allow"\n', encoding="utf-8")
@@ -3632,7 +3660,7 @@ class TestVcsSources:
 
         message = str(excinfo.value)
         assert "[[vcs-sources]] is declared" in message
-        assert '[tool.nab.vcs].policy = "allow"' in message
+        assert '[tool.nab.vcs].policy = "declared"' in message
 
         write(tmp_path, pyproject + '"allow"\n')
         config = read_pyproject_config(path, discover_workspace=False)
@@ -4957,6 +4985,17 @@ class TestIndexOverrides:
         ).index_overrides["internal"]
         assert override.assume_fresh_seconds == 3600
 
+    @pytest.mark.parametrize("enabled", [True, False])
+    def test_cache_built_metadata(self, tmp_path: Path, *, enabled: bool) -> None:
+        path = write(
+            tmp_path,
+            self._two_indexes()
+            + f"[tool.nab.index.internal]\ncache-built-metadata = {str(enabled).lower()}\n",
+        )
+
+        cfg = read_pyproject_config(path, discover_workspace=False)
+        assert cfg.index_overrides["internal"].cache_built_metadata is enabled
+
     def test_assume_fresh_seconds_zero_rejected(self, tmp_path: Path) -> None:
         path = write(
             tmp_path,
@@ -6103,7 +6142,7 @@ class TestWorkspace:
         with pytest.raises(ConfigError, match="workspace has unknown keys"):
             read_pyproject_config(path, discover_workspace=False)
 
-    def test_members_must_be_strings(self, tmp_path: Path) -> None:
+    def test_members_reject_non_string_non_table_entries(self, tmp_path: Path) -> None:
         path = write(tmp_path, "[tool.nab.workspace]\nmembers = [1]\n")
         with pytest.raises(ConfigError, match=r"workspace.members\[0\]"):
             read_pyproject_config(path, discover_workspace=False)
@@ -6131,7 +6170,12 @@ class TestWorkspaceDiscoveryIntegration:
         member = self._ws(tmp_path)
         config = read_pyproject_config(member)
         assert config.local_sources == (
-            LocalSource(name="alpha", path=str(member.parent), editable=True),
+            LocalSource(
+                name="alpha",
+                path=str(member.parent),
+                editable=True,
+                workspace_member_path="pkg",
+            ),
         )
         assert config.build_policy is BuildPolicy.BUILD_LOCAL
 
@@ -6329,7 +6373,12 @@ class TestWorkspaceDiscoveryIntegration:
         config = read_pyproject_config(member)
         assert config.base_group is None
         assert config.local_sources == (
-            LocalSource(name="alpha", path=str(member.parent), editable=True),
+            LocalSource(
+                name="alpha",
+                path=str(member.parent),
+                editable=True,
+                workspace_member_path="pkg",
+            ),
         )
 
     def test_a_member_group_may_take_the_root_base_group_name(
@@ -6437,7 +6486,12 @@ class TestWorkspaceDiscoveryIntegration:
         config = read_pyproject_config(alt)
 
         assert config.local_sources == (
-            LocalSource(name="alpha", path=str(member_dir), editable=True),
+            LocalSource(
+                name="alpha",
+                path=str(member_dir),
+                editable=True,
+                workspace_member_path="pkg",
+            ),
         )
         assert config.workspace_member_names == frozenset({"alpha"})
 
@@ -6461,7 +6515,12 @@ class TestWorkspaceDiscoveryIntegration:
         config = read_pyproject_config(member)
 
         assert config.local_sources == (
-            LocalSource(name="alpha", path=str(member_dir), editable=True),
+            LocalSource(
+                name="alpha",
+                path=str(member_dir),
+                editable=True,
+                workspace_member_path="pkg",
+            ),
         )
         assert config.workspace_member_names == frozenset({"alpha"})
         assert config.build_policy is BuildPolicy.NEVER
@@ -6639,7 +6698,12 @@ class TestProjectNabTomlConfiguresResolve:
         )
         config = read_pyproject_config(path)
         assert config.local_sources == (
-            LocalSource(name="foo", path=str(member_dir), editable=True),
+            LocalSource(
+                name="foo",
+                path=str(member_dir),
+                editable=True,
+                workspace_member_path="libs/foo",
+            ),
         )
         assert config.workspace_member_names == frozenset({"foo"})
         assert config.build_policy is BuildPolicy.NEVER
@@ -6709,6 +6773,7 @@ _SEAM_CUTOFF = datetime(2026, 5, 1, tzinfo=timezone.utc)
 _STAYS_IN_NAB = frozenset(
     {
         "environment",
+        "import_uv_packages",
         "matrix",
         "mode",
         "requires_python_source",
@@ -6889,22 +6954,23 @@ class TestAssumeUniversalDeps:
         assert [entry.assume_universal_deps for entry in overrides] == [True, False]
 
 
-class TestAssumeConsistentMetadata:
-    """The assertion follows the global and scoped configuration rules."""
+@pytest.mark.parametrize("key", ["assume-consistent-metadata", "cache-built-metadata"])
+class TestScopedMetadataBooleans:
+    """The metadata options follow the global and scoped configuration rules."""
 
     @pytest.mark.parametrize("enabled", [True, False])
     def test_global_value_reaches_resolve_inputs(
-        self, tmp_path: Path, enabled: bool
+        self, tmp_path: Path, key: str, enabled: bool
     ) -> None:
         path = write(
             tmp_path,
-            f"[tool.nab]\nassume-consistent-metadata = {str(enabled).lower()}\n",
+            f"[tool.nab]\n{key} = {str(enabled).lower()}\n",
         )
 
         config = read_pyproject_config(path)
 
-        assert config.assume_consistent_metadata is enabled
-        assert config.resolve_inputs().assume_consistent_metadata is enabled
+        assert getattr(config, key.replace("-", "_")) is enabled
+        assert getattr(config.resolve_inputs(), key.replace("-", "_")) is enabled
 
     @pytest.mark.parametrize(
         "surface",
@@ -6916,11 +6982,11 @@ class TestAssumeConsistentMetadata:
     )
     @pytest.mark.parametrize("enabled", [True, False])
     def test_scoped_value_preserves_explicit_false(
-        self, tmp_path: Path, surface: str, enabled: bool
+        self, tmp_path: Path, key: str, surface: str, enabled: bool
     ) -> None:
         path = write(
             tmp_path,
-            surface + f"assume-consistent-metadata = {str(enabled).lower()}\n",
+            surface + f"{key} = {str(enabled).lower()}\n",
         )
 
         config = read_pyproject_config(path)
@@ -6931,8 +6997,8 @@ class TestAssumeConsistentMetadata:
         )
 
         assert len(overrides) == 1
-        assert overrides[0].assume_consistent_metadata is enabled
-        assert config.assume_consistent_metadata is False
+        assert getattr(overrides[0], key.replace("-", "_")) is enabled
+        assert getattr(config, key.replace("-", "_")) is False
 
     @pytest.mark.parametrize(
         "surface",
@@ -6943,36 +7009,36 @@ class TestAssumeConsistentMetadata:
             "[tool.nab.index.pypi]\n",
         ],
     )
-    def test_non_boolean_is_rejected(self, tmp_path: Path, surface: str) -> None:
-        path = write(tmp_path, surface + "assume-consistent-metadata = 1\n")
+    def test_non_boolean_is_rejected(
+        self, tmp_path: Path, key: str, surface: str
+    ) -> None:
+        path = write(tmp_path, surface + f"{key} = 1\n")
 
-        with pytest.raises(ConfigError, match="assume-consistent-metadata.*boolean"):
+        with pytest.raises(ConfigError, match=rf"{key}.*boolean"):
             read_pyproject_config(path)
 
     @pytest.mark.parametrize("right", ["true", "false"])
     def test_overlapping_assertions_are_rejected(
-        self, tmp_path: Path, right: str
+        self, tmp_path: Path, key: str, right: str
     ) -> None:
         path = write(
             tmp_path,
             '[tool.nab.packages."widget < 3"]\n'
-            "assume-consistent-metadata = true\n"
+            f"{key} = true\n"
             '[[tool.nab.package-rules]]\nmatch = ["widget >= 2"]\n'
-            f"assume-consistent-metadata = {right}\n",
+            f"{key} = {right}\n",
         )
 
-        with pytest.raises(
-            ConfigError, match="assume-consistent-metadata.*overlapping versions"
-        ):
+        with pytest.raises(ConfigError, match=rf"{key}.*overlapping versions"):
             read_pyproject_config(path)
 
-    def test_disjoint_assertions_are_preserved(self, tmp_path: Path) -> None:
+    def test_disjoint_assertions_are_preserved(self, tmp_path: Path, key: str) -> None:
         path = write(
             tmp_path,
             '[tool.nab.packages."widget < 2"]\n'
-            "assume-consistent-metadata = true\n"
+            f"{key} = true\n"
             '[[tool.nab.package-rules]]\nmatch = ["widget >= 2"]\n'
-            "assume-consistent-metadata = false\n",
+            f"{key} = false\n",
         )
 
         overrides = read_pyproject_config(path).package_overrides
@@ -6981,7 +7047,7 @@ class TestAssumeConsistentMetadata:
             "widget<2",
             "widget>=2",
         ]
-        assert [entry.assume_consistent_metadata for entry in overrides] == [
+        assert [getattr(entry, key.replace("-", "_")) for entry in overrides] == [
             True,
             False,
         ]

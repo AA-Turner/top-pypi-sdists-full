@@ -1,0 +1,22 @@
+identifiers:
+  cnames:
+  - type: word
+    value: custom.vsco.page
+  - type: word
+    value: tave.com
+  ips: []
+  nameservers: []
+  not_cnames: []
+matcher_rule:
+  matchers:
+  - condition: or
+    part: body
+    type: word
+    words:
+    - Unable to locate an active brand or account for this URL.
+  - status: 410
+    type: status
+  matchers-condition: and
+mode: http
+service_name: tave takeover detection
+source: self

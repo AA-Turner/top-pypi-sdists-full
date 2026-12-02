@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: inspect_viz
-Version: 0.4.2
+Version: 0.4.3
 Summary: Data visualization for Inspect AI large language model evalutions.
 Project-URL: Documentation, https://meridianlabs-ai.github.io/inspect_viz/
 Project-URL: Source Code, https://github.com/meridianlabs-ai/inspect_viz
@@ -29,16 +29,20 @@ Requires-Dist: pandas-stubs; extra == 'dev'
 Requires-Dist: playwright; extra == 'dev'
 Requires-Dist: pyarrow-stubs; extra == 'dev'
 Requires-Dist: pytest; extra == 'dev'
+Requires-Dist: pyyaml; extra == 'dev'
 Requires-Dist: ruff; extra == 'dev'
 Requires-Dist: types-pillow; extra == 'dev'
+Requires-Dist: types-pyyaml; extra == 'dev'
 Requires-Dist: watchfiles; extra == 'dev'
 Provides-Extra: doc
 Requires-Dist: griffe; extra == 'doc'
 Requires-Dist: jupyter; extra == 'doc'
 Requires-Dist: markdown; extra == 'doc'
 Requires-Dist: panflute; extra == 'doc'
+Requires-Dist: playwright; extra == 'doc'
 Requires-Dist: pyyaml; extra == 'doc'
 Requires-Dist: quarto-cli>=1.9.36; extra == 'doc'
+Requires-Dist: rich; extra == 'doc'
 Requires-Dist: types-pyyaml; extra == 'doc'
 Description-Content-Type: text/markdown
 
@@ -62,13 +66,15 @@ pip install git+https://github.com/meridianlabs-ai/inspect_viz
 
 ## Development
 
-To work on development of Inspect Viz, clone the repository and install with the `-e` flag and `[dev]` optional dependencies:
+To work on development of Inspect Viz, clone the repository and install it with [uv](https://docs.astral.sh/uv/) (0.13.4 or later) and the `[dev]` optional dependencies:
 
 ```bash
 git clone https://github.com/meridianlabs-ai/inspect_viz
 cd inspect_viz
-pip install -e ".[dev]"
+uv sync --locked --extra dev
 ```
+
+Run the Python commands below from the `.venv` that `uv sync` creates: `uv run <command>`, `.venv/bin/<command>`, or `source .venv/bin/activate`.
 
 Run linting, formatting, and tests via
 
@@ -80,20 +86,20 @@ make test
 For JS / front-end development:
 
 ```sh
-yarn install
+pnpm install --frozen-lockfile
 ```
 
 While developing front end components, you can run the following in a separate terminal to automatically rebuild JavaScript as you make changes:
 
 ```sh
-yarn dev # or
-yarn dev-sourcemap
+pnpm dev # or
+pnpm dev-sourcemap
 ```
 
 To build the docs locally and view them in your browser, install the optional doc dependencies and run `quarto preview`.
 
 ```sh
-pip install -e ".[doc]"
+uv sync --locked --extra dev --extra doc
 quarto preview inspect_viz/docs/index.qmd
 ```
 

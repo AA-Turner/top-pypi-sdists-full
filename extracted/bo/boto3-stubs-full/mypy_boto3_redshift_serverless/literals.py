@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from mypy_boto3_redshift_serverless.literals import LakehouseIdcRegistrationType
+    from mypy_boto3_redshift_serverless.literals import IdentityFederationModeType
 
-    data: LakehouseIdcRegistrationType = "Associate"
+    data: IdentityFederationModeType = "DEFAULT"
     ```
 """
 
@@ -23,6 +23,7 @@ else:
 
 
 __all__ = (
+    "IdentityFederationModeType",
     "LakehouseIdcRegistrationType",
     "LakehouseRegistrationType",
     "ListCustomDomainAssociationsPaginatorName",
@@ -61,6 +62,7 @@ __all__ = (
 )
 
 
+IdentityFederationModeType = Literal["DEFAULT", "FEDERATED", "FEDERATED_WITH_GROUPS"]
 LakehouseIdcRegistrationType = Literal["Associate", "Disassociate"]
 LakehouseRegistrationType = Literal["Deregister", "Register"]
 ListCustomDomainAssociationsPaginatorName = Literal["list_custom_domain_associations"]
@@ -109,12 +111,14 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
     "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -124,6 +128,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -136,6 +141,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -168,6 +174,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -211,6 +218,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",

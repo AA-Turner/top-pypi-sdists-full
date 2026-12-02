@@ -1,3 +1,4 @@
+use crate::networking::ReadKind;
 use crate::networking::network_error::NetworkError;
 use crate::networking::{
     HttpMethod, ID_LIST_MEMBERSHIP_PATH as LOOKUP_PATH, NetworkClient, RequestArgs, ResponseData,
@@ -119,7 +120,14 @@ pub(crate) async fn lookup_membership(
     // Bound the complete attempt, including custom providers and response body reads.
     let response = tokio::time::timeout(
         TIMEOUT,
-        network.request_once_with_redacted_response(HttpMethod::POST, request, MAX_RESPONSE_BYTES),
+        network.request_once(
+            HttpMethod::POST,
+            request,
+            Some(MAX_RESPONSE_BYTES),
+            true,
+            ReadKind::Membership,
+            0,
+        ),
     )
     .await
     .map_err(|_| MembershipLookupError::Unavailable)?

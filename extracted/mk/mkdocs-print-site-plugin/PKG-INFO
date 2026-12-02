@@ -1,25 +1,30 @@
 Metadata-Version: 2.4
 Name: mkdocs-print-site-plugin
-Version: 2.9
+Version: 3.0.0
 Summary: MkDocs plugin that combines all pages into one, allowing for easy export to PDF and standalone HTML.
 Author-email: Tim Vink <vinktim@gmail.com>
-License: MIT
+License-Expression: MIT
 Project-URL: Homepage, https://github.com/timvink/mkdocs-print-site-plugin
+Project-URL: Documentation, https://timvink.github.io/mkdocs-print-site-plugin/
+Project-URL: Changelog, https://github.com/timvink/mkdocs-print-site-plugin/releases
+Project-URL: Issues, https://github.com/timvink/mkdocs-print-site-plugin/issues
 Keywords: mkdocs,plugin,print,pdf
+Classifier: Development Status :: 5 - Production/Stable
+Classifier: Framework :: MkDocs
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
-Classifier: License :: OSI Approved :: MIT License
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Documentation
 Classifier: Topic :: Text Processing
-Requires-Python: >=3.8
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: mkdocs<=1.6.1,>=1.2.3
+Requires-Dist: mkdocs<2,>=1.6
 Dynamic: license-file
 
 [![Actions Status](https://github.com/timvink/mkdocs-print-site-plugin/workflows/pytest/badge.svg)](https://github.com/timvink/mkdocs-print-site-plugin/actions)
@@ -36,7 +41,7 @@ Dynamic: license-file
 
 ## Features :star2:
 
-- Support for [mkdocs-material](https://github.com/squidfunk/mkdocs-material) theme, including features like instant loading, dark color themes and certain plugins (f.e. the [tags](https://squidfunk.github.io/mkdocs-material/plugins/tags/) plugin)
+- Support for [mkdocs-material](https://github.com/squidfunk/mkdocs-material) theme, including features like instant loading, dark color themes, all the [reference](https://squidfunk.github.io/mkdocs-material/reference/) features (content tabs, annotations, diagrams, ...), and the [blog](https://squidfunk.github.io/mkdocs-material/plugins/blog/), [privacy](https://squidfunk.github.io/mkdocs-material/plugins/privacy/), [tags](https://squidfunk.github.io/mkdocs-material/plugins/tags/), [projects](https://squidfunk.github.io/mkdocs-material/plugins/projects/) and other built-in [plugins](https://squidfunk.github.io/mkdocs-material/plugins/)
 - Support for [mkdocs-materialx](https://github.com/jaywhj/mkdocs-materialx) theme
 - Support for [readthedocs](https://www.mkdocs.org/user-guide/choosing-your-theme/#readthedocs) theme
 - Support for pagination in PDFs
@@ -44,6 +49,7 @@ Dynamic: license-file
 - Option to add a cover page
 - Lightweight, `mkdocs` is the only dependency
 - Support for the [autorefs plugin](https://github.com/mkdocstrings/autorefs)
+- Support for multiple languages with [mkdocs-static-i18n](https://github.com/ultrabug/mkdocs-static-i18n)
 
 ## Setup
 

@@ -1,0 +1,28 @@
+id: iv-missing-arguments
+language: python
+severity: error
+message: $C of linearmodels takes dependent, exog, endog and instruments, in that order, and this call gives fewer, so it raises TypeError for the missing argument. statsmodels has an IV2SLS that takes (endog, exog, instrument), where endog is the dependent variable. Pass all four, with None for a part the model does not have.
+rule:
+  kind: call
+  all:
+    - has: { field: function, pattern: $C, matches: lm-class }
+    - any:
+        - pattern: $C($A1, $A2, $A3)
+        - pattern: $C($A1, $A2)
+    - not: { has: { field: arguments, has: { any: [{ kind: dictionary_splat }, { kind: list_splat }, { kind: keyword_argument, has: { field: name, regex: '^(dependent|exog|endog|instruments)$' } }] } } }
+    - not: { matches: expected-to-raise }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(IVLIML|IVGMMCUE|IVJIVE)$' }, { all: [{ regex: '(^|\.)(IV2SLS|IVGMM)$' }, { matches: from-linearmodels }] }] }
+---
+id: iv-missing-arguments
+language: python
+severity: error
+message: $C of linearmodels has no instrument argument and raises TypeError. Its keyword is instruments, and its order is dependent, exog, endog, instruments.
+rule:
+  kind: call
+  all:
+    - has: { field: function, pattern: $C, matches: lm-class }
+    - { has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(instrument)$' } }] } } }
+    - not: { matches: expected-to-raise }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(IVLIML|IVGMMCUE|IVJIVE)$' }, { all: [{ regex: '(^|\.)(IV2SLS|IVGMM)$' }, { matches: from-linearmodels }] }] }

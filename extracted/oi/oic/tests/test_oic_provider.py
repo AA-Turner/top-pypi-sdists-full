@@ -1,3 +1,4 @@
+import base64
 import datetime
 import json
 import logging
@@ -5,60 +6,56 @@ import os
 from http.cookies import SimpleCookie
 from time import time
 from typing import Any
-from typing import Dict
-from unittest.mock import Mock
-from unittest.mock import patch
-from urllib.parse import parse_qs
-from urllib.parse import urlparse
+from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 import responses
 from freezegun import freeze_time
-from jwkest.jwe import JWEException
-from jwkest.jwe import JWEnc
+from jwkest.jwe import JWEException, JWEnc
 from requests import ConnectionError
 from requests.exceptions import MissingSchema
 from testfixtures import LogCapture
 
 from oic import rndstr
-from oic.exception import FailedAuthentication
-from oic.exception import InvalidRequest
-from oic.exception import RedirectURIError
+from oic.exception import FailedAuthentication, InvalidRequest, RedirectURIError
 from oic.oauth2.message import ErrorResponse
-from oic.oic import DEF_SIGN_ALG
-from oic.oic import make_openid_request
+from oic.oic import DEF_SIGN_ALG, make_openid_request
 from oic.oic.consumer import Consumer
-from oic.oic.message import AccessTokenRequest
-from oic.oic.message import AccessTokenResponse
-from oic.oic.message import AuthorizationRequest
-from oic.oic.message import AuthorizationResponse
-from oic.oic.message import CheckSessionRequest
-from oic.oic.message import Claims
-from oic.oic.message import ClaimsRequest
-from oic.oic.message import IdToken
-from oic.oic.message import Message
-from oic.oic.message import OpenIDSchema
-from oic.oic.message import ProviderConfigurationResponse
-from oic.oic.message import RefreshAccessTokenRequest
-from oic.oic.message import RegistrationRequest
-from oic.oic.message import RegistrationResponse
-from oic.oic.message import TokenErrorResponse
-from oic.oic.message import UserInfoRequest
-from oic.oic.provider import InvalidRedirectURIError
-from oic.oic.provider import InvalidSectorIdentifier
-from oic.oic.provider import Provider
+from oic.oic.message import (
+    AccessTokenRequest,
+    AccessTokenResponse,
+    AuthorizationRequest,
+    AuthorizationResponse,
+    CheckSessionRequest,
+    Claims,
+    ClaimsRequest,
+    IdToken,
+    Message,
+    OpenIDSchema,
+    ProviderConfigurationResponse,
+    RefreshAccessTokenRequest,
+    RegistrationRequest,
+    RegistrationResponse,
+    TokenErrorResponse,
+    UserInfoRequest,
+)
+from oic.oic.provider import (
+    InvalidPostLogoutUri,
+    InvalidRedirectURIError,
+    InvalidSectorIdentifier,
+    Provider,
+    _is_loopback_host,
+)
 from oic.utils.authn.authn_context import AuthnBroker
 from oic.utils.authn.client import verify_client
 from oic.utils.authn.user import UserAuthnMethod
 from oic.utils.authz import AuthzHandling
-from oic.utils.http_util import CookieDealer
-from oic.utils.http_util import Response
-from oic.utils.keyio import KeyBundle
-from oic.utils.keyio import KeyJar
-from oic.utils.keyio import ec_init
-from oic.utils.keyio import keybundle_from_local_file
+from oic.utils.http_util import CookieDealer, Response
+from oic.utils.keyio import KeyBundle, KeyJar, ec_init, keybundle_from_local_file
 from oic.utils.sdb import AuthnEvent
 from oic.utils.session_backend import DictSessionBackend
+from oic.utils.settings import OicProviderSettings, PyoidcSettings
 from oic.utils.time_util import epoch_in_a_while
 from oic.utils.userinfo import UserInfo
 
@@ -101,9 +98,7 @@ KC_SYM2 = KeyBundle(
 )
 
 BASE_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "data/keys"))
-KC_RSA = keybundle_from_local_file(
-    os.path.join(BASE_PATH, "rsa.key"), "RSA", ["ver", "sig"]
-)
+KC_RSA = keybundle_from_local_file(os.path.join(BASE_PATH, "rsa.key"), "RSA", ["ver", "sig"])
 
 KEYJAR = KeyJar()
 KEYJAR[CLIENT_ID] = [KC_SYM, KC_RSA]
@@ -111,7 +106,7 @@ KEYJAR["number5"] = [KC_SYM2, KC_RSA]
 KEYJAR[""] = KC_RSA
 KEYJAR["https://connect-op.heroku.com"] = KC_RSA
 
-CDB: Dict[str, Dict[str, Any]] = {
+CDB: dict[str, dict[str, Any]] = {
     "number5": {
         "password": "hemligt",
         "client_secret": "drickyoughurt",
@@ -169,6 +164,10 @@ USERDB = {
 
 URLMAP = {CLIENT_ID: ["https://example.com/authz"]}
 
+# client_secret_basic credentials of two clients from CDB
+BASIC_A1B2C3 = "Basic " + base64.b64encode(b"a1b2c3:very_secret").decode("ascii")
+BASIC_CLIENT0 = "Basic " + base64.b64encode(b"client0:very_secret").decode("ascii")
+
 
 def _eq(l1, l2):
     return set(l1) == set(l2)
@@ -195,7 +194,7 @@ SYMKEY = rndstr(16)  # symmetric key used to encrypt cookie info
 USERINFO = UserInfo(USERDB)
 
 
-class TestProvider(object):
+class TestProvider:
     @pytest.fixture(autouse=True)
     def create_provider(self, session_db_factory):
         self.provider = Provider(
@@ -218,23 +217,13 @@ class TestProvider(object):
             CLIENT_CONFIG,
             server_info=SERVER_INFO,
         )
-        self.cons.behaviour = {
-            "request_object_signing_alg": DEF_SIGN_ALG["openid_request_object"]
-        }
+        self.cons.behaviour = {"request_object_signing_alg": DEF_SIGN_ALG["openid_request_object"]}
         self.cons.keyjar[""] = KC_RSA
-        self.cons.keyjar.import_jwks(
-            self.provider.keyjar.export_jwks(), self.cons.issuer
-        )
-        self.cons.provider_info = ProviderConfigurationResponse(
-            issuer=SERVER_INFO["issuer"]
-        )
+        self.cons.keyjar.import_jwks(self.provider.keyjar.export_jwks(), self.cons.issuer)
+        self.cons.provider_info = ProviderConfigurationResponse(issuer=SERVER_INFO["issuer"])
 
-        self.cons2 = Consumer(
-            {}, CONSUMER_CONFIG.copy(), CLIENT_CONFIG_2, server_info=SERVER_INFO
-        )
-        self.cons2.behaviour = {
-            "request_object_signing_alg": DEF_SIGN_ALG["openid_request_object"]
-        }
+        self.cons2 = Consumer({}, CONSUMER_CONFIG.copy(), CLIENT_CONFIG_2, server_info=SERVER_INFO)
+        self.cons2.behaviour = {"request_object_signing_alg": DEF_SIGN_ALG["openid_request_object"]}
         self.cons2.keyjar[""] = KC_RSA
 
     def test_authorization_endpoint(self):
@@ -283,9 +272,7 @@ class TestProvider(object):
         # want to be someone else !
         ic = {"sub": {"value": "userX"}}
         _keys = self.provider.keyjar.get_signing_key(key_type="RSA")
-        req["request"] = make_openid_request(
-            req, _keys, idtoken_claims=ic, request_object_signing_alg="RS256"
-        )
+        req["request"] = make_openid_request(req, _keys, idtoken_claims=ic, request_object_signing_alg="RS256")
 
         with pytest.raises(FailedAuthentication):
             self.provider.authorization_endpoint(request=req.to_urlencoded())
@@ -326,9 +313,7 @@ class TestProvider(object):
             nonce=bib["nonce"],
         )
 
-        idt = self.provider.id_token_as_signed_jwt(
-            _info, access_token="access_token", user_info=_user_info
-        )
+        idt = self.provider.id_token_as_signed_jwt(_info, access_token="access_token", user_info=_user_info)
 
         req["id_token"] = idt
         query_string = req.to_urlencoded()
@@ -363,17 +348,12 @@ class TestProvider(object):
         assert parsed["error_description"][0] == "consent in prompt"
 
     def test_authenticated(self):
-        _state, location = self.cons.begin(
-            "openid", "code", path="http://localhost:8087"
-        )
+        _state, location = self.cons.begin("openid", "code", path="http://localhost:8087")
 
         resp = self.provider.authorization_endpoint(request=urlparse(location).query)
 
         parsed = urlparse(resp.message)
-        assert (
-            "{}://{}{}".format(parsed.scheme, parsed.netloc, parsed.path)
-            == "http://localhost:8087/authz"
-        )
+        assert "{}://{}{}".format(parsed.scheme, parsed.netloc, parsed.path) == "http://localhost:8087/authz"
 
         part = self.cons.parse_authz(query=resp.message)
 
@@ -391,15 +371,11 @@ class TestProvider(object):
         )
 
     def test_authenticated_url(self):
-        state, location = self.cons.begin(
-            "openid", "code", path="http://localhost:8087"
-        )
+        state, location = self.cons.begin("openid", "code", path="http://localhost:8087")
 
         resp = self.provider.authorization_endpoint(request=urlparse(location).query)
 
-        aresp = self.cons.parse_response(
-            AuthorizationResponse, resp.message, sformat="urlencoded"
-        )
+        aresp = self.cons.parse_response(AuthorizationResponse, resp.message, sformat="urlencoded")
 
         assert isinstance(aresp, AuthorizationResponse)
         assert _eq(aresp.keys(), ["code", "state", "scope", "client_id", "iss"])
@@ -434,9 +410,7 @@ class TestProvider(object):
         )
 
     def test_authenticated_token(self):
-        _state, location = self.cons.begin(
-            "openid", response_type="token", path="http://localhost:8087"
-        )
+        _state, location = self.cons.begin("openid", response_type="token", path="http://localhost:8087")
 
         resp = self.provider.authorization_endpoint(request=urlparse(location).query)
         parsed = parse_qs(urlparse(resp.message).fragment)
@@ -444,16 +418,11 @@ class TestProvider(object):
         assert "access_token" in parsed
 
     def test_authenticated_none(self):
-        _state, location = self.cons.begin(
-            "openid", response_type="none", path="http://localhost:8087"
-        )
+        _state, location = self.cons.begin("openid", response_type="none", path="http://localhost:8087")
 
         resp = self.provider.authorization_endpoint(request=location.split("?")[1])
         parsed = urlparse(resp.message)
-        assert (
-            "{}://{}{}".format(parsed.scheme, parsed.netloc, parsed.path)
-            == "http://localhost:8087/authz"
-        )
+        assert "{}://{}{}".format(parsed.scheme, parsed.netloc, parsed.path) == "http://localhost:8087/authz"
         assert "state" in parse_qs(parsed.query)
 
     def test_code_grant_type_ok(self):
@@ -541,7 +510,7 @@ class TestProvider(object):
         )
         resp = self.provider.code_grant_type(areq)
         atr = TokenErrorResponse().deserialize(resp.message, "json")
-        assert atr["error"] == "invalid_request"
+        assert atr["error"] == "invalid_grant"
         assert atr["error_description"] == "Token is revoked"
 
     def test_code_grant_type_no_session(self):
@@ -555,7 +524,7 @@ class TestProvider(object):
         )
         resp = self.provider.code_grant_type(areq)
         atr = TokenErrorResponse().deserialize(resp.message, "json")
-        assert atr["error"] == "invalid_request"
+        assert atr["error"] == "invalid_grant"
         assert atr["error_description"] == "Code is invalid"
 
     def test_code_grant_type_missing_redirect_uri(self):
@@ -595,6 +564,48 @@ class TestProvider(object):
         assert atr["error"] == "invalid_request"
         assert atr["error_description"] == "Missing redirect_uri"
 
+    def test_token_endpoint_missing_redirect_uri(self):
+        # Same as above, but through token_endpoint, which checks redirect_uri before code_grant_type
+        authreq = AuthorizationRequest(
+            state="state",
+            redirect_uri="http://example.com/authz",
+            client_id=CLIENT_ID,
+            response_type="code",
+            scope=["openid"],
+        )
+
+        _sdb = self.provider.sdb
+        sid = _sdb.access_token.key(user="sub", areq=authreq)
+        access_grant = _sdb.access_token(sid=sid)
+        ae = AuthnEvent("user", "salt")
+        _sdb[sid] = {
+            "oauth_state": "authz",
+            "authn_event": ae.to_json(),
+            "authzreq": authreq.to_json(),
+            "client_id": CLIENT_ID,
+            "code": access_grant,
+            "code_used": False,
+            "scope": ["openid"],
+            "redirect_uri": "http://example.com/authz",
+        }
+        _sdb.do_sub(sid, "client_salt")
+
+        areq = AccessTokenRequest(
+            code=access_grant,
+            client_id=CLIENT_ID,
+            client_secret=CLIENT_SECRET,
+            grant_type="authorization_code",
+        )
+        areq.lax = True  # allow serializing without the required redirect_uri
+
+        resp = self.provider.token_endpoint(request=areq.to_urlencoded())
+
+        assert resp.status_code == 400
+        atr = TokenErrorResponse().deserialize(resp.message, "json")
+        assert atr["error"] == "invalid_request"
+        assert atr["error_description"] == "Missing redirect_uri"
+        assert _sdb[sid]["code_used"] is False
+
     def test_code_grant_type_used(self):
         authreq = AuthorizationRequest(
             state="state",
@@ -630,7 +641,7 @@ class TestProvider(object):
         )
         resp = self.provider.code_grant_type(areq)
         atr = TokenErrorResponse().deserialize(resp.message, "json")
-        assert atr["error"] == "access_denied"
+        assert atr["error"] == "invalid_grant"
         assert atr["error_description"] == "Access Code already used"
 
     def test_code_grant_type_refresh(self):
@@ -729,9 +740,7 @@ class TestProvider(object):
         assert parsed["error_description"] == "Unsupported grant_type"
 
     def test_authz_endpoint(self):
-        _state, location = self.cons.begin(
-            "openid", response_type=["code", "token"], path="http://localhost:8087"
-        )
+        _state, location = self.cons.begin("openid", response_type=["code", "token"], path="http://localhost:8087")
         resp = self.provider.authorization_endpoint(request=urlparse(location).query)
 
         parsed = parse_qs(urlparse(resp.message).fragment)
@@ -780,16 +789,12 @@ class TestProvider(object):
         self.cons.client_secret = "drickyoughurt"
         self.cons.config["response_type"] = ["token"]
         self.cons.config["request_method"] = "parameter"
-        state, location = self.cons.begin(
-            "openid", "token", path="http://localhost:8087"
-        )
+        state, location = self.cons.begin("openid", "token", path="http://localhost:8087")
 
         resp = self.provider.authorization_endpoint(request=urlparse(location).query)
 
         # redirect
-        atr = AuthorizationResponse().deserialize(
-            urlparse(resp.message).fragment, "urlencoded"
-        )
+        atr = AuthorizationResponse().deserialize(urlparse(resp.message).fragment, "urlencoded")
 
         uir = UserInfoRequest(access_token=atr["access_token"], schema="openid")
 
@@ -797,25 +802,74 @@ class TestProvider(object):
         ident = OpenIDSchema().deserialize(resp.message, "json")
         assert _eq(ident.keys(), ["nickname", "sub", "name", "email"])
 
+    def test_userinfo_endpoint_wrong_token_type(self):
+        self.cons.client_secret = "drickyoughurt"
+        self.cons.config["response_type"] = ["code"]
+        self.cons.config["request_method"] = "parameter"
+        state, location = self.cons.begin("openid", "code", path="http://localhost:8087")
+
+        resp = self.provider.authorization_endpoint(request=urlparse(location).query)
+        aresp = AuthorizationResponse().deserialize(urlparse(resp.message).query, "urlencoded")
+
+        # An authorization code is not an access token
+        uir = UserInfoRequest(access_token=aresp["code"], schema="openid")
+        resp = self.provider.userinfo_endpoint(request=uir.to_urlencoded())
+
+        assert resp.status_code == 401
+        assert json.loads(resp.message)["error"] == "invalid_token"
+        assert (
+            "WWW-Authenticate",
+            'Bearer realm="{}", error="invalid_token"'.format(self.provider.baseurl),
+        ) in resp.headers
+
+    def test_userinfo_endpoint_invalid_token(self):
+        uir = UserInfoRequest(access_token="not-a-valid-token", schema="openid")
+        resp = self.provider.userinfo_endpoint(request=uir.to_urlencoded())
+
+        assert resp.status_code == 401
+        message = json.loads(resp.message)
+        assert message["error"] == "invalid_token"
+        assert message["error_description"] == "Invalid Token"
+        assert (
+            "WWW-Authenticate",
+            'Bearer realm="{}", error="invalid_token"'.format(self.provider.baseurl),
+        ) in resp.headers
+
+    def test_userinfo_endpoint_revoked(self):
+        self.cons.client_secret = "drickyoughurt"
+        self.cons.config["response_type"] = ["token"]
+        self.cons.config["request_method"] = "parameter"
+        state, location = self.cons.begin("openid", "token", path="http://localhost:8087")
+
+        resp = self.provider.authorization_endpoint(request=urlparse(location).query)
+        atr = AuthorizationResponse().deserialize(urlparse(resp.message).fragment, "urlencoded")
+        self.provider.sdb.revoke_token(atr["access_token"])
+
+        uir = UserInfoRequest(access_token=atr["access_token"], schema="openid")
+        resp = self.provider.userinfo_endpoint(request=uir.to_urlencoded())
+
+        assert resp.status_code == 401
+        message = json.loads(resp.message)
+        assert message["error"] == "invalid_token"
+        assert message["error_description"] == "Token is revoked"
+        assert (
+            "WWW-Authenticate",
+            'Bearer realm="{}", error="invalid_token"'.format(self.provider.baseurl),
+        ) in resp.headers
+
     def test_userinfo_endpoint_expired(self):
         self.cons.client_secret = "drickyoughurt"
         self.cons.config["response_type"] = ["token"]
         self.cons.config["request_method"] = "parameter"
-        state, location = self.cons.begin(
-            "openid", "token", path="http://localhost:8087"
-        )
+        state, location = self.cons.begin("openid", "token", path="http://localhost:8087")
 
         initial_datetime = datetime.datetime(2018, 2, 5, 10, 0, 0, 0)
         final_datetime = datetime.datetime(2018, 2, 9, 10, 0, 0, 0)
         with freeze_time(initial_datetime) as frozen:
-            resp = self.provider.authorization_endpoint(
-                request=urlparse(location).query
-            )
+            resp = self.provider.authorization_endpoint(request=urlparse(location).query)
 
             # redirect
-            atr = AuthorizationResponse().deserialize(
-                urlparse(resp.message).fragment, "urlencoded"
-            )
+            atr = AuthorizationResponse().deserialize(urlparse(resp.message).fragment, "urlencoded")
             frozen.move_to(final_datetime)
 
             uir = UserInfoRequest(access_token=atr["access_token"], schema="openid")
@@ -824,6 +878,11 @@ class TestProvider(object):
         message = json.loads(resp.message)
         assert message["error"] == "invalid_token"
         assert message["error_description"] == "Token is expired"
+        assert resp.status_code == 401
+        assert (
+            "WWW-Authenticate",
+            'Bearer realm="{}", error="invalid_token"'.format(self.provider.baseurl),
+        ) in resp.headers
 
     def test_userinfo_endpoint_extra_claim(self):
         # We have to recreate the cache again
@@ -835,16 +894,12 @@ class TestProvider(object):
         self.cons.config["request_method"] = "parameter"
         # Request the extra claim
         self.cons.consumer_config["user_info"] = {"extra_claim": None}
-        state, location = self.cons.begin(
-            "openid", "token", path="http://localhost:8087"
-        )
+        state, location = self.cons.begin("openid", "token", path="http://localhost:8087")
 
         resp = self.provider.authorization_endpoint(request=urlparse(location).query)
 
         # redirect
-        atr = AuthorizationResponse().deserialize(
-            urlparse(resp.message).fragment, "urlencoded"
-        )
+        atr = AuthorizationResponse().deserialize(urlparse(resp.message).fragment, "urlencoded")
 
         uir = UserInfoRequest(access_token=atr["access_token"], schema="openid")
 
@@ -858,16 +913,12 @@ class TestProvider(object):
         self.cons.config["request_method"] = "parameter"
         # Request the extra claim
         self.cons.consumer_config["user_info"] = {"extra_claim": None}
-        state, location = self.cons.begin(
-            "openid", "token", path="http://localhost:8087"
-        )
+        state, location = self.cons.begin("openid", "token", path="http://localhost:8087")
 
         resp = self.provider.authorization_endpoint(request=urlparse(location).query)
 
         # redirect
-        atr = AuthorizationResponse().deserialize(
-            urlparse(resp.message).fragment, "urlencoded"
-        )
+        atr = AuthorizationResponse().deserialize(urlparse(resp.message).fragment, "urlencoded")
 
         uir = UserInfoRequest(access_token=atr["access_token"], schema="openid")
 
@@ -885,16 +936,12 @@ class TestProvider(object):
         self.cons.config["response_type"] = ["token"]
         self.cons.config["request_method"] = "parameter"
         # Request the extra scope
-        state, location = self.cons.begin(
-            "openid extra_scope", "token", path="http://localhost:8087"
-        )
+        state, location = self.cons.begin("openid extra_scope", "token", path="http://localhost:8087")
 
         resp = self.provider.authorization_endpoint(request=urlparse(location).query)
 
         # redirect
-        atr = AuthorizationResponse().deserialize(
-            urlparse(resp.message).fragment, "urlencoded"
-        )
+        atr = AuthorizationResponse().deserialize(urlparse(resp.message).fragment, "urlencoded")
 
         uir = UserInfoRequest(access_token=atr["access_token"], schema="openid")
 
@@ -906,22 +953,16 @@ class TestProvider(object):
         self.cons.client_secret = "drickyoughurt"
         self.cons.config["response_type"] = ["token"]
         self.cons.config["request_method"] = "parameter"
-        state, location = self.cons.begin(
-            "openid", "token", path="http://localhost:8087"
-        )
+        state, location = self.cons.begin("openid", "token", path="http://localhost:8087")
 
         resp = self.provider.authorization_endpoint(request=urlparse(location).query)
 
         # redirect
-        atr = AuthorizationResponse().deserialize(
-            urlparse(resp.message).fragment, "urlencoded"
-        )
+        atr = AuthorizationResponse().deserialize(urlparse(resp.message).fragment, "urlencoded")
 
         uir = UserInfoRequest(schema="openid")
 
-        resp = self.provider.userinfo_endpoint(
-            request=uir.to_urlencoded(), authn="Bearer " + atr["access_token"]
-        )
+        resp = self.provider.userinfo_endpoint(request=uir.to_urlencoded(), authn="Bearer " + atr["access_token"])
         ident = OpenIDSchema().deserialize(resp.message, "json")
         assert _eq(ident.keys(), ["nickname", "sub", "name", "email"])
 
@@ -944,37 +985,29 @@ class TestProvider(object):
         self.cons.client_secret = "unknownclient"
         self.cons.config["response_type"] = ["token"]
         self.cons.config["request_method"] = "parameter"
-        state, location = self.cons.begin(
-            "openid", "token", path="http://localhost:8087"
-        )
+        state, location = self.cons.begin("openid", "token", path="http://localhost:8087")
 
         resp = self.provider.authorization_endpoint(request=urlparse(location).query)
 
         # redirect
-        atr = AuthorizationResponse().deserialize(
-            urlparse(resp.message).fragment, "urlencoded"
-        )
+        atr = AuthorizationResponse().deserialize(urlparse(resp.message).fragment, "urlencoded")
 
         uir = UserInfoRequest(schema="openid")
 
         del self.provider.cdb["unknownclient"]
-        resp = self.provider.userinfo_endpoint(
-            request=uir.to_urlencoded(), authn="Bearer " + atr["access_token"]
-        )
+        resp = self.provider.userinfo_endpoint(request=uir.to_urlencoded(), authn="Bearer " + atr["access_token"])
         ident = OpenIDSchema().deserialize(resp.message, "json")
         assert ident["error"] == "unauthorized_client"
 
     def test_userinfo_endpoint_malformed(self):
         uir = UserInfoRequest(schema="openid")
 
-        resp = self.provider.userinfo_endpoint(
-            request=uir.to_urlencoded(), authn="Not a token"
-        )
+        resp = self.provider.userinfo_endpoint(request=uir.to_urlencoded(), authn="Not a token")
 
-        assert json.loads(resp.message) == {
-            "error_description": "Token is malformed",
-            "error": "invalid_request",
-        }
+        # RFC 6750, section 3.1: no (usable) credentials is a 401 challenge without an error code
+        assert resp.status_code == 401
+        assert resp.headers[0][0] == "WWW-Authenticate"
+        assert "error=" not in resp.headers[0][1]
 
     def test_userinfo_endpoint_mising_authn(self):
         authreq = AuthorizationRequest(
@@ -1033,9 +1066,7 @@ class TestProvider(object):
         areq = {"response_mode": "form_post"}
         aresp = AuthorizationResponse()
         aresp["state"] = "state"
-        response = self.provider.response_mode(
-            areq, False, redirect_uri="http://example.com", aresp=aresp, headers=""
-        )
+        response = self.provider.response_mode(areq, False, redirect_uri="http://example.com", aresp=aresp, headers="")
         assert "Submit This Form" in response.message
         assert "http://example.com" in response.message
         assert '<input type="hidden" name="state" value="state"/>' in response.message
@@ -1128,9 +1159,7 @@ class TestProvider(object):
 
         authn = " ".join(["Bearer", regresp["registration_access_token"]])
         query = "=".join(["client_id", regresp["client_id"]])
-        resp = self.provider.registration_endpoint(
-            request=query, authn=authn, method="GET"
-        )
+        resp = self.provider.registration_endpoint(request=query, authn=authn, method="GET")
 
         assert json.loads(resp.message) == regresp.to_dict()
 
@@ -1217,6 +1246,461 @@ class TestProvider(object):
         verified_uris = self.provider.verify_redirect_uris(request)
         assert verified_uris == [(url, None)]
 
+    @pytest.mark.parametrize(
+        "params",
+        [
+            {"response_types": ["code"]},
+            {"response_types": ["id_token", "token"]},
+            {"application_type": "native"},
+        ],
+    )
+    def test_verify_redirect_uris_relative_rejected(self, params):
+        request = RegistrationRequest(redirect_uris=["hello", "world"], **params)
+
+        with pytest.raises(InvalidRedirectURIError) as exc_info:
+            self.provider.verify_redirect_uris(request)
+
+        assert str(exc_info.value) == "redirect_uri must be an absolute URI"
+
+    @pytest.mark.parametrize("uri", ["http:foo", "https:///x", "https://"])
+    @pytest.mark.parametrize("params", [{"response_types": ["code"]}, {"application_type": "native"}])
+    def test_verify_redirect_uris_http_without_host_rejected(self, uri, params):
+        request = RegistrationRequest(redirect_uris=[uri], **params)
+
+        with pytest.raises(InvalidRedirectURIError):
+            self.provider.verify_redirect_uris(request)
+
+    def test_verify_redirect_uris_native_custom_scheme_accepted(self):
+        request = RegistrationRequest(redirect_uris=["com.example.app:/cb"], application_type="native")
+
+        assert self.provider.verify_redirect_uris(request) == [("com.example.app:/cb", None)]
+
+    def test_verify_post_logout_uri_relative_rejected(self):
+        request = RegistrationRequest(redirect_uris=["https://example.com/cb"], post_logout_redirect_uris=["/logout"])
+
+        with pytest.raises(InvalidPostLogoutUri):
+            self.provider._verify_post_logout_uri(request)
+
+    def test_registration_endpoint_relative_post_logout_uri(self):
+        req = RegistrationRequest(
+            redirect_uris=["https://example.com/cb"],
+            post_logout_redirect_uris=["/logout"],
+            response_types=["code"],
+        )
+
+        resp = self.provider.create_registration(request=req.to_json())
+
+        assert resp.status_code == 400
+        assert json.loads(resp.message)["error"] == "invalid_configuration_parameter"
+
+    def test_registration_endpoint_valid_post_logout_uri(self):
+        req = RegistrationRequest(
+            redirect_uris=["https://example.com/cb"],
+            post_logout_redirect_uris=["https://example.com/logout?a=b"],
+            response_types=["code"],
+        )
+
+        resp = self.provider.create_registration(request=req.to_json())
+
+        assert resp.status_code == 201
+        client_id = json.loads(resp.message)["client_id"]
+        assert self.provider.cdb[client_id]["post_logout_redirect_uris"] == [
+            ("https://example.com/logout", {"a": ["b"]})
+        ]
+
+    @pytest.mark.parametrize("host", [None, ""])
+    def test_is_loopback_host_without_host(self, host):
+        assert _is_loopback_host(host) is False
+        assert _is_loopback_host(host, include_unspecified=True) is False
+
+    @pytest.mark.parametrize(
+        "uri",
+        [
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "c:\\path",
+            "ftp://example.com/cb",
+        ],
+    )
+    def test_verify_redirect_uris_web_non_http_scheme_rejected(self, uri):
+        request = RegistrationRequest(redirect_uris=[uri], response_types=["code"])
+
+        with pytest.raises(InvalidRedirectURIError):
+            self.provider.verify_redirect_uris(request)
+
+    @pytest.mark.parametrize(
+        "uri",
+        [
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "vbscript:x",
+            "file:///etc/passwd",
+            "about:blank",
+            "blob:https://example.com/uuid",
+            "filesystem:https://example.com/temporary/x",
+            "view-source:https://example.com/",
+            "jar:https://example.com/x.jar!/x",
+            "ms-msdt:/id%20PCWDiagnostic",
+            "search-ms:query=x&crumb=location:\\\\attacker\\share",
+            "search:query=x",
+            "ms-officecmd:{}",
+            "smb://attacker/share",
+            "ldap://attacker/x",
+        ],
+    )
+    def test_verify_redirect_uris_native_dangerous_scheme_rejected(self, uri):
+        request = RegistrationRequest(redirect_uris=[uri], application_type="native")
+
+        with pytest.raises(InvalidRedirectURIError):
+            self.provider.verify_redirect_uris(request)
+
+    @pytest.mark.parametrize(
+        "uri",
+        [
+            "https://example.com:99999/cb",
+            "https://example.com:abc/cb",
+            "https://[::1/cb",
+            " https://example.com/cb",
+            "https://example.com/cb ",
+            "https://example.com/cb\t",
+            "https://example.com/c b",
+            "https://example.com/cb\n",
+        ],
+    )
+    @pytest.mark.parametrize("params", [{"response_types": ["code"]}, {"application_type": "native"}])
+    def test_verify_redirect_uris_malformed_rejected(self, uri, params):
+        request = RegistrationRequest(redirect_uris=[uri], **params)
+
+        with pytest.raises(InvalidRedirectURIError):
+            self.provider.verify_redirect_uris(request)
+
+    @pytest.mark.parametrize(
+        "uri",
+        [
+            "com.example.app://cb",
+            "com.example.app:cb",
+            "http://127.0.0.1:8080/cb",
+            "http://localhost:8080/cb",
+            "http://[::1]:8080/cb",
+        ],
+    )
+    def test_verify_redirect_uris_native_accepted(self, uri):
+        request = RegistrationRequest(redirect_uris=[uri], application_type="native")
+
+        assert self.provider.verify_redirect_uris(request) == [(uri, None)]
+
+    def test_registration_endpoint_malformed_ipv6_redirect_uri(self):
+        req = RegistrationRequest(redirect_uris=["https://[::1/cb"], response_types=["code"])
+
+        resp = self.provider.registration_endpoint(request=req.to_json())
+
+        assert resp.status_code == 400
+        assert json.loads(resp.message)["error"] == "invalid_redirect_uri"
+
+    @pytest.mark.parametrize("uri", ["http:foo", "https:///x"])
+    def test_verify_post_logout_uri_without_host_rejected(self, uri):
+        request = RegistrationRequest(redirect_uris=["https://example.com/cb"], post_logout_redirect_uris=[uri])
+
+        with pytest.raises(InvalidPostLogoutUri):
+            self.provider._verify_post_logout_uri(request)
+
+    @pytest.mark.parametrize(
+        "uri,params",
+        [
+            ("javascript:alert(1)", {}),
+            ("data:text/html,x", {}),
+            ("javascript:alert(1)", {"application_type": "native"}),
+            ("file:///etc/passwd", {"application_type": "native"}),
+            ("https://example.com:abc/x", {}),
+            ("https://[::1/x", {}),
+            (" https://example.com/x", {}),
+        ],
+    )
+    def test_verify_post_logout_uri_scheme_policy(self, uri, params):
+        request = RegistrationRequest(
+            redirect_uris=["https://example.com/cb"], post_logout_redirect_uris=[uri], **params
+        )
+
+        with pytest.raises(InvalidPostLogoutUri):
+            self.provider._verify_post_logout_uri(request)
+
+    @pytest.mark.parametrize(
+        "uri,params,expected",
+        [
+            ("http://example.com/x", {}, ("http://example.com/x", None)),
+            ("https://example.com/x?a=b", {}, ("https://example.com/x", {"a": ["b"]})),
+            ("com.example.app:/logout", {"application_type": "native"}, ("com.example.app:/logout", None)),
+            ("https://example.com/x", {"application_type": "native"}, ("https://example.com/x", None)),
+        ],
+    )
+    def test_verify_post_logout_uri_accepted(self, uri, params, expected):
+        request = RegistrationRequest(
+            redirect_uris=["https://example.com/cb"], post_logout_redirect_uris=[uri], **params
+        )
+
+        assert self.provider._verify_post_logout_uri(request) == [expected]
+
+    def test_verify_redirect_uris_custom_scheme_default_client_rejected(self):
+        request = RegistrationRequest(redirect_uris=["com.example.app:/cb"])
+
+        with pytest.raises(InvalidRedirectURIError):
+            self.provider.verify_redirect_uris(request)
+
+    @pytest.mark.parametrize("uri", ["JAVASCRIPT:alert(1)", "FILE:///etc/passwd", "Data:text/html,x"])
+    def test_verify_redirect_uris_native_dangerous_scheme_uppercase_rejected(self, uri):
+        request = RegistrationRequest(redirect_uris=[uri], application_type="native")
+
+        with pytest.raises(InvalidRedirectURIError):
+            self.provider.verify_redirect_uris(request)
+
+    def test_verify_redirect_uris_native_fragment_rejected(self):
+        request = RegistrationRequest(redirect_uris=["com.example.app:/cb#f"], application_type="native")
+
+        with pytest.raises(InvalidRedirectURIError):
+            self.provider.verify_redirect_uris(request)
+
+    @pytest.mark.parametrize("uri", ["https://example.com/c\u200bb", "https://example.com/c\x80b"])
+    @pytest.mark.parametrize("params", [{"response_types": ["code"]}, {"application_type": "native"}])
+    def test_verify_redirect_uris_invisible_characters_rejected(self, uri, params):
+        request = RegistrationRequest(redirect_uris=[uri], **params)
+
+        with pytest.raises(InvalidRedirectURIError):
+            self.provider.verify_redirect_uris(request)
+
+    @pytest.mark.parametrize(
+        "host",
+        [
+            "localhost",
+            "LOCALHOST",
+            "localhost.",
+            "app.localhost",
+            "127.0.0.1",
+            "127.0.0.2",
+            "127.1",
+            "2130706433",
+            "0x7f.1",
+            "0.0.0.0",
+            "[::1]",
+            "[0:0:0:0:0:0:0:1]",
+            "[::ffff:127.0.0.1]",
+            "[::]",
+        ],
+    )
+    def test_verify_redirect_uris_web_implicit_loopback_rejected(self, host):
+        request = RegistrationRequest(
+            redirect_uris=["https://{}/cb".format(host)], response_types=["id_token", "token"]
+        )
+
+        with pytest.raises(InvalidRedirectURIError):
+            self.provider.verify_redirect_uris(request)
+
+    @pytest.mark.parametrize(
+        "host", ["example.com", "localhost.example.com", "mylocalhost", "128.0.0.1", "[2001:db8::1]", "bücher.example"]
+    )
+    def test_verify_redirect_uris_web_implicit_non_loopback_accepted(self, host):
+        uri = "https://{}/cb".format(host)
+        request = RegistrationRequest(redirect_uris=[uri], response_types=["id_token", "token"])
+
+        assert self.provider.verify_redirect_uris(request) == [(uri, None)]
+
+    @pytest.mark.parametrize("host", ["127.0.0.2", "localhost.", "app.localhost", "[::ffff:127.0.0.1]"])
+    def test_verify_redirect_uris_native_loopback_variants_accepted(self, host):
+        uri = "http://{}:8080/cb".format(host)
+        request = RegistrationRequest(redirect_uris=[uri], application_type="native")
+
+        assert self.provider.verify_redirect_uris(request) == [(uri, None)]
+
+    @pytest.mark.parametrize("host", ["0.0.0.0", "example.com"])
+    def test_verify_redirect_uris_native_non_loopback_http_rejected(self, host):
+        request = RegistrationRequest(redirect_uris=["http://{}:8080/cb".format(host)], application_type="native")
+
+        with pytest.raises(InvalidRedirectURIError):
+            self.provider.verify_redirect_uris(request)
+
+    def test_verify_redirect_uris_web_code_flow_localhost_accepted(self):
+        request = RegistrationRequest(redirect_uris=["http://localhost/cb"], response_types=["code"])
+
+        assert self.provider.verify_redirect_uris(request) == [("http://localhost/cb", None)]
+
+    @pytest.mark.parametrize("uri", ["javascript:alert(1)", "https://[::1/x"])
+    def test_registration_endpoint_invalid_post_logout_uri(self, uri):
+        req = RegistrationRequest(
+            redirect_uris=["https://example.com/cb"], post_logout_redirect_uris=[uri], response_types=["code"]
+        )
+
+        resp = self.provider.create_registration(request=req.to_json())
+
+        assert resp.status_code == 400
+        assert json.loads(resp.message)["error"] == "invalid_configuration_parameter"
+
+    def test_verify_post_logout_uri_native_fragment_rejected(self):
+        request = RegistrationRequest(
+            redirect_uris=["com.example.app:/cb"],
+            post_logout_redirect_uris=["com.example.app:/cb#f"],
+            application_type="native",
+        )
+
+        with pytest.raises(InvalidPostLogoutUri):
+            self.provider._verify_post_logout_uri(request)
+
+    def _native_request(self, uri):
+        return RegistrationRequest(redirect_uris=[uri], application_type="native")
+
+    def _native_logout_request(self, uri):
+        return RegistrationRequest(
+            redirect_uris=["com.example.app:/cb"], post_logout_redirect_uris=[uri], application_type="native"
+        )
+
+    def test_native_dotted_scheme_accepted_by_default(self):
+        assert self.provider.verify_redirect_uris(self._native_request("com.example.app:/cb")) == [
+            ("com.example.app:/cb", None)
+        ]
+
+    def test_native_undotted_scheme_rejected_by_default(self):
+        with pytest.raises(InvalidRedirectURIError) as exc_info:
+            self.provider.verify_redirect_uris(self._native_request("myapp:/cb"))
+
+        assert "native_redirect_schemes" in str(exc_info.value)
+
+    @pytest.mark.parametrize(
+        "patterns,uri",
+        [
+            (["myapp"], "myapp:/cb"),
+            (["MyApp"], "myapp:/cb"),
+            (["ms-*"], "ms-myapp:/cb"),
+            (["*"], "myapp:/cb"),
+        ],
+    )
+    def test_native_allowlisted_scheme_accepted(self, patterns, uri):
+        self.provider.settings = OicProviderSettings(native_redirect_schemes=patterns)
+
+        assert self.provider.verify_redirect_uris(self._native_request(uri)) == [(uri, None)]
+        plr = self._native_logout_request(uri)
+        assert self.provider._verify_post_logout_uri(plr) == [(uri, None)]
+
+    def test_native_prefix_pattern_does_not_match_other_scheme(self):
+        self.provider.settings = OicProviderSettings(native_redirect_schemes=["ms-*"])
+
+        with pytest.raises(InvalidRedirectURIError):
+            self.provider.verify_redirect_uris(self._native_request("myapp:/cb"))
+        with pytest.raises(InvalidPostLogoutUri):
+            self.provider._verify_post_logout_uri(self._native_logout_request("myapp:/cb"))
+
+    @pytest.mark.parametrize(
+        "uri",
+        [
+            "javascript:alert(1)",
+            "mailto:a@example.com",
+            "ms-msdt:/x",
+            "tel:+123",
+            "sms:+123",
+            "sip:a@b",
+            "xmpp:a@b",
+            "facetime:a@b",
+            "irc://x/y",
+        ],
+    )
+    @pytest.mark.parametrize("patterns", [["*"], ["javascript", "mailto", "ms-msdt"]])
+    def test_native_forbidden_scheme_never_allowed(self, patterns, uri):
+        self.provider.settings = OicProviderSettings(native_redirect_schemes=patterns)
+
+        with pytest.raises(InvalidRedirectURIError):
+            self.provider.verify_redirect_uris(self._native_request(uri))
+        with pytest.raises(InvalidPostLogoutUri):
+            self.provider._verify_post_logout_uri(self._native_logout_request(uri))
+
+    def test_native_undotted_post_logout_scheme_rejected_by_default(self):
+        with pytest.raises(InvalidPostLogoutUri) as exc_info:
+            self.provider._verify_post_logout_uri(self._native_logout_request("myapp:/logout"))
+
+        assert "native_redirect_schemes" in str(exc_info.value)
+
+    def test_native_dotted_post_logout_scheme_accepted_by_default(self):
+        request = self._native_logout_request("com.example.app:/logout")
+
+        assert self.provider._verify_post_logout_uri(request) == [("com.example.app:/logout", None)]
+
+    def test_registration_endpoint_native_undotted_scheme(self):
+        req = RegistrationRequest(redirect_uris=["myapp:/cb"], application_type="native")
+
+        resp = self.provider.registration_endpoint(request=req.to_json())
+
+        assert resp.status_code == 400
+        error = json.loads(resp.message)
+        assert error["error"] == "invalid_redirect_uri"
+        assert "native_redirect_schemes" in error["error_description"]
+
+    def test_native_redirect_schemes_from_environment(self, monkeypatch):
+        monkeypatch.setenv("NATIVE_REDIRECT_SCHEMES", '["myapp"]')
+        settings = OicProviderSettings()
+        assert settings.native_redirect_schemes == ["myapp"]
+        self.provider.settings = settings
+
+        assert self.provider.verify_redirect_uris(self._native_request("myapp:/cb")) == [("myapp:/cb", None)]
+
+    @pytest.mark.parametrize(
+        "value,expected",
+        [
+            ('["myapp"]', ["myapp"]),
+            ("myapp", ["myapp"]),
+            (" MyApp , ms-* ,, other", ["myapp", "ms-*", "other"]),
+            ("", []),
+        ],
+    )
+    def test_native_redirect_schemes_env_parsing(self, monkeypatch, value, expected):
+        monkeypatch.setenv("NATIVE_REDIRECT_SCHEMES", value)
+
+        assert OicProviderSettings().native_redirect_schemes == expected
+
+    def test_native_redirect_schemes_env_malformed(self, monkeypatch):
+        monkeypatch.setenv("NATIVE_REDIRECT_SCHEMES", "myapp://")
+
+        with pytest.raises(ValueError, match="native_redirect_schemes"):
+            OicProviderSettings()
+
+    def test_native_redirect_schemes_env_invalid_json(self, monkeypatch):
+        monkeypatch.setenv("NATIVE_REDIRECT_SCHEMES", '["myapp"')
+
+        with pytest.raises(ValueError, match="not a valid JSON list"):
+            OicProviderSettings()
+
+    @pytest.mark.parametrize("value", ['["myapp", 1]', '[["myapp"]]'])
+    def test_native_redirect_schemes_env_non_string_entry(self, monkeypatch, value):
+        monkeypatch.setenv("NATIVE_REDIRECT_SCHEMES", value)
+
+        with pytest.raises(ValueError, match="entries must be strings"):
+            OicProviderSettings()
+
+    @pytest.mark.parametrize("value", [None, 5, '"myapp"', '{"a": 1}'])
+    def test_native_redirect_schemes_not_a_list(self, value):
+        with pytest.raises(ValueError, match="native_redirect_schemes"):
+            OicProviderSettings(native_redirect_schemes=value)
+
+    @pytest.mark.parametrize("entry", ["myapp:", "my/app", "my app", "my_app"])
+    def test_native_redirect_schemes_invalid_entry(self, entry):
+        with pytest.raises(ValueError):
+            OicProviderSettings(native_redirect_schemes=[entry])
+
+    def test_native_redirect_schemes_custom_settings_class(self):
+        class CustomSettings(PyoidcSettings):
+            native_redirect_schemes: list[str] = ["myapp"]
+
+        self.provider.settings = CustomSettings()
+
+        assert self.provider.verify_redirect_uris(self._native_request("myapp:/cb")) == [("myapp:/cb", None)]
+
+    def test_registration_endpoint_native_undotted_post_logout_scheme(self):
+        req = RegistrationRequest(
+            redirect_uris=["com.example.app:/cb"],
+            post_logout_redirect_uris=["myapp:/logout"],
+            application_type="native",
+        )
+
+        resp = self.provider.create_registration(request=req.to_json())
+
+        assert resp.status_code == 400
+        assert json.loads(resp.message)["error"] == "invalid_configuration_parameter"
+
     def test_provider_key_setup(self, tmpdir, session_db_factory):
         path = tmpdir.strpath
 
@@ -1264,9 +1748,7 @@ class TestProvider(object):
         regresp = RegistrationResponse().from_json(resp.message)
         cid = regresp["client_id"]
 
-        areq = AuthorizationRequest(
-            redirect_uri=uri, client_id=cid, response_type="code", scope="openid"
-        )
+        areq = AuthorizationRequest(redirect_uri=uri, client_id=cid, response_type="code", scope="openid")
 
         with pytest.raises(RedirectURIError):
             self.provider._verify_redirect_uri(areq)
@@ -1293,9 +1775,7 @@ class TestProvider(object):
         regresp = RegistrationResponse().from_json(resp.message)
         cid = regresp["client_id"]
 
-        areq = AuthorizationRequest(
-            redirect_uri=uri, client_id=cid, response_type="code", scope="openid"
-        )
+        areq = AuthorizationRequest(redirect_uri=uri, client_id=cid, response_type="code", scope="openid")
 
         with pytest.raises(RedirectURIError):
             self.provider._verify_redirect_uri(areq)
@@ -1312,15 +1792,11 @@ class TestProvider(object):
         regresp = RegistrationResponse().from_json(resp.message)
         cid = regresp["client_id"]
 
-        areq = AuthorizationRequest(
-            redirect_uri=uri, client_id=cid, response_type="code", scope="openid"
-        )
+        areq = AuthorizationRequest(redirect_uri=uri, client_id=cid, response_type="code", scope="openid")
 
         self.provider._verify_redirect_uri(areq)
 
-    @pytest.mark.parametrize(
-        "uri", ["http://example.org/cb", "http://example.org/cb?test=test"]
-    )
+    @pytest.mark.parametrize("uri", ["http://example.org/cb", "http://example.org/cb?test=test"])
     def test_verify_redirect_uri_correct_with_query(self, uri):
         rr = RegistrationRequest(
             operation="register",
@@ -1332,16 +1808,12 @@ class TestProvider(object):
         regresp = RegistrationResponse().from_json(resp.message)
         cid = regresp["client_id"]
 
-        areq = AuthorizationRequest(
-            redirect_uri=uri, client_id=cid, response_type="code", scope="openid"
-        )
+        areq = AuthorizationRequest(redirect_uri=uri, client_id=cid, response_type="code", scope="openid")
 
         self.provider._verify_redirect_uri(areq)
 
     def test_verify_sector_identifier_no_scheme(self):
-        rr = RegistrationRequest(
-            operation="register", sector_identifier_uri="example.com"
-        )
+        rr = RegistrationRequest(operation="register", sector_identifier_uri="example.com")
         with LogCapture(level=logging.DEBUG) as logcap:
             message = "Couldn't open sector_identifier_uri"
             with pytest.raises(InvalidSectorIdentifier, match=message):
@@ -1350,19 +1822,12 @@ class TestProvider(object):
         assert len(logcap.records) == 2
         # First log record is from server...
         assert isinstance(logcap.records[1].args[0], MissingSchema)
-        error = (
-            "Invalid URL 'example.com': No scheme supplied. Perhaps you meant "
-            "https://example.com?"
-        )
+        error = "Invalid URL 'example.com': No scheme supplied. Perhaps you meant https://example.com?"
         assert logcap.records[1].getMessage() == error
 
     def test_verify_sector_identifier_nonreachable(self):
-        rr = RegistrationRequest(
-            operation="register", sector_identifier_uri="https://example.com"
-        )
-        with responses.RequestsMock() as rsps, LogCapture(
-            level=logging.DEBUG
-        ) as logcap:
+        rr = RegistrationRequest(operation="register", sector_identifier_uri="https://example.com")
+        with responses.RequestsMock() as rsps, LogCapture(level=logging.DEBUG) as logcap:
             rsps.add(rsps.GET, "https://example.com", status=404)
             message = "Couldn't open sector_identifier_uri"
             with pytest.raises(InvalidSectorIdentifier, match=message):
@@ -1371,17 +1836,11 @@ class TestProvider(object):
         assert len(logcap.records) == 0
 
     def test_verify_sector_identifier_error(self):
-        rr = RegistrationRequest(
-            operation="register", sector_identifier_uri="https://example.com"
-        )
+        rr = RegistrationRequest(operation="register", sector_identifier_uri="https://example.com")
         error = ConnectionError("broken connection")
-        with responses.RequestsMock() as rsps, LogCapture(
-            level=logging.DEBUG
-        ) as logcap:
+        with responses.RequestsMock() as rsps, LogCapture(level=logging.DEBUG) as logcap:
             rsps.add(rsps.GET, "https://example.com", body=error)
-            with pytest.raises(
-                InvalidSectorIdentifier, match="Couldn't open sector_identifier_uri"
-            ):
+            with pytest.raises(InvalidSectorIdentifier, match="Couldn't open sector_identifier_uri"):
                 self.provider._verify_sector_identifier(rr)
 
         assert len(logcap.records) == 2
@@ -1389,13 +1848,9 @@ class TestProvider(object):
         assert logcap.records[1].args[0] == error
 
     def test_verify_sector_identifier_malformed(self):
-        rr = RegistrationRequest(
-            operation="register", sector_identifier_uri="https://example.com"
-        )
+        rr = RegistrationRequest(operation="register", sector_identifier_uri="https://example.com")
         body = "This is not the JSON you are looking for"
-        with responses.RequestsMock() as rsps, LogCapture(
-            level=logging.DEBUG
-        ) as logcap:
+        with responses.RequestsMock() as rsps, LogCapture(level=logging.DEBUG) as logcap:
             rsps.add(rsps.GET, "https://example.com", body=body)
             with pytest.raises(
                 InvalidSectorIdentifier,
@@ -1414,9 +1869,7 @@ class TestProvider(object):
             sector_identifier_uri="https://example.com",
             redirect_uris=["http://example.com/missing"],
         )
-        with responses.RequestsMock() as rsps, LogCapture(
-            level=logging.DEBUG
-        ) as logcap:
+        with responses.RequestsMock() as rsps, LogCapture(level=logging.DEBUG) as logcap:
             rsps.add(
                 rsps.GET,
                 "https://example.com",
@@ -1436,14 +1889,10 @@ class TestProvider(object):
 
     def test_verify_sector_identifier_ru_missing(self):
         """Redirect_uris is not present in the request."""
-        rr = RegistrationRequest(
-            operation="register", sector_identifier_uri="https://example.com"
-        )
+        rr = RegistrationRequest(operation="register", sector_identifier_uri="https://example.com")
         redirects = ["http://example.com/present"]
 
-        with responses.RequestsMock() as rsps, LogCapture(
-            level=logging.DEBUG
-        ) as logcap:
+        with responses.RequestsMock() as rsps, LogCapture(level=logging.DEBUG) as logcap:
             rsps.add(rsps.GET, "https://example.com", body=json.dumps(redirects))
             si_redirects, si_url = self.provider._verify_sector_identifier(rr)
 
@@ -1462,9 +1911,7 @@ class TestProvider(object):
         )
         redirects = ["http://example.com/present"]
 
-        with responses.RequestsMock() as rsps, LogCapture(
-            level=logging.DEBUG
-        ) as logcap:
+        with responses.RequestsMock() as rsps, LogCapture(level=logging.DEBUG) as logcap:
             rsps.add(rsps.GET, "https://example.com", body=json.dumps(redirects))
             si_redirects, si_url = self.provider._verify_sector_identifier(rr)
 
@@ -1481,7 +1928,7 @@ class TestProvider(object):
         [
             "http://example.org/cb",
             "http://example.org/cb?got=you",
-            "http://example.org/cb?foo=you" "http://example.org/cb?foo=bar&got=you",
+            "http://example.org/cb?foo=youhttp://example.org/cb?foo=bar&got=you",
             "http://example.org/cb?foo=you&foo=bar",
         ],
     )
@@ -1497,9 +1944,7 @@ class TestProvider(object):
         regresp = RegistrationResponse().from_json(resp.message)
         cid = regresp["client_id"]
 
-        areq = AuthorizationRequest(
-            redirect_uri=uri, client_id=cid, scope="openid", response_type="code"
-        )
+        areq = AuthorizationRequest(redirect_uri=uri, client_id=cid, scope="openid", response_type="code")
 
         with pytest.raises(RedirectURIError):
             self.provider._verify_redirect_uri(areq)
@@ -1526,23 +1971,17 @@ class TestProvider(object):
         self.provider._verify_redirect_uri(areq)
 
     def test_verify_redirect_uri_native_http_localhost(self):
-        areq = RegistrationRequest(
-            redirect_uris=["http://localhost/cb"], application_type="native"
-        )
+        areq = RegistrationRequest(redirect_uris=["http://localhost/cb"], application_type="native")
 
         self.provider.verify_redirect_uris(areq)
 
     def test_verify_redirect_uri_native_loopback(self):
-        areq = RegistrationRequest(
-            redirect_uris=["http://127.0.0.1/cb"], application_type="native"
-        )
+        areq = RegistrationRequest(redirect_uris=["http://127.0.0.1/cb"], application_type="native")
 
         self.provider.verify_redirect_uris(areq)
 
     def test_verify_redirect_uri_native_http_non_localhost(self):
-        areq = RegistrationRequest(
-            redirect_uris=["http://example.org/cb"], application_type="native"
-        )
+        areq = RegistrationRequest(redirect_uris=["http://example.org/cb"], application_type="native")
 
         try:
             self.provider.verify_redirect_uris(areq)
@@ -1550,16 +1989,12 @@ class TestProvider(object):
             assert True
 
     def test_verify_redirect_uri_native_custom(self):
-        areq = RegistrationRequest(
-            redirect_uris=["com.example.app:/oauth2redirect"], application_type="native"
-        )
+        areq = RegistrationRequest(redirect_uris=["com.example.app:/oauth2redirect"], application_type="native")
 
         self.provider.verify_redirect_uris(areq)
 
     def test_verify_redirect_uri_native_https(self):
-        areq = RegistrationRequest(
-            redirect_uris=["https://example.org/cb"], application_type="native"
-        )
+        areq = RegistrationRequest(redirect_uris=["https://example.org/cb"], application_type="native")
 
         try:
             self.provider.verify_redirect_uris(areq)
@@ -1583,16 +2018,19 @@ class TestProvider(object):
         assert json.loads(resp.message) == regresp.to_dict()
 
     def test_read_registration_malformed_authn(self):
+        # RFC 6750, section 3.1: no (usable) credentials is a 401 challenge without an error code
         resp = self.provider.read_registration("wrong string", "request")
-        assert resp.status_code == 400
-        assert json.loads(resp.message) == {
-            "error": "invalid_request",
-            "error_description": None,
-        }
+        assert resp.status_code == 401
+        assert resp.headers[0][0] == "WWW-Authenticate"
+        assert "error=" not in resp.headers[0][1]
 
     def test_read_registration_missing_clientid(self):
         resp = self.provider.read_registration("Bearer wrong string", "request")
-        assert resp.status_code == 401
+        assert resp.status_code == 400
+        assert json.loads(resp.message) == {
+            "error": "invalid_request",
+            "error_description": "Missing client_id",
+        }
 
     def test_read_registration_wrong_cid(self):
         rr = RegistrationRequest(
@@ -1608,7 +2046,9 @@ class TestProvider(object):
         query = "=".join(["client_id", "123456789012"])
         resp = self.provider.read_registration(authn, query)
 
+        assert resp.headers[0][0] == "WWW-Authenticate"
         assert resp.status_code == 401
+        assert resp.headers[0][1].endswith('error="invalid_token"')
 
     def test_read_registration_wrong_rat(self):
         rr = RegistrationRequest(
@@ -1625,6 +2065,8 @@ class TestProvider(object):
         resp = self.provider.read_registration(authn, query)
 
         assert resp.status_code == 401
+        assert resp.headers[0][0] == "WWW-Authenticate"
+        assert resp.headers[0][1].startswith("Bearer realm=") and resp.headers[0][1].endswith('error="invalid_token"')
 
     def test_key_rollover(self):
         provider2 = Provider("FOOP", {}, {}, None, None, None, None, None)
@@ -1648,9 +2090,7 @@ class TestProvider(object):
 
     def _create_cookie(self, user, client_id, c_type="sso"):
         cd = CookieDealer(self.provider)
-        set_cookie = cd.create_cookie(
-            "{}][{}".format(user, client_id), c_type, self.provider.sso_cookie_name
-        )
+        set_cookie = cd.create_cookie("{}][{}".format(user, client_id), c_type, self.provider.sso_cookie_name)
         cookies_string = set_cookie[1]
         all_cookies: SimpleCookie = SimpleCookie()
 
@@ -1664,15 +2104,11 @@ class TestProvider(object):
         return all_cookies
 
     def _code_auth(self):
-        state, location = self.cons.begin(
-            "openid", "code", path="http://localhost:8087"
-        )
+        state, location = self.cons.begin("openid", "code", path="http://localhost:8087")
         return self.provider.authorization_endpoint(request=location.split("?")[1])
 
     def _code_auth2(self):
-        state, location = self.cons2.begin(
-            "openid", "code", path="http://www.example.org"
-        )
+        state, location = self.cons2.begin("openid", "code", path="http://www.example.org")
         return self.provider.authorization_endpoint(request=location.split("?")[1])
 
     def test_session_state_in_auth_req_for_session_support(self, session_db_factory):
@@ -1689,9 +2125,7 @@ class TestProvider(object):
             keyjar=KEYJAR,
         )
 
-        provider.capabilities.update(
-            {"check_session_iframe": "https://op.example.com/check_session"}
-        )
+        provider.capabilities.update({"check_session_iframe": "https://op.example.com/check_session"})
 
         req_args = {
             "scope": ["openid"],
@@ -1701,9 +2135,7 @@ class TestProvider(object):
         }
         areq = AuthorizationRequest(**req_args)
         resp = provider.authorization_endpoint(request=areq.to_urlencoded())
-        aresp = self.cons.parse_response(
-            AuthorizationResponse, resp.message, sformat="urlencoded"
-        )
+        aresp = self.cons.parse_response(AuthorizationResponse, resp.message, sformat="urlencoded")
         assert "session_state" in aresp
 
     def _assert_cookies_expired(self, http_headers):
@@ -1712,21 +2144,15 @@ class TestProvider(object):
 
         all_cookies.load(cookies_string)
 
-        now = datetime.datetime.utcnow()
+        now = datetime.datetime.now(datetime.timezone.utc)
         for c in [self.provider.cookie_name, self.provider.session_cookie_name]:
-            dt = datetime.datetime.strptime(
-                all_cookies[c]["expires"], "%a, %d-%b-%Y %H:%M:%S GMT"
-            )
+            dt = datetime.datetime.strptime(all_cookies[c]["expires"], "%a, %d-%b-%Y %H:%M:%S GMT")
             assert dt < now  # make sure the cookies have expired to be cleared
 
     def _auth_with_id_token(self):
-        state, location = self.cons.begin(
-            "openid", "id_token", path="http://localhost:8087"
-        )
+        state, location = self.cons.begin("openid", "id_token", path="http://localhost:8087")
         resp = self.provider.authorization_endpoint(request=location.split("?")[1])
-        aresp = self.cons.parse_response(
-            AuthorizationResponse, resp.message, sformat="urlencoded"
-        )
+        aresp = self.cons.parse_response(AuthorizationResponse, resp.message, sformat="urlencoded")
         return aresp["id_token"]
 
     def test_id_token_RS512_sign(self):
@@ -1786,7 +2212,7 @@ class TestProvider(object):
 
         resp = self.provider.refresh_token_grant_type(rareq)
         atr = TokenErrorResponse().deserialize(resp.message, "json")
-        assert atr["error"] == "invalid_request"
+        assert atr["error"] == "invalid_grant"
         assert atr["error_description"] == "Not a refresh token"
 
     def test_refresh_token_grant_type_expired(self):
@@ -1827,8 +2253,108 @@ class TestProvider(object):
 
         resp = self.provider.refresh_token_grant_type(rareq)
         atr = TokenErrorResponse().deserialize(resp.message, "json")
-        assert atr["error"] == "invalid_request"
+        assert atr["error"] == "invalid_grant"
         assert atr["error_description"] == "Refresh token is expired"
+
+    # --- grants must be bound to the client they were issued to (RFC 6749, sections 4.1.3 and 6) ---
+
+    def _grant_for_a1b2c3(self):
+        authreq = AuthorizationRequest(
+            state="state",
+            redirect_uri="http://localhost:8087/authz",
+            client_id="a1b2c3",
+            response_type="code",
+            scope=["openid", "offline_access"],
+            nonce="nonce",
+        )
+        _sdb = self.provider.sdb
+        sid = _sdb.access_token.key(user="sub", areq=authreq)
+        access_grant = _sdb.access_token(sid=sid)
+        _sdb[sid] = {
+            "oauth_state": "authz",
+            "authn_event": AuthnEvent("user", "salt").to_json(),
+            "authzreq": authreq.to_json(),
+            "client_id": "a1b2c3",
+            "code": access_grant,
+            "code_used": False,
+            "scope": ["openid", "offline_access"],
+            "redirect_uri": "http://localhost:8087/authz",
+        }
+        _sdb.do_sub(sid, "client_salt")
+        return sid, access_grant
+
+    def _code_request(self, code, **kwargs):
+        return AccessTokenRequest(
+            code=code, redirect_uri="http://localhost:8087/authz", grant_type="authorization_code", **kwargs
+        ).to_urlencoded()
+
+    def _refresh_token_for_a1b2c3(self):
+        _, access_grant = self._grant_for_a1b2c3()
+        return self.provider.sdb.upgrade_to_token(access_grant, issue_refresh=True)["refresh_token"]
+
+    def test_token_endpoint_code_by_owner(self):
+        # Control: the client the code was issued to gets its tokens
+        _, access_grant = self._grant_for_a1b2c3()
+
+        resp = self.provider.token_endpoint(request=self._code_request(access_grant), authn=BASIC_A1B2C3)
+
+        assert resp.status_code == 200
+        assert "access_token" in json.loads(resp.message)
+
+    def test_token_endpoint_code_issued_to_other_client(self):
+        sid, access_grant = self._grant_for_a1b2c3()
+
+        resp = self.provider.token_endpoint(request=self._code_request(access_grant), authn=BASIC_CLIENT0)
+
+        assert resp.status_code == 400
+        assert json.loads(resp.message)["error"] == "invalid_grant"
+        assert self.provider.sdb[sid]["code_used"] is False
+
+    def test_token_endpoint_code_client_id_must_match_authenticated_client(self):
+        # Authenticated as client0 via HTTP Basic, while the body claims to be the code's owner a1b2c3
+        sid, access_grant = self._grant_for_a1b2c3()
+
+        resp = self.provider.token_endpoint(
+            request=self._code_request(access_grant, client_id="a1b2c3"), authn=BASIC_CLIENT0
+        )
+
+        assert resp.status_code == 401
+        assert json.loads(resp.message)["error"] == "invalid_client"
+        assert self.provider.sdb[sid]["code_used"] is False
+
+    def test_token_endpoint_refresh_token_by_owner(self):
+        # Control: the client the refresh token was issued to can use it
+        rareq = RefreshAccessTokenRequest(refresh_token=self._refresh_token_for_a1b2c3())
+
+        resp = self.provider.token_endpoint(request=rareq.to_urlencoded(), authn=BASIC_A1B2C3)
+
+        assert resp.status_code == 200
+        assert "access_token" in json.loads(resp.message)
+
+    def test_token_endpoint_refresh_token_issued_to_other_client(self):
+        rareq = RefreshAccessTokenRequest(refresh_token=self._refresh_token_for_a1b2c3())
+
+        resp = self.provider.token_endpoint(request=rareq.to_urlencoded(), authn=BASIC_CLIENT0)
+
+        assert resp.status_code == 400
+        assert json.loads(resp.message)["error"] == "invalid_grant"
+
+    def test_token_endpoint_refresh_client_id_must_match_authenticated_client(self):
+        rareq = RefreshAccessTokenRequest(refresh_token=self._refresh_token_for_a1b2c3(), client_id="a1b2c3")
+
+        resp = self.provider.token_endpoint(request=rareq.to_urlencoded(), authn=BASIC_CLIENT0)
+
+        assert resp.status_code == 401
+        assert json.loads(resp.message)["error"] == "invalid_client"
+
+    def test_refresh_token_grant_type_issued_to_other_client(self):
+        # The grant type handler itself must check the owner, too
+        rareq = RefreshAccessTokenRequest(refresh_token=self._refresh_token_for_a1b2c3(), client_id="client0")
+
+        resp = self.provider.refresh_token_grant_type(rareq)
+
+        assert resp.status_code == 400
+        assert json.loads(resp.message)["error"] == "invalid_grant"
 
     def test_authorization_endpoint_faulty_request_uri(self):
         bib = {
@@ -1901,9 +2427,7 @@ class TestProvider(object):
                 body=key,
                 content_type="application/json",
             )
-            payload = self.provider.encrypt(
-                "payload", info, "some_client", val_type="userinfo"
-            )
+            payload = self.provider.encrypt("payload", info, "some_client", val_type="userinfo")
         token = JWEnc().unpack(payload)
         headers = json.loads(token.protected_header().decode())
         assert headers["alg"] == "A128KW"

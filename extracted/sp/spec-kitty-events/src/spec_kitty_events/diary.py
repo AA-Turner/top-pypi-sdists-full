@@ -254,38 +254,58 @@ def is_terminal_subtask(value: SubtaskStatus) -> bool:
 # ---------------------------------------------------------------------------
 
 #: The ``actor`` on a ``StatusEvent`` / ``InnerStateChanged`` is EITHER a plain
-#: ``str`` identity (the common case) OR a ``{role, profile, tool, model}``
-#: structured *resolved binding*. The dict form is the delivery vehicle that
-#: lets the SaaS fan-out ride the transition's *resolved* identity;
+#: ``str`` identity (the common case) OR a structured *resolved binding*: the
+#: ``{role, profile, tool, model}`` dict, optionally with a fifth key
+#: ``profile_source`` (#263). The dict form is the delivery vehicle that lets the
+#: SaaS fan-out ride the transition's *resolved* identity;
 #: ``spec_kitty_events.status.StatusTransitionPayload.actor`` accepts
 #: ``Union[str, Dict]``, so both shapes ride the envelope uncorrupted.
 ActorField: TypeAlias = str | dict[str, str | None]
 
+#: Key set of the structured actor every writer emits.
 _STRUCTURED_ACTOR_FIELDS = ("role", "profile", "tool", "model")
+#: The optional fifth key: where ``profile`` came from (#263, core #6400 / #6721).
+_PROFILE_SOURCE_FIELD = "profile_source"
+#: The closed ``profile_source`` vocabulary, core's ``ProfileSource``. ``null`` is
+#: also accepted, exactly when ``profile`` is null.
+_PROFILE_SOURCES: frozenset[str] = frozenset(
+    {"invocation", "flag", "agent_string", "wp_frontmatter"}
+)
+_PROVENANCE_ACTOR_FIELDS = (*_STRUCTURED_ACTOR_FIELDS, _PROFILE_SOURCE_FIELD)
+_ACCEPTED_ACTOR_KEY_SETS: tuple[frozenset[str], ...] = (
+    frozenset(_STRUCTURED_ACTOR_FIELDS),
+    frozenset(_PROVENANCE_ACTOR_FIELDS),
+)
 
 
 def decode_actor(value: Any) -> ActorField:
     """Decode a wire ``actor`` value, preserving a structured (dict) actor.
 
-    A resolved-binding actor is a ``{role, profile, tool, model}`` dict that MUST
-    survive the ``status.events.jsonl`` round-trip uncorrupted. The legacy
-    ``from_dict`` decoders coerced *every* actor with ``str(...)`` -- silently
-    flattening such a dict to its ``repr`` (``"{'role': …}"``) with **no**
-    exception (the load-bearing silent-corruption trap). This decoder validates
-    and copies the dict so only those four keys with ``str | None`` values can
-    cross the persistence/fan-out boundary. Every other value is coerced to
-    ``str`` (the legacy string-actor contract).
+    A resolved-binding actor MUST survive the ``status.events.jsonl`` round-trip
+    uncorrupted. The legacy ``from_dict`` decoders coerced *every* actor with
+    ``str(...)`` -- silently flattening such a dict to its ``repr``
+    (``"{'role': …}"``) with **no** exception (the load-bearing silent-corruption
+    trap). This decoder validates and copies the dict, accepting exactly two key
+    sets: ``{role, profile, tool, model}`` and those four plus ``profile_source``
+    (#263). Every value must be ``str | None``; ``profile_source`` must be one of
+    ``invocation``, ``flag``, ``agent_string``,
+    ``wp_frontmatter`` or null, and null exactly when ``profile`` is null.
+    Every other dict raises ``ValueError`` (fail closed). Every non-dict value is
+    coerced to ``str`` (the legacy string-actor contract). The rule is core's
+    ``specify_cli.status.models.decode_actor``.
     """
     if isinstance(value, dict):
-        expected = set(_STRUCTURED_ACTOR_FIELDS)
-        actual = set(value)
-        if actual != expected:
+        actual = frozenset(value)
+        if actual not in _ACCEPTED_ACTOR_KEY_SETS:
             raise ValueError(
                 "structured actor must contain exactly "
-                f"{sorted(expected)!r}; got {sorted(actual)!r}"
+                f"{sorted(_STRUCTURED_ACTOR_FIELDS)!r} or "
+                f"{sorted(_PROVENANCE_ACTOR_FIELDS)!r}; got {sorted(actual)!r}"
             )
         decoded: dict[str, str | None] = {}
-        for field_name in _STRUCTURED_ACTOR_FIELDS:
+        for field_name in _PROVENANCE_ACTOR_FIELDS:
+            if field_name not in actual:
+                continue
             field_value = value[field_name]
             if field_value is not None and not isinstance(field_value, str):
                 raise ValueError(
@@ -293,8 +313,24 @@ def decode_actor(value: Any) -> ActorField:
                     f"{field_name!r} was {type(field_value).__name__}"
                 )
             decoded[field_name] = field_value
+        if _PROFILE_SOURCE_FIELD in decoded:
+            _check_profile_source(decoded)
         return decoded
     return str(value)
+
+
+def _check_profile_source(decoded: dict[str, str | None]) -> None:
+    """Refuse an unknown ``profile_source`` or one whose null-ness differs from ``profile``."""
+    source = decoded[_PROFILE_SOURCE_FIELD]
+    if source is not None and source not in _PROFILE_SOURCES:
+        raise ValueError(
+            "structured actor profile_source must be one of "
+            f"{sorted(_PROFILE_SOURCES)!r} or null; got {source!r}"
+        )
+    if (source is None) != (decoded["profile"] is None):
+        raise ValueError(
+            "structured actor profile_source must be null exactly when profile is null"
+        )
 
 
 def actor_identity_str(actor: ActorField) -> str:
@@ -801,7 +837,8 @@ class InnerStateChanged:
     never traverse the FSM: it bypasses transition validation and never
     increments ``force_count``. The reducer folds its typed
     :class:`WPInnerStateDelta` into the per-WP runtime slots in a dedicated
-    post-transition pass.
+    post-transition pass (its claim-triple writes alone are ordered against
+    the claims, see :func:`reduce_parsed` step 4).
     """
 
     event_id: str  # ULID
@@ -1148,8 +1185,10 @@ def _is_rollback_event(event: StatusEvent) -> bool:
       ordered after its approval (``_approved_departure_sort_at``, 10.5.1) and
       judged by arm (ii) continuity unless forced. ``force=True`` skips
       continuity, so a stale forced reopen arriving after ``approved -> done``
-      would move a ``done`` WP back to ``in_progress``. That is why the contract
-      keeps the family force-exempt.
+      would move a ``done`` WP back to ``in_progress``. That is why
+      ``approved -> in_progress`` and ``in_review -> in_progress`` stay core
+      edges that need no force (``for_review -> in_progress`` needs force
+      since 11.5.0, as it is not a core edge).
     """
     if event.from_lane == Lane.IN_REVIEW:
         return event.to_lane in _REJECTION_ROLLBACK_TARGETS
@@ -1346,7 +1385,11 @@ def _wp_state_from_event(
     return state
 
 
-def _apply_annotation_delta(state: dict[str, Any], delta: WPInnerStateDelta) -> None:
+def _apply_annotation_delta(
+    state: dict[str, Any],
+    delta: WPInnerStateDelta,
+    later_claim: Mapping[str, Any] | None = None,
+) -> None:
     """Fold a typed :class:`WPInnerStateDelta` into a per-WP snapshot dict.
 
     **Claim release (``release_runtime_claim``) is applied FIRST, before the
@@ -1366,6 +1409,19 @@ def _apply_annotation_delta(state: dict[str, Any], delta: WPInnerStateDelta) -> 
     the same rollback move) win over the release: the loop below overwrites
     whatever the release just cleared whenever the delta also carries a
     present, non-empty value for that slot.
+
+    **No claim-triple write overrides a LATER claim** (spec-kitty/spec-kitty#7794,
+    #297). Annotations fold after every transition, so a release or a replant
+    stamped BEFORE a re-claim (``planned -> claimed``) would otherwise clear or
+    overwrite the slots that re-claim's sidecar wrote. ``later_claim`` carries,
+    per claim-triple slot, the value a real (non-seed) transition ordered after
+    this annotation wrote (see :func:`_later_claim_writes`). A release restores
+    those slots to that value instead of clearing them, and clears only the
+    rest. When ``later_claim`` is non-empty, the later claim owns the whole
+    triple: the delta's own replants of the claim triple are skipped, released
+    or not, so the triple never pairs this delta's agent, pid or pid baseline
+    with the later claim's (the mixed-claimant hazard). The delta's other slots
+    fold as usual.
 
     Per-field merge rules (only present delta fields are applied; absent
     fields leave the slot untouched):
@@ -1409,9 +1465,13 @@ def _apply_annotation_delta(state: dict[str, Any], delta: WPInnerStateDelta) -> 
     Never increments ``force_count``.
     """
     if delta.release_runtime_claim:
+        kept = later_claim or {}
         for name in _CLAIM_RELEASE_SLOTS:
-            state[name] = None
+            state[name] = kept.get(name)
+    overtaken = bool(later_claim)
     for name in _REPLACE_SLOTS:
+        if overtaken and name in _CLAIM_RELEASE_SLOTS:
+            continue
         value = getattr(delta, name)
         # Empty strings are a no-op for string replace-slots: ``""`` must
         # never clobber a real recorded value. ``value != ""`` keeps the
@@ -1689,7 +1749,9 @@ def _record_applied_event(
     prov.seed -= wrote
 
 
-def _fold_losing_seed(event: StatusEvent, state: dict[str, Any], prov: _SlotProvenance) -> None:
+def _fold_losing_seed(
+    event: StatusEvent, state: dict[str, Any], prov: _SlotProvenance
+) -> list[str]:
     """Fold the payload of a seed that lost on continuity into *state* (spec-kitty#6058).
 
     A reconstruction seed is minted to preserve a WP's historical claim
@@ -1706,8 +1768,9 @@ def _fold_losing_seed(event: StatusEvent, state: dict[str, Any], prov: _SlotProv
     ``None`` over an absent slot). The seed's ``shell_pid_created_at`` is also
     withheld while a real event owns ``shell_pid`` (I3, order-independent with
     the void in :func:`_record_applied_event`). The lane-setter slots are never
-    touched.
+    touched. Returns the claim slots it wrote.
     """
+    written: list[str] = []
     for slot, value in _claim_sidecar_writes(event).items():
         if slot in prov.real:
             continue
@@ -1715,20 +1778,73 @@ def _fold_losing_seed(event: StatusEvent, state: dict[str, Any], prov: _SlotProv
             continue
         state[slot] = value
         prov.seed.add(slot)
+        written.append(slot)
     if event.review_result is not None and _VERDICT_SLOT not in prov.real:
         state[_VERDICT_SLOT] = event.review_result.to_dict()
         prov.seed.add(_VERDICT_SLOT)
+    return written
 
 
-def _fold_transitions(sorted_events: list[StatusEvent]) -> dict[str, dict[str, Any]]:
+#: Per WP, per claim-triple slot: the ``at`` and string ``event_id`` (``None``
+#: when the id is not a string) of the transition whose write holds the slot
+#: after the transition fold, and the value it wrote.
+_ClaimWriters: TypeAlias = dict[str, dict[str, tuple[str, str | None, Any]]]
+
+
+def _transition_after(at: str, event_id: str | None, annotation: InnerStateChanged) -> bool:
+    """Whether a transition at ``(at, event_id)`` orders after *annotation*.
+
+    The reducer's ``(at, event_id)`` key. On an equal ``at`` only a string
+    transition id is compared with the annotation's ULID; a hand-written id that
+    is not a string (``None``, a number) counts as ordering before it, so the
+    answer never depends on how a non-string id would spell (and never raises).
+    """
+    if at != annotation.at:
+        return at > annotation.at
+    return event_id is not None and event_id > annotation.event_id
+
+
+def _note_claim_writers(
+    event: StatusEvent, state: dict[str, Any], written: Iterable[str], writers: _ClaimWriters
+) -> None:
+    """Record *event* as the writer of each claim slot in *written*; forget slots *state* no longer holds.
+
+    A reconstruction seed's write is a best-effort restatement, not a claim, so
+    it records no writer, and once it rewrites any claim slot no real claim owns
+    the triple any more: the WP's whole record is dropped, so an earlier
+    annotation yields to either a real claim's whole triple or nothing (never
+    half of one).
+    """
+    marks = writers.setdefault(event.wp_id, {})
+    if _is_reconstruction_seed(event):
+        if any(slot in _CLAIM_RELEASE_SLOTS for slot in written):
+            marks.clear()
+        return
+    for slot in written:
+        if slot in _CLAIM_RELEASE_SLOTS and slot in state:
+            event_id = event.event_id if isinstance(event.event_id, str) else None
+            marks[slot] = (str(event.at), event_id, state[slot])
+    for slot in [name for name in marks if name not in state]:
+        del marks[slot]
+
+
+def _fold_transitions(
+    sorted_events: list[StatusEvent],
+) -> tuple[dict[str, dict[str, Any]], _ClaimWriters]:
     """Fold sorted transitions into per-WP state with rollback-aware precedence.
 
     A reconstruction seed dropped on from_lane continuity (arm ii) folds its
     unwritten payload (:func:`_fold_losing_seed`); one dropped by a same-``at``
     rollback (arm i) contributes nothing.
+
+    Also returns, per WP, the transition that wrote each claim-triple slot in
+    force, so the annotation pass can keep an earlier annotation's claim-triple
+    writes from overriding a later claim (:func:`_later_claim_writes`,
+    spec-kitty/spec-kitty#7794, #297).
     """
     wp_states: dict[str, dict[str, Any]] = {}
     provenance: dict[str, _SlotProvenance] = {}
+    writers: _ClaimWriters = {}
     for event in sorted_events:
         current = wp_states.get(event.wp_id)
         prov = provenance.setdefault(event.wp_id, _SlotProvenance())
@@ -1737,13 +1853,32 @@ def _fold_transitions(sorted_events: list[StatusEvent]) -> dict[str, dict[str, A
             new_state = _wp_state_from_event(event, current)
             _record_applied_event(event, new_state, prov)
             wp_states[event.wp_id] = new_state
+            _note_claim_writers(event, new_state, _claim_sidecar_writes(event), writers)
         elif (
             verdict is _Arbitration.LOST_ON_CONTINUITY
             and current is not None
             and _is_reconstruction_seed(event)
         ):
-            _fold_losing_seed(event, current, prov)
-    return wp_states
+            _note_claim_writers(event, current, _fold_losing_seed(event, current, prov), writers)
+    return wp_states, writers
+
+
+def _later_claim_writes(writers: _ClaimWriters, annotation: InnerStateChanged) -> dict[str, Any]:
+    """The claim slots a transition ordered after *annotation* wrote; its claim-triple writes yield to them.
+
+    Empty when no real transition after *annotation* wrote a claim slot, so the
+    annotation's claim-triple writes fold latest-wins. Transition and annotation
+    are compared by their stored ``(at, event_id)``, the key both folds sort by;
+    a transition's lifted sort ``at`` (:func:`_order_transitions`) is not used,
+    because the lift corrects a skewed approval's clock, not the clock the
+    claim and the annotation share.
+    """
+    marks = writers.get(annotation.wp_id, {})
+    return {
+        slot: value
+        for slot, (at, event_id, value) in marks.items()
+        if _transition_after(at, event_id, annotation)
+    }
 
 
 def _approved_departure_sort_at(events: list[StatusEvent]) -> dict[str, str]:
@@ -2097,9 +2232,15 @@ def reduce_parsed(
        has written (see the module docstring)
     4. Fold **all annotations** in a dedicated post-transition pass, applying
        the per-field ``WPInnerStateDelta`` merge. A same-``at`` transition can
-       never clobber an annotation slot; annotations never bump ``force_count``.
-       This pass is a single O(annotations) walk keyed by ``wp_id`` -- it does
-       NOT re-scan the transition list.
+       never clobber an annotation slot, except the claim triple below;
+       annotations never bump ``force_count``. This pass is a single
+       O(annotations) walk keyed by ``wp_id`` -- it does NOT re-scan the
+       transition list. One exception to "after every transition": no
+       annotation's claim-triple write overrides a claim slot that a real
+       transition ordered after it by ``(at, event_id)`` wrote -- a release
+       stamped before a re-claim keeps the re-claim's slots, and that re-claim
+       owns the whole triple over the earlier annotation's own replants,
+       release or not (spec-kitty/spec-kitty#7794, #297)
     5. Build summary counts for the active/display lanes (lanes in
        ``NON_DISPLAY_LANES`` -- currently ``GENESIS`` and ``UNINITIALIZED`` --
        are excluded; neither ever appears as the current lane of a
@@ -2138,12 +2279,15 @@ def reduce_parsed(
     # An annotation-only stream has no transition to source the slug from.
     mission_slug = safe_mission_slug(sorted_events[0].mission_slug, "") if sorted_events else ""
 
-    wp_states = _fold_transitions(sorted_events)
+    wp_states, claim_writers = _fold_transitions(sorted_events)
 
     # Step 4: Annotation post-pass (event-kind partition -- folded AFTER every
     # transition, never interleaved by timestamp). A single O(annotations) walk
     # keyed by wp_id; it does NOT re-scan the transition list. An annotation for
     # a wp_id with no prior transition materialises a runtime-only WP entry.
+    # The one ordered exception: an annotation's claim-triple writes yield to
+    # each claim slot a transition after it by ``(at, event_id)`` wrote, read
+    # from the writers the transition fold recorded (spec-kitty#7794, #297).
     #
     # Sort by ``(at, event_id)`` -- the SAME key as the transition pass (Step 2) --
     # so two annotations touching the same field resolve by timestamp, not by
@@ -2155,7 +2299,9 @@ def reduce_parsed(
         if wp_state is None:
             wp_state = _runtime_only_wp_state(annotation.actor)
             wp_states[annotation.wp_id] = wp_state
-        _apply_annotation_delta(wp_state, annotation.delta)
+        _apply_annotation_delta(
+            wp_state, annotation.delta, _later_claim_writes(claim_writers, annotation)
+        )
 
     # Step 5: Build summary counts for the active/display lanes.
     # Lanes in NON_DISPLAY_LANES (GENESIS, UNINITIALIZED) are excluded --

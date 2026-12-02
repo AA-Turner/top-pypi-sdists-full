@@ -10,7 +10,7 @@ Usage::
     ```python
     from types_boto3_lakeformation.literals import AnyResourceSupportedTypesType
 
-    data: AnyResourceSupportedTypesType = "TABLE"
+    data: AnyResourceSupportedTypesType = "ALL"
     ```
 """
 
@@ -25,6 +25,7 @@ __all__ = (
     "AnyResourceSupportedTypesType",
     "ApplicationStatusType",
     "ComparisonOperatorType",
+    "ContextAttributeProviderTypeType",
     "CredentialsScopeType",
     "DataLakeResourceTypeType",
     "EnableStatusType",
@@ -57,11 +58,12 @@ __all__ = (
     "VerificationStatusType",
 )
 
-AnyResourceSupportedTypesType = Literal["TABLE"]
+AnyResourceSupportedTypesType = Literal["ALL", "TABLE"]
 ApplicationStatusType = Literal["DISABLED", "ENABLED"]
 ComparisonOperatorType = Literal[
     "BEGINS_WITH", "BETWEEN", "CONTAINS", "EQ", "GE", "GT", "IN", "LE", "LT", "NE", "NOT_CONTAINS"
 ]
+ContextAttributeProviderTypeType = Literal["IAM", "IDP"]
 CredentialsScopeType = Literal["READ", "READWRITE"]
 DataLakeResourceTypeType = Literal[
     "ANY_RESOURCE",
@@ -135,6 +137,7 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",

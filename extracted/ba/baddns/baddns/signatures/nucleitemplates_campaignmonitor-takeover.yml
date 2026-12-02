@@ -1,0 +1,19 @@
+identifiers:
+  cnames:
+  - type: word
+    value: createsend.com
+  ips: []
+  nameservers: []
+  not_cnames: []
+matcher_rule:
+  matchers:
+  - condition: and
+    part: body
+    type: word
+    words:
+    - Email Newsletter Software
+    - css.createsend1.com
+  matchers-condition: and
+mode: http
+service_name: CampaignMonitor Takeover Detection
+source: nucleitemplates

@@ -72,6 +72,38 @@ class Action(StrEnum):
     none = 'none'
 
 
+class ActionKind(StrEnum):
+    """
+    The verbs. Server kinds run here; edge kinds run inside the customer's cloud (not built yet).
+    """
+
+    notify = 'notify'
+    message_agent = 'message_agent'
+    write_note = 'write_note'
+    submit_job = 'submit_job'
+    release_node = 'release_node'
+    resume_session = 'resume_session'
+
+
+class ActionStatus(StrEnum):
+    proposed = 'proposed'
+    pending = 'pending'
+    vetoed = 'vetoed'
+    executing = 'executing'
+    executed = 'executed'
+    failed = 'failed'
+    verified = 'verified'
+    escalated = 'escalated'
+    closed = 'closed'
+
+
+class ActorKind(StrEnum):
+    rule = 'rule'
+    agent = 'agent'
+    assistant = 'assistant'
+    person = 'person'
+
+
 class AddressKind(StrEnum):
     """
     What the route addressed: the scope a recorder names in `probe visuals`.
@@ -84,6 +116,71 @@ class AddressKind(StrEnum):
 class Action1(StrEnum):
     stop = 'stop'
     save = 'save'
+
+
+class Trigger(StrEnum):
+    schedule = 'schedule'
+    signal = 'signal'
+    message = 'message'
+    timer = 'timer'
+    rule = 'rule'
+    answer = 'answer'
+
+
+class Scope(StrEnum):
+    message_agent = 'message_agent'
+    notify = 'notify'
+    resume_session = 'resume_session'
+    submit_job = 'submit_job'
+    release_node = 'release_node'
+
+
+class Signal(StrEnum):
+    run_crashed = 'run_crashed'
+    run_finished = 'run_finished'
+    node_silent = 'node_silent'
+    node_idle = 'node_idle'
+    gpus_idle = 'gpus_idle'
+    burst_node_idle = 'burst_node_idle'
+    session_idle = 'session_idle'
+    session_crashed = 'session_crashed'
+
+
+class Template(StrEnum):
+    night_shift = 'night_shift'
+    run_doctor = 'run_doctor'
+    custom = 'custom'
+
+
+class Scopes1Enum(StrEnum):
+    message_agent = 'message_agent'
+    notify = 'notify'
+    resume_session = 'resume_session'
+    submit_job = 'submit_job'
+    release_node = 'release_node'
+
+
+class Signals1Enum(StrEnum):
+    run_crashed = 'run_crashed'
+    run_finished = 'run_finished'
+    node_silent = 'node_silent'
+    node_idle = 'node_idle'
+    gpus_idle = 'gpus_idle'
+    burst_node_idle = 'burst_node_idle'
+    session_idle = 'session_idle'
+    session_crashed = 'session_crashed'
+
+
+class Id(StrEnum):
+    burst_only = 'burst_only'
+
+
+class Id1(StrEnum):
+    run_failed = 'run_failed'
+    run_finished = 'run_finished'
+    agent_stopped = 'agent_stopped'
+    gpus_idle = 'gpus_idle'
+    machine_offline = 'machine_offline'
 
 
 class AnchorLevel(StrEnum):
@@ -107,7 +204,7 @@ class AnswerStyle(StrEnum):
 
 class ArtifactKind(StrEnum):
     """
-    The ten kinds an artifact can be.
+    The eleven kinds an artifact can be.
     """
 
     checkpoint = 'checkpoint'
@@ -120,6 +217,7 @@ class ArtifactKind(StrEnum):
     inputs_decision = 'inputs_decision'
     harbor_trial = 'harbor_trial'
     harbor_capture_manifest = 'harbor_capture_manifest'
+    config_file = 'config_file'
 
 
 class ArtifactScope(StrEnum):
@@ -277,7 +375,6 @@ class BranchState(StrEnum):
 class CursorParameter(StrEnum):
     cursor = 'cursor'
     runs_cursor = 'runs_cursor'
-    subprojects_cursor = 'subprojects_cursor'
 
 
 class BundleKind(StrEnum):
@@ -639,6 +736,17 @@ class CommandWriter(StrEnum):
     unreported = 'unreported'
 
 
+class State(StrEnum):
+    queued = 'queued'
+    running = 'running'
+    scoring = 'scoring'
+    completed = 'completed'
+    cut_off = 'cut_off'
+    timed_out = 'timed_out'
+    error = 'error'
+    cancelled = 'cancelled'
+
+
 class CompanionErrorCode(StrEnum):
     """
     `detail.code` (`error.code` on `/chat/completions`) on every refusal
@@ -751,6 +859,18 @@ class DeletionState(StrEnum):
     cancelled = 'cancelled'
 
 
+class Delivery(StrEnum):
+    """
+    How far an action's words got. A dry-run proposal is `never_sent`: it reached nobody.
+    """
+
+    never_sent = 'never_sent'
+    not_sent = 'not_sent'
+    sent = 'sent'
+    received = 'received'
+    shown = 'shown'
+
+
 class DeliveryStallCause(StrEnum):
     """
     Why a client's sender says this run's writes stopped reaching the server.
@@ -812,7 +932,7 @@ class Status2(StrEnum):
     onboarding_required = 'onboarding_required'
 
 
-class Agent(StrEnum):
+class Agent1(StrEnum):
     claude_code = 'claude_code'
     codex = 'codex'
     pi = 'pi'
@@ -926,6 +1046,7 @@ class EditOp(StrEnum):
     rename = 'rename'
     move_series = 'move_series'
     set_config = 'set_config'
+    set_pass_mark = 'set_pass_mark'
     revert = 'revert'
 
 
@@ -1060,7 +1181,7 @@ class ContentType(StrEnum):
     missing = 'missing'
 
 
-class State1(StrEnum):
+class State2(StrEnum):
     queued = 'queued'
     running = 'running'
     scoring = 'scoring'
@@ -1137,6 +1258,21 @@ class FailureGap(StrEnum):
     retention = 'retention'
     log_tail_absent = 'log_tail_absent'
     log_tail_unreadable = 'log_tail_unreadable'
+
+
+class FailureKind(StrEnum):
+    """
+    Where a reason came from. `other` is the Failures tab's bucket past the run's top 8 reasons.
+    """
+
+    sent = 'sent'
+    context = 'context'
+    output_limit = 'output_limit'
+    length = 'length'
+    dropped = 'dropped'
+    broke = 'broke'
+    none = 'none'
+    other = 'other'
 
 
 class FeedbackKind(StrEnum):
@@ -1363,6 +1499,11 @@ class InheritedKind(StrEnum):
     runs = 'runs'
 
 
+class InsightBucket(StrEnum):
+    hour = 'hour'
+    day = 'day'
+
+
 class InstallMode(StrEnum):
     """
     Where the daemon runs: a DaemonSet, a system service, or a wrapper inside a container.
@@ -1389,6 +1530,19 @@ class IntentEntity(StrEnum):
 class Role6(StrEnum):
     admin = 'admin'
     member = 'member'
+
+
+class JobPhase(StrEnum):
+    """
+    Where a queued job is, in the one vocabulary every scheduler maps onto.
+    """
+
+    waiting = 'waiting'
+    started = 'started'
+    canceled = 'canceled'
+    failed = 'failed'
+    ended = 'ended'
+    unknown = 'unknown'
 
 
 class JobState(StrEnum):
@@ -1475,6 +1629,17 @@ class LeftInPlaceKind(StrEnum):
     runs_submit_key = 'runs_submit_key'
 
 
+class LibraryGroup(StrEnum):
+    week = 'week'
+    none = 'none'
+
+
+class LibrarySort(StrEnum):
+    newest = 'newest'
+    name = 'name'
+    step = 'step'
+
+
 class LineageEntityType(StrEnum):
     """
     The endpoints a lineage edge can connect (closed set).
@@ -1519,7 +1684,6 @@ class LineageRelation(StrEnum):
     informed_by = 'informed_by'
     relates_to = 'relates_to'
     references = 'references'
-    part_of = 'part_of'
 
 
 class LintRule(StrEnum):
@@ -1673,6 +1837,16 @@ class MatchSource(StrEnum):
     structured = 'structured'
 
 
+class MessageAnswer(StrEnum):
+    """
+    A session's answer to an agent's message (`session_messages.answer`, 0559).
+    """
+
+    accept = 'accept'
+    decline = 'decline'
+    done = 'done'
+
+
 class MessageCode(StrEnum):
     """
     The wire `code`s a client may key on. OPEN on the wire: an unknown code still shows its text.
@@ -1686,6 +1860,17 @@ class MessageCode(StrEnum):
     maintenance = 'maintenance'
     incident = 'incident'
     announcement = 'announcement'
+
+
+class MessageLevel(StrEnum):
+    """
+    What a session does with an agent's message (the CHECKs say the same).
+    """
+
+    off = 'off'
+    evidence = 'evidence'
+    consider = 'consider'
+    act = 'act'
 
 
 class MessageSource(StrEnum):
@@ -1863,6 +2048,16 @@ class NoteKind(StrEnum):
 class NoteSource(StrEnum):
     hint = 'hint'
     daemon = 'daemon'
+
+
+class NoticeSource(StrEnum):
+    """
+    The cloud whose metadata server gave the preemption notice.
+    """
+
+    gcp = 'gcp'
+    aws = 'aws'
+    azure = 'azure'
 
 
 class NoticeSurface(StrEnum):
@@ -2192,6 +2387,61 @@ class PingEvent(StrEnum):
     injected = 'injected'
 
 
+class PlanLinkRole(StrEnum):
+    """
+    `assigned`: the record's one stage in this project (an experiment's is its runs' default).
+    `evidence`: a citation that never moves the record.
+    """
+
+    assigned = 'assigned'
+    evidence = 'evidence'
+
+
+class PlanRecordKind(StrEnum):
+    experiment = 'experiment'
+    run = 'run'
+
+
+class PlanRecordVia(StrEnum):
+    """
+    How a record reached a stage: its own assignment, its experiment's, or a citation.
+    """
+
+    assigned = 'assigned'
+    inherited = 'inherited'
+    evidence = 'evidence'
+
+
+class PlanStageStatus(StrEnum):
+    """
+    Where a stage stands. `complete` comes only from an update, never derived.
+    """
+
+    planned = 'planned'
+    active = 'active'
+    blocked = 'blocked'
+    complete = 'complete'
+
+
+class PlanState(StrEnum):
+    draft = 'draft'
+    approved = 'approved'
+
+
+class PlanStatusSource(StrEnum):
+    """
+    `update`: the latest update with a status set it. `derived`: worked out from the records.
+    """
+
+    update = 'update'
+    derived = 'derived'
+
+
+class PlanWriter(StrEnum):
+    agent = 'agent'
+    daemon = 'daemon'
+
+
 class PodCredential(StrEnum):
     run_token = 'run_token'
     login = 'login'
@@ -2243,6 +2493,16 @@ class PointsUnavailable(StrEnum):
     not_recorded = 'not_recorded'
 
 
+class PriceKind(StrEnum):
+    """
+    What an estimated cost rests on, read from `rate_source`.
+    """
+
+    team_rate = 'team_rate'
+    on_demand_list = 'on_demand_list'
+    spot_list = 'spot_list'
+
+
 class Pricing(StrEnum):
     on_demand = 'on_demand'
     spot = 'spot'
@@ -2259,6 +2519,29 @@ class ProjectKind(StrEnum):
     evaluation = 'evaluation'
     general = 'general'
     experiment = 'experiment'
+
+
+class Relation1(StrEnum):
+    references = 'references'
+
+
+class ProjectRowSort(StrEnum):
+    created = 'created'
+    updated = 'updated'
+    name = 'name'
+    status = 'status'
+    type = 'type'
+    progress = 'progress'
+
+
+class ProjectRowStatus(StrEnum):
+    queued = 'queued'
+    pending = 'pending'
+    running = 'running'
+    completed = 'completed'
+    failed = 'failed'
+    stopped = 'stopped'
+    paused = 'paused'
 
 
 class ProjectSetting(StrEnum):
@@ -2316,6 +2599,17 @@ class ProvenanceFormat(StrEnum):
 class Content3(StrEnum):
     fresh = 'fresh'
     stale = 'stale'
+
+
+class QueueStatus(StrEnum):
+    """
+    How far the job list can be trusted, judged over the team's schedulers (DESIGN.md "Queue read").
+    """
+
+    no_reader = 'no_reader'
+    stale = 'stale'
+    partial = 'partial'
+    current = 'current'
 
 
 class Readiness(StrEnum):
@@ -2422,21 +2716,6 @@ class ReferenceDirection(StrEnum):
     incoming = 'incoming'
 
 
-class ReferenceRelation(StrEnum):
-    """
-    What a stored project -> project edge says (0401).
-
-    `references` is 0153's lateral "drew on". `part_of` says the project in
-    the path is a part of the other one -- the link that replaces filing a
-    project under a parent. One row per ordered pair: a `part_of` write
-    upgrades a `references` row on the same pair, and a `references` write
-    never downgrades a `part_of` one.
-    """
-
-    references = 'references'
-    part_of = 'part_of'
-
-
 class Refusal(StrEnum):
     """
     Why a request was refused: the `code` of its 403 / 404.
@@ -2449,6 +2728,7 @@ class Refusal(StrEnum):
     MESSAGE_NOT_FOUND = 'MESSAGE_NOT_FOUND'
     DAEMON_INSTANCE_REQUIRED = 'DAEMON_INSTANCE_REQUIRED'
     LEASE_LOST = 'LEASE_LOST'
+    ALREADY_ANSWERED = 'ALREADY_ANSWERED'
 
 
 class Registered(StrEnum):
@@ -2502,6 +2782,18 @@ class Job4(StrEnum):
     failed = 'failed'
 
 
+class Pick(StrEnum):
+    same_step = 'same_step'
+    earlier_step = 'earlier_step'
+    later_step = 'later_step'
+
+
+class Result(StrEnum):
+    passed = 'passed'
+    failed = 'failed'
+    error = 'error'
+
+
 class RollupSource(StrEnum):
     """
     What the finest group's value is made from.
@@ -2509,6 +2801,32 @@ class RollupSource(StrEnum):
 
     value = 'value'
     contribution = 'contribution'
+
+
+class ActionKind1(StrEnum):
+    message_agent = 'message_agent'
+    notify = 'notify'
+
+
+class TriggerId(StrEnum):
+    run_failed = 'run_failed'
+    run_finished = 'run_finished'
+    agent_stopped = 'agent_stopped'
+    gpus_idle = 'gpus_idle'
+    machine_offline = 'machine_offline'
+
+
+class TriggerOption(StrEnum):
+    burst_only = 'burst_only'
+
+
+class TriggerOptions1Enum(StrEnum):
+    burst_only = 'burst_only'
+
+
+class PointReadMode(StrEnum):
+    snapshot = 'snapshot'
+    live = 'live'
 
 
 class RunCodeState(StrEnum):
@@ -2640,7 +2958,8 @@ class SampleOutcome(StrEnum):
 
 class SampleResult(StrEnum):
     """
-    Pytest's words for one rollout. Never `status`: the SQL tool joins samples to runs (DESIGN.md).
+    Pytest's words for one rollout. Never `status`: the SQL tool joins samples to runs (DESIGN.md). A rollout with
+    a reward but no verdict and no stated pass mark has none (`result` None): scored, not judged.
     """
 
     passed = 'passed'
@@ -2693,7 +3012,7 @@ class SchedulerKind(StrEnum):
     skypilot = 'skypilot'
 
 
-class Scope(StrEnum):
+class ScopeModel(StrEnum):
     """
     Coarse v1 authorization scopes (D2). Narrowable later; checked as explicit
     sets per route, NOT as a hierarchy (a `write` token does not imply `read`).
@@ -2723,7 +3042,6 @@ class SearchEntityType(StrEnum):
     experiment = 'experiment'
     artifact = 'artifact'
     run = 'run'
-    trial = 'trial'
 
 
 class SearchRetrieval(StrEnum):
@@ -2768,7 +3086,6 @@ class SemanticRefKind(StrEnum):
     file = 'file'
     project = 'project'
     group = 'group'
-    trial = 'trial'
     paper = 'paper'
 
 
@@ -2780,6 +3097,7 @@ class SenderKind(StrEnum):
     person = 'person'
     agent = 'agent'
     compute = 'compute'
+    supervisor = 'supervisor'
 
 
 class Smoothing(StrEnum):
@@ -2797,6 +3115,12 @@ class XAxis(StrEnum):
     step = 'step'
     wall_clock = 'wall_clock'
     relative = 'relative'
+
+
+class Decision2(StrEnum):
+    accept = 'accept'
+    decline = 'decline'
+    done = 'done'
 
 
 class SessionOrder(StrEnum):
@@ -2828,6 +3152,21 @@ class Severity(StrEnum):
     info = 'info'
 
 
+class SignalModel(StrEnum):
+    """
+    The conditions the evaluator computes, all from data Probe already collects.
+    """
+
+    run_crashed = 'run_crashed'
+    run_finished = 'run_finished'
+    node_silent = 'node_silent'
+    node_idle = 'node_idle'
+    gpus_idle = 'gpus_idle'
+    burst_node_idle = 'burst_node_idle'
+    session_idle = 'session_idle'
+    session_crashed = 'session_crashed'
+
+
 class SlowAgainst(StrEnum):
     """
     What a slow attempt's elapsed time was compared with.
@@ -2851,6 +3190,7 @@ class SourceKind(StrEnum):
     model = 'model'
     other = 'other'
     environment = 'environment'
+    eval = 'eval'
 
 
 class SourceProvider(StrEnum):
@@ -2888,9 +3228,32 @@ class StintEndReason(StrEnum):
     run_ended = 'run_ended'
 
 
+class StoredDirection(StrEnum):
+    ascending = 'ascending'
+    descending = 'descending'
+
+
+class StoredKind(StrEnum):
+    dataset = 'dataset'
+    model = 'model'
+
+
+class StoredSort(StrEnum):
+    name = 'name'
+    date = 'date'
+    size = 'size'
+
+
 class StoredState(StrEnum):
     stored = 'stored'
     reference = 'reference'
+
+
+class SubjectKind(StrEnum):
+    run = 'run'
+    node = 'node'
+    session = 'session'
+    project = 'project'
 
 
 class SummaryDetail(StrEnum):
@@ -2899,7 +3262,7 @@ class SummaryDetail(StrEnum):
     this says why one is not arriving:
 
       no_evidence        nothing to summarise yet. Not a fault: wait.
-      stands_down        a run or trial whose experiment page is the write-up:
+      stands_down        a run whose experiment page is the write-up:
                          no summary will ever arrive here. Do not wait.
       pending            queued, not yet started.
       dead_letter        it ran out of attempts. Someone has to look.
@@ -2968,6 +3331,12 @@ class TailKind(StrEnum):
     output = 'output'
 
 
+class Trend(StrEnum):
+    still_failing = 'still_failing'
+    newly_failing = 'newly_failing'
+    fixed = 'fixed'
+
+
 class Role10(StrEnum):
     owner = 'owner'
     admin = 'admin'
@@ -2985,6 +3354,16 @@ class Role12(StrEnum):
     member = 'member'
 
 
+class TemplateModel(StrEnum):
+    """
+    Which defaults an agent started from (app/agents/episodic/templates.py).
+    """
+
+    night_shift = 'night_shift'
+    run_doctor = 'run_doctor'
+    custom = 'custom'
+
+
 class Tier(StrEnum):
     """
     An org's tier. One value per org, on `org_tiers.tier` (absent row == free).
@@ -2997,8 +3376,8 @@ class Tier(StrEnum):
     """
 
     free = 'free'
-    paid = 'paid'
     enterprise = 'enterprise'
+    pro = 'pro'
 
 
 class TimelineState(StrEnum):
@@ -3034,7 +3413,7 @@ class TranscriptState(StrEnum):
     not_running = 'not_running'
 
 
-class Trigger(StrEnum):
+class TriggerInput(StrEnum):
     """
     What the service saw: a researcher's prompt, a peer agent's message, a
     web search's words, a run launch's command line, or (`window`) the agent's
@@ -3046,6 +3425,19 @@ class Trigger(StrEnum):
     search = 'search'
     command = 'command'
     window = 'window'
+
+
+class TriggerOutput(StrEnum):
+    """
+    Why an agent wakes. A rule is only one of six.
+    """
+
+    schedule = 'schedule'
+    signal = 'signal'
+    message = 'message'
+    timer = 'timer'
+    rule = 'rule'
+    answer = 'answer'
 
 
 class TriggerClass(StrEnum):
@@ -3066,6 +3458,7 @@ class TurnState(StrEnum):
     """
 
     ok = 'ok'
+    unknown = 'unknown'
     tool_failed = 'tool_failed'
     ended_with_error = 'ended_with_error'
 
@@ -3109,6 +3502,18 @@ class Fn5(StrEnum):
     cosh = 'cosh'
 
 
+class UninstallStatus(StrEnum):
+    """
+    Where a node's uninstall stands: only what the protocol confirms (D12). There is no "reached": a
+    report from an uninstalling node bumps `last_report_at` before its ack, so it proves nothing.
+    """
+
+    ordered = 'ordered'
+    confirmed = 'confirmed'
+    confirmed_with_errors = 'confirmed_with_errors'
+    retired_at_once = 'retired_at_once'
+
+
 class UpdateLevel(StrEnum):
     """
     Which part of the update (or eval pass) a record speaks for.
@@ -3119,8 +3524,32 @@ class UpdateLevel(StrEnum):
     micro_batch = 'micro_batch'
 
 
+class UseProvenance(StrEnum):
+    """
+    How a run's use is known (`lineage_edges.provenance` on a `consumes` edge), the
+    values `POST /v1/runs/{ref}/uses` takes. A paper's `provider_citation` is not one.
+    """
+
+    observed_call = 'observed_call'
+    human = 'human'
+    inferred = 'inferred'
+    declared = 'declared'
+
+
 class SourceReadContract2Enum(StrEnum):
     coverage_v1 = 'coverage-v1'
+
+
+class VerdictSource(StrEnum):
+    """
+    Where a rollout's pass/fail came from (`derive_result`): every sample the grader's own check, every sample its
+    reward against the pass mark, samples that differ, or none (no check and no pass mark, or nothing graded).
+    """
+
+    grader = 'grader'
+    score = 'score'
+    mixed = 'mixed'
+    none = 'none'
 
 
 class Via(StrEnum):
@@ -3144,6 +3573,14 @@ class VisualsState(StrEnum):
     no_rows_for_run = 'no_rows_for_run'
     no_current_data = 'no_current_data'
     recipe = 'recipe'
+
+
+class WakeStatus(StrEnum):
+    pending = 'pending'
+    running = 'running'
+    done = 'done'
+    failed = 'failed'
+    skipped = 'skipped'
 
 
 class WandbSourceState(StrEnum):
@@ -3206,7 +3643,7 @@ class WorkloadKind(StrEnum):
     unknown = 'unknown'
 
 
-class State3(StrEnum):
+class State4(StrEnum):
     absent = 'absent'
     generating = 'generating'
     fresh = 'fresh'
@@ -3268,6 +3705,7 @@ class AppBranchesScopeScopeType(StrEnum):
 class AppCatalogProvenanceDirection(StrEnum):
     upstream = 'upstream'
     downstream = 'downstream'
+    both = 'both'
 
 
 class AppMetricsVocabularyAnchorType(StrEnum):
@@ -3321,4 +3759,3 @@ class AppSummariesSchemasAnchorType(StrEnum):
 
     project = 'project'
     run = 'run'
-    trial = 'trial'

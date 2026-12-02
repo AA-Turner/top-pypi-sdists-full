@@ -28,6 +28,7 @@ from render.sandbox.types import (
     Credential,
     CredentialInjection,
     CredentialVersion,
+    ExposedPort,
     Image,
     ImageList,
     NetworkPolicy,
@@ -52,6 +53,7 @@ _IMAGE_ID_PATTERN = re.compile(r"sbb-[0-9a-v]{20}")
 # Aliased at module scope so annotations in SyncCredentialClient resolve the
 # builtin list, not the SyncCredentialClient.list method that shadows it.
 _CredentialList = list[Credential]
+_ExposedPortList = list[ExposedPort]
 _CredentialVersionList = list[CredentialVersion]
 
 
@@ -67,6 +69,7 @@ class SyncSandboxClient:
         self.client = client
         self.api = SyncSandboxApi(client)
         self.snapshots = SyncSnapshotClient(self)
+        self.ports = SyncPortClient(self)
         self.images = SyncImageClient(self)
         self.builds = SyncBuildClient(self)
         self.credentials = SyncCredentialClient(self)
@@ -101,9 +104,10 @@ class SyncSandboxClient:
         build_id: str | None = None,
         build_name: str | None = None,
         sandbox_group_id: str | None = None,
+        expose_ports: Sequence[int] | None = None,
         wait: bool | SandboxWaitOptions = False,
     ) -> Sandbox:
-        """Create a sandbox and return its initial state.
+        """Creates a sandbox and returns its initial state.
 
         All parameters are optional. Unspecified fields fall back to the
         workspace defaults enforced by the API (plan 1c-2g, 24-hour lifetime,
@@ -114,7 +118,7 @@ class SyncSandboxClient:
         determines placement; region is accepted for compatibility and ignored.
 
         name is a label for the sandbox, like ``my-agent``. Names aren't
-        unique, so use the sandbox id to address it. At most 64 characters,
+        unique, so use the sandbox ID to address it. At most 64 characters,
         and it can't start with ``sbx-``.
 
         network_policy is a NetworkPolicy, or a policy type string as a
@@ -125,29 +129,42 @@ class SyncSandboxClient:
         snapshot_id starts the sandbox from that snapshot; snapshot_name starts
         it from the available snapshot that name currently resolves to in the
         sandbox group. The two parameters are mutually exclusive. For a runtime
-        snapshot, plan must match the snapshot's plan. Raises
-        SnapshotNotFoundError if the snapshot ID or name does not resolve,
-        SnapshotNotReadyError if it is not available, and
-        SnapshotPlanMismatchError on a runtime plan mismatch.
+        snapshot, plan must match the snapshot's plan.
 
         image starts the sandbox from an image imported with images.import_
         instead of the base image. An image ID (``sbb-`` and 20 characters,
         like ``sbb-cph1rs3idesc73a2b2mg``) pins that version; any other value
         is a name and uses the newest succeeded version with that name in the
         sandbox group. image is mutually exclusive with the snapshot
-        parameters. Raises ImageNotFoundError if the group has no image with
-        the ID or name, and ImageNotReadyError if it has not succeeded.
-        build_id and build_name are deprecated aliases for image.
+        parameters. build_id and build_name are deprecated aliases for image.
+
+        expose_ports lists the ports to make reachable from the internet when
+        the sandbox starts, at most 10. Each port gets a public URL, which the
+        returned sandbox lists in exposed_ports. Use ports to change them
+        later.
 
         wait returns the sandbox only once it is running, as wait_until_running
         does. True uses the default wait; a SandboxWaitOptions sets its timeout
-        and interval. The wait starts after the create request returns. If it
-        fails, create raises SandboxCreateWaitError with the new sandbox's id,
-        so you can terminate it.
+        and interval. The wait starts after the create request returns.
 
         To bound the wait, set SandboxWaitOptions(timeout_seconds=...). Don't
         wrap create(wait=...) in asyncio.wait_for: its timeout cancels the task,
-        and a cancelled create loses the new sandbox's id.
+        and a cancelled create loses the new sandbox's ID.
+
+        Raises:
+            SnapshotNotFoundError: The snapshot ID or name does not resolve.
+            SnapshotNotReadyError: The snapshot is not available.
+            SnapshotPlanMismatchError: plan does not match a runtime snapshot's
+                plan.
+            ImageNotFoundError: The group has no image with that ID or name.
+            ImageNotReadyError: The image has not succeeded.
+            SandboxGroupSuspendedError: The sandbox group is suspended.
+            ValueError: Mutually exclusive parameters are combined, such as an
+                image and a snapshot, or the wait options are invalid. Raised
+                before the create request.
+            SandboxCreateWaitError: wait is set and the wait fails, including on
+                a request error during the wait, which becomes its cause. It
+                carries the new sandbox's ID, so you can terminate it.
         """
         if snapshot_id is not None and snapshot_name is not None:
             raise ValueError("snapshot_id and snapshot_name are mutually exclusive")
@@ -188,6 +205,7 @@ class SyncSandboxClient:
             image_name=image_name,
             sandbox_group_id=sandbox_group_id,
             name=name,
+            expose_ports=expose_ports,
         )
         if wait_settings is None:
             return sandbox
@@ -220,15 +238,20 @@ class SyncSandboxClient:
         interval_seconds: float = _wait.DEFAULT_INTERVAL_SECONDS,
         owner_id: str | None = None,
     ) -> Sandbox:
-        """Wait until the sandbox is running, so it can run commands, and return it.
+        """Waits until the sandbox is running, so it can run commands, and returns it.
 
         Checks the status every interval_seconds, doubling the delay after each
         check up to 2 seconds. timeout_seconds bounds the whole wait, including
-        status checks. Raises SandboxNotRunningError as soon as the sandbox is
-        errored, terminated, suspending, or suspended, and
-        SandboxWaitTimeoutError after timeout_seconds. Neither terminates the
-        sandbox. Errors from a status check, such as SandboxNotFoundError,
-        propagate unchanged.
+        status checks. Neither SandboxNotRunningError nor SandboxWaitTimeoutError
+        terminates the sandbox.
+
+        Raises:
+            SandboxNotRunningError: The sandbox is errored, terminated,
+                suspending, or suspended.
+            SandboxWaitTimeoutError: The sandbox is not running after
+                timeout_seconds.
+            SandboxNotFoundError: A status check finds no sandbox.
+            ValueError: timeout_seconds or interval_seconds is invalid.
         """
         resolved_owner_id = self._resolve_owner_id(owner_id)
 
@@ -249,10 +272,11 @@ class SyncSandboxClient:
         )
 
     def from_id(self, sandbox_id: str, *, owner_id: str | None = None) -> Sandbox:
-        """Reconnect to an existing sandbox by id.
+        """Reconnects to an existing sandbox by ID.
 
-        Raises SandboxNotFoundError if the sandbox does not exist or has been
-        terminated.
+        Raises:
+            SandboxNotFoundError: The sandbox does not exist or has been
+                terminated.
         """
         resolved_owner_id = self._resolve_owner_id(owner_id)
         return self.api.get(sandbox_id, resolved_owner_id)
@@ -267,7 +291,7 @@ class SyncSandboxClient:
         sandbox_group_id: str | None = None,
         name: str | None = None,
     ) -> SandboxList:
-        """List sandboxes for a workspace.
+        """Lists the sandboxes in a workspace.
 
         status filters by sandbox status, one or a sequence of them (each one
         of creating, running, suspended, resuming, errored, terminated). limit
@@ -286,7 +310,7 @@ class SyncSandboxClient:
         cursor: str | None = None,
         limit: int | None = None,
     ) -> SandboxGroupList:
-        """List the sandbox groups a workspace owns.
+        """Lists the sandbox groups a workspace owns.
 
         Omit cursor and limit to return all groups. When paging, continue
         until the page is empty. next_cursor carries the last entry's cursor,
@@ -303,78 +327,76 @@ class SyncSandboxClient:
         region: str | None = None,
         environment_id: str | None = None,
     ) -> SandboxGroup:
-        """Create a sandbox group within the workspace's group count limit.
+        """Creates a sandbox group within the workspace's group count limit.
 
         Creating a group in a protected environment requires an admin.
 
         Args:
-            name: The group name.
             owner_id: The workspace. Defaults to the client's workspace.
             region: The region. Defaults to Oregon.
             environment_id: The environment, or None for no environment.
 
-        Returns:
-            The new sandbox group.
-
         Raises:
-            ClientError: If the API rejects the group, for example because the
+            ClientError: The API rejects the group, for example because the
                 environment is protected and the caller is not an admin.
-            ServerError: For 5xx server errors.
         """
         return self.api.create_group(
             self._resolve_owner_id(owner_id), name, region, environment_id
         )
 
     def get_group(self, sandbox_group_id: str) -> SandboxGroup:
-        """Retrieve a sandbox group by ID."""
+        """Retrieves a sandbox group by ID."""
         return self.api.get_group(sandbox_group_id)
 
     def update_group(
         self, sandbox_group_id: str, *, concurrency_limit: int
     ) -> SandboxGroup:
-        """Set concurrency and return the effective limit after Render's cap."""
+        """Sets the group's concurrency limit and returns the group.
+
+        The returned limit is the effective one, after Render's cap.
+        """
         return self.api.update_group(sandbox_group_id, concurrency_limit)
 
     def delete_group(self, sandbox_group_id: str) -> None:
-        """Delete a group, terminating its sandboxes.
+        """Deletes a group and terminates its sandboxes.
 
-        Its snapshots and credentials are deleted shortly after. Raises
-        SandboxGroupDefaultNotDeletableError for the workspace's default group;
-        make another group the default first with set_default_group. Raises
-        SandboxGroupSuspendedError for a suspended group.
+        Its snapshots and credentials are deleted shortly after.
+
+        Raises:
+            SandboxGroupDefaultNotDeletableError: The group is the workspace's
+                default. Make another group the default first with
+                set_default_group.
+            SandboxGroupSuspendedError: The group is suspended.
         """
         self.api.delete_group(sandbox_group_id)
 
     def set_default_group(self, sandbox_group_id: str) -> SandboxGroup:
-        """Make a group the workspace's default.
+        """Makes a group the workspace's default.
 
-        Setting the current default returns it unchanged. Raises
-        SandboxGroupSuspendedError for a suspended group.
+        Setting the current default returns it unchanged.
+
+        Raises:
+            SandboxGroupSuspendedError: The group is suspended.
         """
         return self.api.set_default_group(sandbox_group_id)
 
     def set_group_environment(
         self, sandbox_group_id: str, environment_id: str | None
     ) -> SandboxGroup:
-        """Set the environment a sandbox group belongs to.
+        """Sets the environment a sandbox group belongs to.
 
         A group belongs to at most one environment, so setting a new one
         replaces the old one. Changing the environment of a group in a protected
         environment, or setting a protected environment, requires an admin.
 
         Args:
-            sandbox_group_id: The sandbox group.
             environment_id: The environment, or None to clear it.
 
-        Returns:
-            The updated sandbox group.
-
         Raises:
-            ClientError: If the group or environment does not exist, or a
+            ClientError: The group or environment does not exist, or a
                 protected environment is involved and the caller is not an
                 admin.
-            ServerError: For 5xx server errors.
-            ValueError: If environment_id is empty.
+            ValueError: environment_id is empty.
         """
         if environment_id == "":
             raise ValueError("environment_id must not be empty; pass None to clear it")
@@ -390,24 +412,26 @@ class SyncSandboxClient:
         return self.api.get_group(sandbox_group_id)
 
     def terminate(self, sandbox_id: str, *, owner_id: str | None = None) -> None:
-        """Terminate a sandbox.
+        """Terminates a sandbox. Succeeds if the sandbox is already terminated.
 
-        Idempotent for an already-terminated sandbox (the API returns 204).
-        Raises SandboxNotFoundError if the sandbox id was never valid.
+        Raises:
+            SandboxNotFoundError: The sandbox ID was never valid.
         """
         resolved_owner_id = self._resolve_owner_id(owner_id)
         self.api.terminate(sandbox_id, resolved_owner_id)
 
     def suspend(self, sandbox_id: str, *, owner_id: str | None = None) -> None:
-        """Start suspending a running sandbox.
+        """Starts suspending a running sandbox.
 
         Returns once the suspension starts, and also if the sandbox is already
         suspending or suspended. Retrieve the sandbox with from_id() until its
         status is suspended. Open commands and connections end. The next
         connection resumes the sandbox.
 
-        Raises ClientError with code sandbox_not_running if the sandbox is not
-        running, and SandboxNotFoundError if the sandbox id was never valid.
+        Raises:
+            ClientError: With code sandbox_not_running if the sandbox is not
+                running.
+            SandboxNotFoundError: The sandbox ID was never valid.
         """
         resolved_owner_id = self._resolve_owner_id(owner_id)
         self.api.suspend(sandbox_id, resolved_owner_id)
@@ -420,7 +444,7 @@ class SyncSandboxClient:
         *,
         owner_id: str | None = None,
     ) -> None:
-        """Copy a local file or directory into the sandbox at remote_path.
+        """Copies a local file or directory into the sandbox at remote_path.
 
         A relative remote_path resolves under the sandbox's home directory and
         an absolute one addresses the filesystem, as scp does. The path is
@@ -430,8 +454,12 @@ class SyncSandboxClient:
         A file is uploaded as raw bytes. A directory is streamed as an archive
         that the sandbox extracts at remote_path: names are relative to
         local_path, symlinks are stored rather than followed, and sockets,
-        fifos and other special files are skipped. Passing one of those special
-        files as local_path raises ValueError.
+        fifos and other special files are skipped.
+
+        Raises:
+            SandboxNotFoundError: The sandbox does not exist.
+            SandboxEndedError: The sandbox is terminated or errored.
+            ValueError: local_path is a socket, fifo, or other special file.
         """
         resolved_owner_id = self._resolve_owner_id(owner_id)
         self.api.upload(sandbox_id, local_path, remote_path, resolved_owner_id)
@@ -443,12 +471,18 @@ class SyncSandboxClient:
         *,
         owner_id: str | None = None,
     ) -> Iterator[SandboxExecEvent]:
-        """Run a command in a sandbox and stream its output.
+        """Runs a command in a sandbox and streams its output.
 
         command is passed to ``bash -c`` in the sandbox. Yields
         SandboxExecOutput chunks as they arrive and a final SandboxExecExit.
         A non-zero exit code is reported via SandboxExecExit, not an exception.
-        Raises SandboxExecStreamError if the sandbox reports a terminal error.
+
+        Raises:
+            SandboxNotFoundError: The sandbox does not exist.
+            SandboxEndedError: The sandbox is terminated or errored.
+            SandboxExecStreamError: The sandbox reports a terminal error.
+            SandboxExecError: The stream has a malformed or unknown event, or
+                ends without an exit event.
         """
         resolved_owner_id = self._resolve_owner_id(owner_id)
         return self.api.exec_stream(sandbox_id, command, resolved_owner_id)
@@ -461,16 +495,21 @@ class SyncSandboxClient:
         *,
         owner_id: str | None = None,
     ) -> str:
-        """Copy a file or directory out of a sandbox, returning the path written.
+        """Copies a file or directory out of a sandbox and returns the path written.
 
         A directory is extracted under local_path. A file is written to
         local_path, or into it under the name the sandbox suggests when
         local_path is an existing directory. remote_path is cleaned before it
         is sent, since the API rejects a path carrying "." , ".." or redundant
-        separators. Raises SandboxFileNotFoundError if the sandbox has no such
-        path. Raises SandboxDownloadError if the response is unsafe or the download
-        cannot be written or extracted locally. Directory extraction is not atomic
-        and may leave partial contents after a failure.
+        separators. Directory extraction is not atomic and may leave partial
+        contents after a failure.
+
+        Raises:
+            SandboxNotFoundError: The sandbox does not exist.
+            SandboxEndedError: The sandbox is terminated or errored.
+            SandboxFileNotFoundError: The sandbox has no such path.
+            SandboxDownloadError: The response is unsafe, or the download
+                cannot be written or extracted locally.
         """
         resolved_owner_id = self._resolve_owner_id(owner_id)
         return self.api.download_file(
@@ -497,7 +536,7 @@ class SyncSnapshotClient:
         owner_id: str | None = None,
         wait: bool | SandboxWaitOptions = False,
     ) -> Snapshot:
-        """Capture a snapshot of a running sandbox.
+        """Captures a snapshot of a running sandbox.
 
         kind is filesystem (the writable filesystem) or runtime (also memory and
         CPU state). name is case sensitive and can be reused within a sandbox
@@ -505,19 +544,25 @@ class SyncSnapshotClient:
         last use; each sandbox you create from it starts the time again. Set
         ttl_seconds to 0 to keep the snapshot until you delete it. Omit it for
         Render's default snapshot lifetime. The snapshot is returned in
-        status creating; call wait_until_available to wait for it. Raises
-        SandboxNotFoundError if the sandbox does not exist, and a ClientError
-        with code sandbox_not_running if it is not running.
+        status creating; call wait_until_available to wait for it.
 
         wait returns the snapshot only once it is available, as
         wait_until_available does. True uses the default wait; a
-        SandboxWaitOptions sets its timeout and interval. Bad options raise
-        ValueError before the create request. If the wait fails, create raises
-        SnapshotCreateWaitError with the new snapshot's ids.
+        SandboxWaitOptions sets its timeout and interval.
 
         To bound the wait, set SandboxWaitOptions(timeout_seconds=...). Don't
         wrap create(wait=...) in asyncio.wait_for: its timeout cancels the task,
-        and a cancelled create loses the new snapshot's ids.
+        and a cancelled create loses the new snapshot's IDs.
+
+        Raises:
+            SandboxNotFoundError: The sandbox does not exist.
+            ClientError: With code sandbox_not_running if the sandbox is not
+                running.
+            ValueError: The wait options are invalid. Raised before the create
+                request.
+            SnapshotCreateWaitError: wait is set and the wait fails, including
+                on a request error during the wait, which becomes its cause. It
+                carries the new snapshot's IDs.
         """
         wait_settings = _wait.resolve_create_wait(
             wait, _wait.DEFAULT_SNAPSHOT_TIMEOUT_SECONDS
@@ -557,10 +602,11 @@ class SyncSnapshotClient:
         snapshot_id: str,
         owner_id: str | None = None,
     ) -> Snapshot:
-        """Fetch a snapshot by id.
+        """Retrieves a snapshot by ID.
 
-        Raises SnapshotNotFoundError if the snapshot does not exist, was
-        deleted, has expired, or belongs to another sandbox group.
+        Raises:
+            SnapshotNotFoundError: The snapshot does not exist, was deleted, has
+                expired, or belongs to another sandbox group.
         """
         return self._sandboxes.api.get_snapshot(
             sandbox_group_id, snapshot_id, self._sandboxes._optional_owner_id(owner_id)
@@ -575,14 +621,19 @@ class SyncSnapshotClient:
         interval_seconds: float = _wait.DEFAULT_INTERVAL_SECONDS,
         owner_id: str | None = None,
     ) -> Snapshot:
-        """Wait until the snapshot is available, so sandboxes can start from it.
+        """Waits until the snapshot is available, so sandboxes can start from it.
 
         Checks the status every interval_seconds, doubling the delay after each
         check up to 2 seconds. timeout_seconds bounds the whole wait, including
-        status checks. Raises SnapshotFailedError, with the API's reason, as
-        soon as the capture fails, and SnapshotWaitTimeoutError after
-        timeout_seconds. Errors from a status check, such as
-        SnapshotNotFoundError, propagate unchanged.
+        status checks.
+
+        Raises:
+            SnapshotFailedError: The capture fails. It carries the API's reason.
+            SnapshotWaitTimeoutError: The snapshot is not available after
+                timeout_seconds.
+            SnapshotNotFoundError: A status check finds no snapshot, for example
+                because it was deleted.
+            ValueError: timeout_seconds or interval_seconds is invalid.
         """
         resolved_owner_id = self._sandboxes._optional_owner_id(owner_id)
 
@@ -613,7 +664,7 @@ class SyncSnapshotClient:
         limit: int | None = None,
         owner_id: str | None = None,
     ) -> SnapshotList:
-        """List snapshots of one sandbox group, newest first.
+        """Lists the snapshots in a sandbox group, newest first.
 
         Deleted and expired snapshots are omitted. status filters by snapshot
         status, one or a sequence of them (each one of creating, available,
@@ -631,11 +682,13 @@ class SyncSnapshotClient:
         snapshot_id: str,
         owner_id: str | None = None,
     ) -> None:
-        """Delete a snapshot.
+        """Deletes a snapshot.
 
-        Idempotent for an already-deleted or expired snapshot (the API returns
-        204). Raises SnapshotNotFoundError if the snapshot never existed, and
-        SnapshotNotReadyError if it is still creating.
+        Deleting an already-deleted or expired snapshot succeeds.
+
+        Raises:
+            SnapshotNotFoundError: The snapshot never existed.
+            SnapshotNotReadyError: The snapshot is still creating.
         """
         self._sandboxes.api.delete_snapshot(
             sandbox_group_id, snapshot_id, self._sandboxes._optional_owner_id(owner_id)
@@ -656,7 +709,7 @@ class SyncImageClient:
         source: str,
         registry_credentials: RegistryCredentials | Mapping[str, str] | None = None,
     ) -> Image:
-        """Start importing an OCI image so sandboxes can start from it.
+        """Starts importing an OCI image so sandboxes can start from it.
 
         source is an image by tag or digest, like
         ``ghcr.io/acme/agent-runtime:v1``. It must be linux/amd64. name
@@ -668,27 +721,30 @@ class SyncImageClient:
         The image is returned before the import finishes; call
         wait_until_ready to wait for it. Importing a name and digest the group
         already has, or is importing, returns that image instead of starting
-        another. Raises RateLimitError when the group has too many imports in
-        progress.
+        another.
+
+        Raises:
+            RateLimitError: The group has too many imports in progress.
         """
         return self._sandboxes.api.import_image(
             sandbox_group_id, name, source, registry_credentials
         )
 
     def from_id(self, *, sandbox_group_id: str, image_id: str) -> Image:
-        """Fetch an image by id.
+        """Retrieves an image by ID.
 
-        Raises ImageNotFoundError if the image does not exist or belongs to
-        another sandbox group.
+        Raises:
+            ImageNotFoundError: The image does not exist or belongs to another
+                sandbox group.
         """
         return self._sandboxes.api.get_image(sandbox_group_id, image_id)
 
     def delete(self, *, sandbox_group_id: str, image_id: str) -> None:
-        """Delete an image.
+        """Deletes an image. Deleting an image that was already deleted succeeds.
 
-        Deleting an image that was already deleted succeeds. Raises
-        ImageNotFoundError if the image does not exist, and ImageInUseError
-        while sandboxes or snapshots still use it.
+        Raises:
+            ImageNotFoundError: The image does not exist.
+            ImageInUseError: Sandboxes or snapshots still use the image.
         """
         self._sandboxes.api.delete_image(sandbox_group_id, image_id)
 
@@ -701,7 +757,7 @@ class SyncImageClient:
         cursor: str | None = None,
         limit: int | None = None,
     ) -> ImageList:
-        """List images of one sandbox group, newest first.
+        """Lists the images in a sandbox group, newest first.
 
         Each version of a name is its own image. name returns only versions of
         that image. status filters by import status, one or a sequence of them
@@ -721,14 +777,19 @@ class SyncImageClient:
         timeout_seconds: float = _wait.DEFAULT_IMAGE_TIMEOUT_SECONDS,
         interval_seconds: float = _wait.DEFAULT_INTERVAL_SECONDS,
     ) -> Image:
-        """Wait until the image has succeeded, so sandboxes can start from it.
+        """Waits until the image has succeeded, so sandboxes can start from it.
 
         Checks the status every interval_seconds, doubling the delay after each
         check up to 2 seconds. timeout_seconds bounds the whole wait, including
-        status checks. Raises ImageFailedError, with the API's reason, as soon
-        as the import fails, and ImageWaitTimeoutError after timeout_seconds.
-        Errors from a status check, such as ImageNotFoundError, propagate
-        unchanged.
+        status checks.
+
+        Raises:
+            ImageFailedError: The import fails. It carries the API's reason.
+            ImageWaitTimeoutError: The image has not succeeded after
+                timeout_seconds.
+            ImageNotFoundError: A status check finds no image, for example
+                because it was deleted.
+            ValueError: timeout_seconds or interval_seconds is invalid.
         """
 
         def timeout_error(last: Image | None) -> ImageWaitTimeoutError:
@@ -782,6 +843,72 @@ class SyncBuildClient:
         return self._sandboxes.api.get_image(sandbox_group_id, build_id)
 
 
+class SyncPortClient:
+    """Ports of a sandbox that are reachable from the internet, accessed via
+    ``SyncSandboxClient.ports``."""
+
+    def __init__(self, sandboxes: SyncSandboxClient):
+        self._sandboxes = sandboxes
+
+    def expose(
+        self, sandbox_id: str, port: int, *, owner_id: str | None = None
+    ) -> ExposedPort:
+        """Makes a port of the sandbox reachable from the internet and returns
+        its public URL. The URL serves HTTP and WebSocket traffic to whatever
+        listens on the port. Exposing a port that is already exposed returns it
+        without a change.
+
+        Args:
+            port: From 1 to 65535.
+
+        Raises:
+            PortLimitExceededError: The sandbox already exposes as many ports
+                as it can.
+            ClientError: status_code is 404 because the sandbox does not exist.
+        """
+        return self._sandboxes.api.expose_port(
+            sandbox_id, port, self._sandboxes._optional_owner_id(owner_id)
+        )
+
+    def hide(self, sandbox_id: str, port: int, *, owner_id: str | None = None) -> None:
+        """Removes the public URL of a port and closes its open connections. The
+        process that listens on the port continues to run. Hiding a port that
+        is not exposed succeeds.
+
+        Raises:
+            ClientError: status_code is 404 because the sandbox does not exist.
+            ServerError: The API cannot confirm that the connections are
+                closed. The port is hidden; retry to confirm.
+        """
+        self._sandboxes.api.hide_port(
+            sandbox_id, port, self._sandboxes._optional_owner_id(owner_id)
+        )
+
+    def get(
+        self, sandbox_id: str, port: int, *, owner_id: str | None = None
+    ) -> ExposedPort:
+        """Returns an exposed port and its public URL.
+
+        Raises:
+            PortNotExposedError: The port is not exposed.
+            ClientError: status_code is 404 because the sandbox does not exist.
+        """
+        return self._sandboxes.api.get_port(
+            sandbox_id, port, self._sandboxes._optional_owner_id(owner_id)
+        )
+
+    def list(self, sandbox_id: str, *, owner_id: str | None = None) -> _ExposedPortList:
+        """Lists the exposed ports of a sandbox and their public URLs. Returns an
+        empty list if the sandbox exposes none.
+
+        Raises:
+            ClientError: status_code is 404 because the sandbox does not exist.
+        """
+        return self._sandboxes.api.list_ports(
+            sandbox_id, self._sandboxes._optional_owner_id(owner_id)
+        )
+
+
 class SyncCredentialClient:
     """Credentials that Render adds to requests from a sandbox group's
     sandboxes, accessed via ``SyncSandboxClient.credentials``.
@@ -809,7 +936,7 @@ class SyncCredentialClient:
         paths: Sequence[str] | None = None,
         enabled: bool | None = None,
     ) -> Credential:
-        """Create a credential in a sandbox group.
+        """Creates a credential in a sandbox group.
 
         credential_id is a URL-safe name, case sensitive and unique within the
         group. domain is the exact public hostname it applies to, like
@@ -818,8 +945,11 @@ class SyncCredentialClient:
         ``["POST"]``, and paths, like ``["/v1/**"]``, narrow which requests
         match; omit them to match any. enabled defaults to True.
 
-        A group holds at most 25 credentials. Raises a ClientError with
-        status_code 409 if the group already has credential_id.
+        A group holds at most 25 credentials.
+
+        Raises:
+            ClientError: With status_code 409 if the group already has
+                credential_id.
         """
         return self._sandboxes.api.create_credential(
             sandbox_group_id,
@@ -833,15 +963,16 @@ class SyncCredentialClient:
         )
 
     def from_id(self, *, sandbox_group_id: str, credential_id: str) -> Credential:
-        """Fetch a credential by id.
+        """Retrieves a credential by ID.
 
-        Raises CredentialNotFoundError if the credential or the sandbox group
-        does not exist.
+        Raises:
+            CredentialNotFoundError: The credential or the sandbox group does
+                not exist.
         """
         return self._sandboxes.api.get_credential(sandbox_group_id, credential_id)
 
     def list(self, *, sandbox_group_id: str) -> _CredentialList:
-        """List every credential in a sandbox group, sorted by id."""
+        """Lists every credential in a sandbox group, sorted by ID."""
         return self._sandboxes.api.list_credentials(sandbox_group_id)
 
     def update(
@@ -856,15 +987,16 @@ class SyncCredentialClient:
         paths: Sequence[str] | None = None,
         enabled: bool | None = None,
     ) -> Credential:
-        """Change a credential.
+        """Changes a credential.
 
         Arguments left as None keep their current value. An empty methods or
         paths list clears that filter, so the credential matches any method
         or path. Changing domain or value needs an admin. Passing value
         always creates a new version, even when the value is unchanged.
 
-        Raises CredentialNotFoundError if the credential or the sandbox group
-        does not exist.
+        Raises:
+            CredentialNotFoundError: The credential or the sandbox group does
+                not exist.
         """
         return self._sandboxes.api.update_credential(
             sandbox_group_id,
@@ -878,7 +1010,7 @@ class SyncCredentialClient:
         )
 
     def delete(self, *, sandbox_group_id: str, credential_id: str) -> None:
-        """Delete a credential and its versions.
+        """Deletes a credential and its versions.
 
         Deleting a credential that does not exist succeeds.
         """
@@ -887,13 +1019,14 @@ class SyncCredentialClient:
     def list_versions(
         self, *, sandbox_group_id: str, credential_id: str
     ) -> _CredentialVersionList:
-        """List the versions of a credential, newest first.
+        """Lists the versions of a credential, newest first.
 
         The API keeps the current configuration and the three most recently
         active earlier ones, with every version that used them.
 
-        Raises CredentialNotFoundError if the credential or the sandbox group
-        does not exist.
+        Raises:
+            CredentialNotFoundError: The credential or the sandbox group does
+                not exist.
         """
         return self._sandboxes.api.list_credential_versions(
             sandbox_group_id, credential_id
@@ -902,11 +1035,13 @@ class SyncCredentialClient:
     def restore(
         self, *, sandbox_group_id: str, credential_id: str, version_id: int
     ) -> Credential:
-        """Make an earlier version's configuration and value current again.
+        """Makes an earlier version's configuration and value current again.
 
         Creates a new version whose restored_from_version_id is version_id.
-        Raises CredentialNotFoundError if the credential, the sandbox group
-        or the version does not exist.
+
+        Raises:
+            CredentialNotFoundError: The credential, the sandbox group or the
+                version does not exist.
         """
         return self._sandboxes.api.restore_credential(
             sandbox_group_id, credential_id, version_id

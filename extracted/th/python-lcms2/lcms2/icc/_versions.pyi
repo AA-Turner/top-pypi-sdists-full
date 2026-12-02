@@ -1,0 +1,3 @@
+__all__ = ["normalize_icc_version"]
+
+def normalize_icc_version(version: int | tuple) -> tuple: ...

@@ -1,0 +1,352 @@
+"""Qwen3 decode megakernel: each instruction alone, then whole decode steps."""
+
+import pytest
+import torch
+import torch.nn.functional as F
+
+pytest.importorskip("cutlass.cute")
+
+from attn_gym.testing.perfetto_trace import read_slices
+from attn_gym.warpdrive import ProtocolError, RoleConfig
+from attn_gym.warpdrive.examples import qwen_megakernel as mk
+from attn_gym.warpdrive.examples import qwen_megakernel_trace as mk_trace
+from attn_gym.warpdrive.examples.qwen_megakernel_ref import (
+    LAYER_TENSORS,
+    QwenConfig,
+    QwenWeights,
+    compare_logits,
+    decode_step_ref,
+    forward_tokens,
+    load_qwen3_weights,
+    make_decode_state,
+    rms_norm,
+    rope,
+)
+from attn_gym.warpdrive.profiler import Range
+from attn_gym.warpdrive.trace_session import work_item_ranges
+
+MAX_LEN = 256
+
+
+def cached_weights(repo: str):
+    """Load the checkpoint from the local HF cache; skip if it is missing, never download."""
+    if not torch.cuda.is_available() or torch.cuda.get_device_capability()[0] != 10:
+        pytest.skip("the megakernel requires an SM100-family GPU")
+    hub = pytest.importorskip("huggingface_hub")
+    pytest.importorskip("safetensors")
+    path = hub.try_to_load_from_cache(repo, "config.json")
+    if not isinstance(path, str):
+        pytest.skip(f"{repo} is not in the local HF cache")
+    return load_qwen3_weights(path)
+
+
+@pytest.fixture(scope="module")
+def weights_0_6b():
+    return cached_weights("Qwen/Qwen3-0.6B")
+
+
+# Checkpoints of 16 GB and up share one xdist worker, so -n never loads two at once.
+LARGE = pytest.mark.xdist_group("qwen-large-checkpoints")
+
+
+@pytest.fixture(
+    scope="module",
+    params=[
+        "Qwen/Qwen3-0.6B",
+        "Qwen/Qwen3-1.7B",
+        pytest.param("Qwen/Qwen3-8B", marks=LARGE),
+        pytest.param("Qwen/Qwen3-14B", marks=LARGE),
+        pytest.param("Qwen/Qwen3-32B", marks=LARGE),
+    ],
+)
+def weights(request):
+    """Family members that each change a tiling: 1.7B doubles the hidden size; 8B runs two
+    attention rows per kv head, 8-head o_proj splits and an untied LM head; 14B serves one q
+    head per attention row (GQA group 5), splits the o_proj combine into partial passes and
+    the residual polls into chunks; 32B drops to 11 ring stages."""
+    return cached_weights(request.param)
+
+
+def bf16_values(*shape):
+    return torch.randn(*shape, device="cuda").bfloat16().float()
+
+
+def cache_shape(config: QwenConfig) -> tuple[int, int, int, int]:
+    return config.num_layers, config.num_kv_heads, MAX_LEN, config.head_dim
+
+
+def rope_at(pos: int):
+    table = mk.rope_table(pos + 1, "cuda")[pos]
+    return table[0][None], table[1][None]
+
+
+@pytest.mark.parametrize("op", ["qkv", "attn", "gateup", "down", "lmhead"])
+def test_single_instruction(weights, op):
+    """One instruction type over all layers, from random inputs in its scratch buffers."""
+    torch.manual_seed(0)
+    runner = mk.QwenMegakernel(weights, MAX_LEN, ops=(getattr(mk, op.upper()),))
+    config = weights.config
+    q_heads, kv_heads = config.num_q_heads, config.num_kv_heads
+    view = runner.values
+    token, pos = 1234, 150  # three KV blocks, the last partial
+    caches = [bf16_values(*cache_shape(config)).bfloat16() for _ in "kv"]
+    inputs = {}
+    # Not the down partials: the last split would take the others' as this launch's.
+    for name in ("h_in", "h_mid", "qkv", "act", "o_part"):
+        shape = view(name).shape
+        values = torch.randn(shape, device="cuda") / 4 if "part" in name else bf16_values(*shape)
+        runner.set_values(name, values)  # tagged with this launch's epoch
+        inputs[name] = values
+    runner.step_info.copy_(torch.tensor([token, pos], dtype=torch.int32))
+    runner.launch(*caches)
+    torch.cuda.synchronize()
+    assert runner.state.tolist() == [1, 0], "the last CTA advances the epoch"
+
+    w, eps = weights, 1e-6
+    for layer in range(config.num_layers):
+        if op == "qkv":
+            x = w.embed[token] if layer == 0 else inputs["h_in"][layer].bfloat16()
+            norm = rms_norm(x, w.input_ln[layer], eps)
+            expected = F.linear(
+                norm, torch.cat((w.q_proj[layer], w.k_proj[layer], w.v_proj[layer]))
+            )
+            torch.testing.assert_close(view("h_in")[layer], x.float())
+            torch.testing.assert_close(view("qkv")[layer], expected.float(), atol=1e-2, rtol=1e-2)
+        elif op == "attn":
+            qkv = inputs["qkv"][layer].bfloat16()
+            cos, sin = rope_at(pos)
+            q, k, v = qkv.view(-1, mk.HEAD_DIM).split((q_heads, kv_heads, kv_heads))
+            q = rope(rms_norm(q, w.q_norm[layer], eps), cos, sin)
+            k = rope(rms_norm(k, w.k_norm[layer], eps), cos, sin)
+            torch.testing.assert_close(caches[0][layer, :, pos], k)
+            torch.testing.assert_close(caches[1][layer, :, pos], v)
+            group = q_heads // kv_heads
+            keys = caches[0][layer, :, : pos + 1].float().repeat_interleave(group, 0)
+            values = caches[1][layer, :, : pos + 1].float().repeat_interleave(group, 0)
+            scores = (q[:, None].float() @ keys.transpose(-1, -2)).bfloat16() * mk.ATTN_SCALE
+            expected = (F.softmax(scores.float(), -1) @ values)[:, 0]
+            o = view("attn_o")[layer]  # (row group, split, head, dim)
+            m, den = view("attn_ml")[layer].transpose(1, 2).unbind(-1)  # (row group, split, head)
+            scale = torch.exp2(m - m.amax(1, keepdim=True))
+            out = (o * scale[..., None]).sum(1) / (den * scale).sum(1)[..., None]
+            torch.testing.assert_close(out.reshape(q_heads, -1), expected, atol=2e-3, rtol=1e-2)
+        elif op == "gateup":
+            h = (inputs["h_in"][layer] + inputs["o_part"][layer].sum(0).bfloat16()).bfloat16()
+            norm = rms_norm(h, w.post_ln[layer], eps)
+            expected = F.silu(F.linear(norm, w.gate[layer])) * F.linear(norm, w.up[layer])
+            torch.testing.assert_close(view("h_mid")[layer], h.float())
+            # SiLU(g) * u rounds g, SiLU(g), u and the product: a few bf16 ulps apart.
+            torch.testing.assert_close(view("act")[layer], expected.float(), atol=1e-2, rtol=2e-2)
+        elif op == "down":
+            # The last split sums the partials and publishes the next layer's residual.
+            out = F.linear(inputs["act"][layer].bfloat16(), w.down[layer])
+            torch.testing.assert_close(
+                view("d_part")[layer].sum(0), out.float(), atol=1e-2, rtol=1e-2
+            )
+            h = (inputs["h_mid"][layer] + out).bfloat16()
+            torch.testing.assert_close(view("h_in")[layer + 1], h.float(), atol=2e-2, rtol=1e-2)
+    if op == "lmhead":
+        x = inputs["h_in"][-1].bfloat16()
+        expected = F.linear(rms_norm(x, w.final_norm, eps), w.lm_head).float()
+        torch.testing.assert_close(runner.logits, expected, atol=2e-2, rtol=1e-2)
+
+
+def test_oproj_instruction(weights):
+    """o_proj combines KV-split partials: split s carries weight 2^m_s and sum l_s."""
+    torch.manual_seed(1)
+    runner = mk.QwenMegakernel(weights, MAX_LEN, ops=(mk.OPROJ,))
+    o = torch.randn(runner.values("attn_o").shape, device="cuda")  # (L, group, split, head, d)
+    m = torch.randn(runner.values("attn_ml").shape[:-1], device="cuda") * 3  # (L, grp, head, sp)
+    den = torch.rand(m.shape, device="cuda") + 0.5
+    runner.set_values("attn_o", o)
+    runner.set_values("attn_ml", torch.stack((m, den), -1))
+    m, den = m.transpose(2, 3), den.transpose(2, 3)  # (L, group, split, head) like o
+    runner.step_info.copy_(torch.tensor([0, 100], dtype=torch.int32))
+    shape = cache_shape(weights.config)
+    runner.launch(*[torch.zeros(shape, device="cuda", dtype=torch.bfloat16) for _ in "kv"])
+    torch.cuda.synchronize()
+    scale = torch.exp2(m - m.amax(2, keepdim=True))
+    attn = (o * scale[..., None]).sum(2) / (den * scale).sum(2)[..., None]
+    attn = attn.reshape(weights.config.num_layers, -1).bfloat16()
+    expected = torch.einsum("lk,lnk->ln", attn.float(), weights.o_proj.float())
+    torch.testing.assert_close(runner.values("o_part").sum(1), expected, atol=2e-2, rtol=1e-2)
+
+
+@pytest.mark.parametrize(
+    "ctx, max_len, schedule, splits",
+    [
+        (127, 256, "static", 16),
+        (127, 256, "atomic", 16),
+        (1500, 1536, "static", 19),
+    ],
+)
+def test_decode_steps(weights, ctx, max_len, schedule, splits):
+    """Test teacher-forced decode steps under both schedules against an fp32 oracle.
+
+    Context 127 crosses a KV-block boundary at position 128. Context 1500 gives each split
+    two blocks with a non-power-of-two split count. Logits and new K/V rows stay within the
+    bf16 reference's error budget. Pick the oracle's token when its lead exceeds 0.5, write
+    only cache row pos, mask NaN-poisoned unused rows, and repeat launches bit for bit.
+    """
+    runner = mk.QwenMegakernel(weights, max_len, schedule=schedule, splits=splits)
+    caches, token, pos = make_decode_state(weights, ctx, max_len, seed=ctx)
+    for cache in caches:
+        cache[:, :, pos:] = float("nan")
+    ours, theirs, oracle = ([c.clone() for c in caches] for _ in range(3))
+    errors, ref_errors = [], []
+    for step in range(3):
+        before = [c.clone() for c in ours]
+        logits = runner(weights, token, pos + step, *ours)
+        again = runner(weights, token, pos + step, *[c.clone() for c in before])
+        assert torch.equal(logits, again)
+        for cache, old in zip(ours, before):
+            keep = torch.ones(max_len, dtype=torch.bool, device="cuda")
+            keep[pos + step] = False
+            assert torch.equal(cache[:, :, keep].isnan(), old[:, :, keep].isnan())
+            torch.testing.assert_close(cache[:, :, keep], old[:, :, keep], equal_nan=True)
+        ref = decode_step_ref(weights, token, pos + step, *theirs)
+        high = forward_tokens(weights, token.reshape(1), pos + step, *oracle, dtype=torch.float32)
+        metrics = compare_logits(logits, ref, high)
+        assert torch.isfinite(logits).all()
+        # Single steps differ by bf16 noise accumulated over all layers; bound the max error
+        # per step loosely and the RMS error over the steps.
+        assert metrics["test_fp32_max_err"] <= 3 * metrics["bf16_fp32_max_err"], metrics
+        top2 = high.topk(2).values
+        if top2[0] - top2[1] > 0.5:
+            assert logits.argmax() == high.argmax(), metrics
+        errors.append(metrics["test_fp32_rms_err"])
+        ref_errors.append(metrics["bf16_fp32_rms_err"])
+        for mine, other, exact in zip(ours, theirs, oracle):  # the new K/V rows
+            row, ref_row, exact_row = (c[:, :, pos + step].float() for c in (mine, other, exact))
+            assert (row - exact_row).norm() <= 2 * (ref_row - exact_row).norm()
+        token = high.argmax()
+        for cache, source in zip((*ours, *theirs), (*oracle, *oracle)):
+            cache[:, :, pos + step] = source[:, :, pos + step].bfloat16()  # same inputs next step
+    assert sum(errors) <= 2 * sum(ref_errors), (errors, ref_errors)
+    assert runner.state.tolist() == [6, 0]  # one epoch per launch
+
+
+def random_weights(config: QwenConfig, seed: int = 0) -> QwenWeights:
+    """bf16 weights of ``config``'s shapes: N(0, 1/fan_in) projections, norms near 1."""
+    generator = torch.Generator(device="cuda").manual_seed(seed)
+    q, kv, d = config.num_q_heads, config.num_kv_heads, config.head_dim
+    h, inter = config.hidden_size, config.intermediate_size
+    shapes = {
+        "input_ln": (h,), "post_ln": (h,), "q_norm": (d,), "k_norm": (d,),
+        "q_proj": (q * d, h), "k_proj": (kv * d, h), "v_proj": (kv * d, h),
+        "o_proj": (h, q * d), "gate": (inter, h), "up": (inter, h), "down": (h, inter),
+    }  # fmt: skip
+    assert set(shapes) == set(LAYER_TENSORS)
+
+    def tensor(*shape, norm=False):
+        x = torch.randn(shape, device="cuda", generator=generator)
+        return (1 + 0.1 * x if norm else x * shape[-1] ** -0.5).bfloat16()
+
+    layers = config.num_layers
+    return QwenWeights(
+        embed=torch.randn(config.vocab_size, h, device="cuda", generator=generator).bfloat16(),
+        final_norm=tensor(h, norm=True),
+        config=config,
+        **{name: tensor(layers, *shape, norm=len(shape) == 1) for name, shape in shapes.items()},
+    )
+
+
+def test_odd_gqa_group_random_weights():
+    """A GQA group of 3 (like Qwen3-14B's 5) serves one q head per attention row; its o_proj
+    splits hold 6 heads, so the combine runs a full and a partial pass. No checkpoint needed."""
+    if not torch.cuda.is_available() or torch.cuda.get_device_capability()[0] != 10:
+        pytest.skip("the megakernel requires an SM100-family GPU")
+    config = QwenConfig(
+        hidden_size=1024, num_layers=2, num_q_heads=24, num_kv_heads=8,
+        intermediate_size=2048, vocab_size=4096,
+    )  # fmt: skip
+    weights = random_weights(config)
+    runner = mk.QwenMegakernel(weights, MAX_LEN)
+    assert (runner.op.per_row, runner.op.heads_per_split) == (1, 6)
+    caches, token, pos = make_decode_state(weights, 150, MAX_LEN, seed=3)
+    ours, theirs, exact = ([c.clone() for c in caches] for _ in range(3))
+    logits = runner(weights, token, pos, *ours)
+    ref = decode_step_ref(weights, token, pos, *theirs)
+    high = forward_tokens(weights, token.reshape(1), pos, *exact, dtype=torch.float32)
+    metrics = compare_logits(logits, ref, high)
+    assert metrics["passed"], metrics
+    for mine, oracle in zip(ours, exact):
+        torch.testing.assert_close(mine[:, :, pos], oracle[:, :, pos], atol=0.05, rtol=0.02)
+
+
+def test_moved_roles_match_defaults(weights_0_6b):
+    """The roles index their own threads: moving compute off warp 0 changes no bit."""
+    moved = {"load": RoleConfig(0), "compute": RoleConfig(range(1, 1 + mk.COMPUTE_WARPS))}
+    caches, token, pos = make_decode_state(weights_0_6b, 100, MAX_LEN, seed=0)
+    ours, theirs = [c.clone() for c in caches], [c.clone() for c in caches]
+    logits = mk.QwenMegakernel(weights_0_6b, MAX_LEN, roles=moved)(weights_0_6b, token, pos, *ours)
+    expected = mk.QwenMegakernel(weights_0_6b, MAX_LEN)(weights_0_6b, token, pos, *theirs)
+    assert torch.equal(logits, expected)
+    for mine, other in zip(ours, theirs):  # rows past pos are uninitialized
+        assert torch.equal(mine[:, :, : pos + 1], other[:, :, : pos + 1])
+
+
+def test_globaltimer_trace(weights_0_6b, tmp_path):
+    """Tracing preserves logits and records every table row's load and compute ranges.
+
+    Ranges carry row IDs, each phase has a span, and the trace links rows across CTAs.
+    """
+    caches, token, pos = make_decode_state(weights_0_6b, 100, MAX_LEN, seed=0)
+    ours, theirs = [c.clone() for c in caches], [c.clone() for c in caches]
+    runner = mk.QwenMegakernel(weights_0_6b, MAX_LEN, trace="globaltimer")
+    with mk_trace.trace_session(runner, trace_path=str(tmp_path / "step.pftrace")) as session:
+        logits = runner(weights_0_6b, token, pos, *ours)
+    expected = mk.QwenMegakernel(weights_0_6b, MAX_LEN)(weights_0_6b, token, pos, *theirs)
+    assert torch.equal(logits, expected)
+    rows = [r for r, words in enumerate(runner.table.tolist()) if words[0] >= 0]
+    for role in ("compute", "load"):
+        ranges = [e for e in session.ranges if e.name == role]
+        assert sorted(e.payload for e in ranges) == rows
+    computed = work_item_ranges(session.ranges, "compute")
+    cta = {row: e.cta[0] for row, e in computed.items()}
+    ctas = runner.max_ctas
+    assert all(cta[row] == row % ctas for row in rows)  # the static [slot][cta] layout
+    spans = mk_trace.phase_spans(session.ranges, runner.table)
+    assert set(spans) == set(mk.OP_NAMES) and all(v > 0 for v in spans.values())
+    assert set(mk_trace.input_waits(session.ranges, runner.table)) == set(mk.OP_NAMES)
+    slices = read_slices(tmp_path / "step.pftrace")
+    flows = [flow for item in slices for flow in item.flows_out]
+    # Layer 0's QKV rows wait on nothing.
+    assert len(flows) >= len(rows) - runner.op.qkv_rows // mk.ROWS
+    assert {item.name for item in slices if item.track == "compute"} >= set(mk.OP_NAMES)
+
+
+def test_trace_analysis_on_synthetic_rows():
+    """Phase spans run from the producer phase's last row (QKV: the previous layer's down; the
+    LM head: the last layer's) to the phase's last row; input waits from a row's start to its
+    first poll's end; arrows leave each input group's last-finishing producer row."""
+    kernel = mk.QwenDecodeMegakernel()
+    layers = kernel.layers
+    rows = [
+        [mk.DOWN, 0, 0, 0],
+        [mk.QKV, 1, 0, 0],  # q head 0: kv group 0
+        [mk.QKV, 1, 1, 0],  # also q head 0
+        [mk.ATTN, 1, 0, 0],
+        [mk.DOWN, layers - 1, 0, 0],
+        [mk.LMHEAD, layers, 0, 8],
+    ]
+    table = torch.tensor([words + [i] for i, words in enumerate(rows)])
+    done = [100, 150, 140, 200, 250, 300]
+    events = [Range("compute", d - 10, d, (0,), payload=row) for row, d in enumerate(done)]
+    events.append(Range("poll", 140, 144, (0,), payload=1))  # QKV row 1: ready at 144
+    events.append(Range("poll", 144, 148, (0,), payload=1))  # a later poll does not count
+    spans = mk_trace.phase_spans(events, table)
+    assert spans == {"QKV": 0.05, "ATTN": 0.05, "LMHEAD": 0.05}
+    assert mk_trace.input_waits(events, table) == {"QKV": 0.004}
+    edges = mk_trace.input_edges(kernel, table.tolist(), dict(enumerate(done)))
+    assert edges == {
+        ("DOWN", "QKV"): [(0, 1), (0, 2)],
+        ("QKV", "ATTN"): [(1, 3)],  # row 1 finished after row 2
+        ("DOWN", "LMHEAD"): [(4, 5)],
+    }
+
+
+@pytest.mark.parametrize("warps", [range(4), [range(8), range(9, 17)]], ids=["4", "2x8"])
+def test_compute_size_is_fixed(warps):
+    with pytest.raises(ProtocolError, match="one instance of 8 warps"):
+        mk.QwenDecodeMegakernel(roles={"compute": RoleConfig(warps)})

@@ -793,6 +793,8 @@ _REQUEST: ContextVar[_RequestScope | None] = ContextVar(
 #: What the request names for the snapshots that it opens, so the store thread can say whose snapshot
 #: keeps the WAL from resetting (``connection.pinned_read``). A fixed label such as a tool's name.
 _HOLDER: ContextVar[str] = ContextVar("vault_store_snapshot_holder", default="unnamed")
+#: The scope that ``pinned`` set: a derivation that answers for store-owned binaries from that snapshot's records.
+_PINNED: ContextVar[_RequestScope | None] = ContextVar("vault_store_pinned_snapshot", default=None)
 # This stack identifies borrowed read connections without treating writer-side derivation as a read.
 _SNAPSHOTS: ContextVar[tuple[StoreSnapshot, ...]] = ContextVar("vault_store_snapshots", default=())
 
@@ -859,6 +861,31 @@ def request_snapshot(
         yield
 
 
+@contextmanager
+def pinned(vault_root: Path, view: StoreSnapshot) -> Iterator[None]:
+    """Make every ``snapshot`` call on this thread for this vault join ``view``, which the caller holds open.
+
+    A background reader that derives facts from one snapshot (``media_bindings``) reads each page that the
+    store owns through the byte chokepoints, which open their own snapshot otherwise and could read a later
+    commit than the one it follows.
+    """
+    scope = _RequestScope(Path(vault_root), threading.get_ident(), view)
+    token, marked = _REQUEST.set(scope), _PINNED.set(scope)
+    try:
+        yield
+    finally:
+        _PINNED.reset(marked)
+        _REQUEST.reset(token)
+
+
+def pinned_view(vault_root: Path) -> StoreSnapshot | None:
+    """The snapshot that ``pinned`` binds on this thread for this vault, or None; a request's own scope is not one."""
+    scope = _PINNED.get()
+    if scope is None or scope.thread != threading.get_ident() or scope.root != Path(vault_root):
+        return None
+    return scope.view
+
+
 def _caught_up(root: Path, scope: ExitStack, catch_up: bool) -> tuple[StoreSnapshot, bool]:
     """The request's snapshot, opened once the writes acknowledged before it are derived, and
     whether intents at or below its first revision were still pending when it stopped waiting.
@@ -902,7 +929,7 @@ def _caught_up(root: Path, scope: ExitStack, catch_up: bool) -> tuple[StoreSnaps
 
 
 @contextmanager
-def snapshot(vault_root: Path, *, join_request: bool = True) -> Iterator[StoreSnapshot]:
+def snapshot(vault_root: Path, *, join_request: bool = True, holder: str | None = None) -> Iterator[StoreSnapshot]:
     """Open one consistent view of a store-mode vault's store.
 
     The first read pins the WAL snapshot, so ``revision`` is the revision that every later read
@@ -914,6 +941,7 @@ def snapshot(vault_root: Path, *, join_request: bool = True) -> Iterator[StoreSn
     Inside ``request_snapshot`` on the same thread and vault, the request's own view is returned.
     A worker with inherited context must see that revision too, or refuse so the caller can retry the request.
     Under a mutation guard, ``join_request=False`` reads commits made after request preflight.
+    ``holder`` names a reader outside any request (a fixed label) for the WAL bound, as ``request_snapshot`` does.
     """
     root = Path(vault_root)
     scope = _REQUEST.get() if join_request else None
@@ -925,7 +953,7 @@ def snapshot(vault_root: Path, *, join_request: bool = True) -> Iterator[StoreSn
     # never takes the lease, so page reads also serve a store that its writer has not migrated yet.
     oldest = schema.VAULT_STORE_READ_SCHEMA_VERSION
     with (
-        connection.pinned_read(path, _HOLDER.get()),
+        connection.pinned_read(path, holder or _HOLDER.get()),
         connection.store_reader(path, runtime.reader_pool(root, path), oldest=oldest) as reader,
     ):
         reader.execute("BEGIN")

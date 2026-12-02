@@ -1,18 +1,36 @@
 """The skills the CLI's wheel ships (`share/probe-research/skills`, pyproject's shared-data): where they are,
-and each install profile's list (`profiles.json`). Stdlib only."""
+each install profile's list (`profiles.json`), and each listed skill's name and description. Stdlib only."""
 
 from __future__ import annotations
 
 import json
+import logging
+import re
 import site
 import sys
 import sysconfig
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
+
+from probe.foundation.skills.skills import split_front_matter
 
 #: The one list of which skills each profile has (`agent/skills/profiles.json`).
 PROFILES_FILE = "profiles.json"
 #: A skill every shipped folder holds: how a candidate folder is told from an empty one.
 PROBE_SKILL = "track-work"
+#: A skill's main file.
+SKILL_FILE = "SKILL.md"
+#: A skill folder name: a slug, so a profile entry can never name a path.
+SKILL_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+
+
+@dataclass(frozen=True)
+class Skill:
+    """One shipped skill, as a prompt lists it."""
+
+    name: str
+    description: str
 
 
 def find_shipped_skills() -> Path | None:
@@ -34,3 +52,61 @@ def load_profile_skills(name: str, root: Path | None = None) -> tuple[str, ...]:
     except (OSError, ValueError, AttributeError):
         return ()
     return tuple(slug for slug in listed if isinstance(slug, str)) if isinstance(listed, list) else ()
+
+
+def get_description(front_matter: str) -> str:
+    """The front matter's top-level `description:`, unquoted, a folded block (`>`/`|`) joined to
+    one line; "" without one."""
+    lines = front_matter.splitlines()
+    for at, line in enumerate(lines):
+        key, sep, value = line.partition(":")
+        if not sep or key != "description":
+            continue
+        value = value.strip()
+        if value[:1] in (">", "|"):
+            block = []
+            for follow in lines[at + 1 :]:
+                if follow.strip() and not follow[:1].isspace():
+                    break
+                block.append(follow.strip())
+            return " ".join(part for part in block if part)
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        return value
+    return ""
+
+
+def load_skill_file(root: Path, name: str) -> str:
+    """`root/<name>/SKILL.md`'s text. Raises OSError/ValueError for a missing or non-UTF-8 file, or
+    one that resolves outside `root` (a symlink out); RuntimeError for a symlink loop before 3.13."""
+    path = (root / name / SKILL_FILE).resolve()
+    if not path.is_relative_to(root.resolve()):
+        raise ValueError("resolves outside the skills folder")
+    return path.read_text(encoding="utf-8")
+
+
+def _log_skip(name: str, why: str) -> None:
+    logging.getLogger(__name__).warning("skill %s left out of the list: %s", name, why)
+
+
+def list_profile_skills(profile: str, root: Path | None, *, read: Callable[[str], str] | None = None,
+                        on_skip: Callable[[str, str], None] = _log_skip) -> tuple[Skill, ...]:
+    """`profile`'s skills under `root` with their descriptions, in the profile's order. A skill whose
+    SKILL.md cannot be read (`read(name)`; default `load_skill_file`) or has no description is left
+    out and passed to `on_skip(name, why)`. Never raises; () without a `root`."""
+    if root is None:
+        return ()
+    found: list[Skill] = []
+    for name in load_profile_skills(profile, root):
+        try:
+            if not SKILL_NAME.fullmatch(name):
+                raise ValueError("not a skill folder name")
+            text = read(name) if read is not None else load_skill_file(root, name)
+            description = get_description(split_front_matter(text)[0])
+            if not description:
+                raise ValueError("no front-matter description to list it by")
+        except (OSError, ValueError, RuntimeError) as exc:  # RuntimeError: a symlink loop, Python < 3.13
+            on_skip(name, str(exc))
+            continue
+        found.append(Skill(name, description))
+    return tuple(found)

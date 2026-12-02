@@ -8,12 +8,18 @@ from pathlib import Path
 from skylos.rules.quality.standards import security_cwe_entries
 from skylos.visitors.languages.csharp import models
 from skylos.visitors.languages.csharp._lex import (
+    _METHOD_RE,
     _TOKEN_RE,
+    _argument_spans,
     _RawTokenMatch,
     mask_comments_and_strings,
     matching_brace,
 )
 from skylos.visitors.languages.csharp.models import Rule
+from skylos.visitors.languages.csharp.route_project import (
+    RouteFileFacts,
+    local_route_facts,
+)
 
 _ASSIGN_RE = re.compile(
     r"\b(?:(?P<decl_type>[\w.:<>\[\],?]+)\s+)?"
@@ -31,14 +37,6 @@ _FOREACH_RE = re.compile(
     r"^foreach\s*\(\s*(?:var|[\w.<>\[\],?]+)\s+@?(?P<name>[A-Za-z_]\w*)\s+in\s+(?P<source>.+)\)",
     re.DOTALL,
 )
-_METHOD_RE = re.compile(
-    r"(?m)(?:^|(?<=[;{}]))\s*(?P<attrs>(?:\[[^\]\n]+\]\s*)*)"
-    r"(?P<mods>(?:(?:public|private|protected|internal|static|async|virtual|override|sealed|abstract|extern|partial|unsafe|new)\s+)*)"
-    r"(?P<rtype>(?:[A-Za-z_][\w.<>\[\],?]*\s+)+)"
-    r"(?P<name>[A-Za-z_]\w*)\s*(?:<[^;{}()]+>)?\s*"
-    r"\((?P<params>(?:[^;{}()]|\([^;{}()]*\))*)\)\s*"
-    r"(?:where\s+[^{=>]+)?(?P<opener>\{|=>)"
-)
 _CONSTRUCTOR_RE = re.compile(
     r"(?m)(?:^|(?<=[;{}]))\s*(?P<attrs>(?:\[[^\]\n]+\]\s*)*)"
     r"(?P<mods>(?:(?:public|private|protected|internal|static|extern|unsafe)\s+)*)"
@@ -55,9 +53,6 @@ _MEMBER_DECL_RE = re.compile(
     r"(?P<mods>(?:(?:public|private|protected|internal|static|readonly|const|volatile|new|required|virtual|override|abstract|sealed|unsafe|extern)\s+)*)"
     r"(?P<type>[A-Za-z_][\w.:]*(?:\s*<[^;{}()=]*>)?(?:\s*\[\s*\])*\??)\s+"
     r"@?(?P<name>[A-Za-z_]\w*)\s*(?P<tail>(?:=(?!=)|=>|,)[\s\S]*)?$"
-)
-_MAP_CALL_RE = re.compile(
-    r"\.\s*Map(?:Get|Post|Put|Delete|Patch|Methods|Fallback)\s*(?:<[^;{}()]*>)?\s*\("
 )
 _CALL_NAME_RE = re.compile(r"(?P<name>[A-Za-z_]\w*)\s*(?:<[^;{}()]*>)?\s*\(")
 _MODIFIERS = frozenset(
@@ -417,8 +412,10 @@ class _Collector:
         ]
 
 
-def scan_danger(file_path: str, source: str) -> list[dict]:
-    context = _file_context(source)
+def scan_danger(
+    file_path: str, source: str, *, route_facts: RouteFileFacts | None = None
+) -> list[dict]:
+    context = _file_context(source, route_facts)
     extra: dict[int, dict[str, set[str]]] = {}
     collector = _Collector(file_path)
     for _ in range(_MAX_ROUNDS):
@@ -435,10 +432,11 @@ def scan_danger(file_path: str, source: str) -> list[dict]:
         if not changed:
             break
     _scan_file_patterns(context, collector)
+    _scan_xml_policies(context, collector)
     return collector.findings()
 
 
-def _file_context(source: str) -> _FileContext:
+def _file_context(source: str, route_facts: RouteFileFacts | None = None) -> _FileContext:
     masked = mask_comments_and_strings(source)
     classes = _classes(masked)
     classes_by_name: dict[str, _ClassInfo] = {}
@@ -453,19 +451,17 @@ def _file_context(source: str) -> _FileContext:
                 scope.owner.proof_types.setdefault(param.name, set()).add(
                     param.raw_type
                 )
-    handlers: set[tuple[str | None, str]] = set()
-    scopes.extend(_minimal_api_scopes(source, masked, classes, handlers))
+    if route_facts is None or not route_facts.matches(source):
+        route_facts = local_route_facts(masked)
+    for start, end in route_facts.lambdas:
+        scope = _lambda_scope(source, masked, start, end, classes)
+        if scope is not None:
+            scopes.append(scope)
     for scope in scopes:
-        if scope.kind != "method":
-            continue
-        for qualifier, name in handlers:
-            if scope.name == name and (
-                qualifier is None
-                or (scope.owner is not None and scope.owner.name == qualifier)
-            ):
-                scope.entry = True
-        if not scope.entry:
-            scope.entry = _is_entry_method(scope)
+        if scope.kind in {"method", "local"}:
+            scope.entry = (
+                scope.body_offset in route_facts.method_offsets or _is_entry_method(scope)
+            )
     scopes.append(
         _Scope(
             body=_blank_spans(source, spans),
@@ -768,43 +764,25 @@ def _scope_span(masked: str, match: re.Match[str]) -> tuple[int, int] | None:
     return expression_start, expression_end + 1
 
 
-def _minimal_api_scopes(
-    source: str,
-    masked: str,
-    classes: list[_ClassInfo],
-    handlers: set[tuple[str | None, str]],
-) -> list[_Scope]:
-    scopes: list[_Scope] = []
-    for match in _MAP_CALL_RE.finditer(masked):
-        open_paren = match.end() - 1
-        close_paren = _matching_paren(masked, open_paren)
-        if close_paren < 0:
-            continue
-        pieces = _argument_spans(masked, open_paren + 1, close_paren)
-        if len(pieces) < 2:
-            continue
-        start, end = pieces[-1]
-        handler = masked[start:end]
-        group = re.fullmatch(
-            r"\s*(?:(?P<cls>[A-Za-z_]\w*)\s*\.\s*)?(?P<name>[A-Za-z_]\w*)\s*", handler
-        )
-        if group:
-            handlers.add((group.group("cls"), group.group("name")))
-            continue
-        scope = _lambda_scope(source, masked, start, end, classes)
-        if scope is not None:
-            scopes.append(scope)
-    return scopes
-
-
 def _lambda_scope(
     source: str, masked: str, start: int, end: int, classes: list[_ClassInfo]
 ) -> _Scope | None:
+    # A delegate cast can wrap the entire lambda, e.g. (Func<string>)(() => value).
+    cast = re.match(
+        r"\s*\(\s*(?:(?:global::)?System\.)?(?:Func|Action)\s*(?:<[\w.,?<>\[\]:\s]+>)?\s*\)\s*(?=\()",
+        masked[start:end],
+    )
+    if cast:
+        opening = start + cast.end()
+        close = _matching_paren(masked, opening)
+        if close == -1 or close >= end or masked[close + 1 : end].strip():
+            return None
+        start, end = opening + 1, close
     text = masked[start:end]
     arrow = _top_level_arrow(text)
     if arrow < 0:
         return None
-    head = re.sub(r"\[[^\]]*\]", " ", text[:arrow])
+    head = re.sub(r"^\s*(?:\[[^\]]*\]\s*)*", "", text[:arrow])
     head = re.sub(r"\b(?:static|async)\b", " ", head).strip()
     if not (head.startswith("(") and head.endswith(")")):
         return None
@@ -2875,6 +2853,242 @@ def _expression_end(masked: str, start: int) -> int:
     return len(masked)
 
 
+_XML_READER_CREATE = re.compile(
+    rf"(?<![\w.])(?P<owner>{_PROVIDER_TYPE_TEXT})\s*\.\s*Create\s*\("
+)
+_XML_CONSTRUCTION = re.compile(
+    rf"new(?:(?:\s+(?P<type>{_PROVIDER_TYPE_TEXT}))|(?=\s*\())\s*"
+    r"(?:\(\s*\)\s*)?(?:\{(?P<initializer>[\s\S]*)\})?"
+)
+_XML_ASSIGNMENT = re.compile(
+    rf"(?:(?:using|await)\s+)*(?:(?P<type>{_PROVIDER_TYPE_TEXT})\s+)?"
+    r"(?P<name>@?[A-Za-z_]\w*)(?:\s*\.\s*(?P<member>DtdProcessing|XmlResolver))?"
+    r"\s*=\s*(?P<value>[\s\S]+)"
+)
+_XML_PARSE = re.compile(rf"(?P<type>{_PROVIDER_TYPE_TEXT})\s*\.\s*Parse")
+_XML_IDENTIFIER = re.compile(r"@?[A-Za-z_]\w*")
+
+
+@dataclass
+class _XmlPolicyState:
+    locals: dict[str, int] = field(default_factory=dict)
+    settings: dict[int, tuple[bool, bool]] = field(default_factory=dict)
+    conditions: dict[str, bool] = field(default_factory=dict)
+
+    def copy(self):
+        return _XmlPolicyState(
+            self.locals.copy(), self.settings.copy(), self.conditions.copy()
+        )
+
+
+def _scan_xml_policies(context: _FileContext, collector: _Collector) -> None:
+    if "XmlReader" not in context.masked or "XmlReaderSettings" not in context.masked:
+        return
+    from .bindings import ReferenceContext
+    from .core import _namespace_ranges, _type_ranges
+
+    namespaces = _namespace_ranges(context.masked)
+    references = ReferenceContext(
+        context.masked, _type_ranges(context.masked, namespaces), namespaces
+    )
+
+    def native(spelling, name, offset, *, value_position=False):
+        spelling = _compact_name(spelling)
+        references.record("xml", offset, spelling=spelling)
+        facts = references.destination.pop("xml")[0]
+        native_name = f"System.Xml.{name}"
+        if native_name in context.project_types:
+            return False
+        if spelling.startswith("global::"):
+            return spelling.removeprefix("global::") == native_name
+        if value_position and facts["receiver_shadowed"]:
+            return False
+        root, dot, tail = spelling.partition(".")
+        if root in facts["aliases"]:
+            return facts["aliases"][root] + dot + tail == native_name
+        if "." in spelling:
+            return spelling == native_name
+        return (
+            spelling == name
+            and name not in context.classes_by_name
+            and ("System.Xml" in facts["usings"] or facts["namespace"] == "System.Xml")
+        )
+
+    def property_value(name, value, offset):
+        value = value.strip()
+        if name == "DtdProcessing":
+            member = _XML_PARSE.fullmatch(value)
+            return bool(
+                member and native(member["type"], name, offset, value_position=True)
+            )
+        created = _XML_CONSTRUCTION.fullmatch(value)
+        return bool(
+            created
+            and created["type"]
+            and native(created["type"], "XmlUrlResolver", offset)
+        )
+
+    def policy_value(value, state, offset, declared_type=None):
+        value = value.strip()
+        if _XML_IDENTIFIER.fullmatch(value):
+            return state.settings.get(state.locals.get(value.removeprefix("@")))
+        created = _XML_CONSTRUCTION.fullmatch(value)
+        if not created:
+            return None
+        settings_type = created["type"] or declared_type
+        if not settings_type or not native(settings_type, "XmlReaderSettings", offset):
+            return None
+        fields = {}
+        initializer = created["initializer"] or ""
+        for left, right in _argument_spans(initializer, 0, len(initializer)):
+            key, equals, item = initializer[left:right].partition("=")
+            if equals and key.strip() in {"DtdProcessing", "XmlResolver"}:
+                fields[key.strip()] = property_value(key.strip(), item, offset)
+        return fields.get("DtdProcessing", False), fields.get("XmlResolver", False)
+
+    def used_by_reader(code, state, offset, scope, body):
+        native_call = False
+        for call in _XML_READER_CREATE.finditer(code):
+            prefix = code[: call.start()]
+            if "=>" in prefix or not native(
+                call["owner"], "XmlReader", offset + call.start(), value_position=True
+            ):
+                continue
+            native_call = True
+            start = call.end()
+            close = _matching_paren(code, start - 1)
+            if close < 0:
+                continue
+            settings = None
+            for index, (left, right) in enumerate(_argument_spans(code, start, close)):
+                argument = code[left:right].strip()
+                named = re.match(r"(?P<name>[A-Za-z_]\w*)\s*:(?!:)", argument)
+                if named and named["name"] == "settings":
+                    settings = argument[named.end() :]
+                    break
+                if index == 1 and not named:
+                    settings = argument
+            if settings and policy_value(settings, state, offset + start) == (
+                True,
+                True,
+            ):
+                collector.add(
+                    models.XML_READER_POLICY,
+                    scope.start_line
+                    + body.count("\n", 0, offset - scope.body_offset + call.start()),
+                )
+        return native_call
+
+    def invalidate_used_settings(code, state):
+        for name in _XML_IDENTIFIER.findall(code):
+            state.settings.pop(state.locals.get(name.removeprefix("@")), None)
+            if "(" in code:
+                state.conditions.pop(name, None)
+
+    def update(code, state, offset, native_call):
+        assignment = _XML_ASSIGNMENT.fullmatch(code.strip().removesuffix(";").rstrip())
+        if not assignment:
+            # Arbitrary calls taking settings by reference may replace or
+            # change the object. The native reader snapshots the input policy.
+            if not native_call:
+                invalidate_used_settings(code, state)
+            return
+        name = assignment["name"].removeprefix("@")
+        value = assignment["value"].strip()
+        member = assignment["member"]
+        if member:
+            identity = state.locals.get(name)
+            if identity in state.settings:
+                dtd, resolver = state.settings[identity]
+                flag = property_value(member, value, offset)
+                state.settings[identity] = (
+                    (flag, resolver) if member == "DtdProcessing" else (dtd, flag)
+                )
+            return
+        state.conditions.pop(name, None)
+        identity = state.locals.get(value.removeprefix("@"))
+        if identity is not None:
+            state.locals[name] = identity
+            return
+        state.locals.pop(name, None)
+        policy = policy_value(value, state, offset, assignment["type"])
+        if policy is not None:
+            state.locals[name] = offset
+            state.settings[offset] = policy
+        elif not native_call:
+            invalidate_used_settings(value, state)
+
+    def walk(statement, states, scope, body):
+        if statement is None or not states:
+            return states
+        if statement.kind == "block":
+            for child in statement.parts:
+                states = walk(child, states, scope, body)
+            return states
+        if statement.kind == "if":
+            left = body.find("(", statement.start, statement.end)
+            right = _matching_paren(body, left)
+            condition = body[left + 1 : right].strip()
+            identifier = re.fullmatch(
+                r"(?P<negated>!\s*)?(?P<name>[A-Za-z_]\w*)", condition
+            )
+            outcomes = []
+            for outcome, part in zip((True, False), statement.parts):
+                group = []
+                for state in states:
+                    if condition in {"true", "false"} and outcome != (
+                        condition == "true"
+                    ):
+                        continue
+                    branch = state.copy()
+                    if "(" in condition:
+                        invalidate_used_settings(condition, branch)
+                    if identifier and condition not in {"true", "false"}:
+                        name = identifier["name"]
+                        required = outcome != bool(identifier["negated"])
+                        if (
+                            name in state.conditions
+                            and state.conditions[name] != required
+                        ):
+                            continue
+                        branch.conditions[name] = required
+                    group.append(branch)
+                outcomes.extend(walk(part, group, scope, body))
+            return outcomes[:32]
+        if statement.kind == "wrapper" and statement.parts:
+            part = statement.parts[0]
+            header = body[statement.start : part.start]
+            if header.startswith("using"):
+                offset = scope.body_offset + statement.start
+                for state in states:
+                    if not used_by_reader(header, state, offset, scope, body):
+                        invalidate_used_settings(header, state)
+                return walk(part, states, scope, body)
+        if statement.kind in {"loop", "switch", "try", "wrapper"}:
+            # A later use requires an effective policy on a modeled path.
+            # Drop surrounding facts across constructs with unknown writes.
+            return [_XmlPolicyState() for _ in states]
+        if statement.kind in {"simple", "exit"}:
+            code = body[statement.start : statement.end]
+            offset = scope.body_offset + statement.start
+            for state in states:
+                native_call = used_by_reader(code, state, offset, scope, body)
+                update(code, state, offset, native_call)
+            if statement.kind == "exit":
+                return []
+        return states
+
+    for scope in context.scopes:
+        if "Create" not in scope.body or "DtdProcessing" not in scope.body:
+            continue
+        body = mask_comments_and_strings(scope.body)
+        states = [_XmlPolicyState()]
+        for statement in _parse_block(body, 0, len(body)):
+            states = walk(statement, states, scope, body)
+            if not states:
+                break
+
+
 def _scan_file_patterns(context: _FileContext, collector: _Collector) -> None:
     masked = context.masked
     source = context.source
@@ -3030,23 +3244,6 @@ def _arguments_at(statement: str, code: str, open_paren: int) -> list[str]:
     if close_paren < 0:
         return []
     return _split_arguments(statement, code, open_paren + 1, close_paren)
-
-
-def _argument_spans(masked: str, start: int, end: int) -> list[tuple[int, int]]:
-    spans: list[tuple[int, int]] = []
-    depth = 0
-    begin = start
-    for index in range(start, end):
-        char = masked[index]
-        if char in "([{":
-            depth += 1
-        elif char in ")]}":
-            depth -= 1
-        elif char == "," and depth == 0:
-            spans.append((begin, index))
-            begin = index + 1
-    spans.append((begin, end))
-    return spans
 
 
 def _matching_paren(code: str, open_paren: int) -> int:

@@ -805,10 +805,15 @@ fn prepare_pending_entity_update(
     let reused = context
         .spec_decode_stats
         .with_mmap_project(context.mmap_project_id, || {
-            context
-                .parser
-                .next_specs
-                .find_reusable_dynamic_config_update(&envelope, context.parser.current_specs)
+            let name = InternedString::from_string(envelope.name.clone());
+            reusable_spec(
+                &name,
+                InternedStore::try_get_preloaded_dynamic_config(&name),
+                &context.parser.current_specs.dynamic_configs,
+                &envelope.checksum,
+                envelope.data.as_deref(),
+            )
+            .map(|spec| (name, spec))
         })
         .filter(|(name, _)| complete(name));
     // Hydrated sidecars decode as marker=false after their metadata is
@@ -833,7 +838,7 @@ fn prepare_pending_entity_update(
                     })) =>
         {
             let spec_pointer = if context.preserve_session_update_mode {
-                // mmap specs omit this response metadata. Read only the mode so
+                // The incoming mode overrides the archive. Read only that field so
                 // matching values and rules can still bypass full decoding.
                 let mode = match validate_envelope_data("DynamicConfig", envelope.data.as_deref())
                     .and_then(|data| {
@@ -954,8 +959,9 @@ fn prepare_pending_entity_update(
                     .spec_decode_stats
                     .with_mmap_project(context.mmap_project_id, || {
                         let current = context.parser.current_specs.dynamic_configs.get(&name)?;
-                        if current.view().checksum().map(|value| value.as_str())
-                            != Some(envelope.checksum.as_str())
+                        if current.view().served_version() != spec.served_version
+                            || current.view().checksum().map(|value| value.as_str())
+                                != Some(envelope.checksum.as_str())
                         {
                             return None;
                         }
@@ -1678,36 +1684,6 @@ impl SpecsResponseFull {
         )
     }
 
-    /// Return a matching mmap/current pointer without mutating next_specs; the
-    /// bounded async parser queue publishes it later in envelope order. Callers
-    /// still decode responses that advertise remote metadata because an older
-    /// artifact with the same checksum may contain a placeholder.
-    fn find_reusable_dynamic_config_update(
-        &self,
-        envelope: &pb::SpecsEnvelope,
-        existing: &SpecsResponseFull,
-    ) -> Option<(InternedString, SpecPointer)> {
-        let name = InternedString::from_string(envelope.name.clone());
-
-        if let Some(preloaded) = InternedStore::try_get_preloaded_dynamic_config(&name) {
-            if preloaded.view().checksum().map(|value| value.as_str())
-                == Some(envelope.checksum.as_str())
-            {
-                return Some((name, preloaded));
-            }
-        }
-
-        if let Some(spec_ptr) = existing.dynamic_configs.get(&name) {
-            if spec_ptr.view().checksum().map(|value| value.as_str())
-                == Some(envelope.checksum.as_str())
-            {
-                return Some((name, spec_ptr.clone()));
-            }
-        }
-
-        None
-    }
-
     fn insert_reused_dynamic_config_update(
         &mut self,
         name: InternedString,
@@ -1740,7 +1716,7 @@ impl SpecsResponseFull {
     fn handle_individual_spec_update(
         tag: &str,
         envelope: pb::SpecsEnvelope,
-        exiting_map: &SpecsHashMap,
+        existing_map: &SpecsHashMap,
         new_map: &mut SpecsHashMap,
         preload_fetcher: fn(&InternedString) -> Option<SpecPointer>,
         preserve_session_update_mode: bool,
@@ -1749,7 +1725,7 @@ impl SpecsResponseFull {
             return Self::handle_individual_spec_update_preserving_session_update_mode(
                 tag,
                 envelope,
-                exiting_map,
+                existing_map,
                 new_map,
                 preload_fetcher,
             );
@@ -1757,30 +1733,20 @@ impl SpecsResponseFull {
 
         let name = InternedString::from_string(envelope.name);
 
-        let mut preloaded = preload_fetcher(&name);
-        if let Some(spec) = &preloaded {
-            match spec.view().checksum().map(|value| value.as_str()) {
-                Some(existing_checksum) if existing_checksum == envelope.checksum => {
-                    new_map.insert(name, preloaded.expect("preloaded spec must exist"));
-                    return Ok(());
-                }
-                Some(_) | None => preloaded = None,
-            }
-        }
-
-        if let Some(spec_ptr) = exiting_map.get(&name) {
-            if spec_ptr.view().checksum().map(|value| value.as_str())
-                == Some(envelope.checksum.as_str())
-            {
-                new_map.insert(name, spec_ptr.clone());
-                return Ok(());
-            }
+        if let Some(spec) = reusable_spec(
+            &name,
+            preload_fetcher(&name),
+            existing_map,
+            &envelope.checksum,
+            envelope.data.as_deref(),
+        ) {
+            new_map.insert(name, spec);
+            return Ok(());
         }
 
         let envelope_data = validate_envelope_data(tag, envelope.data)?;
         let pb_spec = pb::Spec::decode(envelope_data).map_err(|e| map_decode_err(tag, e))?;
         let spec = spec_from_pb(envelope.checksum, pb_spec)?;
-        debug_assert!(preloaded.is_none());
         new_map.insert(name, SpecPointer::from_spec(spec));
 
         Ok(())
@@ -1789,34 +1755,27 @@ impl SpecsResponseFull {
     fn handle_individual_spec_update_preserving_session_update_mode(
         tag: &str,
         envelope: pb::SpecsEnvelope,
-        exiting_map: &SpecsHashMap,
+        existing_map: &SpecsHashMap,
         new_map: &mut SpecsHashMap,
         preload_fetcher: fn(&InternedString) -> Option<SpecPointer>,
     ) -> Result<(), StatsigErr> {
         let name = InternedString::from_string(envelope.name);
         let checksum = envelope.checksum;
         let envelope_data = validate_envelope_data(tag, envelope.data)?;
-        let preloaded = preload_fetcher(&name).filter(|spec| {
-            spec.view().checksum().map(|value| value.as_str()) == Some(checksum.as_str())
-        });
-        let existing = exiting_map.get(&name).filter(|spec| {
-            spec.view().checksum().map(|value| value.as_str()) == Some(checksum.as_str())
-        });
+        let preloaded = preload_fetcher(&name)
+            .filter(|spec| can_reuse_spec(spec, &checksum, Some(envelope_data.get_ref())));
+        let existing = existing_map
+            .get(&name)
+            .filter(|spec| can_reuse_spec(spec, &checksum, Some(envelope_data.get_ref())));
 
         if preloaded.is_some() || existing.is_some() {
             let session_update_mode = decode_session_update_mode(envelope_data.get_ref())
                 .map_err(|e| map_decode_err(tag, e))?;
 
             if let Some(spec) = preloaded
-                .as_ref()
-                .and_then(|spec| spec.with_session_update_mode(session_update_mode.as_deref()))
-            {
-                new_map.insert(name, spec);
-                return Ok(());
-            }
-
-            if let Some(spec) = existing
-                .and_then(|spec| spec.with_session_update_mode(session_update_mode.as_deref()))
+                .iter()
+                .chain(existing)
+                .find_map(|spec| spec.with_session_update_mode(session_update_mode.as_deref()))
             {
                 new_map.insert(name, spec);
                 return Ok(());
@@ -2137,6 +2096,44 @@ fn validate_envelope_data<T: AsRef<[u8]>>(
             "SpecsEnvelope".to_string(),
             format!("No data in {} envelope", envelope_tag),
         )),
+    }
+}
+
+fn reusable_spec(
+    name: &InternedString,
+    preloaded: Option<SpecPointer>,
+    existing: &SpecsHashMap,
+    checksum: &str,
+    data: Option<&[u8]>,
+) -> Option<SpecPointer> {
+    if let Some(spec) = preloaded.filter(|spec| can_reuse_spec(spec, checksum, data)) {
+        return Some(spec.without_archived_mode());
+    }
+    existing
+        .get(name)
+        .filter(|spec| can_reuse_spec(spec, checksum, data))
+        .cloned()
+}
+
+// A format 2 writer retained the producer checksum but dropped servedVersion.
+fn can_reuse_spec(spec: &SpecPointer, checksum: &str, data: Option<&[u8]>) -> bool {
+    use crate::evaluation::evaluation_data::SpecView;
+
+    #[derive(prost::Message)]
+    struct ServedVersionField {
+        #[prost(uint32, optional, tag = "18")]
+        served_version: Option<u32>,
+    }
+
+    let view = spec.view();
+    if view.checksum().map(|value| value.as_str()) != Some(checksum) {
+        return false;
+    }
+    match view {
+        SpecView::Archived(spec) if !spec.stores_served_version() => data.is_some_and(|bytes| {
+            ServedVersionField::decode(bytes).is_ok_and(|spec| spec.served_version.is_none())
+        }),
+        _ => true,
     }
 }
 
@@ -2627,6 +2624,9 @@ fn make_proto_parse_error<T>(tag: &str, message: &str) -> Result<T, StatsigErr> 
         message.to_string(),
     ))
 }
+
+#[cfg(test)]
+pub(crate) use tests::full_dynamic_config_response;
 
 #[cfg(test)]
 #[path = "__tests__/proto_specs_tests.rs"]

@@ -1,0 +1,18 @@
+import os
+
+
+BROADCAST_BASE_PORT = 50000
+BROADCAST_PORT_RANGE = 1000
+SERVICE_BASE_PORT = 60000
+SERVICE_PORT_RANGE = 1000
+BROADCAST_INTERVAL = 3
+BRIDGE_BROADCAST_INTERVAL = 10
+OBSERVER_RECOVERY_BROADCAST_INTERVAL = 10
+PEER_TTL = 300
+MAX_REQUEST_SIZE = 1024 * 1024
+
+def c2c_debug_local_only() -> bool:
+    return os.getenv(
+        "C2C_DEBUG_LOCAL_ONLY", ""
+    ).strip().lower() in {"1", "true", "yes", "on"}
+

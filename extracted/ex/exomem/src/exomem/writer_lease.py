@@ -133,6 +133,10 @@ REMOTE_MAINTENANCE_REMEDIATION = (
 # set_take/set_frontmatter_field sub-modes) and `observe_memory` ->
 # `commit_existing`. `EXOMEM_WIDE_MUTATION_BOUNDARY` restores today's
 # wide-boundary behavior for every command in this set.
+#: The HTTP upload doors' commit operations, named once for the dispatcher and the doors.
+UPLOAD_PRESERVE = "upload_preserve"
+UPLOAD_CAPTURE = "upload_capture"
+UPLOAD_MANIFEST = "upload_manifest"
 _NARROW_BOUNDARY_COMMANDS = frozenset(
     {
         "remember",
@@ -142,12 +146,18 @@ _NARROW_BOUNDARY_COMMANDS = frozenset(
         "record_memory",
         "plan_memory",
         "preserve_artifacts",
+        # The HTTP upload doors' commits (`server_transfer._commit_on_writer`): each leaf takes the
+        # absorbing guard itself, so only its acquire waits and the commit body runs once.
+        UPLOAD_PRESERVE,
+        UPLOAD_CAPTURE,
+        UPLOAD_MANIFEST,
     }
 )
 _EXPLICIT_RETRY_TTL_SECONDS = 24 * 60 * 60.0
 _IDEMPOTENCY_WAIT_SECONDS = 5.0
 _IDEMPOTENCY_POLL_INTERVAL_SECONDS = 0.025
 _IDEMPOTENCY_SQLITE_TIMEOUT_SECONDS = 10.0
+_FOREGROUND_CLAIM_READ_SECONDS = 0.05
 _COMMITTED_FAILURE_MESSAGE = "The batch workspace cleanup is incomplete."
 _COMMITTED_FAILURE_REMEDIATION = (
     "Do not retry the write; committed destinations are preserved. Reconcile retained "
@@ -260,7 +270,9 @@ _MUTATION_REQUEST_BUDGET_SECONDS = 60.0
 _TERMINAL_DELIVERY_RESERVE_SECONDS = 5.0
 
 
-def acknowledgement_budget_deadline(entry: float | None = None) -> float:
+def acknowledgement_budget_deadline(
+    entry: float | None = None, budget: request_budget.RequestBudget | None = None
+) -> float:
     """When the derived acknowledgement must stop waiting, on the monotonic clock.
 
     Two bounds, and the earlier one wins. The entry-based value is the lease's
@@ -274,12 +286,16 @@ def acknowledgement_budget_deadline(entry: float | None = None) -> float:
     interrupted by either bound; what expiry changes is that the terminal is
     reported with `derived_sync` still pending, rather than held back until
     everything derived has been proven.
+
+    ``budget`` is the request's own, bound at the connector (`request_budget.current`). A caller
+    at a door that binds none passes the budget it paces itself by (`curation._call_budget`).
     """
     started = _fast_ack_monotonic() if entry is None else float(entry)
     deadline = (
         started + _MUTATION_REQUEST_BUDGET_SECONDS - _TERMINAL_DELIVERY_RESERVE_SECONDS
     )
-    budget = request_budget.current()
+    if budget is None:
+        budget = request_budget.current()
     if budget is None:
         return deadline
     return min(deadline, budget.deadline - request_budget.DELIVERY_RESERVE_SECONDS)
@@ -3669,6 +3685,28 @@ class IdempotencyStore:
         with self._connect() as conn:
             return conn.execute("SELECT 1 FROM mutations WHERE key = ?", (key,)).fetchone() is not None
 
+    def has_retained_claim(self, origin: ReplayOrigin) -> bool:
+        """Inspect an original mutation without taking over its execution or reconciling it."""
+        now = self.clock()
+        threshold = now - origin.expires_after
+        deadline = time.monotonic() + _FOREGROUND_CLAIM_READ_SECONDS
+        with self._connect(timeout=_FOREGROUND_CLAIM_READ_SECONDS, read_only=True) as conn:
+            conn.set_progress_handler(lambda: int(time.monotonic() >= deadline), 100)
+            row = conn.execute(
+                "SELECT digest, state, CASE WHEN state IN ('completed', 'committed_failure') "
+                "AND updated_at <= ? THEN result END, updated_at "
+                "FROM mutations WHERE key = ?", (threshold, origin.key),
+            ).fetchone()
+        if time.monotonic() >= deadline:
+            raise TimeoutError("the original mutation claim could not be checked in time")
+        if row is None:
+            return False
+        if row[0] != origin.digest:
+            return True  # only the original mutation route may refuse a conflicting key
+        if type(row[3]) in {int, float} and math.isfinite(row[3]) and row[3] > threshold:
+            return True
+        return not self._expired_row(row, now, origin.expires_after)
+
     def _validate_existing_runtime_paths(self) -> None:
         """Reject attacker-controlled SQLite/pickle paths before opening them."""
         if os.name == "nt":
@@ -3742,7 +3780,9 @@ class IdempotencyStore:
                 except FileNotFoundError:
                     continue
 
-    def _connect(self) -> sqlite3.Connection:
+    def _connect(
+        self, *, timeout: float = _IDEMPOTENCY_SQLITE_TIMEOUT_SECONDS, read_only: bool = False,
+    ) -> sqlite3.Connection:
         if self._runtime_state_error is not None:
             raise self._runtime_state_error
         if os.name == "nt":
@@ -3753,9 +3793,10 @@ class IdempotencyStore:
             self.path.with_name(f"{self.path.name}-shm"),
         )
         existed = {item for item in private_paths if item.exists()}
-        conn = sqlite3.connect(
-            self.path, timeout=_IDEMPOTENCY_SQLITE_TIMEOUT_SECONDS, factory=_ClosingConnection
-        )
+        if read_only:
+            return sqlite3.connect(f"{self.path.absolute().as_uri()}?mode=ro", uri=True, timeout=timeout,
+                                   factory=_ClosingConnection)
+        conn = sqlite3.connect(self.path, timeout=timeout, factory=_ClosingConnection)
         try:
             conn.execute("PRAGMA journal_mode=WAL")
             if os.name == "nt":
@@ -5088,9 +5129,17 @@ def _replay_route(command: Any, kwargs: dict[str, Any]) -> _ReplayRoute:
     )
 
 
+@dataclass(frozen=True)
+class ReplayOrigin:
+    intake_key: str
+    key: str
+    digest: str
+    expires_after: float
+
+
 def replay_origin(
     command: Any, injected: tuple[Any, ...], kwargs: Mapping[str, Any]
-) -> tuple[str, float] | None:
+) -> ReplayOrigin | None:
     """The dispatcher's replay identity for one call, bound to its payload, and its retention in seconds.
 
     `kwargs` are the call's keyword arguments, `invoke_command`'s own included. The identity
@@ -5116,7 +5165,7 @@ def replay_origin(
     )
     if key is None or expires_after is None:
         return None
-    return hashlib.sha256(f"{key}\0{digest}".encode()).hexdigest(), float(expires_after)
+    return ReplayOrigin(hashlib.sha256(f"{key}\0{digest}".encode()).hexdigest(), key, digest, float(expires_after))
 
 
 def _is_receipt_vault_root(root: Path) -> bool:
@@ -6564,7 +6613,12 @@ class LeaseManager:
                 implicit_idempotency_scope=implicit_idempotency_scope,
                 intake_replay=intake_replay is not None,
             )
-            if key is not None and intake_replay is not None and intake_replay.commit_reached:
+            if key is not None and intake_replay is not None and intake_replay.claim.replay_key is not None:
+                # Accepted while an identical claim still executed: settle through that claim's identity. A receipt
+                # that keeps its arguments without signed links names the claim by the claim's own digest.
+                key = intake_replay.claim.replay_key
+                digest = intake_replay.claim.replay_digest or digest
+            elif key is not None and intake_replay is not None and intake_replay.commit_reached:
                 if not self.idempotency.has_identity(key):
                     # Old drainer attempts hashed the same inputs in the public explicit namespace.
                     key = f"explicit:{key.partition(':')[2]}"
@@ -9219,16 +9273,22 @@ def _busy_write_intake(
 
         try:
             admission = write_intake.admission(command, injected, kwargs)
+        except write_intake._ScopedRetryUnavailable:
+            raise
         except Exception:  # noqa: BLE001 - an intake fault runs the save as if the intake were off
             logger.warning("write intake admission failed for %s", getattr(command, "name", command), exc_info=True)
             admission = None
         if admission is None:
             return function(command, *injected, **kwargs)
         result = admission.run(lambda: function(command, *injected, **kwargs))
+        if admission.claim_only:
+            return result
         try:
-            return write_intake.with_failure_notice(admission, result)
-        except Exception:  # noqa: BLE001 - the notice never fails the save it rides on
-            logger.warning("write intake failure notice failed for %s", getattr(command, "name", command), exc_info=True)
+            return write_intake.with_unsettled_writes(
+                admission.drainer.vault_root, result, scopes=admission.receipt_scopes,
+            )
+        except Exception:  # noqa: BLE001 - the block never fails the save it rides on
+            logger.warning("write intake unsettled saves failed for %s", getattr(command, "name", command), exc_info=True)
             return result
 
     return wrapped
@@ -9510,9 +9570,10 @@ def _collection_store_thread(func):
                 )
                 server = routing.server
                 # Row lists carry a bounded proof of their contributors. Named bodies,
-                # aggregates and audit history use the ordinary store route.
+                # aggregates, timelines and audit history use the ordinary store route.
                 records_query = (command.name == "record_memory" and kwargs.get("action") == "query"
-                                 and all(kwargs.get(key) is None for key in ("view", "query", "item_key", "aggregate"))
+                                 and all(kwargs.get(key) is None
+                                         for key in ("view", "query", "item_key", "aggregate", "timeline"))
                                  and not kwargs.get("include_agent_history"))
                 records_query = records_query and server is not None and server.has_competing_work()
                 if records_query:
@@ -9555,6 +9616,39 @@ def _collection_store_thread(func):
     return wrapped
 
 
+def _continuing_call_outcome(func):
+    """Tell the caller of an unconfirmed continuing call that the same call made again goes on.
+
+    The one place both routes of an unconfirmed outcome pass through, with the action's name known:
+    an in-process write raises it out of `LeaseManager.invoke`, a store-routed write from the
+    request thread's wait on the store thread (`CollectionStoreRuntime._call`).
+    """
+
+    @wraps(func)
+    def wrapped(command, *injected, **kwargs):
+        try:
+            return func(command, *injected, **kwargs)
+        except OpError as error:
+            if (
+                error.code == "MUTATION_ACKNOWLEDGEMENT_PENDING"
+                and injected
+                and isinstance(injected[0], (str, os.PathLike))
+            ):
+                try:
+                    kept = curation_module.progress_is_kept(Path(injected[0]), command.name, kwargs)
+                except Exception:  # noqa: BLE001 - this text never replaces the pending outcome it annotates
+                    kept = False
+                if kept:
+                    # Its caller holds no replay identity (each call has its own request id).
+                    error.remediation = curation_module.CONTINUES_WHEN_REPEATED_REMEDIATION
+                    error.details.update(
+                        fate=curation_module.CONTINUES_WHEN_REPEATED_FATE, retryable=True
+                    )
+            raise
+
+    return wrapped
+
+
 def _foreground_priority_request(func):
     """Run every dispatched command, read or write, ahead of in-process bulk work.
 
@@ -9581,6 +9675,7 @@ def _foreground_priority_request(func):
 @_fixed_projected_command_completion
 @_restricted_refusal_floor
 @_request_prominence_context
+@_continuing_call_outcome
 @_collection_store_thread
 @_foreground_priority_request
 def invoke_command(
@@ -9720,12 +9815,8 @@ def invoke_command(
         # stored handle for 600 s after a cancel would hand back a dead job.
         implicit_idempotency_scope = None
         dispatch_command = replace(command, leaf=maintenance_jobs.start_leaf(command, injected, kwargs))
-    if (
-        implicit_idempotency_scope is not None
-        and command.name == "maintain_memory"
-        and kwargs.get("mode") == "curation"
-        and isinstance(kwargs.get("curation_action"), str)
-        and kwargs["curation_action"] in curation_module.CONTINUING_ACTIONS
+    if implicit_idempotency_scope is not None and curation_module.continues_when_repeated(
+        command.name, kwargs
     ):
         # A continuing action (resume, relocate) advances as far as one call's budget allows, and
         # every call carries the same arguments, so the call's own request id joins the scope: a

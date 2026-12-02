@@ -1,0 +1,25 @@
+id: log-step-extra-bare
+language: python
+severity: error
+message: A bare @log_step_extra takes the decorated function as a log function, so calling the function returned another function, not a frame. Pass the log functions, as in @log_step_extra(len).
+rule:
+  kind: decorator
+  regex: '^@\s*(\w+\.)*log_step_extra\s*(#[^\n]*)?$'
+---
+id: log-step-extra-bare
+language: python
+severity: error
+message: log_step_extra without a log function raises ValueError "Supply at least one log_function for log_step_extra". Pass the log functions, as in @log_step_extra(len), or use @log_step.
+rule:
+  pattern: $M.log_step_extra()
+fix: $M.log_step
+metadata: { fix: unsafe }
+---
+id: log-step-extra-bare
+language: python
+severity: error
+message: log_step_extra without a log function raises ValueError "Supply at least one log_function for log_step_extra". Pass the log functions, as in @log_step_extra(len), or use @log_step.
+rule:
+  pattern: log_step_extra()
+fix: log_step
+metadata: { fix: unsafe, fixImports: [log_step] }

@@ -1,0 +1,32 @@
+//! Recall storage integration contracts for SQLite and PostgreSQL.
+
+#[path = "clock/helpers.rs"]
+pub(crate) mod clock_helpers;
+#[path = "faults/helpers.rs"]
+pub(crate) mod fault_helpers;
+#[path = "faults/test_types.rs"]
+pub(crate) mod fault_types;
+#[path = "recall/helpers.rs"]
+pub(crate) mod helpers;
+#[path = "leases/helpers.rs"]
+pub(crate) mod lease_helpers;
+#[path = "logical_state/helpers.rs"]
+pub(crate) mod logical_state;
+#[path = "replicas/helpers.rs"]
+pub(crate) mod replica_helpers;
+#[path = "schema/test_contracts.rs"]
+pub(crate) mod schema;
+#[path = "session_limits/test_contracts.rs"]
+mod session_limits;
+#[path = "helpers.rs"]
+pub(crate) mod store_helpers;
+#[path = "test_types.rs"]
+pub(crate) mod store_test_types;
+#[path = "recall/test_contract.rs"]
+mod test_contract;
+#[path = "recall/test_run_statements.rs"]
+mod test_run_statements;
+#[path = "recall/test_types.rs"]
+mod test_types;
+#[path = "recall/test_views.rs"]
+mod test_views;

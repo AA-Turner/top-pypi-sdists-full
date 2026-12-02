@@ -1,1 +1,0 @@
-"""Forms /surveys resource package."""

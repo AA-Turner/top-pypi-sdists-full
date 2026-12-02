@@ -45,7 +45,7 @@ async fn test_spec_store_lock() {
     };
 
     let statsig = Arc::new(Statsig::new("secret-key", Some(Arc::new(options))));
-    let _ = statsig.initialize().await;
+    statsig.initialize().await.unwrap();
 
     let blocking_callback_clone = blocking_callback.clone();
     statsig
@@ -84,30 +84,17 @@ async fn test_spec_store_lock() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
-    assert!(blocking_callback.did_block_callback.load(Ordering::SeqCst));
+    let did_block = blocking_callback.did_block_callback.load(Ordering::SeqCst);
 
-    let statsig_clone = statsig.clone();
     let check_handle = tokio::task::spawn(async move {
         let user = StatsigUser::with_user_id("user1");
-
-        for _ in 0..1000 {
-            let gate = statsig_clone.get_feature_gate(&user, "test_public");
-            drop(gate);
-        }
+        assert!(statsig.get_feature_gate(&user, "test_public").value);
     });
 
-    let winner = tokio::select! {
-        _ = tokio::time::sleep(Duration::from_secs(1)) => false,
-        _ = check_handle => true,
-    };
-
+    let check = tokio::time::timeout(Duration::from_secs(1), check_handle).await;
     blocking_callback.is_blocked.store(false, Ordering::SeqCst);
+    sync_handle.await.unwrap();
 
-    if !winner {
-        panic!("gate checks blocked by long sync times");
-    }
-
-    drop(statsig);
-    sync_handle.abort();
-    std::process::exit(0);
+    assert!(did_block, "spec update callback never blocked");
+    check.expect("gate read blocked by spec update").unwrap();
 }

@@ -1,0 +1,20 @@
+id: nested-step-calls
+language: python
+severity: info
+message: These calls read from the inside out, so $A runs first and is written last. Write $X.pipe($A).pipe($B).pipe($C), which lists the steps in the order they run and which xpd data-prep reads as a pipeline.
+rule:
+  pattern: $C($B($A($X)))
+constraints:
+  A: { kind: identifier, not: { regex: &builtin '^(abs|all|any|bool|bytes|dict|enumerate|filter|float|frozenset|id|int|iter|len|list|map|max|min|next|print|range|repr|reversed|round|set|sorted|str|sum|tuple|type|zip|display|hash|isinstance)$' } }
+  B: { kind: identifier, not: { regex: *builtin } }
+  C: { kind: identifier, not: { regex: *builtin } }
+  X: { any: [{ kind: identifier }, { matches: frame-maker }] }
+utils:
+  frame-maker:
+    kind: call
+    has: { field: function, kind: attribute, regex: '^(pd|pandas)\.(read_[a-z_]+|DataFrame|concat|merge|json_normalize)$' }
+  frame-type:
+    kind: type
+    regex: '^(pd|pandas)\.DataFrame$'
+fix: $X.pipe($A).pipe($B).pipe($C)
+metadata: { style: house, fix: unsafe, holds: { X: { any: [{ matches: frame-maker }, { matches: frame-type }] } } }

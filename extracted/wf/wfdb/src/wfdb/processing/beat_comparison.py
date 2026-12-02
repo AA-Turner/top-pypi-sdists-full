@@ -22,6 +22,9 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+from wfdb.io._coreio import warn_deprecated_pn_dir
+from wfdb.processing._api_aliases import keyword_alias
+
 __all__ = ["BxbResult", "bxb", "bxb_record", "sumstats"]
 
 # AAMI beat classes of the WFDB annotation codes (label_store values) that
@@ -457,6 +460,7 @@ def _format_line2(record_name, result):
     )
 
 
+@keyword_alias("sig_len", "n_frames")
 def bxb(
     reference,
     test,
@@ -490,10 +494,10 @@ def bxb(
         The test annotations.
     fs : float, optional
         The sampling frequency. By default, the reference annotations' `fs`.
-    sig_len : int, optional
-        The length of the record, in samples. If given, and `stop` is not,
-        the comparison ends at the end of the record. Otherwise it ends at
-        the last reference beat.
+    n_frames : int, optional
+        The length of the record in base sample frames. If given, and `stop`
+        is not, the comparison ends at the end of the record. Otherwise it
+        ends at the last reference beat. ``sig_len`` remains an alias.
     start : int, optional
         The sample at which to start the comparison. By default, 5 minutes
         after the start of the record, as EC57 requires.
@@ -501,7 +505,7 @@ def bxb(
         The sample at which to stop the comparison (inclusive). If 0, the
         comparison stops at the last beat of whichever file ends first, as
         with ``bxb -t 0``. By default, it stops at the end of the record if
-        `sig_len` is given, and at the last reference beat otherwise.
+        `n_frames` is given, and at the last reference beat otherwise.
     window : float, optional
         The match window, in seconds. The default, 0.15, is the one that
         EC57 requires.
@@ -518,7 +522,7 @@ def bxb(
     >>> import wfdb
     >>> from wfdb import processing
     >>> ref = wfdb.rdann('100', 'atr', pn_dir='mitdb')
-    >>> result = processing.bxb(ref, ref, sig_len=650000)
+    >>> result = processing.bxb(ref, ref, n_frames=650000)
     >>> result.count('N', 'n')
     1872
 
@@ -744,6 +748,7 @@ def _next(beat, resets, ri):
     return beat.time
 
 
+@warn_deprecated_pn_dir
 def bxb_record(
     record_name,
     reference_extension,
@@ -797,7 +802,7 @@ def bxb_record(
         reference,
         test,
         fs=header.fs,
-        sig_len=header.sig_len,
+        n_frames=header.sig_len,
         start=start,
         stop=stop,
         window=window,

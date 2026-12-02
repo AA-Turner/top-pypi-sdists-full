@@ -87,6 +87,7 @@ class SandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -128,7 +129,7 @@ class SandboxesClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> SandboxResponse:
         """
-        Create a new sandbox VM with the requested resources.
+        Create a sandbox from an image, with optional resource limits and a lifecycle policy. The response identifies the new sandbox and its initial status; use the returned name with the get and exec endpoints to check readiness or run commands. A sandbox may still be starting when this request returns, so check its status before depending on work inside it.
 
         Parameters
         ----------
@@ -177,14 +178,23 @@ class SandboxesClient:
 
         Examples
         --------
-        from islo import Islo
+        from islo import AutoResumePolicy, Islo, LifecyclePolicy
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
-        client.sandboxes.create_sandbox()
+        client.sandboxes.create_sandbox(
+            image="ghcr.io/islo-labs/islo-runner:latest",
+            lifecycle=LifecyclePolicy(
+                auto_resume=AutoResumePolicy.ON_ACTIVITY,
+                delete_after=86400,
+                pause_after_idle=600,
+            ),
+            name="preview-env",
+        )
         """
         _response = self._raw_client.create_sandbox(
             cache_key=cache_key,
@@ -231,6 +241,7 @@ class SandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -245,12 +256,12 @@ class SandboxesClient:
         self, sandbox_name: str, *, request_options: typing.Optional[RequestOptions] = None
     ) -> SandboxResponse:
         """
-        Return details for a sandbox by name.
+        Get the current status and configuration of a sandbox by name. Use this endpoint after creation to tell when the sandbox is ready, or to read back its image and lifecycle policy. For example, request `GET /sandboxes/preview-env` to inspect the sandbox created in the create example.
 
         Parameters
         ----------
         sandbox_name : str
-            Sandbox name
+            Sandbox name, for example `preview-env`.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -266,11 +277,12 @@ class SandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
         client.sandboxes.get_sandbox(
-            sandbox_name="sandbox_name",
+            sandbox_name="preview-env",
         )
         """
         _response = self._raw_client.get_sandbox(sandbox_name, request_options=request_options)
@@ -298,6 +310,7 @@ class SandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -332,6 +345,7 @@ class SandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -354,7 +368,7 @@ class SandboxesClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> ExecResponse:
         """
-        Start a command in a sandbox and return an exec ID for polling results.
+        Start a command in an existing sandbox and receive an exec ID. The command runs asynchronously, so the response confirms that execution started rather than returning its output. Use the exec ID with the result endpoint to read stdout, stderr, exit code, and final status.
 
         Parameters
         ----------
@@ -390,12 +404,14 @@ class SandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
         client.sandboxes.exec_in_sandbox(
             sandbox_name="sandbox_name",
-            command=["command"],
+            command=["sh", "-lc", "pwd"],
+            workdir="/tmp",
         )
         """
         _response = self._raw_client.exec_in_sandbox(
@@ -456,6 +472,7 @@ class SandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -503,6 +520,7 @@ class SandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -542,6 +560,7 @@ class SandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -584,6 +603,7 @@ class SandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -622,6 +642,7 @@ class SandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -664,6 +685,7 @@ class SandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -700,6 +722,7 @@ class SandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -735,6 +758,7 @@ class SandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -770,6 +794,7 @@ class SandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -826,6 +851,7 @@ class SandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -873,6 +899,7 @@ class SandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -906,6 +933,7 @@ class SandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = Islo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -984,6 +1012,7 @@ class AsyncSandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -1031,7 +1060,7 @@ class AsyncSandboxesClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> SandboxResponse:
         """
-        Create a new sandbox VM with the requested resources.
+        Create a sandbox from an image, with optional resource limits and a lifecycle policy. The response identifies the new sandbox and its initial status; use the returned name with the get and exec endpoints to check readiness or run commands. A sandbox may still be starting when this request returns, so check its status before depending on work inside it.
 
         Parameters
         ----------
@@ -1082,17 +1111,26 @@ class AsyncSandboxesClient:
         --------
         import asyncio
 
-        from islo import AsyncIslo
+        from islo import AsyncIslo, AutoResumePolicy, LifecyclePolicy
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
 
 
         async def main() -> None:
-            await client.sandboxes.create_sandbox()
+            await client.sandboxes.create_sandbox(
+                image="ghcr.io/islo-labs/islo-runner:latest",
+                lifecycle=LifecyclePolicy(
+                    auto_resume=AutoResumePolicy.ON_ACTIVITY,
+                    delete_after=86400,
+                    pause_after_idle=600,
+                ),
+                name="preview-env",
+            )
 
 
         asyncio.run(main())
@@ -1146,6 +1184,7 @@ class AsyncSandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -1166,12 +1205,12 @@ class AsyncSandboxesClient:
         self, sandbox_name: str, *, request_options: typing.Optional[RequestOptions] = None
     ) -> SandboxResponse:
         """
-        Return details for a sandbox by name.
+        Get the current status and configuration of a sandbox by name. Use this endpoint after creation to tell when the sandbox is ready, or to read back its image and lifecycle policy. For example, request `GET /sandboxes/preview-env` to inspect the sandbox created in the create example.
 
         Parameters
         ----------
         sandbox_name : str
-            Sandbox name
+            Sandbox name, for example `preview-env`.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -1189,6 +1228,7 @@ class AsyncSandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -1196,7 +1236,7 @@ class AsyncSandboxesClient:
 
         async def main() -> None:
             await client.sandboxes.get_sandbox(
-                sandbox_name="sandbox_name",
+                sandbox_name="preview-env",
             )
 
 
@@ -1231,6 +1271,7 @@ class AsyncSandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -1273,6 +1314,7 @@ class AsyncSandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -1301,7 +1343,7 @@ class AsyncSandboxesClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> ExecResponse:
         """
-        Start a command in a sandbox and return an exec ID for polling results.
+        Start a command in an existing sandbox and receive an exec ID. The command runs asynchronously, so the response confirms that execution started rather than returning its output. Use the exec ID with the result endpoint to read stdout, stderr, exit code, and final status.
 
         Parameters
         ----------
@@ -1339,6 +1381,7 @@ class AsyncSandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -1347,7 +1390,8 @@ class AsyncSandboxesClient:
         async def main() -> None:
             await client.sandboxes.exec_in_sandbox(
                 sandbox_name="sandbox_name",
-                command=["command"],
+                command=["sh", "-lc", "pwd"],
+                workdir="/tmp",
             )
 
 
@@ -1413,6 +1457,7 @@ class AsyncSandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -1468,6 +1513,7 @@ class AsyncSandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -1515,6 +1561,7 @@ class AsyncSandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -1566,6 +1613,7 @@ class AsyncSandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -1614,6 +1662,7 @@ class AsyncSandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -1664,6 +1713,7 @@ class AsyncSandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -1710,6 +1760,7 @@ class AsyncSandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -1753,6 +1804,7 @@ class AsyncSandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -1796,6 +1848,7 @@ class AsyncSandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -1860,6 +1913,7 @@ class AsyncSandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -1915,6 +1969,7 @@ class AsyncSandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )
@@ -1956,6 +2011,7 @@ class AsyncSandboxesClient:
         from islo.environment import IsloEnvironment
 
         client = AsyncIslo(
+            "2026-09-15",
             api_key="YOUR_API_KEY",
             environment=IsloEnvironment.PRODUCTION,
         )

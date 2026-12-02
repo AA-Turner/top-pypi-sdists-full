@@ -1,0 +1,65 @@
+id: dot-on-matrices
+language: python
+severity: info
+message: For 2-D arrays NumPy's docs prefer the @ operator to $NP.dot. Write $PA @ $PB.
+rule:
+  pattern: "$NP.dot($A, $B)"
+  not: { matches: tight-context }
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  A: { not: { kind: keyword_argument } }
+  B: { not: { kind: keyword_argument } }
+utils:
+  tight-context:
+    any:
+      - inside: { kind: attribute, field: object }
+      - inside: { kind: subscript, field: value }
+      - inside: { kind: call, field: function }
+      - inside: { kind: unary_operator }
+      - inside: { kind: binary_operator, has: { field: operator, regex: '^\*\*$' } }
+      - inside: { kind: binary_operator, field: right, has: { field: operator, regex: '^(\*|/|//|%|@)$' } }
+rewriters:
+  - id: tight
+    rule: { pattern: $X, any: [{ kind: identifier }, { kind: attribute }, { kind: subscript }, { kind: call }, { kind: parenthesized_expression }] }
+    fix: $X
+  - id: wrap
+    rule: { pattern: $X }
+    fix: ($X)
+transform:
+  PA: { rewrite: { source: $A, rewriters: [tight, wrap] } }
+  PB: { rewrite: { source: $B, rewriters: [tight, wrap] } }
+fix: $PA @ $PB
+metadata: { fix: unsafe }
+---
+id: dot-on-matrices
+language: python
+severity: info
+message: For 2-D arrays NumPy's docs prefer the @ operator to $NP.dot. Write ($PA @ $PB).
+rule:
+  pattern: "$NP.dot($A, $B)"
+  matches: tight-context
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+  A: { not: { kind: keyword_argument } }
+  B: { not: { kind: keyword_argument } }
+utils:
+  tight-context:
+    any:
+      - inside: { kind: attribute, field: object }
+      - inside: { kind: subscript, field: value }
+      - inside: { kind: call, field: function }
+      - inside: { kind: unary_operator }
+      - inside: { kind: binary_operator, has: { field: operator, regex: '^\*\*$' } }
+      - inside: { kind: binary_operator, field: right, has: { field: operator, regex: '^(\*|/|//|%|@)$' } }
+rewriters:
+  - id: tight
+    rule: { pattern: $X, any: [{ kind: identifier }, { kind: attribute }, { kind: subscript }, { kind: call }, { kind: parenthesized_expression }] }
+    fix: $X
+  - id: wrap
+    rule: { pattern: $X }
+    fix: ($X)
+transform:
+  PA: { rewrite: { source: $A, rewriters: [tight, wrap] } }
+  PB: { rewrite: { source: $B, rewriters: [tight, wrap] } }
+fix: ($PA @ $PB)
+metadata: { fix: unsafe }

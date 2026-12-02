@@ -137,6 +137,9 @@ class BaseAdapterExtension(abc.ABC):
         self._last_modified_epoch_cache: EventualCache[str, t.Optional[int]] = EventualCache(
             ttl_seconds=cache_ttl_seconds, cache_name="last_modified_epoch_cache"
         )
+        self._object_type_cache: EventualCache[str, str] = EventualCache(
+            ttl_seconds=cache_ttl_seconds, cache_name="object_type_cache"
+        )
         self._schema_cache: EventualCache[str, t.Optional[t.Dict[str, str]]] = EventualCache(
             ttl_seconds=cache_ttl_seconds, cache_name="schema_cache"
         )
@@ -662,6 +665,9 @@ class BaseAdapterExtension(abc.ABC):
         with self._schema_cache as cache:
             cache.remove(fqns)
 
+        with self._object_type_cache as cache:
+            cache.remove(fqns)
+
         events.fire_debug_event(f"Cleared {', '.join(fqns)} from cache")
 
     def clear_last_modified_cache(self, tables: t.Iterable[str | exp.Table]) -> None:
@@ -669,6 +675,17 @@ class BaseAdapterExtension(abc.ABC):
         fqns = [self._sql(self._to_fqn(t)) for t in tables]
         with self._last_modified_epoch_cache as cache:
             cache.remove(fqns)
+
+    def get_cached_object_type(self, table: str | exp.Table) -> t.Optional[str]:
+        """The warehouse-reported object type (eg BASE TABLE, VIEW) cached by a freshness query, if any."""
+        with self._object_type_cache as cache:
+            fut = cache.resolve(self._sql(self._to_fqn(table)))
+        return fut.result() if fut is not None and fut.done() else None
+
+    def keeps_freshness_when_unresolvable(self, object_type: t.Optional[str]) -> bool:  # noqa: PLR6301
+        """Whether a relation of this object type keeps its freshness when its definition
+        could not be fetched. Defaults to False: the relation is treated as modified."""
+        return False
 
     def traverse_view_definitions(
         self,

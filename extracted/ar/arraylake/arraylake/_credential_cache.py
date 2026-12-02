@@ -29,7 +29,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from arraylake.log_util import get_logger
-from arraylake.types import OrgName, Platform, TempCredentials
+from arraylake.types import OrgName, TempCredentials
 
 logger = get_logger(__name__)
 
@@ -44,7 +44,7 @@ class CredentialCacheKey:
     scope: Literal["repo", "bucket", "vcc"]
     org: OrgName
     identifier: str
-    platform: Platform
+    platform: str
     access: Literal["read", "write"] = "read"
 
 

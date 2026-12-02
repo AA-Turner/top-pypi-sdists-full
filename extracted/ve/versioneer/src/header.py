@@ -19,7 +19,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Callable, cast, Dict, List, Optional, Tuple, Union
+from typing import Any, ClassVar, Callable, cast, Dict, List, Optional, Tuple, Union
 from typing import NoReturn
 import functools
 
@@ -89,7 +89,8 @@ def get_root() -> str:
         vsr_dir = os.path.normcase(os.path.splitext(versioneer_py)[0])
         if me_dir != vsr_dir and "VERSIONEER_PEP518" not in globals():
             print("Warning: build in %s is using versioneer.py from %s"
-                  % (os.path.dirname(my_path), versioneer_py))
+                  % (os.path.dirname(my_path), versioneer_py),
+                  file=sys.stderr)
     except NameError:
         pass
     return root
@@ -105,14 +106,27 @@ def get_config_from_root(root: str) -> VersioneerConfig:
     pyproject_toml = root_pth / "pyproject.toml"
     setup_cfg = root_pth / "setup.cfg"
     section: Union[Dict[str, Any], configparser.SectionProxy, None] = None
-    if pyproject_toml.exists() and have_tomllib:
-        try:
-            with open(pyproject_toml, 'rb') as fobj:
-                pp = tomllib.load(fobj)
-            section = pp['tool']['versioneer']
-        except (tomllib.TOMLDecodeError, KeyError) as e:
-            print(f"Failed to load config from {pyproject_toml}: {e}")
-            print("Try to load it from setup.cfg")
+    if pyproject_toml.exists():
+        if not have_tomllib:
+            if 'tool.versioneer' in pyproject_toml.read_text():
+                raise RuntimeError(
+                    f"Found tool.versioneer in {pyproject_toml} "
+                    "but the required dependency 'tomli' to read that file is "
+                    "not installed")
+            else:
+                print(
+                    "No section tool.versioneer found in {pyproject_toml} "
+                    "thus we will not try to load it",
+                    file=sys.stderr)
+        else:
+            try:
+                with open(pyproject_toml, 'rb') as fobj:
+                    pp = tomllib.load(fobj)
+                section = pp['tool']['versioneer']
+            except (tomllib.TOMLDecodeError, KeyError) as e:
+                print(f"Failed to load config from {pyproject_toml}: {e}",
+                      file=sys.stderr)
+                print("Try to load it from setup.cfg", file=sys.stderr)
     if not section:
         parser = configparser.ConfigParser()
         with open(setup_cfg) as cfg_file:

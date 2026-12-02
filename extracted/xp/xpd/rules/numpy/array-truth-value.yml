@@ -1,0 +1,299 @@
+id: array-truth-value
+language: python
+severity: error
+message: and, or, not and a chained comparison ask for the truth of a whole array, which raises ValueError. Write $X[$PL & $PR].
+rule:
+  kind: subscript
+  all:
+    - has: { field: value, pattern: $X }
+    - has: { field: subscript, matches: masks-and, has: { field: left, pattern: $L }, all: [{ has: { field: right, pattern: $R } }] }
+    - has: { field: subscript, matches: compares-x }
+constraints:
+  X: { any: [{ kind: identifier }, { kind: attribute }] }
+utils:
+  mask:
+    any:
+      - { kind: comparison_operator, matches: two-operands }
+      - { kind: parenthesized_expression, has: { kind: comparison_operator, matches: two-operands } }
+  two-operands:
+    all:
+      - not: { has: { nthChild: 3 } }
+      - not: { has: { field: operators, regex: '^(in|not in|is|is not)$' } }
+  simple:
+    any:
+      - kind: identifier
+      - kind: integer
+      - { kind: float, regex: '^[\d.]+([eE]\d+)?$' }
+      - { kind: attribute, not: { has: { stopBy: end, any: [{ kind: call }, { kind: subscript }] } } }
+  masks-and:
+    kind: boolean_operator
+    all: [{ has: { field: left, matches: mask } }, { has: { field: right, matches: mask } }, { has: { field: operator, regex: '^and$' } }]
+  masks-or:
+    kind: boolean_operator
+    all: [{ has: { field: left, matches: mask } }, { has: { field: right, matches: mask } }, { has: { field: operator, regex: '^or$' } }]
+  not-mask:
+    kind: not_operator
+    has: { field: argument, matches: mask }
+  simple-chain:
+    kind: comparison_operator
+    all:
+      - has: { nthChild: 1, matches: simple }
+      - has: { nthChild: 2, matches: simple }
+      - has: { nthChild: 3, matches: simple }
+      - not: { has: { nthChild: 4 } }
+      - not: { has: { field: operators, regex: '^(in|not in|is|is not)$' } }
+  compares-x:
+    any:
+      - { kind: comparison_operator, has: { pattern: $X } }
+      - has: { stopBy: end, kind: comparison_operator, has: { pattern: $X } }
+rewriters:
+  - id: keep
+    rule: { kind: parenthesized_expression, pattern: $K }
+    fix: $K
+  - id: wrap
+    rule: { pattern: $K }
+    fix: ($K)
+transform:
+  PL: { rewrite: { source: $L, rewriters: [keep, wrap] } }
+  PR: { rewrite: { source: $R, rewriters: [keep, wrap] } }
+fix: $X[$PL & $PR]
+metadata: { fix: unsafe }
+---
+id: array-truth-value
+language: python
+severity: error
+message: and, or, not and a chained comparison ask for the truth of a whole array, which raises ValueError. Write $X[$PL | $PR].
+rule:
+  kind: subscript
+  all:
+    - has: { field: value, pattern: $X }
+    - has: { field: subscript, matches: masks-or, has: { field: left, pattern: $L }, all: [{ has: { field: right, pattern: $R } }] }
+    - has: { field: subscript, matches: compares-x }
+constraints:
+  X: { any: [{ kind: identifier }, { kind: attribute }] }
+utils:
+  mask:
+    any:
+      - { kind: comparison_operator, matches: two-operands }
+      - { kind: parenthesized_expression, has: { kind: comparison_operator, matches: two-operands } }
+  two-operands:
+    all:
+      - not: { has: { nthChild: 3 } }
+      - not: { has: { field: operators, regex: '^(in|not in|is|is not)$' } }
+  simple:
+    any:
+      - kind: identifier
+      - kind: integer
+      - { kind: float, regex: '^[\d.]+([eE]\d+)?$' }
+      - { kind: attribute, not: { has: { stopBy: end, any: [{ kind: call }, { kind: subscript }] } } }
+  masks-and:
+    kind: boolean_operator
+    all: [{ has: { field: left, matches: mask } }, { has: { field: right, matches: mask } }, { has: { field: operator, regex: '^and$' } }]
+  masks-or:
+    kind: boolean_operator
+    all: [{ has: { field: left, matches: mask } }, { has: { field: right, matches: mask } }, { has: { field: operator, regex: '^or$' } }]
+  not-mask:
+    kind: not_operator
+    has: { field: argument, matches: mask }
+  simple-chain:
+    kind: comparison_operator
+    all:
+      - has: { nthChild: 1, matches: simple }
+      - has: { nthChild: 2, matches: simple }
+      - has: { nthChild: 3, matches: simple }
+      - not: { has: { nthChild: 4 } }
+      - not: { has: { field: operators, regex: '^(in|not in|is|is not)$' } }
+  compares-x:
+    any:
+      - { kind: comparison_operator, has: { pattern: $X } }
+      - has: { stopBy: end, kind: comparison_operator, has: { pattern: $X } }
+rewriters:
+  - id: keep
+    rule: { kind: parenthesized_expression, pattern: $K }
+    fix: $K
+  - id: wrap
+    rule: { pattern: $K }
+    fix: ($K)
+transform:
+  PL: { rewrite: { source: $L, rewriters: [keep, wrap] } }
+  PR: { rewrite: { source: $R, rewriters: [keep, wrap] } }
+fix: $X[$PL | $PR]
+metadata: { fix: unsafe }
+---
+id: array-truth-value
+language: python
+severity: error
+message: and, or, not and a chained comparison ask for the truth of a whole array, which raises ValueError. Write $X[~$PE].
+rule:
+  kind: subscript
+  all:
+    - has: { field: value, pattern: $X }
+    - has: { field: subscript, matches: not-mask, has: { field: argument, pattern: $E } }
+    - has: { field: subscript, matches: compares-x }
+constraints:
+  X: { any: [{ kind: identifier }, { kind: attribute }] }
+utils:
+  mask:
+    any:
+      - { kind: comparison_operator, matches: two-operands }
+      - { kind: parenthesized_expression, has: { kind: comparison_operator, matches: two-operands } }
+  two-operands:
+    all:
+      - not: { has: { nthChild: 3 } }
+      - not: { has: { field: operators, regex: '^(in|not in|is|is not)$' } }
+  simple:
+    any:
+      - kind: identifier
+      - kind: integer
+      - { kind: float, regex: '^[\d.]+([eE]\d+)?$' }
+      - { kind: attribute, not: { has: { stopBy: end, any: [{ kind: call }, { kind: subscript }] } } }
+  masks-and:
+    kind: boolean_operator
+    all: [{ has: { field: left, matches: mask } }, { has: { field: right, matches: mask } }, { has: { field: operator, regex: '^and$' } }]
+  masks-or:
+    kind: boolean_operator
+    all: [{ has: { field: left, matches: mask } }, { has: { field: right, matches: mask } }, { has: { field: operator, regex: '^or$' } }]
+  not-mask:
+    kind: not_operator
+    has: { field: argument, matches: mask }
+  simple-chain:
+    kind: comparison_operator
+    all:
+      - has: { nthChild: 1, matches: simple }
+      - has: { nthChild: 2, matches: simple }
+      - has: { nthChild: 3, matches: simple }
+      - not: { has: { nthChild: 4 } }
+      - not: { has: { field: operators, regex: '^(in|not in|is|is not)$' } }
+  compares-x:
+    any:
+      - { kind: comparison_operator, has: { pattern: $X } }
+      - has: { stopBy: end, kind: comparison_operator, has: { pattern: $X } }
+rewriters:
+  - id: keep
+    rule: { kind: parenthesized_expression, pattern: $K }
+    fix: $K
+  - id: wrap
+    rule: { pattern: $K }
+    fix: ($K)
+transform:
+  PE: { rewrite: { source: $E, rewriters: [keep, wrap] } }
+fix: $X[~$PE]
+metadata: { fix: unsafe }
+---
+id: array-truth-value
+language: python
+severity: error
+message: and, or, not and a chained comparison ask for the truth of a whole array, which raises ValueError. Write $X[$SPLIT].
+rule:
+  kind: subscript
+  all:
+    - has: { field: value, pattern: $X }
+    - has: { field: subscript, matches: simple-chain, pattern: $C }
+    - has: { field: subscript, matches: compares-x }
+constraints:
+  X: { any: [{ kind: identifier }, { kind: attribute }] }
+utils:
+  mask:
+    any:
+      - { kind: comparison_operator, matches: two-operands }
+      - { kind: parenthesized_expression, has: { kind: comparison_operator, matches: two-operands } }
+  two-operands:
+    all:
+      - not: { has: { nthChild: 3 } }
+      - not: { has: { field: operators, regex: '^(in|not in|is|is not)$' } }
+  simple:
+    any:
+      - kind: identifier
+      - kind: integer
+      - { kind: float, regex: '^[\d.]+([eE]\d+)?$' }
+      - { kind: attribute, not: { has: { stopBy: end, any: [{ kind: call }, { kind: subscript }] } } }
+  masks-and:
+    kind: boolean_operator
+    all: [{ has: { field: left, matches: mask } }, { has: { field: right, matches: mask } }, { has: { field: operator, regex: '^and$' } }]
+  masks-or:
+    kind: boolean_operator
+    all: [{ has: { field: left, matches: mask } }, { has: { field: right, matches: mask } }, { has: { field: operator, regex: '^or$' } }]
+  not-mask:
+    kind: not_operator
+    has: { field: argument, matches: mask }
+  simple-chain:
+    kind: comparison_operator
+    all:
+      - has: { nthChild: 1, matches: simple }
+      - has: { nthChild: 2, matches: simple }
+      - has: { nthChild: 3, matches: simple }
+      - not: { has: { nthChild: 4 } }
+      - not: { has: { field: operators, regex: '^(in|not in|is|is not)$' } }
+  compares-x:
+    any:
+      - { kind: comparison_operator, has: { pattern: $X } }
+      - has: { stopBy: end, kind: comparison_operator, has: { pattern: $X } }
+transform:
+  SPLIT:
+    replace:
+      source: $C
+      replace: '^([\w.]+)\s*(<=|>=|==|!=|<|>)\s*([\w.]+)\s*(<=|>=|==|!=|<|>)\s*([\w.]+)$'
+      by: '($1 $2 $3) & ($3 $4 $5)'
+fix: $X[$SPLIT]
+metadata: { fix: unsafe }
+---
+id: array-truth-value
+language: python
+severity: error
+message: and, or, not and a chained comparison ask for the truth of a whole array, which raises ValueError. Combine masks with & | and ~, with each comparison in parentheses, as in ($X > a) & ($X < b).
+rule:
+  kind: subscript
+  all:
+    - has: { field: value, pattern: $X }
+    - has:
+        field: subscript
+        any:
+          - kind: boolean_operator
+          - kind: not_operator
+          - kind: comparison_operator
+            has: { nthChild: 3 }
+            not: { has: { kind: binary_operator, has: { field: operator, regex: '^[&|]$' } } }
+    - not: { has: { field: subscript, any: [{ matches: masks-and }, { matches: masks-or }, { matches: not-mask }, { matches: simple-chain }] } }
+    - has:
+        field: subscript
+        any:
+          - { kind: comparison_operator, has: { pattern: $X } }
+          - has: { stopBy: end, kind: comparison_operator, has: { pattern: $X } }
+constraints:
+  X: { any: [{ kind: identifier }, { kind: attribute }] }
+utils:
+  mask:
+    any:
+      - { kind: comparison_operator, matches: two-operands }
+      - { kind: parenthesized_expression, has: { kind: comparison_operator, matches: two-operands } }
+  two-operands:
+    all:
+      - not: { has: { nthChild: 3 } }
+      - not: { has: { field: operators, regex: '^(in|not in|is|is not)$' } }
+  simple:
+    any:
+      - kind: identifier
+      - kind: integer
+      - { kind: float, regex: '^[\d.]+([eE]\d+)?$' }
+      - { kind: attribute, not: { has: { stopBy: end, any: [{ kind: call }, { kind: subscript }] } } }
+  masks-and:
+    kind: boolean_operator
+    all: [{ has: { field: left, matches: mask } }, { has: { field: right, matches: mask } }, { has: { field: operator, regex: '^and$' } }]
+  masks-or:
+    kind: boolean_operator
+    all: [{ has: { field: left, matches: mask } }, { has: { field: right, matches: mask } }, { has: { field: operator, regex: '^or$' } }]
+  not-mask:
+    kind: not_operator
+    has: { field: argument, matches: mask }
+  simple-chain:
+    kind: comparison_operator
+    all:
+      - has: { nthChild: 1, matches: simple }
+      - has: { nthChild: 2, matches: simple }
+      - has: { nthChild: 3, matches: simple }
+      - not: { has: { nthChild: 4 } }
+      - not: { has: { field: operators, regex: '^(in|not in|is|is not)$' } }
+  compares-x:
+    any:
+      - { kind: comparison_operator, has: { pattern: $X } }
+      - has: { stopBy: end, kind: comparison_operator, has: { pattern: $X } }

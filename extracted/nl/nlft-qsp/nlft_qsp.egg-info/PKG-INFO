@@ -1,0 +1,24 @@
+Metadata-Version: 2.4
+Name: nlft-qsp
+Version: 2.1.0
+Summary: A package for computing Quantum Signal Processing phase factors.
+Author: Lorenzo Laneve
+License: LICENSE
+Project-URL: Repository, https://github.com/LorenzoLaneve/nlft-qsp
+Keywords: quantum,signal-processing,fourier
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: License :: OSI Approved :: MIT License
+Requires-Python: >=3.10
+Description-Content-Type: text/markdown
+License-File: LICENSE
+Requires-Dist: numpy<3.0,>=1.26
+Requires-Dist: scipy<2.0,>=1.15
+Requires-Dist: matplotlib<4.0,>=3.10
+Requires-Dist: click>=8.0
+Requires-Dist: cloup>=2.0.0
+Dynamic: license-file

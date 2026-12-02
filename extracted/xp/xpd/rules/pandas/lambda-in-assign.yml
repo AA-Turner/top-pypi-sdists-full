@@ -1,0 +1,51 @@
+id: lambda-in-assign
+language: python
+severity: info
+message: pd.col names a column without a lambda, so the expression reads as what it computes. Write $NEW, which gave an equal frame.
+rule:
+  kind: lambda
+  pattern: 'lambda $D: $BODY'
+  any:
+    - inside:
+        kind: keyword_argument
+        inside:
+          kind: argument_list
+          inside: { kind: call, has: { field: function, kind: attribute, has: { field: attribute, regex: ^assign$ } } }
+    - inside: { kind: subscript, field: subscript }
+  all:
+    - has: { stopBy: end, matches: column-of-frame }
+    - not:
+        has:
+          stopBy: end
+          kind: identifier
+          pattern: $D
+          not: { inside: { any: [{ matches: column-of-frame }, { kind: lambda_parameters }] } }
+    - not: { has: { stopBy: end, kind: subscript, all: [{ has: { field: subscript, kind: string } }, { has: { field: value, not: { pattern: $D } } }] } }
+    - not:
+        has:
+          stopBy: end
+          kind: call
+          all:
+            - has: { field: arguments, has: { stopBy: end, pattern: $D } }
+            - not: { has: { field: function, has: { stopBy: end, pattern: $D } } }
+    - not: { has: { stopBy: end, any: [{ kind: lambda }, { kind: list_comprehension }, { kind: generator_expression }, { kind: dictionary_comprehension }, { kind: set_comprehension }, { kind: named_expression }, { kind: await }] } }
+utils:
+  column-of-frame:
+    kind: subscript
+    all:
+      - has: { field: value, kind: identifier, pattern: $D }
+      - has: { field: subscript, kind: string }
+rewriters:
+  - id: column
+    rule:
+      kind: subscript
+      pattern: $V[$K]
+      all:
+        - has: { field: value, kind: identifier }
+        - has: { field: subscript, kind: string }
+    fix: pd.col($K)
+transform:
+  NEW:
+    rewrite: { source: $BODY, rewriters: [column] }
+fix: $NEW
+metadata: { style: house, fix: safe, since: "3.0" }

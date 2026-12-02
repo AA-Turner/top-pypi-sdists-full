@@ -1,0 +1,63 @@
+# Canonical Jira automation rule definitions for methodology-framework projects.
+#
+# These rules are provisioned by the bootstrap CLI on project adoption.
+# All references to a specific project key use {{PROJECT_KEY}} for substitution.
+#
+# JSON-schema: each rule has name, description, trigger, conditions[], and
+# actions[].
+#
+# Retired 2026-10-23: the two PR-merge rules (story close and Epic close).
+# Tickets close through the skeleton's `jira-close-on-merge` workflow (head branch,
+# agent author, In Review), not a Jira rule — methodology/jira-automation-rules.md § 1, § 4.
+
+schema_version: "1.0"
+
+automation_rules:
+  - name: "Dependency resolution → Waiting to Ready for Agent"
+    key: "dependency_resolution"
+    description: >-
+      When all blocking issues of a Waiting ticket reach Done status,
+      automatically transition the ticket from Waiting to Ready for Agent.
+      This is the sync-driven dependency resolution mechanism.
+    trigger:
+      type: "issue_transitioned"
+      target_status: "Done"
+    conditions:
+      - type: "all_linked_blocking_issues_done"
+        link_type: "is blocked by"
+        description: >-
+          Every issue linked via 'is blocked by' relationship is in Done status.
+      - type: "issue_in_status"
+        status: "Waiting"
+        description: >-
+          The dependent issue is currently in Waiting status.
+    actions:
+      - type: "transition_issue"
+        target_status: "Ready for AI agent"
+        transition_id: 2
+
+  - name: "BLOCKED protection"
+    key: "blocked_protection"
+    description: >-
+      Prevents automated workflows from transitioning a ticket OUT of Blocked
+      status. Only human operators may unblock a ticket. This enforces the
+      methodology's distinction: Blocked = human intervention required;
+      Waiting = auto-resolves when deps merge.
+    trigger:
+      type: "issue_transitioned"
+      source_status: "Blocked"
+    conditions:
+      - type: "actor_is_automation"
+        description: >-
+          The transition was triggered by an automation rule or sync workflow,
+          not a human operator.
+    actions:
+      - type: "revert_transition"
+        description: >-
+          Transition the issue back to Blocked. Log a warning comment noting
+          the attempted automated un-block was prevented.
+      - type: "add_comment"
+        body: >-
+          Automated transition out of Blocked was prevented by the BLOCKED
+          protection rule. Only human operators may transition tickets out
+          of Blocked status.

@@ -31,17 +31,30 @@ _LAMBDA_ID = re.compile(r"^[0-9a-f]{32}$")
 
 #: (method, url, headers, timeout seconds) -> the body, or None on any failure.
 Requester = Callable[[str, str, dict, float], "str | None"]
+#: The most of a metadata answer read: ids and keys are short.
+MAX_BODY_BYTES = 4096
 
 
-def request_metadata(method: str, url: str, headers: dict, timeout: float) -> str | None:
+def request_metadata(
+    method: str, url: str, headers: dict, timeout: float, max_bytes: int = MAX_BODY_BYTES
+) -> str | None:
     """One metadata request, never through a proxy (the address is link-local)."""
+    answer = request_metadata_with_headers(method, url, headers, timeout, max_bytes)
+    return answer[0] if answer is not None else None
+
+
+def request_metadata_with_headers(
+    method: str, url: str, headers: dict, timeout: float, max_bytes: int = MAX_BODY_BYTES
+) -> tuple[str, dict[str, str]] | None:
+    """`request_metadata`, plus the answer's headers (names lowercased): GCP's long poll needs its ETag."""
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         metadata_request = urllib.request.Request(url, method=method, headers=headers)
         with opener.open(metadata_request, timeout=timeout) as response:  # noqa: S310 -- a fixed http URL
             if response.status != 200:
                 return None
-            return response.read(4096).decode("utf-8", errors="replace")
+            body = response.read(max_bytes).decode("utf-8", errors="replace")
+            return body, {name.lower(): value for name, value in response.headers.items()}
     except Exception:  # noqa: BLE001 -- off a cloud, every source fails; that is the normal answer
         return None
 

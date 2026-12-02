@@ -1,0 +1,3 @@
+from gi import _gi
+
+class MSG(_gi.Struct): ...

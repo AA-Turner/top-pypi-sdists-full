@@ -1,0 +1,24 @@
+from enum import StrEnum
+
+
+class GitHubProjectFieldType(StrEnum):
+    ASSIGNEES = "ASSIGNEES"
+    CLOSED = "CLOSED"
+    CREATED = "CREATED"
+    DATE = "DATE"
+    ITERATION = "ITERATION"
+    LABELS = "LABELS"
+    LINKED_PULL_REQUESTS = "LINKED_PULL_REQUESTS"
+    MILESTONE = "MILESTONE"
+    NUMBER = "NUMBER"
+    PARENT_ISSUE = "PARENT_ISSUE"
+    REPOSITORY = "REPOSITORY"
+    REVIEWERS = "REVIEWERS"
+    SINGLE_SELECT = "SINGLE_SELECT"
+    SUB_ISSUES_PROGRESS = "SUB_ISSUES_PROGRESS"
+    TEXT = "TEXT"
+    TITLE = "TITLE"
+    UPDATED = "UPDATED"
+
+    def __str__(self) -> str:
+        return str(self.value)

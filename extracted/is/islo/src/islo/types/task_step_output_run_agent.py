@@ -8,6 +8,7 @@ import pydantic
 import typing_extensions
 from ..core.pydantic_utilities import UniversalBaseModel
 from .knowledge_binding import KnowledgeBinding
+from .mcp_entry import McpEntry
 from .run_agent_exec_step_action_command import RunAgentExecStepActionCommand
 from .run_agent_exec_step_action_harness import RunAgentExecStepActionHarness
 from .run_agent_session_step_action_command import RunAgentSessionStepActionCommand
@@ -15,12 +16,13 @@ from .run_agent_session_step_action_harness import RunAgentSessionStepActionHarn
 from .run_agent_session_step_action_model_provider import RunAgentSessionStepActionModelProvider
 from .run_agent_session_step_action_prompt import RunAgentSessionStepActionPrompt
 from .run_agent_session_step_action_resume_prompt import RunAgentSessionStepActionResumePrompt
+from .run_agent_session_step_action_skills import RunAgentSessionStepActionSkills
 
 
 class TaskStepOutputRunAgent_Exec(UniversalBaseModel):
     mode: typing.Literal["exec"] = "exec"
-    harness: RunAgentExecStepActionHarness
     command: RunAgentExecStepActionCommand
+    harness: RunAgentExecStepActionHarness
     model: typing.Optional[str] = None
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
@@ -28,14 +30,17 @@ class TaskStepOutputRunAgent_Exec(UniversalBaseModel):
 
 class TaskStepOutputRunAgent_Session(UniversalBaseModel):
     mode: typing.Literal["session"] = "session"
+    command: typing.Optional[RunAgentSessionStepActionCommand] = None
+    effort: typing.Optional[str] = None
     harness: RunAgentSessionStepActionHarness
+    knowledge: typing.Optional[typing.List[KnowledgeBinding]] = None
+    mcp: typing.Optional[typing.List[McpEntry]] = None
     model: typing.Optional[str] = None
     model_provider: typing.Optional[RunAgentSessionStepActionModelProvider] = None
     prompt: typing.Optional[RunAgentSessionStepActionPrompt] = None
     resume_prompt: typing.Optional[RunAgentSessionStepActionResumePrompt] = None
-    knowledge: typing.Optional[typing.List[KnowledgeBinding]] = None
     session: typing.Optional[str] = None
-    command: typing.Optional[RunAgentSessionStepActionCommand] = None
+    skills: typing.Optional[RunAgentSessionStepActionSkills] = None
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
 

@@ -1,0 +1,43 @@
+id: nan-to-int
+language: python
+severity: warning
+message: This casts an array that holds np.nan to $T, and NaN becomes -9223372036854775808. Keep the float array, or replace NaN with a whole number before the cast.
+rule:
+  pattern: $E.astype($T)
+constraints:
+  T: { regex: '^(int|["'']u?int\d*["'']|(np|numpy)\.(int_|intp|uintp|int8|int16|int32|int64|uint8|uint16|uint32|uint64))$' }
+  E:
+    any:
+      - matches: fills-nan
+      - kind: parenthesized_expression
+        has: { matches: fills-nan }
+utils:
+  fills-nan:
+    kind: call
+    has: { field: function, regex: '^(np|numpy)\.(where|full|full_like|array|asarray|select)$' }
+    all:
+      - has: { field: arguments, has: { stopBy: end, regex: '^(np|numpy)\.nan$' } }
+
+fix: $E
+metadata: { fix: unsafe }
+---
+id: nan-to-int
+language: python
+severity: warning
+message: This casts an array that holds np.nan to $T, and NaN becomes -9223372036854775808. Keep the float array, or replace NaN with a whole number before the cast.
+rule:
+  pattern: $E.astype($T, $$$REST)
+  not: { pattern: $E.astype($T) }
+constraints:
+  T: { regex: '^(int|["'']u?int\d*["'']|(np|numpy)\.(int_|intp|uintp|int8|int16|int32|int64|uint8|uint16|uint32|uint64))$' }
+  E:
+    any:
+      - matches: fills-nan
+      - kind: parenthesized_expression
+        has: { matches: fills-nan }
+utils:
+  fills-nan:
+    kind: call
+    has: { field: function, regex: '^(np|numpy)\.(where|full|full_like|array|asarray|select)$' }
+    all:
+      - has: { field: arguments, has: { stopBy: end, regex: '^(np|numpy)\.nan$' } }

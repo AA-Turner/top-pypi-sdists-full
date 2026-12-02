@@ -1,0 +1,10 @@
+# Binding for intern tomr's hello-world starter
+# Added <YYYY-MM-DD> as part of the intern cohort kickoff.
+
+playbook_bindings:
+  PROJECT_KEY: "TOMR1"
+  REPO: "invoice-cloud/hello-world-greeter-tom"
+  REQ_DOC_PATH: "docs/requirements.md"
+  CONFIG_DOC_PATH: ".flywheel/playbook-bindings.yml"
+  STORY_PATH_PATTERN: "docs/stories/**/*.md"
+  PLAYBOOK_ID: "tomr-router"

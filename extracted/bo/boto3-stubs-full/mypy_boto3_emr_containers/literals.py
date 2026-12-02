@@ -64,7 +64,15 @@ ListSecurityConfigurationsPaginatorName = Literal["list_security_configurations"
 ListVirtualClustersPaginatorName = Literal["list_virtual_clusters"]
 PersistentAppUIType = Literal["DISABLED", "ENABLED"]
 TemplateParameterDataTypeType = Literal["NUMBER", "STRING"]
-VirtualClusterStateType = Literal["ARRESTED", "RUNNING", "TERMINATED", "TERMINATING"]
+VirtualClusterStateType = Literal[
+    "ARRESTED",
+    "BOOTSTRAPPING",
+    "RUNNING",
+    "SUBMITTED",
+    "TERMINATED",
+    "TERMINATED_WITH_ERRORS",
+    "TERMINATING",
+]
 EMRContainersServiceName = Literal["emr-containers"]
 ServiceName = Literal[
     "abuse-signal",
@@ -81,12 +89,14 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
     "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -96,6 +106,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -108,6 +119,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -140,6 +152,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -183,6 +196,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",

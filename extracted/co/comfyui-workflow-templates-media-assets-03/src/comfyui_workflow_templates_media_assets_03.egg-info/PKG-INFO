@@ -1,0 +1,9 @@
+Metadata-Version: 2.4
+Name: comfyui-workflow-templates-media-assets-03
+Version: 0.1.7
+Summary: Media assets bundle 03 for ComfyUI workflow templates
+License-Expression: MIT
+Requires-Python: >=3.9
+Description-Content-Type: text/plain
+
+Media assets bundle 03 for ComfyUI workflow templates.

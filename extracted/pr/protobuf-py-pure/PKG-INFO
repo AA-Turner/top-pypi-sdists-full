@@ -1,0 +1,44 @@
+Metadata-Version: 2.4
+Name: protobuf-py-pure
+Version: 0.7.0
+Summary: Pure Python implementation of protobuf-py, idiomatic Protocol Buffers for Python.
+Keywords: protobuf
+License-Expression: Apache-2.0
+License-File: LICENSE
+Classifier: Development Status :: 3 - Alpha
+Classifier: Intended Audience :: Developers
+Classifier: Operating System :: OS Independent
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3 :: Only
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
+Classifier: Programming Language :: Python :: Free Threading
+Classifier: Topic :: File Formats
+Classifier: Topic :: Software Development :: Libraries :: Python Modules
+Classifier: Typing :: Typed
+Requires-Dist: typing-extensions>=4.13.0
+Requires-Python: >=3.11
+Project-URL: Documentation, https://protobufpy.com/
+Project-URL: Homepage, https://github.com/bufbuild/protobuf-py
+Project-URL: Issues, https://github.com/bufbuild/protobuf-py/issues
+Project-URL: Source, https://github.com/bufbuild/protobuf-py
+Description-Content-Type: text/markdown
+
+# protobuf-py-pure
+
+`protobuf-py-pure` is the pure Python implementation of [protobuf-py](https://pypi.org/project/protobuf-py/), an ergonomic and modern Protobuf library for Python.
+It contains the entire runtime, including the base types, serialization, and the pre-generated well-known types, and has no compiled code and no third-party dependencies.
+
+**Most users should depend on [`protobuf-py`](https://pypi.org/project/protobuf-py/) instead.**
+It installs this package along with `protobuf-py-ext`, a native extension written in Rust that accelerates encoding and decoding on the platforms it is published for, falling back to this package everywhere else.
+
+Depend on `protobuf-py-pure` directly when you need a pure Python installation with the same behavior on every platform, for example in environments you do not control or when a compiled extension is not acceptable such as WebAssembly.
+
+```shellsession
+$ uv add protobuf-py-pure
+```
+
+See the [protobuf-py documentation](https://protobufpy.com/) for installation, a quickstart, and the full feature list.

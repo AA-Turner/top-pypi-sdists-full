@@ -1,0 +1,28 @@
+id: evaluate-returns-value
+language: python
+severity: error
+message: pymoo ignores what _evaluate returns and reads the objectives from out, which this method never writes. Every objective then comes back as inf, and GA returned res.F = [inf] without an error. Write the value to out["F"].
+rule:
+  kind: return_statement
+  pattern: return $X
+  regex: '^return\s+\S'
+  all:
+    - not: { regex: '^return\s+(None|NotImplemented)\s*$' }
+    - inside:
+        stopBy: { kind: function_definition }
+        kind: function_definition
+        all:
+          - has: { field: name, regex: '^_evaluate$' }
+          - has: { field: parameters, has: { nthChild: { position: 3, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, regex: '^out$' } }
+          - not: { has: { field: body, has: { stopBy: end, kind: identifier, regex: '^out$' } } }
+          - inside:
+              stopBy: end
+              kind: class_definition
+              all:
+                - has: { field: superclasses, has: { kind: identifier, regex: '^(Problem|ElementwiseProblem)$' } }
+                - inside:
+                    kind: module
+                    stopBy: end
+                    has: { stopBy: end, kind: import_from_statement, regex: '^from\s+pymoo\.core\.problem\s+import\b[^#]*\b(Problem|ElementwiseProblem)\b' }
+fix: out["F"] = $X
+metadata: { fix: unsafe, since: "0.6" }

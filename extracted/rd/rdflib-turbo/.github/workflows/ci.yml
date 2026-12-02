@@ -1,0 +1,540 @@
+name: Tests and wheels
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      inference-comparison:
+        description: Comparison only; skip release graph, informational timing
+        type: boolean
+        default: false
+      comparison-base:
+        description: Exact public baseline commit
+        type: string
+        default: '7008ca50501db8d09491955b49940a7031a4e253'
+      comparison-head:
+        description: Exact public candidate commit
+        type: string
+        default: '27241774424becd319debb1072cf69f7d4b10849'
+      comparison-dependency-policy:
+        description: Fresh-build dependency policy; replays retain the original recorded policy
+        type: choice
+        options: [identical, model-update]
+        default: identical
+      comparison-replay-run:
+        description: Original successful public comparison run to replay; blank builds both inputs
+        type: string
+        default: ''
+  schedule:
+    - cron: '23 4 * * *'
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+# Differential gates compare with the real rdflib, owlrl and pySHACL: turn off
+# every turbo import alias (rdflib-turbo ADR 0081). Alias tests turn them on explicitly.
+env:
+  RDFLIB_TURBO_ALIAS: '0'
+  OWLRL_TURBO_ALIAS: '0'
+  PYSHACL_TURBO_ALIAS: '0'
+
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash {0}
+
+jobs:
+  plan:
+    if: github.event_name != 'workflow_dispatch' || !inputs['inference-comparison']
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      approval-required: ${{ steps.release.outputs.approval-required }}
+      bump-level: ${{ steps.release.outputs.bump-level }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: release
+        uses: legra-ai/github-actions/.github/actions/prepare-cargo-release@0054afde4fb39ced6436eeaed9ed0898514bad61
+        with:
+          release-bump: patch
+          breaking-change-bump: minor
+          token: ${{ github.token }}
+          tag-format: pep440
+          plan-only: 'true'
+      - name: Show release proposal
+        env:
+          PROPOSED_VERSION: ${{ steps.release.outputs.version }}
+          BUMP_LEVEL: ${{ steps.release.outputs.bump-level }}
+          APPROVAL_REQUIRED: ${{ steps.release.outputs.approval-required }}
+          WORKFLOW_SOURCE: ${{ github.sha }}
+        run: |
+          python3 - <<'SUMMARY'
+          import os
+          level = os.environ['BUMP_LEVEL'] or 'none'
+          version = os.environ['PROPOSED_VERSION']
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write(f"Proposed version: {version} ({level})\n\n")
+              if os.environ['APPROVAL_REQUIRED'] == 'true':
+                  summary.write(f"This {level} release requires your explicit review in the "
+                                "release-approval environment. Use this exact approval comment:\n\n")
+                  summary.write(f"Approve {level} release {version} "
+                                f"from {os.environ['WORKFLOW_SOURCE']}\n")
+          SUMMARY
+
+  approve-release:
+    # Minor and major releases wait for the owner's review in the
+    # release-approval environment; preparation verifies the exact comment.
+    # The job always runs (patch plans select no environment), so no
+    # descendant job inherits a skipped ancestor.
+    name: Release approval (${{ needs.plan.outputs.bump-level || 'none' }} ${{ needs.plan.outputs.version }})
+    needs: plan
+    if: github.event_name != 'workflow_dispatch' || !inputs['inference-comparison']
+    runs-on: ubuntu-latest
+    environment: ${{ needs.plan.outputs.approval-required == 'true' && 'release-approval' || '' }}
+    steps:
+      - name: Continue after any required environment review
+        run: python3 -c 'print("Preparation verifies the exact owner approval for minor and major releases.")'
+
+  prepare:
+    if: github.event_name != 'workflow_dispatch' || !inputs['inference-comparison']
+    needs: [plan, approve-release]
+    name: prepare
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.versions.outputs.version }}
+      cargo-version: ${{ steps.versions.outputs.cargo-version }}
+      release: ${{ steps.release.outputs.release }}
+      revision: ${{ steps.release.outputs.revision }}
+      wheel-matrix: ${{ steps.wheel-policy.outputs.wheel-matrix }}
+      stable-abi: ${{ steps.wheel-policy.outputs.stable-abi }}
+    steps:
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: "0.13.7"
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13.18'
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: 1.99.1
+      - run: uv run --no-project python scripts/test_dependabot_policy.py
+      - run: uv run --no-project python scripts/test_model_crate_versions.py
+      - run: uv run --no-project python scripts/test_dev_tools.py
+      - uses: actions/create-github-app-token@v3
+        id: writer
+        if: github.ref == 'refs/heads/main'
+        with:
+          app-id: ${{ secrets.RELEASE_WRITER_APP_ID }}
+          private-key: ${{ secrets.RELEASE_WRITER_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+      - name: Arrange the immutable declaration used by the release lock
+        run: uv run --no-project --python 3.13.18 python -B scripts/ci_facade.py prepare-declaration
+      - name: Preserve the wheel-policy controller before preparing historical source
+        run: cp scripts/release_wheel_policy.py "$RUNNER_TEMP/release-wheel-policy.py" || exit 1
+      - id: release
+        uses: legra-ai/github-actions/.github/actions/prepare-cargo-release@0054afde4fb39ced6436eeaed9ed0898514bad61
+        with:
+          release-bump: patch
+          breaking-change-bump: minor
+          token: ${{ steps.writer.outputs.token }}
+          tag-format: pep440
+      - name: Check out the prepared release revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.release.outputs.revision }}
+      - id: wheel-policy
+        run: uv run --no-project python "$RUNNER_TEMP/release-wheel-policy.py" "$GITHUB_OUTPUT"
+      - id: versions
+        env:
+          PREPARED_VERSION: ${{ steps.release.outputs.version }}
+        run: uv run --no-project python scripts/release_version.py
+      - name: Prepare one immutable test-only pure facade cohort
+        run: uv run --no-project --python 3.13.18 python -B scripts/ci_facade.py prepare --output "$RUNNER_TEMP/candidate-facade-evidence"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: candidate-facade-evidence
+          path: ${{ runner.temp }}/candidate-facade-evidence
+          include-hidden-files: true
+          if-no-files-found: error
+
+  sdist:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.revision }}
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: "0.13.7"
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: 1.99.1
+          # Archives normalize mtimes; path-dependency artifacts require content identity.
+          cache-key: vendor-${{ hashFiles('vendor/**') }}
+      - run: uv build --sdist --out-dir dist -C 'maturin.build-args=--locked'
+      - run: uv run --no-project python scripts/audit_sdist.py dist/*.tar.gz
+      - run: uv --project tools/packaging run --locked --only-group packaging twine check --strict dist/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  wheels:
+    needs: [prepare, sdist]
+    runs-on: ${{ matrix.os }}
+    # Build once per platform, then test the identical wheel on all five interpreters.
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.wheel-matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.revision }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: "0.13.7"
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: 1.99.1
+          target: ${{ matrix.target }}
+          cache-key: vendor-${{ hashFiles('vendor/**') }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-sdist
+          path: ${{ runner.temp }}/release-source-dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: candidate-facade-evidence
+          path: ${{ runner.temp }}/candidate-facade-evidence
+          include-hidden-files: true
+      - name: Verify the facade cohort and arrange the original locked peer
+        run: uv run --no-project --python 3.13 python -B scripts/ci_facade.py consume --input "$RUNNER_TEMP/candidate-facade-evidence" --environment-file "$GITHUB_ENV"
+      - name: Unpack the tested source distribution once for every interpreter
+        # New files retain executable modes and invalidate stale restored Cargo
+        # outputs. Native Python paths also preserve Windows drive semantics.
+        run: uv run --no-project --python 3.13 python -I -B scripts/extract_source.py --archive-directory "$RUNNER_TEMP/release-source-dist" --destination source-build
+      - name: Build native manylinux wheel from source archive
+        if: runner.os == 'Linux'
+        run: |
+          if [ '${{ needs.prepare.outputs.stable-abi }}' = 'true' ]; then
+            sh scripts/build_manylinux.sh '${{ matrix.container }}' '${{ matrix.target }}' || exit 1
+          else
+            sh scripts/build_manylinux.sh '${{ matrix.container }}' '${{ matrix.target }}' cp311-cp311 cp312-cp312 cp313-cp313 cp314-cp314 cp315-cp315 || exit 1
+          fi
+      - name: Build native wheel from source archive
+        if: runner.os != 'Linux'
+        env:
+          # The stable source-build path and target retain vendor compilation across interpreters.
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: |
+          uv python install ${{ matrix.python-versions }} || exit 1
+          if [ '${{ needs.prepare.outputs.stable-abi }}' = 'true' ]; then
+            uv build --wheel --python 3.11 --out-dir dist -C 'maturin.build-args=--locked --target ${{ matrix.target }} --compatibility pypi' source-build || exit 1
+          else
+            for python in ${{ matrix.python-versions }}; do
+              uv build --wheel --python "$python" --out-dir dist -C 'maturin.build-args=--locked --target ${{ matrix.target }} --compatibility pypi' source-build || exit 1
+            done
+          fi
+      - run: uv --project tools/packaging run --locked --only-group packaging twine check --strict dist/*
+      - name: Audit the original wheel against Python 3.11's stable ABI
+        if: needs.prepare.outputs.stable-abi == 'true'
+        run: uv --project tools/packaging run --locked --only-group packaging abi3audit --strict --summary dist/*.whl
+      - name: Test the installed wheel without source-tree imports
+        run: uv run --no-project python scripts/test_wheel.py --python-versions ${{ matrix.python-versions }} --shacl-wheel "$SHACL_WHEEL" --owlrl-wheel "$OWLRL_WHEEL" --yaml-authority "$YAML_AUTHORITY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  native-coverage:
+    needs: prepare
+    uses: ./.github/workflows/native-coverage.yml
+    with:
+      revision: ${{ needs.prepare.outputs.revision }}
+      facade-artifact: candidate-facade-evidence
+
+  verify:
+    needs: prepare
+    runs-on: ubuntu-latest
+    env:
+      PYO3_PYTHON: python
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.revision }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13.18'
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: "0.13.7"
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: 1.99.1
+          components: rustfmt, clippy
+          cache-key: vendor-${{ hashFiles('vendor/**') }}
+      - id: formatter
+        name: Read the formatter pinned by the prepared source
+        shell: uv run --no-project --python 3.13.18 python {0}
+        run: |
+          import os
+          import re
+          from pathlib import Path
+          toolchain = Path('rustfmt-toolchain').read_text().strip()
+          if re.fullmatch(r'nightly-\d{4}-\d{2}-\d{2}', toolchain) is None:
+              raise ValueError('Invalid prepared formatter')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'toolchain={toolchain}\n')
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          toolchain: ${{ steps.formatter.outputs.toolchain }}
+          components: rustfmt
+      - uses: actions/download-artifact@v8
+        with:
+          name: candidate-facade-evidence
+          path: ${{ runner.temp }}/candidate-facade-evidence
+          include-hidden-files: true
+      - name: Verify the facade cohort and arrange the original locked peer
+        run: uv run --no-project --python 3.13 python -B scripts/ci_facade.py consume --input "$RUNNER_TEMP/candidate-facade-evidence" --environment-file "$GITHUB_ENV"
+      - run: cargo "+${{ steps.formatter.outputs.toolchain }}" fmt --check
+      - run: cargo clippy --locked -- -D warnings
+      - name: Immutable native engine source metadata
+        run: make test-build-metadata
+      - name: Patched datatype parser regressions
+        run: cargo test --locked -p oxsdatatypes --lib
+      - name: Opt-in SHACL 1.2 native adapter verification
+        run: cargo test --locked -p pyshacl-turbo-engine --features shacl12-inference --test shacl12_inference
+      - name: Lint opt-in SHACL 1.2 native adapter
+        run: cargo clippy --locked -p pyshacl-turbo-engine --features shacl12-inference --all-targets -- -D warnings
+      - name: CONSTRUCT ownership and identity regressions
+        run: uv run --no-project python -m scripts.vendor_evaluator_tests
+      - name: Upstream matcher, Unicode and Python VM regressions
+        run: uv run --no-project python -m scripts.vendor_regex_tests
+      - name: Dataset ownership, ordering and transaction regressions
+        run: uv run --no-project python -m scripts.vendor_dataset_tests
+      - name: Exact-term transactional storage contracts
+        run: make test-store-contract
+      - name: Lint the turbo-store adapter with RDF 1.2 storage
+        run: cargo clippy --locked -p turbo-store --features rdf-12 --all-targets -- -D warnings
+      - name: Native allocation regression budgets
+        run: uv run --no-project --python 3.13 python -m scripts.allocation_budgets --yaml-authority "$YAML_AUTHORITY"
+      - run: uv run --locked --only-group dev ruff check python tests scripts
+      - run: uv run --locked --only-group dev ruff format --check python tests scripts
+
+  documentation:
+    name: GraphArch documentation
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.revision }}
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: "0.13.7"
+      - name: Assemble public documentation sources
+        run: uv run --no-project python scripts/docs_source.py --output "$RUNNER_TEMP/docs-source"
+      - name: Verify recorded chart data and export light/dark SVGs
+        run: |
+          uv run --project tools/docs --locked pytest -q tools/docs/tests || exit "$?"
+          uv run --project tools/docs --locked python scripts/performance_charts.py --output "$RUNNER_TEMP/docs-source/assets/performance" || exit "$?"
+      - uses: EKGF/grapharch@7658a95413d0cda7638ff1880f24624586d5876e # v0.2.41
+        with:
+          mode: install
+      - name: Render and validate the GraphArch website
+        run: grapharch build --offline --strict "$RUNNER_TEMP/docs-source" --output "$RUNNER_TEMP/docs-build"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: documentation-site
+          path: ${{ runner.temp }}/docs-build/site
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: documentation-knowledge-graph
+          path: ${{ runner.temp }}/docs-build/documentation.nq
+          if-no-files-found: error
+
+  test:
+    name: test
+    needs: [prepare, verify, sdist, wheels, native-coverage, documentation]
+    if: always() && (github.event_name != 'workflow_dispatch' || !inputs['inference-comparison'])
+    runs-on: ubuntu-latest
+    steps:
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: "0.13.7"
+      - name: Require all release checks
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        shell: uv run --no-project python {0}
+        run: |
+          import json, os
+          failures = [name for name, job in json.loads(os.environ['RESULTS']).items() if job['result'] != 'success']
+          if failures:
+              raise SystemExit(f'Required release checks failed: {failures}')
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.revision }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - run: uv run --no-project python scripts/release_packages.py check-build
+
+  publish:
+    needs: [prepare, test]
+    if: github.ref == 'refs/heads/main' && needs.prepare.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/rdflib-turbo/
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+      RELEASE_REVISION: ${{ needs.prepare.outputs.revision }}
+      CARGO_RELEASE_VERSION: ${{ needs.prepare.outputs.cargo-version }}
+    steps:
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: "0.13.7"
+      - uses: actions/create-github-app-token@v3
+        id: writer
+        with:
+          app-id: ${{ secrets.RELEASE_WRITER_APP_ID }}
+          private-key: ${{ secrets.RELEASE_WRITER_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-workflows: write
+      - uses: actions/checkout@v7
+        with:
+          token: ${{ steps.writer.outputs.token }}
+          ref: ${{ needs.prepare.outputs.revision }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: legra-ai/github-actions/.github/actions/tag-tested-release@0054afde4fb39ced6436eeaed9ed0898514bad61
+        with:
+          version: ${{ needs.prepare.outputs.cargo-version }}
+          revision: ${{ needs.prepare.outputs.revision }}
+          tag-format: pep440
+      - run: uv run --no-project python scripts/release_packages.py draft
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - run: uv run --no-project python scripts/release_packages.py stage
+      - id: pending
+        run: uv run --no-project python scripts/release_packages.py filter
+      - name: Attest the original tested archives
+        if: steps.pending.outputs.missing == 'true'
+        uses: astral-sh/attest-action@39b6ce43875c196a579e31635b11aa2a2036384a
+        with:
+          paths: pending-packages/*
+      - if: steps.pending.outputs.missing == 'true'
+        run: uv publish --trusted-publishing always pending-packages/*
+      - run: uv run --no-project python scripts/release_packages.py verify
+      - run: gh release edit "v$RELEASE_VERSION" --draft=false
+
+  inference-comparison:
+    if: github.event_name == 'workflow_dispatch' && inputs['inference-comparison']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: "0.13.7"
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: 1.99.1
+      - name: Compare original public source archives on one runner
+        if: inputs['comparison-replay-run'] == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPARE_BASE: ${{ inputs['comparison-base'] }}
+          COMPARE_HEAD: ${{ inputs['comparison-head'] }}
+          COMPARE_DEPENDENCY_POLICY: ${{ inputs['comparison-dependency-policy'] }}
+        run: uv run --no-project --python 3.13.18 python scripts/inference_comparison.py --base "$COMPARE_BASE" --head "$COMPARE_HEAD" --output "$RUNNER_TEMP/performance-comparison" --dependency-policy "$COMPARE_DEPENDENCY_POLICY"
+      - name: Replay original public comparison inputs without rebuilding
+        if: inputs['comparison-replay-run'] != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPARE_BASE: ${{ inputs['comparison-base'] }}
+          COMPARE_HEAD: ${{ inputs['comparison-head'] }}
+          COMPARE_REPLAY_RUN: ${{ inputs['comparison-replay-run'] }}
+        run: uv run --no-project --python 3.13.18 python scripts/comparison_replay.py --input-run "$COMPARE_REPLAY_RUN" --base "$COMPARE_BASE" --head "$COMPARE_HEAD" --output "$RUNNER_TEMP/performance-replay"
+      - name: Retain original public inputs and comparison evidence
+        if: always() && inputs['comparison-replay-run'] == ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: performance-comparison-inputs
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}/performance-comparison/base/sdist/*.tar.gz
+            ${{ runner.temp }}/performance-comparison/head/sdist/*.tar.gz
+            ${{ runner.temp }}/performance-comparison/base/wheels/*.whl
+            ${{ runner.temp }}/performance-comparison/head/wheels/*.whl
+            ${{ runner.temp }}/performance-comparison/base/model/*.crate
+            ${{ runner.temp }}/performance-comparison/head/model/*.crate
+            ${{ runner.temp }}/performance-comparison/owl/sdist/*.tar.gz
+            ${{ runner.temp }}/performance-comparison/owl/wheels/*.whl
+            ${{ runner.temp }}/performance-comparison/*.whl
+            ${{ runner.temp }}/performance-comparison/*.json
+            ${{ runner.temp }}/performance-comparison/base/*.json
+            ${{ runner.temp }}/performance-comparison/head/*.json
+            ${{ runner.temp }}/performance-comparison/owl/*.json
+            ${{ runner.temp }}/performance-comparison/*.log
+            ${{ runner.temp }}/performance-comparison/base/*.log
+            ${{ runner.temp }}/performance-comparison/head/*.log
+            ${{ runner.temp }}/performance-comparison/owl/*.log
+            ${{ runner.temp }}/performance-comparison/*-runtime/pyproject.toml
+            ${{ runner.temp }}/performance-comparison/*-runtime/uv.lock
+            ${{ runner.temp }}/performance-comparison/oracles/fixtures.json
+            ${{ runner.temp }}/performance-comparison/oracles/*.nt
+      - name: Retain bounded replay evidence and the unchanged original input ZIP
+        if: always() && inputs['comparison-replay-run'] != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: performance-comparison-replay
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}/performance-replay/input-original.zip
+            ${{ runner.temp }}/performance-replay/*.json
+            ${{ runner.temp }}/performance-replay/*.log
+            ${{ runner.temp }}/performance-replay/*-oracles/*.log
+            ${{ runner.temp }}/performance-replay/*-runtime/pyproject.toml
+            ${{ runner.temp }}/performance-replay/*-runtime/uv.lock

@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "structlog-sentry"
-version = "2.2.2"
+version = "2.3.0"
 description = "Sentry integration for structlog"
 authors = ["Kiwi.com platform <platform@kiwi.com>"]
 license = "MIT"
@@ -27,7 +27,7 @@ include = ["*.md", "*.toml", "*.txt", "*.yml", "*.yaml", ".coveragerc", "tox.ini
 
 [tool.poetry.dependencies]
 python = "^3.7"
-sentry-sdk = "^2.15.0"
+sentry-sdk = ">=2.15.0,<4.0.0"
 structlog = "*"
 
 [tool.poetry.dev-dependencies]

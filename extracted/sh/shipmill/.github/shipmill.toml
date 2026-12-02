@@ -1,0 +1,175 @@
+# shipmill releases itself with its own workflows, at the commit being released
+requires = ">=0.78.0"  # after_publish (D-50); an older shipmill refuses the key
+name = "shipmill"
+mode = "release"
+branch = "main"
+version_files = "pyproject"
+after_stamp = ["uv lock --check"]
+
+[changelog]
+style = "keep-a-changelog"
+fragments = "changelog.d"
+
+[bump]
+from = "headings"
+major = ["Breaking"]
+minor = ["Added", "Changed", "Deprecated", "Removed"]
+patch = ["Fixed", "Security"]
+
+[gates]
+blocker_label = "release-blocker"
+blocker_lanes = ["stable"]
+
+# A stable release after every batch of merges, and hotfixes by hand. Each publishes before it
+# moves its references (D-50): move-major-tag.yml points @v0 and the marketplace ref at the
+# release only once publish.yml's run passed and PyPI serves the version
+[lanes.stable]
+quiet_minutes = 30
+github_release = true
+dispatch = ["publish.yml"]  # PyPI (spec 010)
+after_publish = ["move-major-tag.yml"]
+
+[lanes.hotfix]
+github_release = true
+dispatch = ["publish.yml"]
+after_publish = ["move-major-tag.yml"]  # moves nothing for a hotfix on an older series
+
+# The plugin's version follows the package's, so a plugin update ships with each release
+[[version_lines]]
+file = ".claude-plugin/plugin.json"
+pattern = '"version": "[^"]+"'
+replace = '"version": "{version}"'
+
+# The marketplace serves the release's tag, never main's unreleased commits (spec 031); its ref
+# moves after publish, in move-major-tag.yml, not in the release commit (D-50)
+
+# The skills run the CLI the plugin pins, `uvx shipmill==<plugin.json's version>` (spec 031):
+# one entry per place the prose writes it out, each matching exactly once
+[[version_lines]]
+file = "skills/github-issue-triage/SKILL.md"
+pattern = 'uvx shipmill==\d+\.\d+\.\d+(?= gh )'
+replace = 'uvx shipmill=={version}'
+
+[[version_lines]]
+file = "skills/github-issue-triage/SKILL.md"
+pattern = 'uvx shipmill==\d+\.\d+\.\d+(?= autonomy )'
+replace = 'uvx shipmill=={version}'
+
+[[version_lines]]
+file = "skills/github-issue-triage/references/triage-rubric.md"
+pattern = 'uvx shipmill==\d+\.\d+\.\d+'
+replace = 'uvx shipmill=={version}'
+
+[[version_lines]]
+file = "skills/github-issue-triage/references/spec-gate.md"
+pattern = 'uvx shipmill==\d+\.\d+\.\d+'
+replace = 'uvx shipmill=={version}'
+
+[[version_lines]]
+file = "skills/github-issue-triage/references/comments.md"
+pattern = 'uvx shipmill==\d+\.\d+\.\d+'
+replace = 'uvx shipmill=={version}'
+
+[[version_lines]]
+file = "skills/github-issue-resolve/SKILL.md"
+pattern = 'uvx shipmill==\d+\.\d+\.\d+(?= gh )'
+replace = 'uvx shipmill=={version}'
+
+[[version_lines]]
+file = "skills/github-issue-resolve/SKILL.md"
+pattern = 'uvx shipmill==\d+\.\d+\.\d+(?= autonomy )'
+replace = 'uvx shipmill=={version}'
+
+[[version_lines]]
+file = "skills/github-pr-triage/SKILL.md"
+pattern = 'uvx shipmill==\d+\.\d+\.\d+(?= gh )'
+replace = 'uvx shipmill=={version}'
+
+[[version_lines]]
+file = "skills/github-pr-triage/SKILL.md"
+pattern = 'uvx shipmill==\d+\.\d+\.\d+(?= autonomy )'
+replace = 'uvx shipmill=={version}'
+
+[[version_lines]]
+file = "skills/github-pr-triage/references/landing.md"
+pattern = 'uvx shipmill==\d+\.\d+\.\d+(?= plan )'
+replace = 'uvx shipmill=={version}'
+
+[[version_lines]]
+file = "skills/github-pr-triage/references/landing.md"
+pattern = 'uvx shipmill==\d+\.\d+\.\d+(?= review record )'
+replace = 'uvx shipmill=={version}'
+
+[[version_lines]]
+file = "skills/github-pr-triage/references/reviewer-brief.md"
+pattern = 'uvx shipmill==\d+\.\d+\.\d+'
+replace = 'uvx shipmill=={version}'
+
+[[version_lines]]
+file = "skills/github-ship-watch/SKILL.md"
+pattern = 'uvx shipmill==\d+\.\d+\.\d+(?= <command>)'
+replace = 'uvx shipmill=={version}'
+
+[[version_lines]]
+file = "skills/github-ship-watch/SKILL.md"
+pattern = 'uvx shipmill==\d+\.\d+\.\d+(?= gh )'
+replace = 'uvx shipmill=={version}'
+
+[[version_lines]]
+file = "skills/product-intake/SKILL.md"
+pattern = 'uvx shipmill==\d+\.\d+\.\d+(?= gh )'
+replace = 'uvx shipmill=={version}'
+
+[[version_lines]]
+file = "skills/product-intake/SKILL.md"
+pattern = 'uvx shipmill==\d+\.\d+\.\d+(?= product show )'
+replace = 'uvx shipmill=={version}'
+
+[[version_lines]]
+file = "skills/github-issue-triage/references/needs-decision.md"
+pattern = 'uvx shipmill==\d+\.\d+\.\d+(?= decision answer )'
+replace = 'uvx shipmill=={version}'
+
+[[version_lines]]
+file = "skills/product-intake/references/plan.md"
+pattern = 'uvx shipmill==\d+\.\d+\.\d+'
+replace = 'uvx shipmill=={version}'
+
+[[version_lines]]
+file = "skills/shipmill-setup/SKILL.md"
+pattern = 'uvx shipmill==\d+\.\d+\.\d+'
+replace = 'uvx shipmill=={version}'
+
+# shipmill's own GitHub Pages site: each stable release deploys there, and operate checks that
+# its health.json names the deployed release (#53)
+[environments.github-pages]
+lane = "stable"
+workflow = "deploy.yml"
+health = "https://shipmill.dev/health.json"
+
+[operate]
+rollback_after = 3
+
+# shipmill's own gate: a background session triages new issues and lands green PRs
+[agents]
+prompt = "/shipmill:github-issue-triage {repo} triage the new issues; merge when green"
+retry_hours = 24
+app_id = 5209412   # gated sessions write as shipmill-romamo[bot] (spec 004)
+mode = "headless"  # what the gate runs; written out, not left to the default (D-20)
+projects = 3      # active projects at once in this product (spec 106): the maintainer's 2-3 per venture, 2026-11-27
+
+[autonomy]
+triage = "act"
+fix = "act"
+land = "act"
+upgrade = "act"                   # shipmill config migrations land without a question
+
+# Who decides (spec 030, Roman 2026-11-13). shipmill is a pre-1.0 alpha: a
+# changed command, flag, format or default is listed under Changed and undone by a revert within
+# veto_hours. scope, rule-departure, security and protected stay ask.
+# accepted-spec (spec 067, D-88; Roman 2026-11-14): the spec of work he already accepted, an
+# opportunity he planned or an issue he filed, is approved on the recommended options and
+# reported; its build waits for the veto window. Accepting the work itself stays in scope
+[decisions]
+contract-change = "notify"
+accepted-spec = "notify"

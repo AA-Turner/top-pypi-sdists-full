@@ -1,11 +1,15 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: pyuwsgi
-Version: 2.0.30.post1
+Version: 2.0.31
 Summary: The uWSGI server
 Home-page: https://uwsgi-docs.readthedocs.io/en/latest/
 Author: Unbit
 Author-email: info@unbit.it
 License: GPL2
+Project-URL: Documentation, https://uwsgi-docs.readthedocs.io/en/latest/
+Project-URL: Source, https://github.com/lincolnloop/pyuwsgi-wheels
+Project-URL: Issues, https://github.com/lincolnloop/pyuwsgi-wheels/issues
+Project-URL: Upstream, https://github.com/unbit/uwsgi
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Environment :: Web Environment
 Classifier: License :: OSI Approved :: GNU General Public License v2 (GPLv2)
@@ -13,12 +17,33 @@ Classifier: Operating System :: MacOS :: MacOS X
 Classifier: Operating System :: POSIX
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3 :: Only
+Classifier: Programming Language :: Python :: 3.9
+Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
+Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Topic :: Internet :: WWW/HTTP
 Classifier: Topic :: Internet :: WWW/HTTP :: WSGI
 Classifier: Topic :: Internet :: WWW/HTTP :: WSGI :: Server
 Classifier: Topic :: Internet :: WWW/HTTP :: Dynamic Content
+Requires-Python: >=3.9
 Description-Content-Type: text/markdown
 License-File: LICENSE
+Dynamic: author
+Dynamic: author-email
+Dynamic: classifier
+Dynamic: description
+Dynamic: description-content-type
+Dynamic: home-page
+Dynamic: license
+Dynamic: license-file
+Dynamic: project-url
+Dynamic: requires-python
+Dynamic: summary
 
 
 # The uWSGI server as a Python module
@@ -51,8 +76,8 @@ to be imported as a Python module and distributed using the
 include the following common libraries used by uWSGI:
 
 * [zlib](https://zlib.net/)
-* [pcre](https://www.pcre.org/)
-* [jansson](http://www.digip.org/jansson/)
+* [pcre2](https://www.pcre.org/)
+* [jansson](https://github.com/akheron/jansson)
 
 SSL is intentionally excluded for security reasons. If you need SSL support, you can
 force a wheel to be built locally with the `pip` flag `--no-binary=pyuwsgi`.
@@ -79,7 +104,7 @@ on GitHub.
 
 `pyuwsgi` is sponsored by [Lincoln Loop](https://lincolnloop.com).
 
-[![Unbit](https://cldup.com/TTNag1Zlcw.png)](http://unbit.com/)
+[![Unbit](https://cldup.com/TTNag1Zlcw.png)](https://unbit.com/)
 
-`uwsgi` is the creation of [Unbit](http://unbit.com/).
+`uwsgi` is the creation of [Unbit](https://unbit.com/).
 

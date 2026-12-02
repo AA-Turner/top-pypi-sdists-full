@@ -4,6 +4,7 @@ use crate::{
     StatsigErr,
     evaluation::rkyv_value::{ArchivedRkyvNumber, ArchivedRkyvValue},
     hashing,
+    interned_string::InternedString,
     interned_values::{
         InternedStore, MmapArtifactState, MmapPreloadOptions, MmapSyncCursor, MmapWriteOutcome,
         interned_store::{
@@ -68,6 +69,12 @@ const EVAL_PROJ_PROTO: &[u8] = include_bytes!("../../../tests/data/eval_proj_dcs
 const BIG_NUMBER_JSON: &str = include_str!("../../../tests/data/big_number_dcs.json");
 const DOWNLOAD_PATH_PREFIX: &str = "/v1/dynamic_config_value/";
 
+fn live_gate_payload() -> String {
+    let mut specs: serde_json::Value = serde_json::from_str(EVAL_PROJ_JSON).unwrap();
+    specs["feature_gates"]["test_small_pass_gate"]["sessionUpdateMode"] = "live".into();
+    specs.to_string()
+}
+
 fn config_json_with_cursor(lcut: u64, checksum: Option<&str>) -> String {
     let mut config = serde_json::from_str::<serde_json::Value>(EVAL_PROJ_JSON).unwrap();
     config["time"] = serde_json::json!(lcut);
@@ -114,6 +121,7 @@ fn remote_protobuf_config_response(
         may_have_remote_config_metadata: Some(true),
     };
     let dynamic_config = pb::Spec {
+        session_update_mode: Some("live".into()),
         salt: "salt".to_string(),
         enabled: true,
         entity: pb::EntityType::EntityDynamicConfig as i32,
@@ -792,6 +800,8 @@ async fn fetch_and_write_mmap_hydrates_remote_protobuf_before_publishing() {
     let file = File::open(mmap_v2_path_for_sdk_key(MMAP_REMOTE_PROTO_SDK_KEY)).unwrap();
     let mmap = unsafe { Mmap::map(&file).unwrap() };
     let archived = rkyv::access::<ArchivedMmapDataV2, rkyv::rancor::Error>(&mmap).unwrap();
+    let config = archived.dynamic_configs.iter().next().unwrap().1;
+    assert_eq!(config.session_update_mode, 1);
     assert!(matches!(
         archived.find_returnable_value_for_test("large"),
         Some(ArchivedRkyvValue::String(value)) if value.as_str() == "mmap"
@@ -936,7 +946,7 @@ rusty_fork_test! {
                 .respond_with(
                     ResponseTemplate::new(200)
                         .insert_header("content-type", "application/json")
-                        .set_body_string(EVAL_PROJ_JSON),
+                        .set_body_string(live_gate_payload()),
                 )
                 .mount(&server)
                 .await;
@@ -950,7 +960,16 @@ rusty_fork_test! {
             InternedStore::preload_mmap(&[MMAP_V2_PUBLIC_SDK_KEY], &[], &MmapPreloadOptions::default())
                 .unwrap();
 
-            let specs: SpecsResponseFull = serde_json::from_str(EVAL_PROJ_JSON).unwrap();
+            let name = InternedString::from_str_ref("test_small_pass_gate");
+            let archived = InternedStore::try_get_preloaded_feature_gate(&name).unwrap();
+            assert_eq!(archived.session_update_mode(), Some("live"));
+
+            // A fresh response can clear the mode without changing the mapped rules.
+            let specs = SpecsResponseFull::deserialize_json_with_options(
+                EVAL_PROJ_JSON.as_bytes(),
+                crate::specs_response::parse_options::SpecsResponseParseOptions::preserving_session_update_mode(),
+            ).unwrap();
+            assert_eq!(specs.feature_gates.get(&name).unwrap().session_update_mode(), None);
             assert!(specs.feature_gates.0.values().all(|spec| spec.is_mmap()));
             assert!(specs.dynamic_configs.0.values().all(|spec| spec.is_mmap()));
             assert!(specs.layer_configs.0.values().all(|spec| spec.is_mmap()));
@@ -1357,7 +1376,7 @@ rusty_fork_test! {
         let v2_path = mmap_v2_path_for_sdk_key(sdk_key);
         let manifest_path = mmap_manifest_path_for_sdk_key(sdk_key);
         fs::create_dir_all(v2_path.parent().unwrap()).unwrap();
-        write_mmap_v2_for_test(EVAL_PROJ_JSON.as_bytes(), &v2_path).unwrap();
+        write_mmap_v2_for_test(live_gate_payload().as_bytes(), &v2_path).unwrap();
         write_mmap_manifest_for_test(&manifest_path, &v2_path).unwrap();
         let mut manifest: serde_json::Value =
             serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
@@ -1366,6 +1385,10 @@ rusty_fork_test! {
         fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
 
         InternedStore::preload_mmap(&[sdk_key], &[], &MmapPreloadOptions::default()).unwrap();
+        // In an unmarked v3 archive even a 1 in the mode slot is just padding.
+        let name = InternedString::from_str_ref("test_small_pass_gate");
+        let archived = InternedStore::try_get_preloaded_feature_gate(&name).unwrap();
+        assert_eq!(archived.session_update_mode(), None);
         let specs: SpecsResponseFull = serde_json::from_str(EVAL_PROJ_JSON).unwrap();
         assert!(specs.feature_gates.0.values().all(|spec| spec.is_mmap()));
         assert!(specs.dynamic_configs.0.values().all(|spec| spec.is_mmap()));

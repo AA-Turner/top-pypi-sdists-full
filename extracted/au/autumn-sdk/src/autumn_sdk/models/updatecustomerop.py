@@ -1288,6 +1288,55 @@ UpdateCustomerPurchaseLimitUnion = TypeAliasType(
 r"""Optional rate limit to cap how often auto top-ups occur. Expand billing_controls.auto_topups.purchase_limit for the count of top ups, amount charged and the next_reset_at."""
 
 
+UpdateCustomerReason = Union[
+    Literal[
+        "consecutive_failures",
+        "delayed_payment_method",
+    ],
+    UnrecognizedStr,
+]
+r"""Why they were paused: `consecutive_failures` after 3 failed payments in a row, or `delayed_payment_method` after a charge on a slow bank payment method."""
+
+
+class UpdateCustomerSuspensionTypedDict(TypedDict):
+    suspended_at: float
+    r"""When auto top-ups were paused, in milliseconds since the epoch."""
+    reason: UpdateCustomerReason
+    r"""Why they were paused: `consecutive_failures` after 3 failed payments in a row, or `delayed_payment_method` after a charge on a slow bank payment method."""
+    message: str
+    r"""Why auto top-ups are paused, in plain language."""
+    resolution: Nullable[str]
+    r"""What resumes them, in plain language."""
+
+
+class UpdateCustomerSuspension(BaseModel):
+    suspended_at: float
+    r"""When auto top-ups were paused, in milliseconds since the epoch."""
+
+    reason: UpdateCustomerReason
+    r"""Why they were paused: `consecutive_failures` after 3 failed payments in a row, or `delayed_payment_method` after a charge on a slow bank payment method."""
+
+    message: str
+    r"""Why auto top-ups are paused, in plain language."""
+
+    resolution: Nullable[str]
+    r"""What resumes them, in plain language."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                m[k] = val
+
+        return m
+
+
 UpdateCustomerAutoTopupSource = Union[
     Literal[
         "customer",
@@ -1311,6 +1360,8 @@ class UpdateCustomerAutoTopupResponseTypedDict(TypedDict):
     r"""Optional rate limit to cap how often auto top-ups occur. Expand billing_controls.auto_topups.purchase_limit for the count of top ups, amount charged and the next_reset_at."""
     invoice_mode: NotRequired[bool]
     r"""When true, auto top-up creates a send_invoice invoice instead of auto-charging."""
+    suspension: NotRequired[Nullable[UpdateCustomerSuspensionTypedDict]]
+    r"""Set when auto top-ups for this feature are paused, with why and what resumes them. Null when they aren't. Only returned with expand=billing_controls.auto_topups.purchase_limit."""
     source: NotRequired[UpdateCustomerAutoTopupSource]
     r"""Response-only: whether the entry is a customer-level override or inherited from an attached plan's defaults."""
 
@@ -1334,21 +1385,35 @@ class UpdateCustomerAutoTopupResponse(BaseModel):
     invoice_mode: Optional[bool] = None
     r"""When true, auto top-up creates a send_invoice invoice instead of auto-charging."""
 
+    suspension: OptionalNullable[UpdateCustomerSuspension] = UNSET
+    r"""Set when auto top-ups for this feature are paused, with why and what resumes them. Null when they aren't. Only returned with expand=billing_controls.auto_topups.purchase_limit."""
+
     source: Optional[UpdateCustomerAutoTopupSource] = None
     r"""Response-only: whether the entry is a customer-level override or inherited from an attached plan's defaults."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["enabled", "purchase_limit", "invoice_mode", "source"])
+        optional_fields = set(
+            ["enabled", "purchase_limit", "invoice_mode", "suspension", "source"]
+        )
+        nullable_fields = set(["suspension"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                if val is not None or k not in optional_fields:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
                     m[k] = val
 
         return m

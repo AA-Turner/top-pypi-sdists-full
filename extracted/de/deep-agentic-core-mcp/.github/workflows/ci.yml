@@ -1,0 +1,279 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: mcp-server
+
+      - name: Check out agenticlens
+        uses: actions/checkout@v7
+        with:
+          repository: DeepAgentLabs/agenticlens
+          ref: v1.0.0-ecosystem
+          path: agenticlens
+
+      - name: Check out agentic-chaos
+        uses: actions/checkout@v7
+        with:
+          repository: DeepAgentLabs/agentic-chaos
+          ref: v1.0.0
+          path: agentic-chaos
+
+      - name: Check out ai-operations-spec
+        uses: actions/checkout@v7
+        with:
+          repository: DeepAgentLabs/ai-operations-spec
+          ref: 78f1fb682125afc30a3c12003e9beb3c577f793f
+          path: ai-operations-spec
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Set up Python ${{ matrix.python-version }}
+        run: uv python install ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        working-directory: mcp-server
+        run: |
+          uv sync --frozen --extra dev --extra http --python ${{ matrix.python-version }}
+          uv pip install --refresh-package agentic-sidecar -e ../agenticlens -e ../agentic-chaos agentic-sidecar==1.0.0
+
+      - name: Lint (ruff check)
+        working-directory: mcp-server
+        run: uv run --no-sync ruff check .
+
+      - name: Format check (ruff format)
+        working-directory: mcp-server
+        run: uv run --no-sync ruff format --check .
+
+      - name: Type check (mypy)
+        working-directory: mcp-server
+        run: uv run --no-sync mypy
+
+      - name: Test (pytest)
+        working-directory: mcp-server
+        run: uv run --no-sync pytest
+
+  test-chaos-v05:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: mcp-server
+      - name: Check out the advertised Chaos minimum
+        uses: actions/checkout@v7
+        with:
+          repository: DeepAgentLabs/agentic-chaos
+          ref: v0.5.0
+          path: agentic-chaos
+      - uses: astral-sh/setup-uv@v7
+      - name: Install MCP and Chaos v0.5.0
+        working-directory: mcp-server
+        run: |
+          uv sync --frozen --extra dev --extra http --python 3.12
+          uv pip install -e ../agentic-chaos
+      - name: Verify minimum-version catalog and experiment compatibility
+        working-directory: mcp-server
+        run: |
+          uv run --no-sync python -c "import agentic_chaos; assert agentic_chaos.__version__ == '0.5.0'"
+          uv run --no-sync pytest tests/test_chaos_v05.py
+
+  test-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: pw
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: mcp-server
+      - name: Check out agenticlens
+        uses: actions/checkout@v7
+        with:
+          repository: DeepAgentLabs/agenticlens
+          ref: v1.0.0-ecosystem
+          path: agenticlens
+      - uses: astral-sh/setup-uv@v7
+      - name: Install MCP with the hosted extras
+        working-directory: mcp-server
+        run: |
+          uv sync --frozen --extra dev --extra http --python 3.12
+          uv pip install -e ../agenticlens
+      - name: Keys, access policies, sessions and signup limits against PostgreSQL
+        working-directory: mcp-server
+        env:
+          DEEP_AGENTIC_CORE_MCP_TEST_DATABASE_URL: postgresql://postgres:pw@localhost:5432/postgres
+        run: uv run --no-sync pytest tests/test_postgres_store.py
+
+  test-oauth-browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Install hosted and browser test dependencies
+        run: uv sync --frozen --extra dev --extra http --extra browser --python 3.12
+      - name: Install Chromium
+        run: uv run --no-sync playwright install --with-deps chromium
+      - name: Verify browser consent, cookies, callbacks and token exchange
+        run: |
+          uv run --no-sync python scripts/smoke_oauth_browser.py --provider chatgpt
+          uv run --no-sync python scripts/smoke_oauth_browser.py --provider claude
+
+  package:
+    runs-on: ubuntu-latest
+    needs: [test, test-chaos-v05, test-postgres, test-oauth-browser]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: mcp-server
+
+      - name: Check out agenticlens
+        uses: actions/checkout@v7
+        with:
+          repository: DeepAgentLabs/agenticlens
+          ref: v1.0.0-ecosystem
+          path: agenticlens
+
+      - name: Check out agentic-chaos
+        uses: actions/checkout@v7
+        with:
+          repository: DeepAgentLabs/agentic-chaos
+          ref: v1.0.0
+          path: agentic-chaos
+
+      - name: Check out ai-operations-spec
+        uses: actions/checkout@v7
+        with:
+          repository: DeepAgentLabs/ai-operations-spec
+          ref: 78f1fb682125afc30a3c12003e9beb3c577f793f
+          path: ai-operations-spec
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        working-directory: mcp-server
+        run: |
+          uv sync --frozen --extra dev --extra http --python 3.12
+          uv pip install --refresh-package agentic-sidecar -e ../agenticlens -e ../agentic-chaos agentic-sidecar==1.0.0
+
+      - name: Check generated tool docs and offline compatibility example
+        working-directory: mcp-server
+        run: |
+          uv run --no-sync python scripts/generate_tools_doc.py
+          git diff --exit-code docs/tools.md
+          uv run --no-sync python examples/compatibility_check.py
+
+      - name: Verify bundled seven-product references
+        working-directory: mcp-server
+        run: uv run --no-sync python scripts/sync_ai_references.py --check
+
+      - name: Build distributions
+        working-directory: mcp-server
+        run: |
+          uv run --no-sync python -m build
+          uv run --no-sync python -m twine check dist/*
+
+      - name: Verify standalone installed-wheel schema resources
+        working-directory: mcp-server
+        run: |
+          for wheel in dist/*.whl; do
+            uv run --isolated --no-project --with "$wheel" python -I scripts/smoke_evals_contract.py
+            uv run --isolated --no-project --with "$wheel" python -I scripts/smoke_protocol.py
+          done
+
+  paired-containment-wheels:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: mcp-server
+      - uses: actions/checkout@v7
+        with:
+          repository: DeepAgentLabs/agentic-chaos
+          ref: v1.0.0
+          path: agentic-chaos
+      - uses: actions/checkout@v7
+        with:
+          repository: DeepAgentLabs/ai-operations-spec
+          ref: 78f1fb682125afc30a3c12003e9beb3c577f793f
+          path: ai-operations-spec
+      - uses: actions/checkout@v7
+        with:
+          repository: DeepAgentLabs/agentic-sidecar
+          ref: v1.0.0
+          path: agentic-sidecar
+      - uses: astral-sh/setup-uv@v7
+      - name: Build candidate wheels and install released enforcing adapters
+        working-directory: mcp-server
+        run: |
+          uv sync --frozen --extra dev --extra http --python 3.12
+          uv build --wheel --out-dir ../candidate-wheels
+          uv build ../agentic-chaos --wheel --out-dir ../candidate-wheels
+          uv build ../agentic-sidecar --wheel --out-dir ../candidate-wheels
+          uv pip install --reinstall ../candidate-wheels/*.whl agenticlens==1.0.0 agentic-evals==1.0.0
+      - name: Required real adapter acceptance from wheels
+        env:
+          PHASE6_EVIDENCE_DIR: ${{ github.workspace }}/phase6-evidence
+        working-directory: mcp-server
+        run: |
+          uv run --no-sync python -c "import agentic_chaos, agentic_sidecar, agenticlens, agentic_evals; assert agentic_chaos.__version__ == '1.0.0'; assert agentic_sidecar.__version__ == '1.0.0'; assert agenticlens.__version__ == '1.0.0'; assert agentic_evals.__version__ == '1.0.0'"
+          uv run --no-sync pytest -o pythonpath= tests/test_phase6_containment.py tests/test_access_dispatch.py tests/test_hosted_tower_credentials.py tests/test_intelligence.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: phase6-containment-seed-601
+          path: phase6-evidence/
+          if-no-files-found: error
+
+  tower-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Test against published Tower 1.0.0
+        run: |
+          uv sync --frozen --extra dev --python 3.12
+          # Use the checksum-pinned published wheel while simple-index edges converge.
+          uv pip install --no-cache 'agenticops-control-tower[api]==1.0.0' \
+            'agenticops-control-tower @ https://files.pythonhosted.org/packages/29/f7/6cd98ae2546c70c6fdc595518408453a363577c5506c599ea0a58f1b383b/agenticops_control_tower-1.0.0-py3-none-any.whl#sha256=e466118a9a8c79e53bd2ed1abe51605dee62eafcfb87698c291a2b918239840c'
+          uv run --no-sync python -m pytest tests/test_tower_contract_integration.py --no-cov
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Build documentation with strict link checking
+        run: uv run --extra docs mkdocs build --strict

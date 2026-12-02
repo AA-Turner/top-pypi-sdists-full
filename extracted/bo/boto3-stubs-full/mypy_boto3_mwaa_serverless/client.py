@@ -147,7 +147,7 @@ class MWAAServerlessClient(BaseClient):
         self, **kwargs: Unpack[DeleteWorkflowRequestTypeDef]
     ) -> DeleteWorkflowResponseTypeDef:
         """
-        Deletes a workflow and all its versions.
+        Deletes a workflow.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/mwaa-serverless/client/delete_workflow.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_mwaa_serverless/client/#delete_workflow)

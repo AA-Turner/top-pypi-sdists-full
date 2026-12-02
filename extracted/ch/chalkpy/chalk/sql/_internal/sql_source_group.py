@@ -97,6 +97,8 @@ class SQLSourceGroup(BaseSQLSourceProtocol):
 
         return default_response
 
+    # Source groups must be resolved before SQL rewriting uses dialect and temp-table settings.
+    # Both execution entry points reject unresolved groups so late selection cannot bypass that step.
     def execute_query(
         self,
         finalized_query: FinalizedChalkQuery,
@@ -104,12 +106,8 @@ class SQLSourceGroup(BaseSQLSourceProtocol):
         connection: "Optional[Connection]" = None,
         query_execution_parameters: Optional[QueryExecutionParameters] = None,
     ) -> Iterable[pa.RecordBatch]:
-        source = self.select_matching_source(query_execution_parameters=query_execution_parameters)
-        return source.execute_query(
-            finalized_query=finalized_query,
-            columns_to_features=columns_to_features,
-            connection=connection,
-            query_execution_parameters=query_execution_parameters,
+        raise NotImplementedError(
+            "SQLSourceGroup cannot execute queries; select a concrete source before SQL rewriting."
         )
 
     async def async_execute_query(
@@ -119,12 +117,8 @@ class SQLSourceGroup(BaseSQLSourceProtocol):
         connection: "Optional[sqlalchemy.ext.asyncio.AsyncConnection]" = None,
         query_execution_parameters: Optional[QueryExecutionParameters] = None,
     ) -> AsyncIterable[pa.RecordBatch]:
-        source = self.select_matching_source(query_execution_parameters=query_execution_parameters)
-        return source.async_execute_query(
-            finalized_query=finalized_query,
-            columns_to_features=columns_to_features,
-            connection=connection,
-            query_execution_parameters=query_execution_parameters,
+        raise NotImplementedError(
+            "SQLSourceGroup cannot execute queries; select a concrete source before SQL rewriting."
         )
 
     def get_engine(self) -> "sqlalchemy.engine.Engine":

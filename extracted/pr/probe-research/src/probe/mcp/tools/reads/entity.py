@@ -198,9 +198,6 @@ class GetEntityMixin:
             url = links.entity_url(
                 kind,
                 entity.get("id") if isinstance(entity, dict) else None,
-                # Only a nested kind reads this; `run_id` is absent on every
-                # other entity and passing None is what those already did.
-                parent_id=entity.get("run_id") if isinstance(entity, dict) else None,
                 api_base_url=self._api_base_url,
             )
             if url:

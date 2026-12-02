@@ -1,6 +1,6 @@
 [project]
 name = "autoware-carla-scenario"
-version = "29.10.6"
+version = "30.0.13"
 description = "CARLA scenario testing framework for Autoware"
 readme = "README.md"
 license = "Apache-2.0"
@@ -41,7 +41,7 @@ dependencies = [
     "packaging>=23.0",
     "tomli>=1.1.0; python_version < '3.11'",
     "pydantic>=2.0.0",
-    "carla-driver-interface>=2.4.2,<3",
+    "carla-driver-interface>=2.6.0,<3",
     "grpcio>=1.60",
     "protobuf>=4.25.0,<8",
     "orjson>=3.13.0",

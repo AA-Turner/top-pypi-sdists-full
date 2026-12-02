@@ -60,6 +60,38 @@ class LineConditionInput_Falsy(UniversalBaseModel):
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
 
 
+class LineConditionInput_Gt(UniversalBaseModel):
+    op: typing.Literal["gt"] = "gt"
+    left: ConditionOperand
+    right: ConditionOperand
+
+    model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
+
+
+class LineConditionInput_Gte(UniversalBaseModel):
+    op: typing.Literal["gte"] = "gte"
+    left: ConditionOperand
+    right: ConditionOperand
+
+    model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
+
+
+class LineConditionInput_Lt(UniversalBaseModel):
+    op: typing.Literal["lt"] = "lt"
+    left: ConditionOperand
+    right: ConditionOperand
+
+    model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
+
+
+class LineConditionInput_Lte(UniversalBaseModel):
+    op: typing.Literal["lte"] = "lte"
+    left: ConditionOperand
+    right: ConditionOperand
+
+    model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
+
+
 class LineConditionInput_Missing(UniversalBaseModel):
     op: typing.Literal["missing"] = "missing"
     operand: ConditionOperand
@@ -106,6 +138,10 @@ LineConditionInput = typing_extensions.Annotated[
         LineConditionInput_Eq,
         LineConditionInput_Exists,
         LineConditionInput_Falsy,
+        LineConditionInput_Gt,
+        LineConditionInput_Gte,
+        LineConditionInput_Lt,
+        LineConditionInput_Lte,
         LineConditionInput_Missing,
         LineConditionInput_Ne,
         LineConditionInput_Not,

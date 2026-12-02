@@ -1,0 +1,22 @@
+"""Basic example: Read SpaceMouse input with context manager.
+
+This is the simplest way to use PySpaceMouse. The context manager
+ensures the device is properly closed when you're done.
+"""
+
+import pyspacemouse
+from pyspacemouse import AxisConvention
+
+# Using context manager (recommended)
+with pyspacemouse.open(axis_convention=AxisConvention.HID_Z_UP) as device:
+    print(f"Connected to: {device.name}")
+    print("Move the SpaceMouse to see values (Ctrl+C to exit)")
+
+    while True:
+        state = device.read()
+
+        if state.has_motion():
+            print(
+                f"x={state.x:+.2f} y={state.y:+.2f} z={state.z:+.2f} "
+                f"roll={state.roll:+.2f} pitch={state.pitch:+.2f} yaw={state.yaw:+.2f}"
+            )

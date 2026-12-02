@@ -1,4 +1,5 @@
 use super::*;
+use crate::builder::client_builder_core::missing_auth_error;
 use std::collections::HashMap;
 
 struct NoopAckCallback;
@@ -9,7 +10,7 @@ impl<Id> AckCallback<Id> for NoopAckCallback {
     fn on_error(&self, _offset_id: Id, _error_message: &str) {}
 }
 
-fn test_sdk() -> ZerobusSdk {
+pub(crate) fn test_sdk() -> ZerobusSdk {
     ZerobusSdk::new_with_config(
         "http://localhost:1234".to_string(),
         "http://localhost:5678".to_string(),
@@ -242,14 +243,19 @@ fn config_setters_chain() {
 #[test]
 fn default_config_without_setters() {
     let sdk = test_sdk();
-    let builder = sdk.stream_builder().table("t").oauth("a", "b").json();
-    assert_eq!(builder.grpc_config.max_inflight_requests, 1_000_000);
-    assert!(builder.grpc_config.recovery);
+    let options = sdk
+        .stream_builder()
+        .table("t")
+        .oauth("a", "b")
+        .json()
+        .grpc_options(RecordType::Json);
+    assert_eq!(options.max_inflight_requests, 1_000_000);
+    assert!(options.recovery);
     assert_eq!(
-        builder.grpc_config.max_ingest_payload_bytes,
+        options.max_ingest_payload_bytes,
         crate::stream_options::defaults::MAX_INGEST_PAYLOAD_BYTES
     );
-    assert!(builder.grpc_config.max_ingest_payload_bytes < 10 * 1024 * 1024);
+    assert!(options.max_ingest_payload_bytes < 10 * 1024 * 1024);
 }
 
 #[test]
@@ -262,9 +268,34 @@ fn max_ingest_payload_bytes_override() {
         .json()
         .max_ingest_payload_bytes(5 * 1024 * 1024);
     assert_eq!(
-        builder.grpc_config.max_ingest_payload_bytes,
+        builder
+            .grpc_options(RecordType::Json)
+            .max_ingest_payload_bytes,
         5 * 1024 * 1024
     );
+}
+
+#[test]
+fn shared_setters_reach_grpc_options() {
+    let sdk = test_sdk();
+    let options = sdk
+        .stream_builder()
+        .table("t")
+        .oauth("a", "b")
+        .json()
+        .recovery(false)
+        .recovery_backoff_ms(500)
+        .recovery_retries(2)
+        .server_lack_of_ack_timeout_ms(10_000)
+        .max_ingest_payload_bytes(1_000)
+        .max_inflight_requests(7)
+        .grpc_options(RecordType::Json);
+    assert!(!options.recovery);
+    assert_eq!(options.recovery_backoff_ms, 500);
+    assert_eq!(options.recovery_retries, 2);
+    assert_eq!(options.server_lack_of_ack_timeout_ms, 10_000);
+    assert_eq!(options.max_ingest_payload_bytes, 1_000);
+    assert_eq!(options.max_inflight_requests, 7);
 }
 
 #[tokio::test]
@@ -276,6 +307,32 @@ async fn build_without_auth_returns_error() {
             assert!(msg.contains("authentication is required"));
         }
         _ => panic!("expected InvalidArgument error"),
+    }
+}
+
+// Wrappers surface this text verbatim, so builds without `pat-auth` must keep the pre-PAT wording.
+#[test]
+fn missing_auth_error_matches_exact_text_for_each_feature_combination() {
+    let expected = match (cfg!(feature = "testing"), cfg!(feature = "pat-auth")) {
+        (false, false) => {
+            "authentication is required: call .oauth(), .federated_auth(), or .headers_provider()"
+        }
+        (true, false) => {
+            "authentication is required: call .oauth(), .federated_auth(), .headers_provider(), or .no_auth()"
+        }
+        (false, true) => {
+            "authentication is required: call .oauth(), .federated_auth(), .personal_access_token(), or .headers_provider()"
+        }
+        (true, true) => {
+            "authentication is required: call .oauth(), .federated_auth(), .personal_access_token(), .headers_provider(), or .no_auth()"
+        }
+    };
+    assert_eq!(missing_auth_error(), expected);
+
+    let sdk = test_sdk();
+    match sdk.stream_builder().table("t").json().validate() {
+        Err(ZerobusError::InvalidArgument(msg)) => assert_eq!(msg, expected),
+        other => panic!("expected InvalidArgument error, got {other:?}"),
     }
 }
 
@@ -388,6 +445,135 @@ async fn resolve_headers_provider_with_oauth() {
     let _provider = builder.resolve_headers_provider().unwrap();
 }
 
+#[cfg(feature = "pat-auth")]
+const TEST_PAT: &str = "dapi-test-secret";
+
+/// Resolves the builder's auth and returns the headers it would send.
+#[cfg(feature = "pat-auth")]
+async fn resolved_headers(builder: &StreamBuilder<'_>) -> HashMap<&'static str, String> {
+    builder
+        .resolve_headers_provider()
+        .unwrap()
+        .get_headers()
+        .await
+        .unwrap()
+}
+
+#[cfg(feature = "pat-auth")]
+#[tokio::test]
+async fn personal_access_token_resolves_to_pat_provider() {
+    let sdk = test_sdk();
+    let builder = sdk
+        .stream_builder()
+        .table("catalog.schema.table")
+        .personal_access_token(TEST_PAT)
+        .json();
+    builder.validate().expect("validation should succeed");
+
+    let headers = resolved_headers(&builder).await;
+
+    assert_eq!(headers.len(), 2);
+    assert_eq!(
+        headers.get("authorization").unwrap(),
+        &format!("Bearer {TEST_PAT}")
+    );
+    assert_eq!(
+        headers.get("x-databricks-zerobus-table-name").unwrap(),
+        "catalog.schema.table"
+    );
+}
+
+#[cfg(feature = "pat-auth")]
+#[tokio::test]
+async fn empty_personal_access_token_is_rejected() {
+    let sdk = test_sdk();
+    let builder = || {
+        sdk.stream_builder()
+            .table("t")
+            .personal_access_token("")
+            .json()
+    };
+
+    assert!(matches!(
+        builder().validate(),
+        Err(ZerobusError::InvalidArgument(_))
+    ));
+    assert!(matches!(
+        builder().build().await,
+        Err(ZerobusError::InvalidArgument(_))
+    ));
+    assert!(matches!(
+        builder().multiplexed(2).validate(),
+        Err(ZerobusError::InvalidArgument(_))
+    ));
+}
+
+#[cfg(feature = "pat-auth")]
+#[tokio::test]
+async fn personal_access_token_last_auth_call_wins() {
+    struct StubProvider;
+    #[async_trait::async_trait]
+    impl HeadersProvider for StubProvider {
+        async fn get_headers(&self) -> crate::ZerobusResult<HashMap<&'static str, String>> {
+            Ok(HashMap::from([("x-stub", "stub".to_string())]))
+        }
+    }
+
+    let sdk = test_sdk();
+    let builder = || sdk.stream_builder().table("t").json();
+
+    let pat_last = builder()
+        .oauth("cid", "csec")
+        .personal_access_token(TEST_PAT);
+    assert_eq!(pat_last.core.auth_kind(), "PersonalAccessToken");
+    assert_eq!(
+        resolved_headers(&pat_last)
+            .await
+            .get("authorization")
+            .unwrap(),
+        &format!("Bearer {TEST_PAT}")
+    );
+
+    let oauth_last = builder()
+        .personal_access_token(TEST_PAT)
+        .oauth("cid", "csec");
+    assert_eq!(oauth_last.core.auth_kind(), "OAuth");
+
+    let provider_last = builder()
+        .personal_access_token(TEST_PAT)
+        .headers_provider(Arc::new(StubProvider));
+    assert_eq!(
+        resolved_headers(&provider_last)
+            .await
+            .get("x-stub")
+            .unwrap(),
+        "stub"
+    );
+
+    // A later valid auth replaces an empty token, so validation passes.
+    builder()
+        .personal_access_token("")
+        .oauth("cid", "csec")
+        .validate()
+        .expect("the later oauth() call should replace the empty token");
+}
+
+#[cfg(feature = "pat-auth")]
+#[test]
+fn debug_does_not_expose_personal_access_token() {
+    let sdk = test_sdk();
+    let builder = sdk
+        .stream_builder()
+        .table("t")
+        .personal_access_token(TEST_PAT)
+        .json();
+
+    let debug_str = format!("{builder:?}");
+
+    assert!(debug_str.contains("PersonalAccessToken"), "{debug_str}");
+    assert!(!debug_str.contains(TEST_PAT), "{debug_str}");
+}
+
 #[cfg(feature = "arrow-flight")]
 #[test]
 fn arrow_builder() {
@@ -493,7 +679,7 @@ async fn arrow_builder_reports_format_error_before_ack_callback_error() {
 
 #[cfg(feature = "arrow-flight")]
 #[test]
-fn shared_setters_write_to_arrow_config() {
+fn shared_setters_reach_arrow_options() {
     use arrow_schema::{DataType, Field, Schema as ArrowSchema};
 
     let sdk = test_sdk();
@@ -514,16 +700,14 @@ fn shared_setters_write_to_arrow_config() {
         .server_lack_of_ack_timeout_ms(10_000)
         .flush_timeout_ms(20_000)
         .stream_paused_max_wait_time_ms(Some(5_000));
-    assert!(!builder.arrow_config.recovery);
-    assert_eq!(builder.arrow_config.recovery_timeout_ms, 5_000);
-    assert_eq!(builder.arrow_config.recovery_backoff_ms, 500);
-    assert_eq!(builder.arrow_config.recovery_retries, 2);
-    assert_eq!(builder.arrow_config.server_lack_of_ack_timeout_ms, 10_000);
-    assert_eq!(builder.arrow_config.flush_timeout_ms, 20_000);
-    assert_eq!(
-        builder.arrow_config.stream_paused_max_wait_time_ms,
-        Some(5_000)
-    );
+    let options = builder.arrow_options();
+    assert!(!options.recovery);
+    assert_eq!(options.recovery_timeout_ms, 5_000);
+    assert_eq!(options.recovery_backoff_ms, 500);
+    assert_eq!(options.recovery_retries, 2);
+    assert_eq!(options.server_lack_of_ack_timeout_ms, 10_000);
+    assert_eq!(options.flush_timeout_ms, 20_000);
+    assert_eq!(options.stream_paused_max_wait_time_ms, Some(5_000));
 }
 
 #[cfg(feature = "arrow-flight")]
@@ -546,7 +730,7 @@ fn arrow_test_builder(sdk: &ZerobusSdk) -> StreamBuilder<'_> {
 #[allow(deprecated)]
 fn compression_defaults_to_deprecated_ipc_zstd() {
     let sdk = test_sdk();
-    let config = arrow_test_builder(&sdk).arrow_config;
+    let config = arrow_test_builder(&sdk).arrow_options();
     assert_eq!(
         config.compression,
         crate::ArrowCompression::FallbackToLegacy
@@ -565,13 +749,13 @@ fn last_compression_setter_wins() {
     let new_last = arrow_test_builder(&sdk)
         .ipc_compression(Some(arrow_ipc::CompressionType::LZ4_FRAME))
         .compression(crate::ArrowCompression::GrpcZstd)
-        .arrow_config;
+        .arrow_options();
     assert_eq!(new_last.compression, crate::ArrowCompression::GrpcZstd);
 
     let deprecated_last = arrow_test_builder(&sdk)
         .compression(crate::ArrowCompression::GrpcZstd)
         .ipc_compression(Some(arrow_ipc::CompressionType::LZ4_FRAME))
-        .arrow_config;
+        .arrow_options();
     assert_eq!(
         deprecated_last.compression,
         crate::ArrowCompression::FallbackToLegacy

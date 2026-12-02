@@ -36,6 +36,7 @@ class SourceKind(StrEnum):
     MODEL = "model"
     OTHER = "other"
     ENVIRONMENT = "environment"
+    EVAL = "eval"
 
 
 class Provider(StrEnum):
@@ -98,3 +99,52 @@ class Direction(StrEnum):
 
     UPSTREAM = "upstream"
     DOWNSTREAM = "downstream"
+
+
+#: The uri schemes the server reads as a source (`app/files/catalog/sources/sources.py`
+#: `canonicalize`): sent as `{source: {uri}}`. Any other `scheme://` is sent as `other:<uri>`, which the
+#: server keeps as typed. The server's sets, held equal by `tests/unit/files/catalog/test_source_forms.py`.
+SOURCE_URI_SCHEMES: frozenset[str] = frozenset(
+    {
+        "hf",
+        "http",
+        "https",
+        "s3",
+        "s3a",
+        "s3n",
+        "gs",
+        "gcs",
+        "abfs",
+        "abfss",
+        "wasb",
+        "wasbs",
+        "az",
+        "azure",
+        "adl",
+        "git",
+        "git+https",
+        "git+http",
+        "git+ssh",
+        "git+git",
+        "ssh",
+        "file",
+        "postgres",
+        "postgresql",
+        "mysql",
+        "mariadb",
+        "mssql",
+        "sqlserver",
+        "redshift",
+        "snowflake",
+        "bigquery",
+        "clickhouse",
+        "mongodb",
+        "mongodb+srv",
+        "sqlite",
+        "duckdb",
+        "oracle",
+    }
+)
+#: `<prefix>:<key>` forms the server reads as a source already in its own key shape
+#: (`hf:ORG/NAME`, `git:host/org/repo`, and the explicit `local:`, `database:`, `other:`).
+SOURCE_KEY_PREFIXES: frozenset[str] = frozenset({"hf", "git", "local", "database", "other"})

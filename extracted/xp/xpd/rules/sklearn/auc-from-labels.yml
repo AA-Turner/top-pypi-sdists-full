@@ -1,0 +1,314 @@
+id: auc-from-labels
+language: python
+severity: info
+message: $F ranks the rows by score, and predict returns the class labels, which leaves two values to rank. Pass predict_proba(X)[:, 1] or decision_function(X).
+rule:
+  pattern: $F($$$ARGS)
+  has: { field: arguments, has: { nthChild: 2, pattern: '$M.predict($$$X)', not: { any: [{ matches: predict-of-predictions }, { matches: predict-returns-scores }] } } }
+  not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: ^multi_class$ } } } }
+constraints:
+  F: { regex: '(^|\.)(roc_auc_score|average_precision_score|roc_curve|precision_recall_curve|det_curve)$' }
+utils:
+  predict-returns-scores:
+    inside:
+      kind: module
+      stopBy: end
+      any:
+        - has: { any: [{ kind: import_statement }, { kind: import_from_statement }], regex: 'keras|tensorflow|torch' }
+        - has: { stopBy: end, pattern: '$M = $BOOSTER($$$TRAIN)', has: { field: right, has: { field: function, regex: '^(xgb|xgboost|lgb|lightgbm)\.(train|Booster)$' } } }
+  predict-of-predictions:
+    has: { field: arguments, has: { nthChild: 1, regex: '(?i)pred|prob|score' } }
+---
+id: auc-from-labels
+language: python
+severity: info
+message: $V holds the class labels that predict returned, and this metric ranks the rows by score. Pass predict_proba(X)[:, 1] or decision_function(X).
+rule:
+  pattern: $V = $M.predict($$$X)
+  not:
+    any:
+      - has: { stopBy: end, kind: argument_list, has: { nthChild: 1, regex: '(?i)pred|prob|score' } }
+      - matches: predict-returns-scores
+  inside:
+    kind: expression_statement
+    precedes: { stopBy: end, has: { stopBy: end, matches: metric-of-v } }
+    not:
+      precedes:
+        stopBy: end
+        has: { pattern: '$V = $OTHER' }
+        precedes: { stopBy: end, has: { stopBy: end, matches: metric-of-v } }
+constraints:
+  V: { kind: identifier }
+utils:
+  metric-of-v:
+    kind: call
+    all:
+      - has: { field: function, regex: '(^|\.)(roc_auc_score|average_precision_score|roc_curve|precision_recall_curve|det_curve)$' }
+      - has: { field: arguments, has: { nthChild: 2, pattern: $V } }
+  predict-returns-scores:
+    inside:
+      kind: module
+      stopBy: end
+      any:
+        - has: { any: [{ kind: import_statement }, { kind: import_from_statement }], regex: 'keras|tensorflow|torch' }
+        - has: { stopBy: end, pattern: '$M = $BOOSTER($$$TRAIN)', has: { field: right, has: { field: function, regex: '^(xgb|xgboost|lgb|lightgbm)\.(train|Booster)$' } } }
+
+---
+id: auc-from-labels
+language: python
+severity: error
+message: log_loss scores probabilities, and predict returns the class labels, so every wrong label costs the largest loss there is. It scored 18.0 on data with no signal, where the honest loss is 0.69. Pass predict_proba.
+rule:
+  pattern: $M.predict($$$X)
+  nthChild: 2
+  inside: { kind: argument_list, inside: { kind: call, has: { field: function, regex: '(^|\.)log_loss$' } } }
+  not:
+    any:
+      - has: { field: arguments, has: { nthChild: 1, regex: '(?i)pred|prob|score' } }
+      - matches: predict-returns-scores
+utils:
+  predict-returns-scores:
+    inside:
+      kind: module
+      stopBy: end
+      any:
+        - has: { any: [{ kind: import_statement }, { kind: import_from_statement }], regex: 'keras|tensorflow|torch' }
+        - has: { stopBy: end, pattern: '$M = $BOOSTER($$$TRAIN)', has: { field: right, has: { field: function, regex: '^(xgb|xgboost|lgb|lightgbm)\.(train|Booster)$' } } }
+fix: $M.predict_proba($$$X)
+metadata: { fix: unsafe }
+---
+id: auc-from-labels
+language: python
+severity: error
+message: brier_score_loss scores probabilities, and predict returns the class labels, so it counts the wrong labels. It scored 0.50 on data with no signal, where the honest loss is 0.25. Write $M.predict_proba($$$X)[:, 1].
+rule:
+  pattern: $F($$$ARGS)
+  has: { field: arguments, has: { nthChild: 2, pattern: '$M.predict($$$X)', not: { any: [{ matches: predict-of-predictions }, { matches: predict-returns-scores }] } } }
+constraints:
+  F: { regex: '(^|\.)brier_score_loss$' }
+rewriters:
+  - id: score
+    rule:
+      nthChild: 2
+      pattern: '$M.predict($$$X)'
+    fix: "$M.predict_proba($$$X)[:, 1], "
+  - id: keep
+    rule:
+      pattern: $ARG
+      not: { any: [{ kind: comment }, { kind: line_continuation }] }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [score, keep], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: $F($REST)
+utils:
+  predict-returns-scores:
+    inside:
+      kind: module
+      stopBy: end
+      any:
+        - has: { any: [{ kind: import_statement }, { kind: import_from_statement }], regex: 'keras|tensorflow|torch' }
+        - has: { stopBy: end, pattern: '$M = $BOOSTER($$$TRAIN)', has: { field: right, has: { field: function, regex: '^(xgb|xgboost|lgb|lightgbm)\.(train|Booster)$' } } }
+  predict-of-predictions:
+    has: { field: arguments, has: { nthChild: 1, regex: '(?i)pred|prob|score' } }
+metadata: { fix: unsafe }
+---
+id: auc-from-labels
+language: python
+severity: error
+message: $V holds the class labels that predict returned, and log_loss and brier_score_loss score probabilities, so every wrong label costs the largest loss. Pass predict_proba(X).
+rule:
+  pattern: $V = $M.predict($$$X)
+  not:
+    any:
+      - has: { stopBy: end, kind: argument_list, has: { nthChild: 1, regex: '(?i)pred|prob|score' } }
+      - matches: predict-returns-scores
+  inside:
+    kind: expression_statement
+    precedes: { stopBy: end, has: { stopBy: end, matches: metric-of-v } }
+    not:
+      precedes:
+        stopBy: end
+        has: { pattern: '$V = $OTHER' }
+        precedes: { stopBy: end, has: { stopBy: end, matches: metric-of-v } }
+constraints:
+  V: { kind: identifier }
+utils:
+  metric-of-v:
+    kind: call
+    all:
+      - has: { field: function, regex: '(^|\.)(log_loss|brier_score_loss)$' }
+      - has: { field: arguments, has: { nthChild: 2, pattern: $V } }
+  predict-returns-scores:
+    inside:
+      kind: module
+      stopBy: end
+      any:
+        - has: { any: [{ kind: import_statement }, { kind: import_from_statement }], regex: 'keras|tensorflow|torch' }
+        - has: { stopBy: end, pattern: '$M = $BOOSTER($$$TRAIN)', has: { field: right, has: { field: function, regex: '^(xgb|xgboost|lgb|lightgbm)\.(train|Booster)$' } } }
+
+---
+id: auc-from-labels
+language: python
+severity: error
+message: roc_auc_score with multi_class needs one probability per class, and predict returns one label per row, which raises on more than two classes. Write $M.predict_proba($$$X).
+rule:
+  pattern: $F($$$ARGS)
+  all:
+    - has: { field: arguments, has: { nthChild: 2, pattern: '$M.predict($$$X)', not: { matches: predict-returns-scores } } }
+    - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: ^multi_class$ } } }
+constraints:
+  F: { regex: '(^|\.)roc_auc_score$' }
+rewriters:
+  - id: score
+    rule:
+      nthChild: 2
+      pattern: '$M.predict($$$X)'
+    fix: "$M.predict_proba($$$X), "
+  - id: keep
+    rule:
+      pattern: $ARG
+      not: { any: [{ kind: comment }, { kind: line_continuation }] }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [score, keep], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: $F($REST)
+utils:
+  predict-returns-scores:
+    inside:
+      kind: module
+      stopBy: end
+      any:
+        - has: { any: [{ kind: import_statement }, { kind: import_from_statement }], regex: 'keras|tensorflow|torch' }
+        - has: { stopBy: end, pattern: '$M = $BOOSTER($$$TRAIN)', has: { field: right, has: { field: function, regex: '^(xgb|xgboost|lgb|lightgbm)\.(train|Booster)$' } } }
+metadata: { fix: unsafe }
+---
+id: auc-from-labels
+language: python
+severity: error
+message: $F takes one score per row, and predict_proba returns one column per class, so this raises. Write $M.predict_proba($$$X)[:, 1].
+rule:
+  pattern: $F($$$ARGS)
+  has: { field: arguments, has: { nthChild: 2, pattern: '$M.predict_proba($$$X)' } }
+  not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: ^multi_class$ } } } }
+constraints:
+  F: { regex: '(^|\.)(roc_curve|precision_recall_curve|det_curve)$' }
+rewriters:
+  - id: score
+    rule:
+      nthChild: 2
+      pattern: '$M.predict_proba($$$X)'
+    fix: "$M.predict_proba($$$X)[:, 1], "
+  - id: keep
+    rule:
+      pattern: $ARG
+      not: { any: [{ kind: comment }, { kind: line_continuation }] }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [score, keep], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: $F($REST)
+metadata: { fix: unsafe }
+---
+id: auc-from-labels
+language: python
+severity: error
+message: $F takes one score per row, and predict_proba returns one column per class, so this raises. Pass predict_proba(X)[:, 1], or multi_class="ovr" to roc_auc_score on more than two classes.
+rule:
+  pattern: $F($$$ARGS)
+  has: { field: arguments, has: { nthChild: 2, pattern: '$M.predict_proba($$$X)' } }
+  not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: ^multi_class$ } } } }
+constraints:
+  F: { regex: '(^|\.)roc_auc_score$' }
+---
+id: auc-from-labels
+language: python
+severity: error
+message: $F takes probabilities, and decision_function returns scores outside 0 to 1, so this raises. Write $M.predict_proba($$$X).
+rule:
+  pattern: $F($$$ARGS)
+  has: { field: arguments, has: { nthChild: 2, pattern: '$M.decision_function($$$X)' } }
+constraints:
+  F: { regex: '(^|\.)(log_loss|brier_score_loss)$' }
+rewriters:
+  - id: score
+    rule:
+      nthChild: 2
+      pattern: '$M.decision_function($$$X)'
+    fix: "$M.predict_proba($$$X), "
+  - id: keep
+    rule:
+      pattern: $ARG
+      not: { any: [{ kind: comment }, { kind: line_continuation }] }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [score, keep], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: $F($REST)
+metadata: { fix: unsafe }
+---
+id: auc-from-labels
+language: python
+severity: info
+message: Column 0 of predict_proba is the probability of the first class, so this scores the model upside down. Write $M.predict_proba($$$X)[:, 1].
+rule:
+  pattern: $F($$$ARGS)
+  has: { field: arguments, has: { nthChild: 2, pattern: '$M.predict_proba($$$X)[:, 0]' } }
+  not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: ^pos_label$ } } } }
+constraints:
+  F: { regex: '(^|\.)(roc_auc_score|average_precision_score|roc_curve|precision_recall_curve|det_curve)$' }
+rewriters:
+  - id: score
+    rule:
+      nthChild: 2
+      pattern: '$M.predict_proba($$$X)[:, 0]'
+    fix: "$M.predict_proba($$$X)[:, 1], "
+  - id: keep
+    rule:
+      pattern: $ARG
+      not: { any: [{ kind: comment }, { kind: line_continuation }] }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [score, keep], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: $F($REST)
+metadata: { fix: unsafe }
+---
+id: auc-from-labels
+language: python
+severity: info
+message: Column 0 of predict_proba is the probability of the first class, so this scores the model upside down. Take column 1.
+rule:
+  pattern: $F($$$ARGS)
+  all:
+    - has: { field: arguments, has: { nthChild: 2, pattern: '$M.predict_proba($$$X)[:, 0]' } }
+    - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: ^pos_label$ } } }
+constraints:
+  F: { regex: '(^|\.)(roc_auc_score|average_precision_score|roc_curve|precision_recall_curve|det_curve)$' }
+---
+id: auc-from-labels
+language: python
+severity: info
+message: make_scorer calls predict by default, so $F ranks the class labels. Pass response_method=("decision_function", "predict_proba"), or use scoring="$NAME".
+rule:
+  kind: call
+  all:
+    - has: { field: function, regex: '^((sklearn\.)?metrics\.)?make_scorer$' }
+    - has: { field: arguments, has: { nthChild: 1, pattern: $F } }
+  not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: ^(response_method|needs_proba|needs_threshold)$ } } } }
+constraints:
+  F: { regex: '^(metrics\.)?(roc_auc_score|average_precision_score)$' }
+transform:
+  NAME: { replace: { source: $F, replace: '^(metrics\.)?(roc_auc|average_precision)(_score)?$', by: '$2' } }
+metadata: { since: "1.4" }

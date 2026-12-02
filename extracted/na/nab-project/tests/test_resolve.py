@@ -45,6 +45,7 @@ from nab_project.pyproject_files import (
     read_pyproject_optional_dependencies,
 )
 from nab_project.resolve import (
+    ResolveBatch,
     ResolveFork,
     ResolveResult,
     _check_group_disjointness,
@@ -55,6 +56,7 @@ from nab_project.resolve import (
     _ProjectTables,
     build_lock_input,
     inputs_for_build_requirements,
+    plan_project_inputs,
     resolve_for_targets,
     resolve_with_coordinator,
 )
@@ -663,6 +665,44 @@ class TestSpecificModeConflictValidation:
                 inputs=ResolveInputs(conflicts=(_groups_conflict("b22", "b23"),)),
             )
 
+    @pytest.mark.parametrize("partitioned", [False, True])
+    def test_group_self_references_check_conflicts_at_patch_boundaries(
+        self, tmp_path: Path, partitioned: bool
+    ) -> None:
+        path = tmp_path / "pyproject.toml"
+        gpu = "x[gpu]; python_full_version != '3.12.1'" if partitioned else "x[gpu]"
+        path.write_text(
+            '[project]\nname = "x"\nversion = "0"\n'
+            '[project.optional-dependencies]\ncpu = ["cpu-tools"]\ngpu = ["gpu-tools"]\n'
+            "[dependency-groups]\n"
+            f'test = ["x[cpu]; python_full_version == \'3.12.1\'", "{gpu}"]\n',
+            encoding="utf-8",
+        )
+        targets = [
+            ResolveTarget.for_declared(
+                python_version="3.12", spec=PlatformSpec("linux_x86_64")
+            )
+        ]
+        inputs = ResolveInputs(
+            conflicts=(
+                _extras_conflict("cpu", "gpu", policy=ConflictPolicy.EXACTLY_ONE),
+            )
+        )
+
+        if not partitioned:
+            with pytest.raises(
+                ConflictSelectionError, match="cannot be selected together"
+            ):
+                plan_project_inputs(path, inputs, targets, groups=("test",))
+            return
+
+        (fork,), _ = plan_project_inputs(path, inputs, targets, groups=("test",))
+
+        assert {requirement.name for requirement in fork.requirements} == {
+            "cpu-tools",
+            "gpu-tools",
+        }
+
     @pytest.mark.usefixtures("conflict_fetch_port")
     def test_umbrella_extra_reaching_one_member_resolves(self, tmp_path: Path) -> None:
         """An umbrella reaching only one member stays satisfiable."""
@@ -920,6 +960,32 @@ class TestSpecificModeConflictValidation:
             (("group", "a"),),
             (("group", "b"),),
         }
+
+
+def test_revisiting_a_transitive_leaf_can_keep_the_newest_root() -> None:
+    port = make_release_coordinator(
+        [
+            ("app", "1", False, ["shared"]),
+            ("worker", "3", False, ["adapter"]),
+            ("worker", "2", False, []),
+            ("worker", "1", False, []),
+            ("adapter", "2", False, ["shared<2"]),
+            ("adapter", "1", False, ["missing"]),
+            ("shared", "2", False, []),
+            ("shared", "1", False, []),
+        ]
+    )
+
+    result = resolve_with_coordinator(
+        port, [ResolveTarget.for_host()], [Requirement("app"), Requirement("worker")]
+    )
+
+    assert _pins(result) == {
+        "app": Version("1"),
+        "worker": Version("3"),
+        "adapter": Version("2"),
+        "shared": Version("1"),
+    }
 
 
 class TestResolvePyproject:
@@ -2848,14 +2914,14 @@ class TestResolveUniversalPyproject:
 class TestResolvePyprojectVcs:
     """VCS direct-URL requirements get admission-checked before drop."""
 
-    def test_block_default_refuses_vcs_dependency(self, tmp_path: Path) -> None:
+    def test_default_requires_a_vcs_source_declaration(self, tmp_path: Path) -> None:
         pyproject = tmp_path / "pyproject.toml"
         pyproject.write_text(
             f"[project]\ndependencies = "
             f'["foo @ git+https://github.com/foo/bar.git@{_FORTY}"]\n',
         )
 
-        with pytest.raises(UnsupportedVcsError, match='vcs.policy is "block"'):
+        with pytest.raises(UnsupportedVcsError, match='vcs.policy is "declared"'):
             _resolved(pyproject, _FAKE_TRANSPORT, python_version="3.12.0")
 
     def test_admitted_vcs_dependency_raises_not_implemented(
@@ -4220,6 +4286,28 @@ class TestAugmentResolutionError:
         )
         assert _walk_no_versions_packages(clause) == [("cand", Range.full())]
 
+    def test_reported_gap_keeps_the_filtered_release_diagnosis(self) -> None:
+        provider = Provider(
+            make_coordinator(
+                listings={
+                    "leaf": [
+                        make_wheel("2", package="leaf", requires_python=">=3.13"),
+                        make_wheel("3", package="leaf"),
+                    ]
+                }
+            ),
+            target=ResolveTarget.for_host_python("3.12.0"),
+        )
+        missing = VersionRange.from_bounds(V("4"), None)
+        assert provider.choose_version("leaf", missing) is None
+        proof = self._no_versions_clause("leaf", missing)
+        gap = VersionRange.from_bounds(V("2"), V("3"), include_upper=False)
+        error = ResolutionError("base", proof, unavailable_ranges={"leaf": gap})
+
+        _augment_resolution_error(error, provider)
+
+        assert "2 requires >=3.13" in (error.verbose_message or "")
+
     def test_grouped_clause_hint_respects_failed_range(self) -> None:
         """A recorded mismatch applies only when the failure range excludes 1.0."""
         allowed = Requirement("cand>=3").specifier.to_range()
@@ -4450,7 +4538,10 @@ class TestAugmentResolutionError:
 
     @staticmethod
     def _self_dependency_result(
-        *, requires_python: str | None = ">=3.13", minimum: str = "2"
+        *,
+        requires_python: str | None = ">=3.13",
+        minimum: str = "2",
+        self_requirement: str = ">=4",
     ) -> ResolveResult:
         """Resolve a Python-filtered release beside an impossible self-dependency."""
         coordinator = make_coordinator(
@@ -4471,7 +4562,7 @@ class TestAugmentResolutionError:
                     "bridge", "1", f"leaf>={minimum}"
                 ),
                 "https://example.com/leaf-3-py3-none-any.whl.metadata": make_metadata(
-                    "leaf", "3", "leaf>=4"
+                    "leaf", "3", f"leaf{self_requirement}"
                 ),
                 "https://example.com/leaf-2-py3-none-any.whl.metadata": make_metadata(
                     "leaf", "2", requires_python=requires_python
@@ -4505,6 +4596,15 @@ class TestAugmentResolutionError:
         repaired = self._self_dependency_result(requires_python=None).target_results[0]
         assert repaired.success
         assert repaired.pins == {"app": V("1"), "bridge": V("1"), "leaf": V("2")}
+
+    def test_disjoint_self_requirement_preserves_the_filtered_release_reason(
+        self,
+    ) -> None:
+        failed = self._self_dependency_result(self_requirement="<2").target_results[0]
+
+        assert failed.error is not None
+        assert "leaf ==3 depends on leaf <2" in str(failed.error)
+        assert "leaf: no version in range supports Python 3.12" in str(failed.error)
 
     def test_filtered_release_outside_the_failure_domain_is_not_reported(self) -> None:
         failed = self._self_dependency_result(minimum="3").target_results[0]
@@ -6070,6 +6170,28 @@ class TestLockDeclaresItsEnvironment:
         assert "tomli" not in _locked(lock_input)
         assert Marker(str(environment)).evaluate(_PY312_ENV)
 
+    def test_patch_slice_reuses_the_choice_from_its_representative(self) -> None:
+        port = make_release_coordinator(
+            [
+                ("app", "2", False, ["lib"]),
+                ("app", "1", False, []),
+                ("lib", "1", False, ["missing"]),
+                ("late", "1", False, []),
+            ]
+        )
+        requirements = [
+            Requirement("app"),
+            Requirement('late; python_full_version >= "3.12.4"'),
+        ]
+
+        result = resolve_with_coordinator(port, [_LINUX_312], requirements)
+        result.raise_for_failure()
+        below, above = result.target_results
+
+        assert below.pins == {"app": Version("1")}
+        assert below.conflicts == 0
+        assert above.pins == {"app": Version("1"), "late": Version("1")}
+
     def test_a_marker_that_splits_the_micros_resolves_each_side(
         self, tmp_path: Path
     ) -> None:
@@ -6773,6 +6895,87 @@ class TestProgressReporting:
         )
 
     @respx.mock
+    def test_batch_reuses_fetches_for_distinct_resolutions(
+        self, tmp_path: Path
+    ) -> None:
+        self._serve("foo", requires="Requires-Dist: shared\n")
+        self._serve("bar", requires="Requires-Dist: shared\n")
+        self._serve("shared")
+        path = tmp_path / "pyproject.toml"
+        path.write_text(
+            '[project]\nname="app"\n[dependency-groups]\none=["foo"]\ntwo=["bar"]\n'
+        )
+        with ResolveBatch(HttpxAsyncTransport) as batch:
+            one = _resolved(path, batch, groups=("one",))
+            two = _resolved(
+                path,
+                batch,
+                groups=("two",),
+                inputs=ResolveInputs(constraints=("shared<2",)),
+            )
+
+        assert set(_pins(one)) == {"foo", "shared"}
+        assert set(_pins(two)) == {"bar", "shared"}
+        requests = [str(call.request.url) for call in respx.calls]
+        assert requests.count("https://pypi.org/simple/shared/") == 1
+        assert (
+            requests.count(
+                "https://files.example.com/shared-1.0-py3-none-any.whl.metadata"
+            )
+            == 1
+        )
+
+    @respx.mock
+    def test_later_batch_target_retains_its_wheel(self, tmp_path: Path) -> None:
+        filenames = [
+            "foo-1-py3-none-manylinux_2_17_x86_64.whl",
+            "foo-2-py3-none-win_amd64.whl",
+        ]
+        files = []
+        for version, name in enumerate(filenames, 1):
+            url = f"https://files.example.com/{name}"
+            files.append({"filename": name, "url": url, "core-metadata": True})
+            respx.get(url + ".metadata").respond(
+                text=f"Metadata-Version: 2.1\nName: foo\nVersion: {version}\n"
+            )
+        listing = respx.get("https://pypi.org/simple/foo/").respond(
+            json={"meta": {"api-version": "1.0"}, "name": "foo", "files": files}
+        )
+        path = tmp_path / "pyproject.toml"
+        path.write_text('[project]\ndependencies=["foo"]\n')
+
+        with ResolveBatch(HttpxAsyncTransport) as batch:
+            for platform, expected in (("linux_x86_64", "1"), ("windows_amd64", "2")):
+                target = ResolveTarget.for_declared(
+                    python_version="3.12", spec=PlatformSpec(platform)
+                )
+                result = _resolved(path, batch, targets=[target])
+                assert _pins(result) == {"foo": Version(expected)}
+
+        assert listing.call_count == 1
+
+    @respx.mock
+    def test_batch_keeps_indexes_separate(self, tmp_path: Path) -> None:
+        self._serve("foo")
+        private = "https://private.example/simple/"
+        respx.get(private + "foo/").mock(return_value=httpx.Response(404))
+        project = tmp_path / "pyproject.toml"
+        project.write_text('[project]\ndependencies=["foo"]\n')
+        target = ResolveTarget.for_host()
+
+        with ResolveBatch(HttpxAsyncTransport) as batch:
+            public = resolve_for_targets(project, batch, targets=[target])
+            missing = resolve_for_targets(
+                project,
+                batch,
+                targets=[target],
+                inputs=ResolveInputs(indexes=(IndexConfig("private", private),)),
+            )
+
+        assert _pins(public) == {"foo": Version("1.0")}
+        assert not missing.success
+
+    @respx.mock
     def test_sink_counts_one_fetch_per_listing_and_records_pins(
         self, tmp_path: Path
     ) -> None:
@@ -6817,7 +7020,9 @@ class TestProgressReporting:
 class TestResolveTransportCleanup:
     """Setup refusals release the transport before coordinator ownership."""
 
-    @pytest.mark.parametrize("failure", ["build-selection", "duplicate-indexes"])
+    @pytest.mark.parametrize(
+        "failure", ["build-selection", "duplicate-indexes", "batch-duplicate-indexes"]
+    )
     def test_setup_failure_closes_client_inside_running_loop(
         self, tmp_path: Path, failure: str
     ) -> None:
@@ -6850,10 +7055,13 @@ class TestResolveTransportCleanup:
 
         async def attempt() -> None:
             host_loop = asyncio.get_running_loop()
-            with pytest.raises(ValueError, match=expected):
+            with (
+                ResolveBatch(lambda: transport) as batch,
+                pytest.raises(ValueError, match=expected),
+            ):
                 resolve_for_targets(
                     pyproject,
-                    transport,
+                    batch if failure == "batch-duplicate-indexes" else transport,
                     targets=(ResolveTarget.for_host(),),
                     inputs=inputs,
                     groups=("dev",) if build_requirements else (),

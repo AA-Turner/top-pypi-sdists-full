@@ -11,9 +11,11 @@ own plumbing fails open.
 
 from __future__ import annotations
 
+from datetime import UTC
 from unittest import mock
 
 import pytest
+from temporalio.exceptions import ActivityError as _TemporalActivityError
 
 from application_sdk.app.base import _run_preflight_gate
 from application_sdk.errors.categories import Audience, FailureCategory
@@ -160,11 +162,11 @@ def safe_log():
 
 @pytest.fixture(autouse=True)
 def _workflow_now():
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     with mock.patch(
         "application_sdk.app.base.workflow.now",
-        return_value=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        return_value=datetime(2026, 1, 1, tzinfo=UTC),
     ):
         yield
 
@@ -490,9 +492,9 @@ class TestGateActivityHeartbeat:
 
 
 def _workflow_clock(*seconds: float):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     ticks = [base + timedelta(seconds=s) for s in seconds]
     return mock.patch("application_sdk.app.base.workflow.now", side_effect=ticks)
 
@@ -810,7 +812,7 @@ class TestWorkflowAppliesTheModeToADeadFrame:
         block = _preflight_failed_error()
         _, exec_patch = _exec(side_effect=_real_activity_error(block))
         with _patched(True), exec_patch:
-            with pytest.raises(Exception) as excinfo:
+            with pytest.raises(_TemporalActivityError) as excinfo:
                 await _run_preflight_gate(
                     _ResolvableInput(), "mssql", "crawler", gate_mode="hard"
                 )

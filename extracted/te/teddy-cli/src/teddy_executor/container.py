@@ -86,14 +86,28 @@ def _register_services(container: punq.Container) -> None:
     container.register(IEditSimulator, EditSimulator, scope=punq.Scope.transient)
     container.register(IPlanParser, MarkdownPlanParser, scope=punq.Scope.transient)
 
+    from teddy_executor.adapters.outbound.local_agent_catalog import (
+        LocalAgentCatalog,
+    )
+    from teddy_executor.core.ports.outbound import IAgentCatalog
+    from teddy_executor.prompts import list_prompt_names
+
+    container.register(
+        IAgentCatalog,
+        factory=lambda: LocalAgentCatalog(list_prompt_names),
+        scope=punq.Scope.transient,
+    )
+
     register_reviewer(container)
 
+    from teddy_executor.core.domain.models.config_schema import ReadConfig
     from teddy_executor.core.ports.outbound import (
+        IPdfExtractor,
         IShellExecutor,
-        IWebScraper,
         IWebSearcher,
     )
     from teddy_executor.core.ports.outbound.session_loop_guard import ISessionLoopGuard
+    from teddy_executor.core.services.web_content_service import WebContentService
 
     container.register(
         IActionFactory,
@@ -102,10 +116,11 @@ def _register_services(container: punq.Container) -> None:
                 shell_executor=container.resolve(IShellExecutor),
                 file_system_manager=container.resolve(IFileSystemManager),
                 user_interactor=container.resolve(IUserInteractor),
-                web_scraper=container.resolve(IWebScraper),
                 web_searcher=container.resolve(IWebSearcher),
                 config_service=container.resolve(IConfigService),
-            )
+                pdf_extractor=container.resolve(IPdfExtractor),
+            ),
+            web_content_service=container.resolve(WebContentService),
         ),
         scope=punq.Scope.transient,
     )
@@ -122,13 +137,69 @@ def _register_services(container: punq.Container) -> None:
         scope=punq.Scope.transient,
     )
     container.register(
-        IMarkdownReportFormatter, MarkdownReportFormatter, scope=punq.Scope.transient
+        IMarkdownReportFormatter,
+        factory=lambda: MarkdownReportFormatter(
+            read_max_lines=container.resolve(IConfigService).get_setting(
+                "read.max_lines", ReadConfig.max_lines
+            )
+        ),
+        scope=punq.Scope.transient,
     )
 
     container.register(
         ISessionLoopGuard, ProductionSessionLoopGuard, scope=punq.Scope.transient
     )
     _register_orchestration_services(container)
+
+
+def _register_context_assembly_services(container: punq.Container) -> None:
+    """Registers the context assembly graph and its inbound port."""
+    from teddy_executor.core.ports.inbound.get_context_use_case import (
+        IGetContextUseCase,
+    )
+    from teddy_executor.core.ports.outbound import (
+        IConfigService,
+        IEnvironmentInspector,
+        IFileSystemManager,
+        ILlmClient,
+        IPdfExtractor,
+        IRepoTreeGenerator,
+        IWebContentCache,
+        IWebScraper,
+    )
+    from teddy_executor.core.services.context_service import ContextService
+    from teddy_executor.core.services.web_content_service import WebContentService
+
+    container.register(
+        WebContentService,
+        factory=lambda: WebContentService(
+            web_scraper=container.resolve(IWebScraper),
+            cache=container.resolve(IWebContentCache),
+            config_service=container.resolve(IConfigService),
+        ),
+        scope=punq.Scope.transient,
+    )
+    container.register(
+        ContextService,
+        factory=lambda: ContextService(
+            file_system_manager=container.resolve(IFileSystemManager),
+            repo_tree_generator=container.resolve(IRepoTreeGenerator),
+            environment_inspector=container.resolve(IEnvironmentInspector),
+            llm_client=container.resolve(ILlmClient),
+            web_content_service=container.resolve(WebContentService),
+            config_service=container.resolve(IConfigService),
+            pdf_extractor=container.resolve(IPdfExtractor),
+        ),
+        scope=punq.Scope.transient,
+    )
+    # Delegate to the concrete registration so the inbound port inherits the
+    # injected config service. Registering the bare class here makes punq
+    # auto-resolve the constructor and fall back to `config_service=None`.
+    container.register(
+        IGetContextUseCase,
+        factory=lambda: container.resolve(ContextService),
+        scope=punq.Scope.transient,
+    )
 
 
 def _register_orchestration_services(container: punq.Container) -> None:
@@ -152,7 +223,6 @@ def _register_orchestration_services(container: punq.Container) -> None:
         IExecutionReportAssembler,
     )
     from teddy_executor.core.services.action_executor import ActionExecutor
-    from teddy_executor.core.services.context_service import ContextService
     from teddy_executor.core.services.execution_orchestrator import (
         ExecutionOrchestrator,
     )
@@ -213,32 +283,7 @@ def _register_orchestration_services(container: punq.Container) -> None:
         scope=punq.Scope.transient,
     )
     container.register(ExecutionOrchestrator, scope=punq.Scope.transient)
-    from teddy_executor.core.ports.outbound import (
-        IEnvironmentInspector,
-        IRepoTreeGenerator,
-        IWebScraper,
-    )
-
-    container.register(
-        ContextService,
-        factory=lambda: ContextService(
-            file_system_manager=container.resolve(IFileSystemManager),
-            repo_tree_generator=container.resolve(IRepoTreeGenerator),
-            environment_inspector=container.resolve(IEnvironmentInspector),
-            llm_client=container.resolve(ILlmClient),
-            web_scraper=container.resolve(IWebScraper),
-            config_service=container.resolve(IConfigService),
-        ),
-        scope=punq.Scope.transient,
-    )
-    # Delegate to the concrete registration so the inbound port inherits the
-    # injected config service. Registering the bare class here makes punq
-    # auto-resolve the constructor and fall back to `config_service=None`.
-    container.register(
-        IGetContextUseCase,
-        factory=lambda: container.resolve(ContextService),
-        scope=punq.Scope.transient,
-    )
+    _register_context_assembly_services(container)
     from teddy_executor.core.domain.models.planning_ports import PlanningPorts
 
     container.register(
@@ -395,6 +440,7 @@ def _register_orchestration(container: punq.Container) -> None:
             llm_client=container.resolve(ILlmClient),
             prompt_manager=container.resolve(IPromptManager),
             pruning_service=container.resolve(SessionPruningService),
+            system_environment=container.resolve(ISystemEnvironment),
         ),
         scope=punq.Scope.transient,
     )

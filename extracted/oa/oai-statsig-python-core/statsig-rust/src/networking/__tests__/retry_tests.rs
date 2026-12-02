@@ -38,7 +38,7 @@ async fn primary_budget_backoff_and_immediate_fallback() {
                     .push((fallback, index, start.elapsed().as_millis()));
                 async move { if fallback { Ok(42) } else { Err("retry") } }
             },
-            |_| Some(u32::MAX),
+            |_| RetryDecision::RetryUpTo(u32::MAX),
             |outcome| outcome == PrimaryOutcome::Exhausted,
             || "cancelled",
         )
@@ -78,7 +78,7 @@ async fn success_and_terminal_errors_stop_without_fallback() {
                     calls.fetch_add(1, Ordering::SeqCst);
                     async move { if success { Ok(()) } else { Err("terminal") } }
                 },
-                |_| None,
+                |_| RetryDecision::Stop,
                 |outcome| {
                     assert_ne!(outcome, PrimaryOutcome::Exhausted);
                     false
@@ -115,7 +115,7 @@ async fn deadline_cancels_backoff_and_pending_attempts() {
                         }
                     }
                 },
-                |_| Some(u32::MAX),
+                |_| RetryDecision::RetryUpTo(u32::MAX),
                 |_| false,
                 || "deadline",
             )
@@ -137,7 +137,7 @@ async fn maximum_budget_cancellation_interrupts_an_inflight_attempt() {
     };
     let run = executor.run(
         |_, _| std::future::pending::<Result<(), &str>>(),
-        |_| Some(u32::MAX),
+        |_| RetryDecision::RetryUpTo(u32::MAX),
         |_| false,
         || "cancelled",
     );
@@ -169,50 +169,53 @@ fn independent_cadence_and_foreground_operations() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn error_ceiling_cannot_expand_and_non_state_backoff_is_unchanged() {
+async fn later_errors_respect_the_first_attempt_ceiling() {
+    use RetryDecision::{RetryAfterCooldown, RetryUpTo};
+
     let shutdown = AtomicBool::new(false);
     let notify = Notify::new();
-    for capped in [false, true] {
-        let executor = RetryExecutor {
-            policy: RetryPolicy {
-                attempts: 4,
-                jitter: false,
-            },
-            deadline: None,
-            shutdown: &shutdown,
-            shutdown_notify: &notify,
-        };
+    let executor = RetryExecutor {
+        policy: RetryPolicy {
+            attempts: 4,
+            jitter: false,
+        },
+        deadline: None,
+        shutdown: &shutdown,
+        shutdown_notify: &notify,
+    };
+    // Fallback succeeds and each primary attempt fails with its index.
+    for (ceiling, later, expected, times_ms) in [
+        (
+            u32::MAX,
+            RetryUpTo(u32::MAX),
+            Ok(4),
+            vec![0, 200, 600, 1400, 1400],
+        ),
+        (2, RetryUpTo(u32::MAX), Ok(2), vec![0, 200, 200]),
+        (3, RetryAfterCooldown, Err(2), vec![0, 200, 200]),
+    ] {
         let start = Instant::now();
-        let calls = Mutex::new(Vec::new());
+        let mut times = Vec::new();
         let result = executor
             .run(
                 |fallback, index| {
-                    calls
-                        .lock()
-                        .unwrap()
-                        .push((fallback, index, start.elapsed().as_millis()));
-                    async move { if fallback { Ok(()) } else { Err(index) } }
+                    assert_eq!(index as usize, times.len());
+                    times.push(start.elapsed().as_millis());
+                    async move { if fallback { Ok(index) } else { Err(index) } }
                 },
-                |index| Some(if capped && *index == 0 { 2 } else { u32::MAX }),
+                |index| {
+                    if *index == 0 {
+                        RetryUpTo(ceiling)
+                    } else {
+                        later
+                    }
+                },
                 |outcome| outcome == PrimaryOutcome::Exhausted,
                 || u32::MAX,
             )
             .await;
-        assert!(result.is_ok());
-        assert_eq!(
-            *calls.lock().unwrap(),
-            if capped {
-                vec![(false, 0, 0), (false, 1, 200), (true, 2, 200)]
-            } else {
-                vec![
-                    (false, 0, 0),
-                    (false, 1, 200),
-                    (false, 2, 600),
-                    (false, 3, 1400),
-                    (true, 4, 1400),
-                ]
-            }
-        );
+        assert_eq!(result, expected);
+        assert_eq!(times, times_ms);
     }
 }
 
@@ -266,7 +269,7 @@ async fn seeded_cohort_spreads_retries_and_fallback() {
                                     ));
                                     async move { if fallback { Ok(()) } else { Err("503") } }
                                 },
-                                |_| Some(u32::MAX),
+                                |_| RetryDecision::RetryUpTo(u32::MAX),
                                 |outcome| outcome == PrimaryOutcome::Exhausted,
                                 || "cancelled",
                             )

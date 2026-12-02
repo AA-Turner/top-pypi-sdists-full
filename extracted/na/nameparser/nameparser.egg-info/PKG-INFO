@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: nameparser
-Version: 3.2.0
+Version: 3.2.1
 Summary: Parse human names into title, given, middle, family, suffix, nickname and maiden name. Typed, zero-dependency, CJK-aware.
 Author-email: Derek Gulbranson <derek73@gmail.com>
 License-Expression: LGPL-2.1-or-later

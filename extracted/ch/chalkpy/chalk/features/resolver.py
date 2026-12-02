@@ -31,7 +31,7 @@ from datetime import datetime
 from enum import Enum, IntEnum
 from inspect import Parameter, isclass
 from pathlib import Path
-from types import ModuleType
+from types import CodeType, ModuleType
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -1510,12 +1510,57 @@ def parse_function(
     return f
 
 
+@dataclasses.dataclass(frozen=True)
+class _HelperCaptures:
+    """A helper function's captures, stored on the function by `parse_helper_function`: for each gas
+    budget a capture started with, the capture and the gas it left."""
+
+    code: CodeType
+    globals_size: int
+    by_starting_gas: dict[int, tuple[FunctionCapturedGlobalFunction, int]]
+
+
+_HELPER_CAPTURES_ATTR = "__chalk_helper_captures__"
+
+
 def parse_helper_function(
     fn: Callable[..., Any],
     gas: GasLimit,
 ) -> FunctionCapturedGlobalFunction:
+    """Captures a helper function a resolver calls, once per function and gas budget.
+
+    Resolvers share helpers, and capturing one reads, tokenizes and parses its source and every helper it
+    calls, so captures are kept on the function and reused. A capture depends on the function, its
+    module's globals and the gas it starts with (it may run out part way and record less), so a reuse
+    needs the same starting gas and leaves `gas` where the capture left it. A changed `__code__`, or a
+    module that has gained or lost globals since (a helper parsed while its module was still importing),
+    parses again."""
     if should_skip_source_code_parsing():
         raise ValueError("Source code parsing is disabled")
+    code = getattr(fn, "__code__", None)
+    globals_size = len(getattr(fn, "__globals__", ()))
+    captures = getattr(fn, _HELPER_CAPTURES_ATTR, None)
+    if not isinstance(captures, _HelperCaptures) or captures.code is not code or captures.globals_size != globals_size:
+        captures = _HelperCaptures(code=code, globals_size=globals_size, by_starting_gas={}) if code else None
+        try:
+            setattr(fn, _HELPER_CAPTURES_ATTR, captures)
+        except (AttributeError, TypeError):
+            captures = None
+    starting_gas = gas.remaining_gas
+    if captures is not None and starting_gas in captures.by_starting_gas:
+        capture, remaining_gas = captures.by_starting_gas[starting_gas]
+        gas.remaining_gas = remaining_gas
+        return capture
+    capture = _parse_helper_function_uncached(fn, gas)
+    if captures is not None:
+        captures.by_starting_gas[starting_gas] = (capture, gas.remaining_gas)
+    return capture
+
+
+def _parse_helper_function_uncached(
+    fn: Callable[..., Any],
+    gas: GasLimit,
+) -> FunctionCapturedGlobalFunction:
     sig = inspect.signature(fn)
     for param in sig.parameters.values():
         if param.kind == param.VAR_POSITIONAL:

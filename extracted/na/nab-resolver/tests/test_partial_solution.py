@@ -421,8 +421,12 @@ class TestDecisionMap:
 
 
 class TestContradictionEpoch:
-    def test_a_narrowing_that_leaves_versions_holds_the_epoch(self) -> None:
-        """Only a rollback un-contradicts a term while ranges keep versions."""
+    def test_narrowing_and_rollback_hold_the_epoch(self) -> None:
+        """Only an emptied range advances the epoch.
+
+        A rollback can un-contradict a term, but the stamp names the trail
+        entry that contradicted its clause, so the epoch need not move.
+        """
         ps = PartialSolution()
         inc = Incompatibility(
             [Term("bar", Range.at_least(5))],
@@ -436,7 +440,7 @@ class TestContradictionEpoch:
         assert ps.contradiction_epoch == 0
 
         ps.backtrack(0)
-        assert ps.contradiction_epoch == 1
+        assert ps.contradiction_epoch == 0
 
     def test_an_emptied_range_advances_the_epoch(self) -> None:
         """An empty range reads as satisfied on either polarity."""
@@ -619,6 +623,23 @@ class TestSnapshots:
         assert dict(first) == {"foo": 3}
         assert dict(second) == {"foo": 3, "bar": 1}
 
+    @pytest.mark.parametrize("backtrack", [False, True])
+    def test_decision_iterator_survives_later_decisions(
+        self, *, backtrack: bool
+    ) -> None:
+        solution: PartialSolution[str, int] = PartialSolution()
+        solution.decide("first", 1)
+        solution.decide("second", 2)
+
+        keys = iter(solution.decisions())
+        assert next(keys) == "first"
+
+        if backtrack:
+            solution.backtrack(0)
+        solution.decide("third", 3)
+
+        assert list(keys) == ["second"]
+
     def test_a_frozen_package_keeps_its_place_in_the_order(self) -> None:
         ps = PartialSolution()
         ps.decide("foo", 3)
@@ -647,6 +668,26 @@ class TestSnapshots:
         assert len(snapshot) == 2
         assert snapshot["foo"] == 3
         assert "baz" not in snapshot
+
+    def test_detached_snapshots_release_later_package_keys(self) -> None:
+        class Package:
+            pass
+
+        solution: PartialSolution[Package, int] = PartialSolution()
+        original = Package()
+        solution.decide(original, 1)
+        decisions = solution.decisions()
+        ranges = solution.positive_ranges()
+        solution.backtrack(0)
+
+        later = Package()
+        reference = ref(later)
+        solution.decide(later, 2)
+        del later, solution
+        gc.collect()
+
+        assert reference() is None
+        assert list(decisions) == list(ranges) == [original]
 
     def test_a_released_snapshot_drops_out_of_the_register(self) -> None:
         """Freezing, detaching and taking all step over a dead reference."""

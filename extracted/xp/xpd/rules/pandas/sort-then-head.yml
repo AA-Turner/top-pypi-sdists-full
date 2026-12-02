@@ -1,0 +1,152 @@
+id: sort-then-head
+language: python
+severity: warning
+message: nsmallest finds the rows without sorting the whole frame. Write $X.nsmallest($N, $C).
+rule: { pattern: "$X.sort_values($C).head($N)" }
+constraints:
+  C: { kind: string }
+  N: { not: { kind: unary_operator } }
+fix: $X.nsmallest($N, $C)
+metadata: { fix: unsafe }
+---
+id: sort-then-head
+language: python
+severity: warning
+message: nlargest finds the rows without sorting the whole frame. Write $X.nlargest($N, $C).
+rule: { pattern: "$X.sort_values($C, ascending=False).head($N)" }
+constraints:
+  C: { kind: string }
+  N: { not: { kind: unary_operator } }
+fix: $X.nlargest($N, $C)
+metadata: { fix: unsafe }
+---
+id: sort-then-head
+language: python
+severity: warning
+message: nsmallest finds the values without sorting the whole column. Write $X.nsmallest($N).
+rule: { pattern: "$X.sort_values().head($N)" }
+constraints:
+  N: { not: { kind: unary_operator } }
+fix: $X.nsmallest($N)
+metadata: { fix: unsafe }
+---
+id: sort-then-head
+language: python
+severity: warning
+message: argmin finds the row without sorting the whole frame. Write $X.iloc[$X[$C].argmin()].
+rule: { pattern: "$X.sort_values($C).iloc[0]" }
+constraints:
+  C: { kind: string }
+  X: { any: [{ kind: identifier }, { kind: attribute }] }
+fix: $X.iloc[$X[$C].argmin()]
+metadata: { fix: unsafe }
+---
+id: sort-then-head
+language: python
+severity: warning
+message: argmax finds the row without sorting the whole frame. Write $X.iloc[$X[$C].argmax()].
+rule: { pattern: "$X.sort_values($C, ascending=False).iloc[0]" }
+constraints:
+  C: { kind: string }
+  X: { any: [{ kind: identifier }, { kind: attribute }] }
+fix: $X.iloc[$X[$C].argmax()]
+metadata: { fix: unsafe }
+---
+id: sort-then-head
+language: python
+severity: warning
+message: This sorts the whole column to read one value. Call $S.min().
+rule:
+  any:
+    - pattern: $S.sort_values().iloc[0]
+    - pattern: $S.sort_values().values[0]
+fix: $S.min()
+metadata: { fix: unsafe }
+---
+id: sort-then-head
+language: python
+severity: warning
+message: This sorts the whole column to read one value. Call $S.max().
+rule:
+  any:
+    - pattern: $S.sort_values(ascending=False).iloc[0]
+    - pattern: $S.sort_values(ascending=False).values[0]
+fix: $S.max()
+metadata: { fix: unsafe }
+---
+id: sort-then-head
+language: python
+severity: warning
+message: This sorts the whole column to read its last value, which is NaN when a value is missing. Write $S.max().
+rule:
+  pattern: $S.sort_values().iloc[-1]
+fix: $S.max()
+metadata: { fix: unsafe }
+---
+id: sort-then-head
+language: python
+severity: warning
+message: This sorts the whole column to read one label. Call $S.idxmin().
+rule:
+  pattern: $S.sort_values().index[0]
+fix: $S.idxmin()
+metadata: { fix: unsafe }
+---
+id: sort-then-head
+language: python
+severity: warning
+message: This sorts the whole frame to read its last row. Write $DF.iloc[$DF[$B].argmax()].
+rule:
+  pattern: $DF.sort_values($B).iloc[-1]
+  regex: '^[A-Za-z_][\w.]*\.sort_values\(["''][^"'']*["'']\)\.iloc\[-1\]$'
+fix: $DF.iloc[$DF[$B].argmax()]
+metadata: { fix: unsafe }
+---
+id: sort-then-head
+language: python
+severity: warning
+message: This sorts the whole frame to read its last rows. Write $DF.nlargest($N, $B), which lists them largest first.
+rule:
+  pattern: $DF.sort_values($B).tail($N)
+  regex: '^[A-Za-z_][\w.]*\.sort_values\(["''][^"'']*["'']\)\.tail\('
+constraints:
+  N: { not: { kind: unary_operator } }
+fix: $DF.nlargest($N, $B)
+metadata: { fix: unsafe }
+---
+id: sort-then-head
+language: python
+severity: warning
+message: This sorts the whole frame to read its last rows. Call nlargest, or $DF.iloc[$DF[$B].argmax()] for one row.
+rule:
+  any:
+    - pattern: $DF.sort_values($B).iloc[-1]
+    - pattern: $DF.sort_values($B).tail($N)
+  not:
+    any:
+      - regex: '^[A-Za-z_][\w.]*\.sort_values\(["''][^"'']*["'']\)\.iloc\[-1\]$'
+      - all:
+          - regex: '^[A-Za-z_][\w.]*\.sort_values\(["''][^"'']*["'']\)\.tail\('
+          - not: { has: { field: arguments, has: { kind: unary_operator } } }
+---
+id: sort-then-head
+language: python
+severity: warning
+message: sorted builds a Python list of every value to read one. Write $DF[$C].min().
+rule:
+  pattern: sorted($DF[$C])[0]
+constraints:
+  C: { kind: string }
+fix: $DF[$C].min()
+metadata: { fix: unsafe }
+---
+id: sort-then-head
+language: python
+severity: warning
+message: sorted builds a Python list of every value to read one. Write $DF[$C].max().
+rule:
+  pattern: sorted($DF[$C])[-1]
+constraints:
+  C: { kind: string }
+fix: $DF[$C].max()
+metadata: { fix: unsafe }

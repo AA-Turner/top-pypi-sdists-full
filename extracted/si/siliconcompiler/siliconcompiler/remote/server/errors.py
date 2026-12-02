@@ -13,13 +13,14 @@ import re
 
 from typing import Any, Dict, NamedTuple, Optional
 
-import flask
-
 __all__ = ["ERRORS", "OAuthError", "ProblemError", "own_origin", "problem", "reorigin"]
 
 
 def own_origin() -> str:
     '''The first public origin, else this request's host; empty outside a request.'''
+    # Imported here so the registry loads without the "server" extra, as the docs do.
+    import flask
+
     if not flask.has_request_context():
         return ""
     origins = flask.current_app.config["SC_PUBLIC_ORIGINS"]
@@ -57,7 +58,7 @@ ERRORS: Dict[str, _Error] = {err.slug: err for err in (
 
     # A grant's refusal. This profile has no grants and never raises it.
     _Error("entitlement-denied", 403, "Not entitled to this resource",
-           ("resource_kind", "resource")),
+           ("resources",)),
     _Error("resource-unresolved", 422, "Could not resolve what this flow needs",
            ("resource_kind",)),
     # No live image satisfies the job's software requirements;

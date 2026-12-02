@@ -1,0 +1,68 @@
+id: mask-operator-precedence
+language: python
+severity: error
+message: The & and | operators bind tighter than comparisons, so this compares against a combined value. Write $FIXED.
+rule:
+  kind: comparison_operator
+  pattern: $ALL
+  all:
+    - has: { nthChild: 1, matches: simple }
+    - has:
+        nthChild: 2
+        kind: binary_operator
+        all:
+          - has: { field: left, matches: simple }
+          - has: { field: right, matches: simple }
+          - has: { field: operator, regex: '^[&|]$' }
+    - has: { nthChild: 3, matches: simple }
+    - not: { has: { nthChild: 4 } }
+    - not: { has: { field: operators, regex: ^(in|not in|is|is not)$ } }
+    - not: { inside: { stopBy: end, kind: module, has: { stopBy: end, matches: pandas-import } } }
+utils:
+  simple:
+    any:
+      - kind: identifier
+      - kind: integer
+      - { kind: float, regex: '^[\d.]+([eE]\d+)?$' }
+      - { kind: attribute, not: { has: { stopBy: end, any: [{ kind: call }, { kind: subscript }] } } }
+transform:
+  FIXED:
+    replace:
+      source: $ALL
+      replace: '^([\w.]+)\s*(<=|>=|==|!=|<|>)\s*([\w.]+)\s*([&|])\s*([\w.]+)\s*(<=|>=|==|!=|<|>)\s*([\w.]+)$'
+      by: '($1 $2 $3) $4 ($5 $6 $7)'
+fix: $FIXED
+metadata: { fix: unsafe }
+---
+id: mask-operator-precedence
+language: python
+severity: error
+message: The & and | operators bind tighter than comparisons, so this compares against a combined value. Put each comparison in parentheses, as in (x > 1) & (x < 3).
+rule:
+  kind: comparison_operator
+  all:
+    - has:
+        kind: binary_operator
+        has: { field: operator, regex: '^[&|]$' }
+        not: { any: [{ nthChild: 1 }, { nthChild: { position: 1, reverse: true } }] }
+    - not: { has: { field: operators, regex: ^(in|not in|is|is not)$ } }
+    - not:
+        all:
+          - has: { nthChild: 1, matches: simple }
+          - has:
+              nthChild: 2
+              kind: binary_operator
+              all:
+                - has: { field: left, matches: simple }
+                - has: { field: right, matches: simple }
+                - has: { field: operator, regex: '^[&|]$' }
+          - has: { nthChild: 3, matches: simple }
+          - not: { has: { nthChild: 4 } }
+    - not: { inside: { stopBy: end, kind: module, has: { stopBy: end, matches: pandas-import } } }
+utils:
+  simple:
+    any:
+      - kind: identifier
+      - kind: integer
+      - { kind: float, regex: '^[\d.]+([eE]\d+)?$' }
+      - { kind: attribute, not: { has: { stopBy: end, any: [{ kind: call }, { kind: subscript }] } } }

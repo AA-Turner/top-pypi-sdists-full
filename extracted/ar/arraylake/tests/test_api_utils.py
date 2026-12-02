@@ -24,6 +24,7 @@ from arraylake.api_utils import (
     _get_session_id,
     calc_backoff,
     close_client,
+    detect_agent,
     get_client,
     handle_response,
     retry_on_exception,
@@ -103,6 +104,31 @@ def test_session_id_survives_pickling() -> None:
     assert sid
     restored = pickle.loads(pickle.dumps(client))
     assert restored._default_headers["arraylake-session-id"] == sid
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        ({}, None),
+        ({"CLAUDECODE": "1", "CURSOR_TRACE_ID": "abc", "TERM_PROGRAM": "vscode"}, None),
+        ({"AI_AGENT": "claude-code_2-1-332_agent", "CLAUDE_CODE_CHILD_SESSION": "1"}, "claude-code_2-1-332_agent"),
+        ({"AI_AGENT": "bad agent/1", "CODEX_THREAD_ID": "t-1"}, "codex"),
+        ({"ARRAYLAKE_AGENT": "in-house", "AI_AGENT": "opencode"}, "in-house"),
+        ({"CLAUDE_CODE_CHILD_SESSION": "1"}, "claude-code"),
+        ({"GEMINI_CLI": "1"}, "gemini-cli"),
+        ({"CURSOR_AGENT": "1"}, "cursor"),
+    ],
+)
+def test_detect_agent(env: dict[str, str], expected: str | None) -> None:
+    assert detect_agent(env) == expected
+
+
+@pytest.mark.parametrize("agent", [None, "codex"])
+def test_agent_headers(monkeypatch: pytest.MonkeyPatch, agent: str | None) -> None:
+    monkeypatch.setattr(api_utils, "detect_agent", lambda: agent)
+    headers = pickle.loads(pickle.dumps(ArraylakeHttpClient("https://foo.com")))._default_headers
+    assert headers.get("x-arraylake-agent") == agent
+    assert headers["user-agent"].endswith(" agent/codex") == (agent is not None)
 
 
 def test_calc_backoff() -> None:

@@ -366,21 +366,33 @@ def render_local_sources(value: Sequence[LocalSource]) -> str:
     """Render each source as ``name@path``, or ``<none>``."""
     if not value:
         return "<none>"
-    return ", ".join(f"{s.name}@{s.path}" for s in value)
+
+    return ", ".join(
+        f"{source.name}@{source.path}"
+        + (" cache-built-metadata=true" if source.cache_built_metadata else "")
+        for source in value
+    )
+
+
+def _render_url_source(source: VcsSource | ArchiveSource) -> str:
+    description = f"{source.name}@{source.url}"
+    if source.cache_built_metadata:
+        return f"{description} cache-built-metadata=true"
+    return description
 
 
 def render_vcs_sources(value: Sequence[VcsSource]) -> str:
     """Render each source as ``name@url``, or ``<none>``."""
     if not value:
         return "<none>"
-    return ", ".join(f"{s.name}@{s.url}" for s in value)
+    return ", ".join(_render_url_source(s) for s in value)
 
 
 def render_archive_sources(value: Sequence[ArchiveSource]) -> str:
     """Render each source as ``name@url``, or ``<none>``."""
     if not value:
         return "<none>"
-    return ", ".join(f"{s.name}@{s.url}" for s in value)
+    return ", ".join(_render_url_source(s) for s in value)
 
 
 def render_string_tuple(value: Sequence[str]) -> str:
@@ -429,11 +441,25 @@ def render_workspace(value: Any) -> str:
     """Render the declared members, or ``<none>``."""
     if value is None:
         return "<none>"
-    return f"members={list(value.members)}"
+
+    members = [
+        repr(member)
+        if isinstance(member, str)
+        else dumps_value(
+            {"path": member.path, "ignore-version-bounds": member.ignore_version_bounds}
+        )
+        for member in value.members
+    ]
+    return f"members=[{', '.join(members)}]"
 
 
 def render_input_tables(value: Mapping[str, Mapping[str, object]]) -> str:
     """Render lock plan or dependency-input declarations as TOML."""
+    return dumps_value(value)
+
+
+def render_uv_packages(value: Mapping[str, bool]) -> str:
+    """Render the package choices as a TOML table."""
     return dumps_value(value)
 
 

@@ -1,0 +1,1 @@
+"""Generated Rime protocol definitions."""

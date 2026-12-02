@@ -1,0 +1,388 @@
+//! Python transaction handle; its native transaction remains on the session owner.
+#[cfg(all(test, feature = "allocation-profiling"))]
+use crate::allocation_tests::trace;
+use pyo3::prelude::*;
+use std::sync::Arc;
+
+use super::canonical::CanonicalCall;
+use super::nt_python_output::nt_python_output;
+use super::operations::{Operation, Reply};
+use super::session::Session;
+use super::typed::{QuadInput, TermTuple};
+use crate::{error, format};
+
+#[pyclass(frozen, module = "rdflib_turbo._native")]
+pub(crate) struct NativeTransaction {
+    pub(super) session: Arc<Session>,
+}
+
+#[pymethods]
+impl NativeTransaction {
+    fn insert_terms(
+        &self,
+        py: Python<'_>,
+        subject: TermTuple,
+        predicate: TermTuple,
+        object: TermTuple,
+        graph: Option<TermTuple>,
+    ) -> PyResult<()> {
+        py.detach(|| {
+            self.session
+                .execute(Operation::InsertTerms(Box::new(QuadInput::new(
+                    subject, predicate, object, graph,
+                ))))
+        })
+        .map(|_| ())
+        .map_err(error)
+    }
+
+    #[pyo3(signature = (graph=None))]
+    fn fork_graph(&self, py: Python<'_>, graph: Option<String>) -> PyResult<super::NativeStore> {
+        py.detach(|| self.session.execute(Operation::ForkGraph(graph)))
+            .map(super::NativeStore::from_copy_reply)
+            .map_err(error)
+    }
+
+    fn count_pattern(&self, py: Python<'_>, source: String) -> PyResult<usize> {
+        py.detach(|| match self.session.execute(Operation::Count(source))? {
+            Reply::Count(count) => Ok(count),
+            _ => unreachable!("native graph count reply type"),
+        })
+        .map_err(error)
+    }
+    fn load_graph(
+        &self,
+        py: Python<'_>,
+        source: String,
+        rdf_format: &str,
+        base: Option<String>,
+        graph: String,
+    ) -> PyResult<String> {
+        let format = match format(rdf_format) {
+            Ok(format) => format,
+            Err(cause) => {
+                py.detach(|| self.session.finish(false)).map_err(error)?;
+                return Err(cause);
+            }
+        };
+        py.detach(|| {
+            match self.session.execute(Operation::LoadGraph {
+                source,
+                format,
+                base,
+                graph,
+            })? {
+                Reply::Text(text) => Ok(text),
+                _ => unreachable!("native graph load reply type"),
+            }
+        })
+        .map_err(error)
+    }
+    fn named_graphs(&self, py: Python<'_>) -> PyResult<String> {
+        py.detach(|| match self.session.execute(Operation::Graphs)? {
+            Reply::Text(text) => Ok(text),
+            _ => unreachable!("native graph names reply type"),
+        })
+        .map_err(error)
+    }
+
+    fn contains_named_graph(&self, py: Python<'_>, source: TermTuple) -> PyResult<bool> {
+        py.detach(
+            || match self.session.execute(Operation::ContainsGraph(source))? {
+                Reply::Bool(value) => Ok(value),
+                _ => unreachable!("native graph membership reply type"),
+            },
+        )
+        .map_err(error)
+    }
+
+    #[pyo3(signature = (graph))]
+    fn graph_len(&self, py: Python<'_>, graph: Option<TermTuple>) -> PyResult<usize> {
+        py.detach(|| match self.session.execute(Operation::GraphLen(graph))? {
+            Reply::Count(value) => Ok(value),
+            _ => unreachable!("native graph cardinality reply type"),
+        })
+        .map_err(error)
+    }
+
+    fn change_graph(&self, py: Python<'_>, source: String, remove: bool) -> PyResult<()> {
+        py.detach(|| {
+            self.session
+                .execute(Operation::Graph(source, remove))
+                .map(|_| ())
+        })
+        .map_err(error)
+    }
+    fn commit(&self, py: Python<'_>) -> PyResult<()> {
+        py.detach(|| self.session.finish(true)).map_err(error)
+    }
+
+    fn rollback(&self, py: Python<'_>) -> PyResult<()> {
+        py.detach(|| self.session.finish(false)).map_err(error)
+    }
+
+    fn __len__(&self, py: Python<'_>) -> PyResult<usize> {
+        py.detach(|| match self.session.execute(Operation::Len)? {
+            Reply::Count(value) => Ok(value),
+            _ => unreachable!("native transaction reply type"),
+        })
+        .map_err(error)
+    }
+
+    #[pyo3(signature = (source, rdf_format, base=None))]
+    fn load(
+        &self,
+        py: Python<'_>,
+        source: String,
+        rdf_format: &str,
+        base: Option<String>,
+    ) -> PyResult<()> {
+        let format = match format(rdf_format) {
+            Ok(format) => format,
+            Err(cause) => {
+                py.detach(|| self.session.finish(false)).map_err(error)?;
+                return Err(cause);
+            }
+        };
+        py.detach(|| {
+            self.session
+                .execute(Operation::Load {
+                    source,
+                    format,
+                    base,
+                })
+                .map(|_| ())
+        })
+        .map_err(error)
+    }
+
+    #[pyo3(signature = (mode, destination=None, *, axiomatic_triples=false, datatype_axioms=false, prior_error_messages=None))]
+    fn infer(
+        &self,
+        py: Python<'_>,
+        mode: String,
+        destination: Option<String>,
+        axiomatic_triples: bool,
+        datatype_axioms: bool,
+        prior_error_messages: Option<Vec<String>>,
+    ) -> PyResult<crate::inference::InferenceOutcome> {
+        let (request, publisher) = match crate::inference::InferenceRequest::capture(
+            py,
+            prior_error_messages,
+            crate::inference::InferenceOptions {
+                axiomatic_triples,
+                datatype_axioms,
+                ..Default::default()
+            },
+        ) {
+            Ok(request) => request,
+            Err(failure) => {
+                py.detach(|| self.session.finish(false)).map_err(error)?;
+                return Err(failure);
+            }
+        };
+        let result = py.detach(|| {
+            match self
+                .session
+                .execute(Operation::Infer(mode, destination, request))?
+            {
+                Reply::Inference(outcome) => Ok(outcome),
+                _ => unreachable!("native inference reply type"),
+            }
+        });
+        publisher.complete(py, result)
+    }
+
+    #[pyo3(signature = (mode, graphs, *, axiomatic_triples=false, datatype_axioms=false, prior_error_messages=None))]
+    fn infer_graph(
+        &self,
+        py: Python<'_>,
+        mode: String,
+        graphs: (Option<String>, String),
+        axiomatic_triples: bool,
+        datatype_axioms: bool,
+        prior_error_messages: Option<Vec<String>>,
+    ) -> PyResult<crate::inference::InferenceOutcome> {
+        #[cfg(all(test, feature = "allocation-profiling"))]
+        trace::mark("native_transaction_enter", 0, (0, 0));
+        let (source_graph, destination_graph) = graphs;
+        let (request, publisher) = match crate::inference::InferenceRequest::capture(
+            py,
+            prior_error_messages,
+            crate::inference::InferenceOptions {
+                axiomatic_triples,
+                datatype_axioms,
+                ..Default::default()
+            },
+        ) {
+            Ok(request) => request,
+            Err(failure) => {
+                py.detach(|| self.session.finish(false)).map_err(error)?;
+                return Err(failure);
+            }
+        };
+        #[cfg(all(test, feature = "allocation-profiling"))]
+        trace::mark("native_capture_done", 0, (0, 0));
+        let result = py.detach(|| {
+            match self.session.execute(Operation::InferGraph {
+                mode,
+                source: source_graph,
+                destination: destination_graph,
+                request,
+            })? {
+                Reply::Inference(outcome) => Ok(outcome),
+                _ => unreachable!("native scoped inference reply type"),
+            }
+        });
+        #[cfg(all(test, feature = "allocation-profiling"))]
+        trace::mark("native_execute_done", 0, (0, 0));
+        publisher.complete(py, result)
+    }
+
+    #[pyo3(signature = (source, bindings=None, graph=None))]
+    fn update(
+        &self,
+        py: Python<'_>,
+        source: String,
+        bindings: Option<String>,
+        graph: Option<String>,
+    ) -> PyResult<()> {
+        py.detach(|| {
+            self.session
+                .execute(match graph {
+                    Some(graph) => Operation::UpdateGraph(source, graph, bindings),
+                    None => Operation::Update(source, bindings),
+                })
+                .map(|_| ())
+        })
+        .map_err(error)
+    }
+
+    #[pyo3(signature = (source, graph=None, union=false, bindings=None))]
+    fn query_prepared(
+        &self,
+        py: Python<'_>,
+        source: String,
+        graph: Option<String>,
+        union: bool,
+        bindings: Option<String>,
+    ) -> PyResult<(String, String)> {
+        py.detach(|| {
+            match self
+                .session
+                .execute(Operation::QueryPrepared(source, graph, union, bindings))?
+            {
+                Reply::Query(kind, text) => Ok((kind, text)),
+                _ => unreachable!("native prepared query reply type"),
+            }
+        })
+        .map_err(error)
+    }
+
+    #[pyo3(signature = (source, default_union=false, bindings=None))]
+    fn query(
+        &self,
+        py: Python<'_>,
+        source: String,
+        default_union: bool,
+        bindings: Option<String>,
+    ) -> PyResult<(String, String)> {
+        py.detach(|| {
+            match self
+                .session
+                .execute(Operation::Query(source, default_union, bindings))?
+            {
+                Reply::Query(kind, text) => Ok((kind, text)),
+                _ => unreachable!("native transaction reply type"),
+            }
+        })
+        .map_err(error)
+    }
+
+    fn _canonical(
+        &self,
+        py: Python<'_>,
+        scope: (bool, Option<TermTuple>),
+        request: (&str, u64, &str, &str),
+    ) -> PyResult<Py<PyAny>> {
+        py.detach(|| CanonicalCall::new(scope, request).on_transaction(&self.session))
+            .map_err(error)?
+            .into_python(py)
+    }
+
+    fn dump(&self, py: Python<'_>, rdf_format: &str) -> PyResult<String> {
+        let format = match format(rdf_format) {
+            Ok(format) => format,
+            Err(cause) => {
+                py.detach(|| self.session.finish(false)).map_err(error)?;
+                return Err(cause);
+            }
+        };
+        py.detach(|| match self.session.execute(Operation::Dump(format))? {
+            Reply::Text(text) => Ok(text),
+            _ => unreachable!("native transaction reply type"),
+        })
+        .map_err(error)
+    }
+
+    #[pyo3(signature = (graph, as_bytes=false))]
+    fn _dump_graph_nt(
+        &self,
+        py: Python<'_>,
+        graph: Option<TermTuple>,
+        as_bytes: bool,
+    ) -> PyResult<Py<PyAny>> {
+        let text = py
+            .detach(
+                || match self.session.execute(Operation::DumpGraphNt(graph))? {
+                    Reply::GraphNt(output) => Ok(output),
+                    _ => unreachable!("native transaction graph output reply type"),
+                },
+            )
+            .map_err(error)?;
+        nt_python_output(py, text, as_bytes)
+    }
+
+    fn remove_pattern(&self, py: Python<'_>, source: String) -> PyResult<()> {
+        py.detach(|| self.session.execute(Operation::Remove(source)).map(|_| ()))
+            .map_err(error)
+    }
+
+    fn match_quads(&self, py: Python<'_>, source: String) -> PyResult<String> {
+        py.detach(|| match self.session.execute(Operation::Match(source))? {
+            Reply::Text(text) => Ok(text),
+            _ => unreachable!("native quad match reply type"),
+        })
+        .map_err(error)
+    }
+
+    fn match_context_quads(&self, py: Python<'_>, source: String) -> PyResult<String> {
+        py.detach(
+            || match self.session.execute(Operation::MatchContexts(source))? {
+                Reply::Text(text) => Ok(text),
+                _ => unreachable!("native scoped context match reply type"),
+            },
+        )
+        .map_err(error)
+    }
+
+    #[pyo3(signature = (source, graph, bindings=None))]
+    fn query_graph(
+        &self,
+        py: Python<'_>,
+        source: String,
+        graph: String,
+        bindings: Option<String>,
+    ) -> PyResult<(String, String)> {
+        py.detach(|| {
+            match self
+                .session
+                .execute(Operation::QueryGraph(source, graph, bindings))?
+            {
+                Reply::Query(kind, text) => Ok((kind, text)),
+                _ => unreachable!("native graph query reply type"),
+            }
+        })
+        .map_err(error)
+    }
+}

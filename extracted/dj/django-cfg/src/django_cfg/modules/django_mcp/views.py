@@ -1,0 +1,341 @@
+"""MCP View - Main endpoint for Model Context Protocol."""
+
+import hashlib
+import json
+import logging
+from typing import Any, Dict
+
+from django.http import JsonResponse
+from drf_spectacular.utils import extend_schema
+from rest_framework.exceptions import Throttled
+from rest_framework.views import APIView
+
+from django_cfg.modules.django_mcp.auth import authenticate, challenge, presented_credential
+from django_cfg.modules.django_mcp.throttling import MCPRateThrottle
+
+from django_cfg.modules.django_mcp.exceptions import (
+    MCPError,
+    MCPPermissionDenied,
+)
+from django_cfg.modules.django_mcp.protocols.jsonrpc import (
+    JSONRPCParser,
+    PARSE_ERROR,
+    INVALID_REQUEST,
+    METHOD_NOT_FOUND,
+    INTERNAL_ERROR,
+)
+from django_cfg.modules.django_mcp.handlers.initialize import InitializeHandler
+from django_cfg.modules.django_mcp.handlers.tools import ToolsHandler
+from django_cfg.modules.django_mcp.handlers.resources import ResourcesHandler
+from django_cfg.modules.django_mcp.handlers.prompts import PromptsHandler
+from django_cfg.modules.django_mcp.services.context import MCPContext
+
+logger = logging.getLogger(__name__)
+
+
+@extend_schema(exclude=True)
+class MCPView(APIView):
+    """
+    Main MCP endpoint that handles JSON-RPC 2.0 requests.
+
+    This view transforms Django into an MCP server by translating
+    JSON-RPC calls into Django model queries, tool executions, and
+    introspection operations.
+    """
+    authentication_classes = []  # Custom auth handled in dispatch
+    permission_classes = []  # Permissions checked per-method
+    throttle_classes = [MCPRateThrottle]
+
+    # Track initialization state per-session (or per-user if authenticated)
+    _initialized_sessions: Dict[str, bool] = {}
+
+    def handle_exception(self, exc):
+        """Answer a throttled request in the JSON-RPC envelope.
+
+        DRF raises ``Throttled`` from ``check_throttles`` *inside*
+        ``APIView.dispatch`` and handles it here — before the ``except`` in our
+        own ``dispatch`` below, which therefore never sees it. Left to DRF the
+        response is a correct 429 with ``Retry-After``, but its body is
+        ``{"detail": ...}``: an MCP client parsing for a JSON-RPC envelope finds
+        no ``error`` object and reports a protocol failure rather than a rate
+        limit.
+        """
+        if isinstance(exc, Throttled):
+            logger.info("MCP request throttled: %s", exc.detail)
+            response = self._create_error_response(
+                error_code=INVALID_REQUEST,
+                error_message=str(exc.detail),
+                request_id=None,
+                status=429,
+            )
+            if exc.wait is not None:
+                # RFC 9110 §10.2.3. DRF sets this too; keep it, because the
+                # header is the only part a generic HTTP client acts on.
+                response["Retry-After"] = str(int(exc.wait))
+            return response
+        return super().handle_exception(exc)
+
+    def dispatch(self, request, *args, **kwargs):
+        """Override dispatch to handle JSON-RPC error formatting."""
+        try:
+            return super().dispatch(request, *args, **kwargs)
+        except Exception as exc:
+            logger.exception("Unhandled exception in MCP view")
+            return self._create_error_response(
+                error_code=INTERNAL_ERROR,
+                error_message=f"Internal server error: {str(exc)}",
+                request_id=None,
+            )
+
+    def post(self, request):
+        """Handle POST requests containing JSON-RPC method calls."""
+        # Step 1: Parse JSON-RPC request
+        try:
+            rpc_request = JSONRPCParser.parse(request.body)
+        except Exception as e:
+            return self._create_error_response(
+                error_code=getattr(e, "error_code", PARSE_ERROR),
+                error_message=str(e),
+                request_id=None,
+            )
+
+        # Step 2: Authenticate. Mandatory on every profile: there is no
+        # anonymous surface, so no credential (or a wrong one) is always a 401.
+        user = self._authenticate(request)
+        if user is None:
+            response = self._create_error_response(
+                error_code=INVALID_REQUEST,
+                error_message="Unauthorized: sign in (OAuth) or send a valid X-MCP-Access-Key header.",
+                request_id=rpc_request.id,
+                status=401,
+            )
+            try:
+                response["WWW-Authenticate"] = challenge(
+                    request, self._get_profile() or self._get_mcp_config()
+                )
+            except Exception:
+                pass
+            return response
+
+        # Step 3: Track the session, but do NOT gate on it.
+        #
+        # This server does not implement MCP session management: it never
+        # returns an `Mcp-Session-Id` header, so a client has no way to identify
+        # its session on later requests. Per the Streamable HTTP spec, session
+        # IDs are optional — but a server that does not assign one MUST behave
+        # statelessly, because there is nothing for the client to echo back.
+        #
+        # Gating on initialization without issuing that header made the endpoint
+        # unusable for every spec-compliant client: the state was keyed on a
+        # hash of IP + User-Agent, so `initialize` and the following
+        # `tools/call` were treated as different sessions whenever those
+        # differed — which is exactly what Claude Code does. Every tool call
+        # answered "Session not initialized. Call 'initialize' first." while
+        # curl, reusing one User-Agent, worked and hid the fault.
+        #
+        # Multi-worker deployments break it a second way: the registry is a
+        # per-process dict, so `initialize` and the next call land in different
+        # workers.
+        #
+        # Restoring the gate requires issuing `Mcp-Session-Id` on the initialize
+        # response, honouring it on later requests, and storing sessions in a
+        # shared backend (cache/Redis) rather than in process memory.
+        session_key = self._get_session_key(request, user)
+
+        # Step 4: Build MCP context
+        try:
+            mcp_config = self._get_mcp_config()
+        except MCPError as e:
+            return self._create_error_response(
+                error_code=INTERNAL_ERROR,
+                error_message=str(e),
+                request_id=rpc_request.id,
+            )
+
+        context = MCPContext(
+            user=user,
+            request=request,
+            session_key=session_key,
+            config=mcp_config,
+            # Carried so both the listing and the execution check read the same
+            # profile. Resolved from the URL the request arrived on, never from
+            # a header — a header would let the caller pick their own surface.
+            profile=self._get_profile(),
+        )
+
+        # Step 5: Route to appropriate handler
+        try:
+            result = self._route_method(rpc_request.method, rpc_request.params, context)
+            return self._create_success_response(result, rpc_request.id)
+        except MCPPermissionDenied as e:
+            return self._create_error_response(
+                error_code=METHOD_NOT_FOUND,  # Don't reveal existence of restricted methods
+                error_message="Permission denied",
+                request_id=rpc_request.id,
+            )
+        except MCPError as e:
+            return self._create_error_response(
+                error_code=INVALID_REQUEST,
+                error_message=str(e),
+                request_id=rpc_request.id,
+            )
+        except Exception as e:
+            logger.exception(f"Error handling MCP method {rpc_request.method}")
+            return self._create_error_response(
+                error_code=INTERNAL_ERROR,
+                error_message=f"Error executing {rpc_request.method}: {str(e)}",
+                request_id=rpc_request.id,
+            )
+
+    #: Profile this view instance serves. ``None`` means "resolve it", which is
+    #: what every URL registered before profiles existed does. Set by
+    #: ``MCPView.as_view(profile="public")`` once a project mounts more than one.
+    profile: str | None = None
+
+    def _get_profile(self):
+        """The profile answering this request, or ``None`` if unresolvable.
+
+        Falls back to ``default`` — the profile synthesised from the flat config
+        fields — so a deployment that never declared one still gets a profile
+        rather than a special case threaded through every call site.
+        """
+        try:
+            profiles = getattr(self._get_mcp_config(), "profiles", None) or {}
+            if self.profile is not None:
+                return profiles.get(self.profile)
+            return profiles.get("default")
+        except Exception:
+            return None
+
+    def _authenticate(self, request) -> Any:
+        """The caller for this request's profile, or ``None`` to refuse.
+
+        Credentials come from the profile itself; a config that cannot be read
+        refuses (fail closed). See :mod:`django_cfg.modules.django_mcp.auth`.
+        """
+        try:
+            config = self._get_mcp_config()
+            profile = self._get_profile()
+            if profile is None and (self.profile is not None or getattr(config, "profiles", None)):
+                return None
+            credentials = profile or config
+        except Exception:
+            return None
+        return authenticate(presented_credential(request), credentials, config=config)
+
+    def _get_session_key(self, request, user) -> str:
+        """Generate session key for initialization tracking."""
+        if user and getattr(user, "is_authenticated", False):
+            return f"user:{user.pk}"
+        # For anonymous users, use IP + User-Agent hash
+        ip = request.META.get("REMOTE_ADDR", "")
+        ua = request.META.get("HTTP_USER_AGENT", "")
+        return f"anon:{hashlib.sha256(f'{ip}:{ua}'.encode()).hexdigest()[:16]}"
+
+    def _is_initialized(self, session_key: str) -> bool:
+        """Check if session has completed MCP initialization handshake."""
+        return self._initialized_sessions.get(session_key, False)
+
+    def _mark_initialized(self, session_key: str):
+        """Mark session as initialized."""
+        self._initialized_sessions[session_key] = True
+
+    def _get_mcp_config(self):
+        """Get MCP configuration."""
+        from django_cfg.core.state import get_current_config
+        from django_cfg.modules.django_mcp import DjangoMCPModuleConfig
+
+        config = get_current_config()
+        if config.mcp is None:
+            raise MCPError("MCP module is not enabled")
+
+        # Convert dict to model if needed
+        if isinstance(config.mcp, dict):
+            return DjangoMCPModuleConfig(**config.mcp)
+
+        return config.mcp
+
+    def _route_method(self, method: str, params: Dict[str, Any], context: MCPContext) -> Any:
+        """Route JSON-RPC method to appropriate handler."""
+        # MCP protocol methods
+        if method == "initialize":
+            result = InitializeHandler.handle_initialize(params, context)
+            self._mark_initialized(context.session_key)
+            return result
+
+        elif method == "notifications/initialized":
+            # Client acknowledges initialization
+            return None
+
+        # Tools methods
+        elif method == "tools/list":
+            return ToolsHandler.handle_tools_list(params, context)
+
+        elif method == "tools/call":
+            return ToolsHandler.handle_tools_call(params, context)
+
+        # Resources methods
+        elif method == "resources/list":
+            return ResourcesHandler.handle_resources_list(params, context)
+
+        elif method == "resources/read":
+            return ResourcesHandler.handle_resources_read(params, context)
+
+        # Prompts methods
+        elif method == "prompts/list":
+            return PromptsHandler.handle_prompts_list(params, context)
+
+        elif method == "prompts/get":
+            return PromptsHandler.handle_prompts_get(params, context)
+
+        else:
+            raise MCPError(f"Method '{method}' is not supported")
+
+    def _create_success_response(self, result: Any, request_id) -> JsonResponse:
+        """Create JSON-RPC success response."""
+        response = JSONRPCParser.create_success_response(result, request_id)
+        return JsonResponse(response.to_dict())
+
+    def _create_error_response(
+        self, error_code: int, error_message: str, request_id, status: int = 400
+    ) -> JsonResponse:
+        """Create JSON-RPC error response.
+
+        ``status`` exists so authentication failures can answer 401 rather than
+        400 — an HTTP client (and any proxy or log) should be able to tell
+        "you are not allowed" from "your request was malformed".
+        """
+        response = JSONRPCParser.create_error_response(
+            error_code, error_message, request_id=request_id
+        )
+        http_response = JsonResponse(response.to_dict(), status=status)
+
+        if status == 401:
+            # RFC 7235 §3.1: "The server generating a 401 (Unauthorized)
+            # response MUST send a WWW-Authenticate header field containing at
+            # least one challenge." We were sending a bare 401, which is a
+            # protocol violation regardless of scheme.
+            #
+            # The scheme token is deliberately NOT `Bearer`. Bearer means OAuth
+            # 2.0 to every client that reads it, and MCP clients act on that
+            # reading: on a 401 they go looking for OAuth discovery documents
+            # (`/.well-known/oauth-protected-resource`, then `/register`).
+            # This server does not implement OAuth — it authenticates with a
+            # static `X-MCP-Access-Key` header — so those paths 404 with
+            # Django's HTML error page, and a client parsing them as JSON dies
+            # on the first `<` with an unrelated-looking error.
+            #
+            # Advertising a scheme we do not implement would be worse than
+            # sending nothing: the client would complete a discovery flow that
+            # cannot succeed. A custom token is explicitly allowed (RFC 7235
+            # names the scheme "a case-insensitive token"), so we name the
+            # thing we actually want, and `realm` says where to put it.
+            #
+            # MCP itself does not require OAuth: "Authorization is OPTIONAL for
+            # MCP implementations" (spec, Protocol Requirements). The OAuth
+            # MUSTs apply to servers that chose OAuth. This one did not.
+            http_response["WWW-Authenticate"] = (
+                'MCPAccessKey realm="mcp", header="X-MCP-Access-Key"'
+            )
+
+        return http_response

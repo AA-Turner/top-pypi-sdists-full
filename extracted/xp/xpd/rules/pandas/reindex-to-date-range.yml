@@ -1,0 +1,10 @@
+id: reindex-to-date-range
+language: python
+severity: warning
+message: asfreq fills in the missing steps between the first and the last time. Write $X.asfreq($F).
+rule:
+  pattern: $X.reindex($PD.date_range($X.index.min(), $X.index.max(), freq=$F))
+constraints:
+  PD: { regex: '^(pd|pandas)$' }
+fix: $X.asfreq($F)
+metadata: { fix: unsafe }

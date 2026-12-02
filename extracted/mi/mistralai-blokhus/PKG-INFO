@@ -1,0 +1,65 @@
+Metadata-Version: 2.5
+Name: mistralai-blokhus
+Version: 0.215.0
+Summary: Python SDK for Blokhus, Mistral AI's microVM sandbox platform
+Author: Mistral AI
+License-Expression: Apache-2.0
+License-File: LICENSE
+Requires-Python: >=3.12
+Requires-Dist: aiohttp<4,>=3.14.4
+Requires-Dist: anyio>=4
+Requires-Dist: backports-zstd<2,>=1.6; python_version < '3.14'
+Requires-Dist: pydantic>=2
+Requires-Dist: websockets<18,>=15
+Description-Content-Type: text/markdown
+
+# mistralai-blokhus
+
+Typed async Python client for Blokhus, Mistral AI's microVM sandbox platform.
+Commands use HTTP/SSE, files use streamed HTTP, and terminals and port
+forwarding use WebSockets. Requires Python 3.12 or later.
+
+## Install
+
+```bash
+uv add mistralai-blokhus
+```
+
+The import package is `blokhus`.
+
+## Configure
+
+Set `MISTRAL_API_KEY`, or pass a `ClientConfig` to override the key or the
+endpoint. The key is sent as `Authorization: Bearer <key>`.
+
+Service accounts set `MISTRAL_SA_TOKEN_PATH` to the file that holds their token.
+The client reads the file on every request, so it follows token rotation. An
+explicit `api_key` takes priority over the token, and the token over
+`MISTRAL_API_KEY`.
+
+```python
+from blokhus import ClientConfig, Sandbox
+
+config = ClientConfig(base_url="https://example.com/v1/blokhus", api_key="...")
+async with await Sandbox.create(image="python:3.12-slim", config=config) as sandbox:
+    print((await sandbox.commands.exec("printf hello")).stdout)
+```
+
+## Run a command
+
+```python
+import asyncio
+
+from blokhus import Sandbox
+
+
+async def main() -> None:
+    async with await Sandbox.create(image="python:3.12-slim") as sandbox:
+        result = await sandbox.commands.exec("printf hello")
+        print(result.stdout)
+        await sandbox.files.write("/tmp/example.txt", "hello")
+        print(await sandbox.files.read("/tmp/example.txt"))
+
+
+asyncio.run(main())
+```

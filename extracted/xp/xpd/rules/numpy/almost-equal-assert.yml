@@ -1,0 +1,182 @@
+id: almost-equal-assert
+language: python
+severity: info
+message: assert_almost_equal is on NumPy's not recommended list, and its default test is an absolute tolerance of 1.5e-7. Write $M.assert_allclose($A, $B, rtol=0, atol=1.5e-7).
+rule: { pattern: "$M.assert_almost_equal($A, $B)" }
+constraints:
+  M: { regex: '^(np\.testing|numpy\.testing|npt|nt|testing)$' }
+  A: { not: { kind: keyword_argument } }
+  B: { not: { kind: keyword_argument } }
+fix: $M.assert_allclose($A, $B, rtol=0, atol=1.5e-7)
+metadata: { fix: unsafe }
+---
+id: almost-equal-assert
+language: python
+severity: info
+message: assert_almost_equal is on NumPy's not recommended list, and decimal=$D is an absolute tolerance of 1.5e-$D. Write $M.assert_allclose($A, $B, rtol=0, atol=1.5e-$D).
+rule: { pattern: "$M.assert_almost_equal($A, $B, $DECIMAL)" }
+constraints:
+  M: { regex: '^(np\.testing|numpy\.testing|npt|nt|testing)$' }
+  A: { not: { kind: keyword_argument } }
+  B: { not: { kind: keyword_argument } }
+  DECIMAL: { regex: '^(decimal\s*=\s*)?\d+$' }
+transform:
+  D: { replace: { source: $DECIMAL, replace: '^decimal\s*=\s*', by: '' } }
+fix: $M.assert_allclose($A, $B, rtol=0, atol=1.5e-$D)
+metadata: { fix: unsafe }
+---
+id: almost-equal-assert
+language: python
+severity: info
+message: assert_array_almost_equal is on NumPy's not recommended list, and its default test is an absolute tolerance of 1.5e-6. Write $M.assert_allclose($A, $B, rtol=0, atol=1.5e-6).
+rule: { pattern: "$M.assert_array_almost_equal($A, $B)" }
+constraints:
+  M: { regex: '^(np\.testing|numpy\.testing|npt|nt|testing)$' }
+  A: { not: { kind: keyword_argument } }
+  B: { not: { kind: keyword_argument } }
+fix: $M.assert_allclose($A, $B, rtol=0, atol=1.5e-6)
+metadata: { fix: unsafe }
+---
+id: almost-equal-assert
+language: python
+severity: info
+message: assert_array_almost_equal is on NumPy's not recommended list, and decimal=$D is an absolute tolerance of 1.5e-$D. Write $M.assert_allclose($A, $B, rtol=0, atol=1.5e-$D).
+rule: { pattern: "$M.assert_array_almost_equal($A, $B, $DECIMAL)" }
+constraints:
+  M: { regex: '^(np\.testing|numpy\.testing|npt|nt|testing)$' }
+  A: { not: { kind: keyword_argument } }
+  B: { not: { kind: keyword_argument } }
+  DECIMAL: { regex: '^(decimal\s*=\s*)?\d+$' }
+transform:
+  D: { replace: { source: $DECIMAL, replace: '^decimal\s*=\s*', by: '' } }
+fix: $M.assert_allclose($A, $B, rtol=0, atol=1.5e-$D)
+metadata: { fix: unsafe }
+---
+id: almost-equal-assert
+language: python
+severity: info
+message: assert_almost_equal is on NumPy's not recommended list, and its default test is an absolute tolerance of 1.5e-7. Write assert_allclose($A, $B, rtol=0, atol=1.5e-7).
+rule:
+  all:
+    - pattern: "$F($A, $B)"
+    - has: { field: function, kind: identifier, regex: '^assert_(array_)?almost_equal$' }
+    - inside: { stopBy: end, kind: module, has: { kind: import_from_statement, all: [{ has: { field: module_name, regex: '^numpy\.testing$' } }, { has: { stopBy: end, kind: identifier, pattern: $F } }] } }
+constraints:
+  F: { regex: '^assert_almost_equal$' }
+  A: { not: { kind: keyword_argument } }
+  B: { not: { kind: keyword_argument } }
+fix: assert_allclose($A, $B, rtol=0, atol=1.5e-7)
+metadata: { fix: unsafe }
+---
+id: almost-equal-assert
+language: python
+severity: info
+message: assert_array_almost_equal is on NumPy's not recommended list, and its default test is an absolute tolerance of 1.5e-6. Write assert_allclose($A, $B, rtol=0, atol=1.5e-6).
+rule:
+  all:
+    - pattern: "$F($A, $B)"
+    - has: { field: function, kind: identifier, regex: '^assert_(array_)?almost_equal$' }
+    - inside: { stopBy: end, kind: module, has: { kind: import_from_statement, all: [{ has: { field: module_name, regex: '^numpy\.testing$' } }, { has: { stopBy: end, kind: identifier, pattern: $F } }] } }
+constraints:
+  F: { regex: '^assert_array_almost_equal$' }
+  A: { not: { kind: keyword_argument } }
+  B: { not: { kind: keyword_argument } }
+fix: assert_allclose($A, $B, rtol=0, atol=1.5e-6)
+metadata: { fix: unsafe }
+---
+id: almost-equal-assert
+language: python
+severity: info
+message: $F is on NumPy's not recommended list, and decimal=$D is an absolute tolerance of 1.5e-$D. Write assert_allclose($A, $B, rtol=0, atol=1.5e-$D).
+rule:
+  all:
+    - pattern: "$F($A, $B, $DECIMAL)"
+    - has: { field: function, kind: identifier, regex: '^assert_(array_)?almost_equal$' }
+    - inside: { stopBy: end, kind: module, has: { kind: import_from_statement, all: [{ has: { field: module_name, regex: '^numpy\.testing$' } }, { has: { stopBy: end, kind: identifier, pattern: $F } }] } }
+constraints:
+  F: { regex: '^(assert_almost_equal|assert_array_almost_equal)$' }
+  A: { not: { kind: keyword_argument } }
+  B: { not: { kind: keyword_argument } }
+  DECIMAL: { regex: '^(decimal\s*=\s*)?\d+$' }
+transform:
+  D: { replace: { source: $DECIMAL, replace: '^decimal\s*=\s*', by: '' } }
+fix: assert_allclose($A, $B, rtol=0, atol=1.5e-$D)
+metadata: { fix: unsafe }
+---
+id: almost-equal-assert
+language: python
+severity: info
+message: $F is on NumPy's not recommended list. Write assert_allclose with rtol=0 and atol=1.5 * 10**-decimal, where decimal defaults to 7 for assert_almost_equal and 6 for assert_array_almost_equal.
+rule:
+  pattern: $F($$$ARGS)
+  not: { all: [{ any: [{ matches: qualified }, { matches: imported-bare-name }] }, { matches: fixable-arguments }] }
+constraints:
+  F: { regex: '^((np\.testing|numpy\.testing|npt|nt|testing)\.)?(assert_almost_equal|assert_array_almost_equal)$' }
+utils:
+  qualified:
+    has: { field: function, regex: '^(np\.testing|numpy\.testing|npt|nt|testing)\.' }
+  imported-bare-name:
+    all:
+      - has: { field: function, kind: identifier, pattern: $F, regex: '^assert_(array_)?almost_equal$' }
+      - inside: { stopBy: end, kind: module, has: { kind: import_from_statement, all: [{ has: { field: module_name, regex: '^numpy\.testing$' } }, { has: { stopBy: end, kind: identifier, pattern: $F } }] } }
+  fixable-arguments:
+    has:
+      field: arguments
+      all:
+        - has: { nthChild: 1, not: { kind: keyword_argument } }
+        - has: { nthChild: 2, not: { kind: keyword_argument } }
+        - not: { has: { nthChild: 4 } }
+        - any:
+            - not: { has: { nthChild: 3 } }
+            - has: { nthChild: 3, kind: integer }
+            - has: { nthChild: 3, kind: keyword_argument, regex: '^decimal\s*=\s*\d+$' }
+---
+id: almost-equal-assert
+language: python
+severity: info
+message: assert_approx_equal is on NumPy's not recommended list, and its default compares 7 significant digits. Write $M.assert_allclose($A, $B, rtol=1e-6).
+rule: { pattern: "$M.assert_approx_equal($A, $B)" }
+constraints:
+  M: { regex: '^(np\.testing|numpy\.testing|npt|nt|testing)$' }
+  A: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+  B: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+fix: $M.assert_allclose($A, $B, rtol=1e-6)
+metadata: { fix: unsafe }
+---
+id: almost-equal-assert
+language: python
+severity: info
+message: assert_approx_equal is on NumPy's not recommended list, and its default compares 7 significant digits. Write assert_allclose($A, $B, rtol=1e-6).
+rule:
+  all:
+    - pattern: "$F($A, $B)"
+    - has: { field: function, kind: identifier, regex: '^assert_approx_equal$' }
+    - inside: { stopBy: end, kind: module, has: { kind: import_from_statement, all: [{ has: { field: module_name, regex: '^numpy\.testing$' } }, { has: { stopBy: end, kind: identifier, pattern: $F } }] } }
+constraints:
+  F: { regex: '^assert_approx_equal$' }
+  A: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+  B: { not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+fix: assert_allclose($A, $B, rtol=1e-6)
+metadata: { fix: unsafe }
+---
+id: almost-equal-assert
+language: python
+severity: info
+message: assert_approx_equal is on NumPy's not recommended list. Write assert_allclose with rtol set to the relative tolerance the test needs, such as rtol=1e-6 for 7 significant digits.
+rule:
+  pattern: $F($$$ARGS)
+  not:
+    all:
+      - any:
+          - has: { field: function, regex: '^(np\.testing|numpy\.testing|npt|nt|testing)\.' }
+          - all:
+              - has: { field: function, kind: identifier, regex: '^assert_approx_equal$' }
+              - inside: { stopBy: end, kind: module, has: { kind: import_from_statement, all: [{ has: { field: module_name, regex: '^numpy\.testing$' } }, { has: { stopBy: end, kind: identifier, regex: '^assert_approx_equal$' } }] } }
+      - has:
+          field: arguments
+          all:
+            - has: { nthChild: 1, not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+            - has: { nthChild: 2, not: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } }
+            - not: { has: { nthChild: 3 } }
+constraints:
+  F: { regex: '^((np\.testing|numpy\.testing|npt|nt|testing)\.)?assert_approx_equal$' }

@@ -1,0 +1,22 @@
+id: tz-localize-without-dst
+language: python
+severity: warning
+message: tz_localize raises for a time that repeats when the clocks go back unless ambiguous= is set, and for a time that is skipped when they go forward unless nonexistent= is set. Pass both to say what those times become.
+rule:
+  pattern: $X.tz_localize($$$A)
+  has:
+    field: arguments
+    all:
+      - any:
+          - has: { nthChild: 1, matches: named-zone }
+          - has: { kind: keyword_argument, all: [{ has: { field: name, regex: ^tz$ } }, { has: { field: value, matches: named-zone } }] }
+      - not: { has: { nthChild: 3, not: { kind: keyword_argument } } }
+      - any:
+          - not: { has: { kind: keyword_argument, has: { field: name, regex: ^ambiguous$ } } }
+          - not: { has: { kind: keyword_argument, has: { field: name, regex: ^nonexistent$ } } }
+constraints:
+  X: { not: { regex: '(^|\.)(date_range|bdate_range|Timestamp)\([^()]*(\([^()]*\)[^()]*)*\)$' } }
+utils:
+  named-zone:
+    kind: string
+    not: { regex: '^["'']((?i)utc|gmt|z|etc/[^"'']*|[+-]\d\d:?\d\d)["'']$' }

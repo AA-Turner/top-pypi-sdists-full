@@ -1,0 +1,146 @@
+[package]
+name = "sqlload"
+version.workspace = true
+description = "SQL data loading tooling."
+edition.workspace = true
+license.workspace = true
+publish = true
+readme = "README.md"
+# Integration tests need the unpublished testkit.
+exclude = ["tests/"]
+repository.workspace = true
+rust-version.workspace = true
+# `sqll` is a launcher for this one.
+default-run = "sqlload"
+
+[[bin]]
+name = "sqlload"
+path = "src/main.rs"
+required-features = ["cli"]
+# The library and the executable share a name; document only the library.
+doc = false
+
+# `sqll`, a short name for `sqlload`: a small launcher that runs the `sqlload` beside it, linking
+# none of the library, so the sqlload-cli wheel carries one copy of the CLI.
+[[bin]]
+name = "sqll"
+path = "src/bin/sqll.rs"
+required-features = ["cli"]
+doc = false
+
+[features]
+default = ["cli", "duckdb", "kafka"]
+# The `sqlload` executable and its command-line parsing.
+cli = ["dep:clap", "dep:console", "dep:indicatif", "dep:rlimit", "dep:tracing-subscriber"]
+# Kafka sources: exporter configurations, which read Kafka topics into a warehouse, through the
+# bundled librdkafka. Without it, nothing links librdkafka, and an exporter configuration fails to parse.
+kafka = ["dep:rdkafka"]
+# TLS and SASL support in the bundled librdkafka, when `kafka` is on.
+ssl = ["rdkafka?/ssl"]
+# TLS with OpenSSL built in, so the binary needs no system OpenSSL (PyPI wheels), when `kafka` is on.
+ssl-vendored = ["rdkafka?/ssl-vendored"]
+sasl = ["rdkafka?/sasl"]
+# Select the Docker-backed integration tests (`make test-containers`).
+container-tests = []
+# DuckDB as a loader destination, compiled from the bundled source (cached in CI after the first build).
+duckdb = ["dep:duckdb"]
+# ODBC sources, through the system driver manager (unixODBC, iODBC or Windows).
+odbc = ["dep:arrow-odbc"]
+
+[dependencies]
+aes.workspace = true
+arrow-array = { workspace = true, features = ["chrono-tz"] }
+arrow-buffer.workspace = true
+arrow-cast.workspace = true
+arrow-csv.workspace = true
+arrow-ipc.workspace = true
+arrow-odbc = { workspace = true, optional = true }
+arrow-ord.workspace = true
+arrow-schema.workspace = true
+arrow-select.workspace = true
+async-compression.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+base64.workspace = true
+bytes.workspace = true
+calamine.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+clap = { workspace = true, optional = true }
+console = { workspace = true, optional = true }
+databricks-zerobus-ingest-sdk.workspace = true
+indicatif = { workspace = true, optional = true }
+csv-core.workspace = true
+duckdb = { workspace = true, optional = true }
+encoding_rs.workspace = true
+flate2.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+globset.workspace = true
+hex.workspace = true
+hmac.workspace = true
+humantime.workspace = true
+jsonwebtoken.workspace = true
+object_store.workspace = true
+parquet.workspace = true
+prometheus-client.workspace = true
+quick-xml.workspace = true
+regex.workspace = true
+rdkafka = { workspace = true, optional = true }
+reqwest.workspace = true
+rlimit = { workspace = true, optional = true }
+rsa.workspace = true
+russh.workspace = true
+russh-sftp.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+shake.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "process"] }
+pgwire-replication.workspace = true
+prost.workspace = true
+tokio-postgres.workspace = true
+tokio-rustls.workspace = true
+tokio-util = { workspace = true, features = ["io", "rt"] }
+tonic.workspace = true
+tonic-prost.workspace = true
+toml.workspace = true
+toml_edit.workspace = true
+zip.workspace = true
+tower-layer.workspace = true
+tower-service.workspace = true
+tracing.workspace = true
+tracing-subscriber = { workspace = true, optional = true }
+unicode-properties.workspace = true
+uuid.workspace = true
+webpki-roots.workspace = true
+zstd.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+nix.workspace = true
+rustix.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
+
+# librdkafka's default build runs its mklove `configure` script and `make`, which MSVC has
+# neither of; on Windows it is built with CMake instead.
+[target.'cfg(windows)'.dependencies]
+rdkafka = { workspace = true, optional = true, features = ["cmake-build"] }
+windows-sys.workspace = true
+
+[dev-dependencies]
+bytes.workspace = true
+arrow-array = { workspace = true, features = ["chrono-tz"] }
+arrow-cast.workspace = true
+serde_json.workspace = true
+sqlload-testkit.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tokio-util.workspace = true
+rust_xlsxwriter.workspace = true
+
+[lints]
+workspace = true

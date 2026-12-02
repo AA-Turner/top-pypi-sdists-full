@@ -6,12 +6,12 @@ import copy
 import dataclasses
 import enum
 import functools
-import importlib
 import inspect
 import json
 import logging
 import os
 import pathlib
+import sys
 import types as _stdlib_types
 import typing
 from typing import (
@@ -399,7 +399,8 @@ def _require_same_stage(
     would share them. Two infos are one stage when they run the same function
     (`fingerprint.function_identity`: file, qualname, code, closure values and defaults) with
     the same wiring (``_stage_wiring``). Including one pipeline twice, a diamond of includes,
-    and a pipeline file imported again by ``pivot repro <path>`` all match.
+    and two loads of one pipeline file (``load_pipeline_from_path``, each in a fresh import
+    session) all match.
     """
     difference = _stage_difference(existing, incoming, root)
     if difference is None:
@@ -598,6 +599,7 @@ class Pipeline:
     _resolved_state_dirs: dict[pathlib.Path, state_dir_mod.StateDirResolution]
     # The resolutions the included pipelines brought, with the name of the first to bring each.
     _included_state_dirs: dict[pathlib.Path, tuple[str, state_dir_mod.StateDirResolution]]
+    _source_files: frozenset[tuple[str, str]]
 
     def __init__(self, name: str, *, root: pathlib.Path | None = None) -> None:
         reason = lock.stage_name_error(name)
@@ -618,6 +620,7 @@ class Pipeline:
         self._constructing = False
         self._loaded_pipelines = {name}
         self._resolved_state_dirs = dict[pathlib.Path, state_dir_mod.StateDirResolution]()
+        self._source_files = frozenset()
         self._included_state_dirs = dict[
             pathlib.Path, tuple[str, state_dir_mod.StateDirResolution]
         ]()
@@ -626,6 +629,14 @@ class Pipeline:
             self._root = root.resolve()
         else:
             self._root = project.get_project_root()
+
+    def remember_source_files(self, sources: frozenset[tuple[str, str]]) -> None:
+        """Retain source identities for code this pipeline owns or includes."""
+        self._source_files |= sources
+
+    @property
+    def source_files(self) -> frozenset[tuple[str, str]]:
+        return self._source_files
 
     @property
     def name(self) -> str:
@@ -783,6 +794,8 @@ class Pipeline:
                 self._registry,
             ) = kept
             raise
+        if isinstance(other, Pipeline):
+            self.remember_source_files(other.source_files)
 
     def _include(self, other: registry.PipelineLike) -> None:
         """``include``'s checks and changes, on the copies it made."""
@@ -1005,9 +1018,11 @@ class Pipeline:
             path = f"{prefix}/{name}"
         # The store reads input bindings relative to the project root, so the path must stay
         # inside it: no control characters, no '..', no absolute path elsewhere.
-        path_policy.require_valid_path(
+        normalized = path_policy.require_valid_path(
             path, path_policy.PathType.INPUT, self._root, context=f"Input '{name}'"
         )
+        if os.path.isabs(path):
+            path = str(normalized.relative_to(self._root))
         if format is None:
             if t is not None:
                 format = _infer_input_format_from_type(t)
@@ -1256,6 +1271,10 @@ class Pipeline:
             incremental_inputs=incremental_inputs,
             map_source=map_source,
         )
+        if node.no_fingerprint:
+            self._validation_errors.extend(
+                registry.code_file_errors(original_func, node.code_deps, self._root, qualified_name)
+            )
         self._stages.append(node)
 
         return ArtifactHandle(
@@ -1480,24 +1499,18 @@ _DEFAULT_FORMATS: dict[str, str] = {
     "builtins.str": "Text",
     "pathlib.Path": "PathOnly",
 }
-_default_formats_resolved: dict[type, str] | None = None
 
 
 def _resolve_default_formats() -> dict[type, str]:
-    global _default_formats_resolved
-    if _default_formats_resolved is not None:
-        return _default_formats_resolved
-
+    """Each default format's class, taken from the modules already imported: no value or
+    annotation can be a class whose module nobody imported, so defining a pipeline that has no
+    DataFrame does not import pandas."""
     resolved = dict[type, str]()
     for qualname, loader_name in _DEFAULT_FORMATS.items():
         mod_name, cls_name = qualname.rsplit(".", 1)
-        try:
-            module = importlib.import_module(mod_name)
-            resolved[getattr(module, cls_name)] = loader_name
-        except (ImportError, AttributeError):
-            continue
-
-    _default_formats_resolved = resolved
+        cls = getattr(sys.modules.get(mod_name), cls_name, None)
+        if isinstance(cls, type):
+            resolved[cls] = loader_name
     return resolved
 
 

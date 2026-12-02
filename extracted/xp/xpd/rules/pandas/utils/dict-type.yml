@@ -1,0 +1,5 @@
+id: dict-type
+language: python
+rule:
+  kind: type
+  regex: '^((typing|t|collections|collections\.abc)\.)?(dict|Dict|defaultdict|DefaultDict|OrderedDict|Mapping|MutableMapping)\b'

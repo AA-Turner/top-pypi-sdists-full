@@ -47,7 +47,6 @@ from .models import (
 )
 from .runner import (
     EvalSuiteRunSession,
-    compare_eval_runs,
     create_eval_suite_run,
     evaluate_eval_run,
     read_eval_run,
@@ -117,7 +116,6 @@ __all__ = [
     "SuiteResult",
     "VerdictAssessment",
     "EvalSuiteRunSession",
-    "compare_eval_runs",
     "create_eval_suite_run",
     "evaluate_eval_run",
     "read_eval_run",

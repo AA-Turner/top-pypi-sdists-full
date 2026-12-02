@@ -7,23 +7,40 @@ import typing
 import pydantic
 import typing_extensions
 from ..core.pydantic_utilities import UniversalBaseModel, update_forward_refs
+from .event_trigger_section_input_event import EventTriggerSectionInputEvent
 from .integration_trigger_section_input_selector import IntegrationTriggerSectionInputSelector
 from .trigger_path_binding import TriggerPathBinding
 
 
+class LineManifestInputTrigger_Event(UniversalBaseModel):
+    type: typing.Literal["event"] = "event"
+    event: EventTriggerSectionInputEvent
+    filters: typing.Optional[typing.List["LineConditionInput"]] = None
+    id: typing.Optional[str] = None
+    lines: typing.Optional[typing.List[str]] = None
+    outputs: typing.Optional[typing.Dict[str, TriggerPathBinding]] = None
+    selector: typing.Optional[typing.Dict[str, typing.Any]] = None
+
+    model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
+
+
 class LineManifestInputTrigger_IntegrationTrigger(UniversalBaseModel):
     type: typing.Literal["integration_trigger"] = "integration_trigger"
-    provider: str
-    name: str
-    selector: IntegrationTriggerSectionInputSelector
     filters: typing.Optional[typing.List["LineConditionInput"]] = None
+    id: typing.Optional[str] = None
+    name: str
+    origin_param: typing.Optional[str] = None
     outputs: typing.Optional[typing.Dict[str, TriggerPathBinding]] = None
+    provider: str
+    selector: IntegrationTriggerSectionInputSelector
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
 
 
 class LineManifestInputTrigger_Manual(UniversalBaseModel):
     type: typing.Literal["manual"] = "manual"
+    id: typing.Optional[str] = None
+    origin_param: typing.Optional[str] = None
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
 
@@ -31,6 +48,8 @@ class LineManifestInputTrigger_Manual(UniversalBaseModel):
 class LineManifestInputTrigger_Schedule(UniversalBaseModel):
     type: typing.Literal["schedule"] = "schedule"
     cron: str
+    id: typing.Optional[str] = None
+    inputs: typing.Optional[typing.Dict[str, typing.Any]] = None
     timezone: typing.Optional[str] = None
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
@@ -38,6 +57,7 @@ class LineManifestInputTrigger_Schedule(UniversalBaseModel):
 
 class LineManifestInputTrigger_Webhook(UniversalBaseModel):
     type: typing.Literal["webhook"] = "webhook"
+    id: typing.Optional[str] = None
     path: str
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
@@ -45,6 +65,7 @@ class LineManifestInputTrigger_Webhook(UniversalBaseModel):
 
 LineManifestInputTrigger = typing_extensions.Annotated[
     typing.Union[
+        LineManifestInputTrigger_Event,
         LineManifestInputTrigger_IntegrationTrigger,
         LineManifestInputTrigger_Manual,
         LineManifestInputTrigger_Schedule,
@@ -56,6 +77,12 @@ from .compound_condition_input import CompoundConditionInput  # noqa: E402, I001
 from .line_condition_input import LineConditionInput  # noqa: E402, I001
 from .not_condition_input import NotConditionInput  # noqa: E402, I001
 
+update_forward_refs(
+    LineManifestInputTrigger_Event,
+    CompoundConditionInput=CompoundConditionInput,
+    LineConditionInput=LineConditionInput,
+    NotConditionInput=NotConditionInput,
+)
 update_forward_refs(
     LineManifestInputTrigger_IntegrationTrigger,
     CompoundConditionInput=CompoundConditionInput,

@@ -20,9 +20,9 @@ Resolution happens when a catalogue is generated, so what is generated stays
 flat, a runtime keeps no inheritance logic, and the result of a merge is
 visible in a diff. The rules are documented under `docs/modularity`.
 
-This is the mechanism a Cog uses to extend an agent (`agentspecs.cogs`). It
-lived only in agent-runtimes' code generation before agentspecs 0.0.12; it is
-here so that the package that documents the rules also applies them.
+This is the mechanism an agent uses to extend an agent
+(`agentspecs.agents.resolve_agent`). It is here so that the package that
+documents the rules also applies them.
 """
 
 from __future__ import annotations
@@ -86,12 +86,14 @@ def merge_lists(parent: list[Any], child: list[Any]) -> list[Any]:
         if isinstance(entry, str) and entry.startswith(REMOVE_PREFIX)
     }
     additions = [
-        entry
-        for entry in child
-        if not (isinstance(entry, str) and entry.startswith(REMOVE_PREFIX))
+        entry for entry in child if not (isinstance(entry, str) and entry.startswith(REMOVE_PREFIX))
     ]
     merged = merge_onto(list(parent), additions)
-    return [entry for entry in merged if _identity(entry)[1] not in removals or _identity(entry)[0] == "value"]
+    return [
+        entry
+        for entry in merged
+        if _identity(entry)[1] not in removals or _identity(entry)[0] == "value"
+    ]
 
 
 def merge_keyed(parent: list[Any], child: list[Any], key: str) -> list[Any]:
@@ -109,8 +111,7 @@ def merge_keyed(parent: list[Any], child: list[Any], key: str) -> list[Any]:
 
 
 def merge_spec(parent: dict[str, Any], child: dict[str, Any]) -> dict[str, Any]:
-    """Merge a child spec onto its parent, by the rule an application is said
-    over its agent (`merge_onto`): a list cumulative (`merge_lists`, its
+    """Merge a child spec onto its parent (`merge_onto`): a list cumulative (`merge_lists`, its
     markers honoured), a mapping merged, a scalar the child's unless it is an
     empty text, and an explicit `null` resetting what the parent said."""
     merged = dict(parent)
@@ -122,21 +123,15 @@ def merge_spec(parent: dict[str, Any], child: dict[str, Any]) -> dict[str, Any]:
         if value is None:
             merged.pop(field, None)
         elif field in KEYED_FIELDS and isinstance(value, list):
-            merged[field] = merge_keyed(
-                list(inherited or []), value, KEYED_FIELDS[field]
-            )
+            merged[field] = merge_keyed(list(inherited or []), value, KEYED_FIELDS[field])
         elif isinstance(value, list):
             merged[field] = merge_lists(
                 list(inherited) if isinstance(inherited, list) else [], value
             )
         elif field == "system_prompt_prepend":
-            merged["system_prompt"] = (
-                f"{value}\n\n{parent.get('system_prompt', '')}".strip()
-            )
+            merged["system_prompt"] = f"{value}\n\n{parent.get('system_prompt', '')}".strip()
         elif field == "system_prompt_append":
-            merged["system_prompt"] = (
-                f"{parent.get('system_prompt', '')}\n\n{value}".strip()
-            )
+            merged["system_prompt"] = f"{parent.get('system_prompt', '')}\n\n{value}".strip()
         else:
             merged[field] = merge_onto(inherited, value) if field in parent else value
 
@@ -156,13 +151,6 @@ def _lookup(
     return spec
 
 
-#: Why `tools` is refused, wherever a spec or a fragment still says it.
-_TOOLS_RENAMED = (
-    "the field is `backend_tools` — the tools that run on the "
-    "runtime, as `frontend_tools` are those that run on the page"
-)
-
-
 def resolve_spec(
     spec: dict[str, Any],
     specs: dict[str, dict[str, Any]],
@@ -177,10 +165,11 @@ def resolve_spec(
     """
     seen = _seen or ()
     identity = str(spec.get("id") or "")
-    if "tools" in spec:
-        raise CompositionError(f"{identity!r} says `tools`: {_TOOLS_RENAMED}")
-
-    if identity in seen:
+    # A cycle is a catalogue spec met twice on the way up. A spec of its own
+    # (a saved one) may carry the id of the catalogue spec it extends: it is
+    # not that spec, and the walk starts at its parent.
+    walked = identity if specs.get(identity) is spec else ""
+    if walked and walked in seen:
         chain = " → ".join([*seen, identity])
         raise CompositionError(f"Circular spec inheritance: {chain}")
     if len(seen) >= MAX_EXTENDS_DEPTH:
@@ -193,18 +182,12 @@ def resolve_spec(
 
     for include in spec.get("includes") or []:
         fragment = _lookup(str(include), fragments, "Fragment")
-        if "tools" in fragment:
-            raise CompositionError(f"Fragment {str(include)!r} says `tools`: {_TOOLS_RENAMED}")
-        resolved = merge_spec(
-            resolved, {k: v for k, v in fragment.items() if k != "id"}
-        )
+        resolved = merge_spec(resolved, {k: v for k, v in fragment.items() if k != "id"})
 
     parent_ref = spec.get("extends")
     if parent_ref:
         parent = _lookup(str(parent_ref), specs, "Parent spec")
-        parent_resolved = resolve_spec(
-            parent, specs, fragments, _seen=(*seen, identity)
-        )
+        parent_resolved = resolve_spec(parent, specs, fragments, _seen=(*seen, walked) if walked else seen)
         # The parent is applied over this spec's fragments, so what the parent
         # chain says with `!replace` and `!remove` reaches them too. Resolving
         # the parent consumed those markers; they are read again from the
@@ -248,9 +231,7 @@ def _list_directives(
                 replaced.add(field)
             for entry in entries:
                 if isinstance(entry, str) and entry.startswith(REMOVE_PREFIX):
-                    removed.setdefault(field, set()).add(
-                        _key_of(entry[len(REMOVE_PREFIX) :])
-                    )
+                    removed.setdefault(field, set()).add(_key_of(entry[len(REMOVE_PREFIX) :]))
 
     current: Optional[dict[str, Any]] = spec
     for _ in range(MAX_EXTENDS_DEPTH + 1):
@@ -258,9 +239,7 @@ def _list_directives(
             break
         read(current)
         for include in current.get("includes") or []:
-            fragment = fragments.get(_key_of(str(include))) or fragments.get(
-                str(include)
-            )
+            fragment = fragments.get(_key_of(str(include))) or fragments.get(str(include))
             if fragment is not None:
                 read(fragment)
         parent_ref = current.get("extends")
@@ -272,21 +251,23 @@ def _list_directives(
     return replaced, removed
 
 
-#: What names an object in a list, the first of these it has: an application's
-#: version of an object its agent's list has under the same name replaces it.
+#: What names an object in a list, the first of these it has: a child's version
+#: of an object its parent's list has under the same name replaces it.
 IDENTITY_KEYS = ("id", "plugin", "name", "tool", "server")
 
 
 def _identity(entry: Any) -> Any:
     """What an entry of a list is known by: its reference without its version
     (`crawl` for `crawl:0.0.1`), the first of `IDENTITY_KEYS` an object has,
-    else the entry itself."""
+    else the entry itself. A ref and an object naming the same thing are the
+    same entry: `tavily:0.0.1` and `{server: tavily:0.0.1, access: read}` in
+    `mcp_servers`, the object written over the ref replacing it."""
     if isinstance(entry, str):
         return ("ref", _key_of(entry))
     if isinstance(entry, dict):
         for key in IDENTITY_KEYS:
             if entry.get(key) not in (None, ""):
-                return (key, _key_of(str(entry[key])))
+                return ("ref", _key_of(str(entry[key])))
     return ("value", json.dumps(entry, sort_keys=True, default=str))
 
 
@@ -297,7 +278,7 @@ def _unsaid(value: Any) -> bool:
 
 
 def merge_onto(base: Any, over: Any) -> Any:
-    """One value said over another: what an application says over its agent.
+    """One value said over another: what an agent says over the one it extends.
 
     Lists are cumulative: the base's entries first, then the other's, each
     once — the other's version of an entry known by the same identity
@@ -335,23 +316,6 @@ def merge_onto(base: Any, over: Any) -> Any:
                 result[key] = merge_onto(base[key], value) if key in base else value
         return result
     return base if _unsaid(over) else over
-
-
-def merge_app_onto_agent(agent: dict[str, Any], app: dict[str, Any]) -> dict[str, Any]:
-    """What an application is, said over the agent it names (`agent:`).
-
-    Every attribute both say under the same name is `merge_onto` the agent's:
-    the agent's `ui` plugins and then the application's, its skills and
-    backend tools and the application's, its tags and the application's;
-    their mappings merged; the application's scalar over the agent's, unless
-    it is an empty text. An attribute only one of them says is kept as it says
-    it; one the application says `null` is reset — the agent's removed. agent-runtimes'
-    `mergeAppOntoAgent` (`src/apps/apps/appspec.ts`) is the same function:
-    both are held to `agent_runtimes/tests/fixtures/app_over_agent.json`.
-    """
-    merged = merge_onto(dict(agent), dict(app))
-    assert isinstance(merged, dict)
-    return merged
 
 
 def resolve_all(

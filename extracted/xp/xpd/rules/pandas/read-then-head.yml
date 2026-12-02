@@ -1,0 +1,47 @@
+id: read-then-head
+language: python
+severity: warning
+message: This reads and parses the whole file and keeps $N rows. Pass nrows=$N to read_csv.
+rule:
+  pattern: $PD.read_csv($$$A).head($N)
+  not: { has: { stopBy: end, kind: keyword_argument, has: { field: name, regex: '^(nrows|chunksize|iterator)$' } } }
+constraints:
+  PD: { regex: '^(pd|pandas)$' }
+fix: $PD.read_csv($$$A, nrows=$N)
+metadata: { fix: unsafe }
+---
+id: read-then-head
+language: python
+severity: warning
+message: This reads and parses the whole file and keeps the first 5 rows. Write $PD.read_csv($$$A, nrows=5).
+rule:
+  pattern: $PD.read_csv($$$A).head()
+  not: { has: { stopBy: end, kind: keyword_argument, has: { field: name, regex: '^(nrows|chunksize|iterator)$' } } }
+constraints:
+  PD: { regex: '^(pd|pandas)$' }
+fix: $PD.read_csv($$$A, nrows=5)
+metadata: { fix: unsafe }
+---
+id: read-then-head
+language: python
+severity: warning
+message: This reads and parses the whole file and keeps the first $N rows. Write $PD.read_csv($$$A, nrows=$N).
+rule:
+  pattern: $PD.read_csv($$$A).iloc[:$N]
+  not: { has: { stopBy: end, kind: keyword_argument, has: { field: name, regex: '^(nrows|chunksize|iterator)$' } } }
+constraints:
+  PD: { regex: '^(pd|pandas)$' }
+  N: { kind: integer }
+fix: $PD.read_csv($$$A, nrows=$N)
+metadata: { fix: unsafe }
+---
+id: read-then-head
+language: python
+severity: warning
+message: This reads and parses the whole file and keeps the first rows. Pass nrows to read_csv.
+rule:
+  pattern: $PD.read_csv($$$A).iloc[:$N]
+  not: { has: { stopBy: end, kind: keyword_argument, has: { field: name, regex: '^(nrows|chunksize|iterator)$' } } }
+constraints:
+  PD: { regex: '^(pd|pandas)$' }
+  N: { not: { kind: integer } }

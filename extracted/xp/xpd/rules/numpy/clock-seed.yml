@@ -1,0 +1,37 @@
+id: clock-seed
+language: python
+severity: warning
+message: A seed from the clock repeats whenever two runs start in the same tick, and NumPy recommends entropy from the operating system. Call $F() and log rng.bit_generator.seed_seq.entropy when a run must be repeatable.
+rule: { pattern: $F($SEED), matches: clock-argument }
+constraints:
+  F: { regex: '^(np|numpy)\.random\.default_rng$' }
+fix: $F()
+metadata: { fix: unsafe }
+---
+id: clock-seed
+language: python
+severity: warning
+message: A seed from the clock repeats whenever two runs start in the same tick, and NumPy recommends entropy from the operating system. Call $F() and log its entropy attribute when a run must be repeatable.
+rule: { pattern: $F($SEED), matches: clock-argument }
+constraints:
+  F: { regex: '^(np|numpy)\.random\.SeedSequence$' }
+fix: $F()
+metadata: { fix: unsafe }
+---
+id: clock-seed
+language: python
+severity: warning
+message: A seed from the clock repeats whenever two runs start in the same tick, and NumPy recommends entropy from the operating system. Call $F(), which takes its seed from the operating system.
+rule: { pattern: $F($SEED), matches: clock-argument }
+constraints:
+  F: { regex: '^(np|numpy)\.random\.RandomState$' }
+fix: $F()
+metadata: { fix: unsafe }
+---
+id: clock-seed
+language: python
+severity: warning
+message: A seed from the clock repeats whenever two runs start in the same tick, and $NP.random.seed sets the legacy global RandomState. Create rng = $NP.random.default_rng() once, log rng.bit_generator.seed_seq.entropy when a run must be repeatable, and draw from rng.
+rule: { pattern: $NP.random.seed($SEED), matches: clock-argument }
+constraints:
+  NP: { regex: '^(np|numpy)$' }

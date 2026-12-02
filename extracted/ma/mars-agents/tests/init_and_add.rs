@@ -1,0 +1,534 @@
+mod common;
+
+use assert_fs::TempDir;
+use assert_fs::prelude::*;
+use predicates::prelude::*;
+use std::fs;
+use toml::Value;
+
+use common::*;
+
+#[test]
+fn init_creates_mars_project_without_default_agents_target() {
+    let dir = TempDir::new().unwrap();
+
+    mars()
+        .args(["init", "--root", dir.path().to_str().unwrap()])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("initialized"));
+
+    assert!(dir.child("mars.toml").exists());
+    assert!(dir.child(".mars").exists());
+    assert!(!dir.child(".gitignore").exists());
+    assert!(!dir.child(".agents").exists());
+}
+
+#[test]
+fn init_twice_is_idempotent() {
+    let dir = TempDir::new().unwrap();
+
+    mars()
+        .args(["init", "--root", dir.path().to_str().unwrap()])
+        .assert()
+        .success();
+
+    mars()
+        .args(["init", "--root", dir.path().to_str().unwrap()])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("already initialized"));
+}
+
+#[test]
+fn add_local_source_and_sync() {
+    let dir = TempDir::new().unwrap();
+    let source = create_source(
+        &dir,
+        "test-source",
+        &[("coder", "# Coder agent")],
+        &[("planning", "# Planning skill")],
+    );
+
+    let mars_dir = dir.child("project").child(".mars");
+    mars()
+        .args([
+            "init",
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    mars()
+        .args([
+            "add",
+            source.to_str().unwrap(),
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    assert!(mars_dir.child("agents").child("coder.md").exists());
+    assert!(
+        mars_dir
+            .child("skills")
+            .child("planning")
+            .child("SKILL.md")
+            .exists()
+    );
+
+    assert!(dir.child("project").child("mars.lock").exists());
+}
+
+#[test]
+fn add_auto_inits_project_when_root_has_no_mars_toml() {
+    let dir = TempDir::new().unwrap();
+    let source = create_source(&dir, "bootstrap-source", &[("coder", "# Coder agent")], &[]);
+    let project = dir.child("project");
+
+    mars_cmd(project.path(), dir.path(), "http://127.0.0.1:9/api.json")
+        .env("MARS_OFFLINE", "1")
+        .args(["add", source.to_str().unwrap()])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("auto-initialized"));
+
+    let saved =
+        mars_agents::config::load(&mars_agents::layout::Layout::project(project.path())).unwrap();
+    assert_eq!(
+        saved.dependencies["bootstrap-source"].path.as_deref(),
+        Some(source.as_path())
+    );
+    assert!(project.child(".mars").exists());
+    assert!(
+        project
+            .child(".mars")
+            .child("agents")
+            .child("coder.md")
+            .exists()
+    );
+    assert!(project.child("mars.lock").exists());
+}
+
+#[test]
+fn link_auto_inits_project_when_root_has_no_mars_toml() {
+    let dir = TempDir::new().unwrap();
+    let project = dir.child("project");
+
+    mars()
+        .args([
+            "link",
+            ".claude",
+            "--root",
+            project.path().to_str().unwrap(),
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("auto-initialized"));
+
+    assert!(project.child("mars.toml").exists());
+    assert!(project.child(".mars").exists());
+
+    let config_content = fs::read_to_string(project.child("mars.toml").path()).unwrap();
+    assert!(
+        config_content.contains(".claude"),
+        "expected linked target to be persisted; config:\n{config_content}"
+    );
+}
+
+#[test]
+fn sync_without_project_still_errors_instead_of_auto_init() {
+    let dir = TempDir::new().unwrap();
+    let project = dir.child("project");
+
+    mars()
+        .args(["sync", "--root", project.path().to_str().unwrap()])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("no mars.toml found"));
+
+    assert!(!project.child("mars.toml").exists());
+}
+
+#[test]
+fn remove_prunes_files() {
+    let dir = TempDir::new().unwrap();
+    let source = create_source(&dir, "base", &[("coder", "# Coder agent")], &[]);
+
+    let mars_dir = dir.child("project").child(".mars");
+    mars()
+        .args([
+            "init",
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    mars()
+        .args([
+            "add",
+            source.to_str().unwrap(),
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    assert!(mars_dir.child("agents").child("coder.md").exists());
+
+    mars()
+        .args([
+            "remove",
+            "base",
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    assert!(!mars_dir.child("agents").child("coder.md").exists());
+}
+
+#[test]
+fn list_shows_installed_items() {
+    let dir = TempDir::new().unwrap();
+    let source = create_source(
+        &dir,
+        "base",
+        &[("coder", "# Coder")],
+        &[("planning", "# Planning")],
+    );
+
+    let _agents_dir = dir.child("project").child(".agents");
+    mars()
+        .args([
+            "init",
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    mars()
+        .args([
+            "add",
+            source.to_str().unwrap(),
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    mars()
+        .args([
+            "list",
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("coder"))
+        .stdout(predicate::str::contains("AGENTS"))
+        .stdout(predicate::str::contains("SKILLS"));
+
+    mars()
+        .args([
+            "list",
+            "--status",
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("ok"));
+}
+
+#[test]
+fn why_traces_skill_to_source() {
+    let dir = TempDir::new().unwrap();
+    let source = create_source(
+        &dir,
+        "base",
+        &[("coder", "---\nskills:\n  - planning\n---\n# Coder agent\n")],
+        &[("planning", "# Planning skill")],
+    );
+
+    let _agents_dir = dir.child("project").child(".agents");
+    mars()
+        .args([
+            "init",
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    mars()
+        .args([
+            "add",
+            source.to_str().unwrap(),
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    mars()
+        .args([
+            "why",
+            "planning",
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("planning (skill)"))
+        .stdout(predicate::str::contains("provided by: base"))
+        .stdout(predicate::str::contains("agents/coder.md"));
+}
+
+#[test]
+fn root_discovery_from_subdir() {
+    let dir = TempDir::new().unwrap();
+    let source = create_source(&dir, "src", &[("agent", "# Agent")], &[]);
+
+    let _agents_dir = dir.child("project").child(".agents");
+    mars()
+        .args([
+            "init",
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    mars()
+        .args([
+            "add",
+            source.to_str().unwrap(),
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    let subdir = dir.child("project").child("subdir").child("deep");
+    subdir.create_dir_all().unwrap();
+
+    mars()
+        .args(["list"])
+        .current_dir(subdir.path())
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("agent"));
+}
+
+#[test]
+fn json_output_valid() {
+    let dir = TempDir::new().unwrap();
+    let source = create_source(&dir, "base", &[("coder", "# Coder")], &[]);
+
+    let _agents_dir = dir.child("project").child(".agents");
+    mars()
+        .args([
+            "init",
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    mars()
+        .args([
+            "add",
+            source.to_str().unwrap(),
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    let output = mars()
+        .args([
+            "list",
+            "--json",
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert!(parsed.is_object());
+    assert!(parsed.get("agents").is_some());
+    assert!(parsed.get("skills").is_some());
+    let agents = parsed["agents"].as_array().unwrap();
+    assert!(!agents.is_empty());
+    assert!(agents[0].get("name").is_some());
+
+    let output = mars()
+        .args([
+            "list",
+            "--status",
+            "--json",
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert!(parsed.is_array());
+    let arr = parsed.as_array().unwrap();
+    assert!(!arr.is_empty());
+    assert!(arr[0].get("source").is_some());
+    assert!(arr[0].get("status").is_some());
+}
+
+#[test]
+fn doctor_reports_healthy_state() {
+    let dir = TempDir::new().unwrap();
+    let source = create_source(&dir, "base", &[("coder", "# Coder")], &[]);
+
+    let _agents_dir = dir.child("project").child(".agents");
+    mars()
+        .args([
+            "init",
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    mars()
+        .args([
+            "add",
+            source.to_str().unwrap(),
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    fs::write(dir.child("project").child(".gitignore").path(), ".mars/\n").unwrap();
+
+    mars()
+        .args([
+            "doctor",
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("all checks passed"));
+}
+
+#[test]
+fn doctor_warns_when_mars_not_gitignored() {
+    let dir = TempDir::new().unwrap();
+
+    mars()
+        .args([
+            "init",
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    mars()
+        .args([
+            "doctor",
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(".mars/ is not in .gitignore"));
+}
+
+#[test]
+fn doctor_reports_semantic_config_errors_from_merge() {
+    let dir = TempDir::new().unwrap();
+    let project_root = dir.child("project");
+
+    mars()
+        .args(["init", "--root", project_root.path().to_str().unwrap()])
+        .assert()
+        .success();
+
+    fs::write(
+        project_root.child("mars.toml").path(),
+        r#"[dependencies.bad]
+url = "https://example.com/test.git"
+path = "./local-source"
+"#,
+    )
+    .unwrap();
+
+    mars()
+        .args(["doctor", "--root", project_root.path().to_str().unwrap()])
+        .assert()
+        .code(2)
+        .stdout(predicate::str::contains("config error:"))
+        .stdout(predicate::str::contains("has both `url` and `path`"));
+}
+
+#[test]
+fn help_shows_all_commands() {
+    mars()
+        .arg("--help")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("init"))
+        .stdout(predicate::str::contains("add"))
+        .stdout(predicate::str::contains("sync"))
+        .stdout(predicate::str::contains("remove"))
+        .stdout(predicate::str::contains("upgrade"))
+        .stdout(predicate::str::contains("outdated"))
+        .stdout(predicate::str::contains("list"))
+        .stdout(predicate::str::contains("why"))
+        .stdout(predicate::str::contains("rename"))
+        .stdout(predicate::str::contains("resolve"))
+        .stdout(predicate::str::contains("doctor"))
+        .stdout(predicate::str::contains("repair"));
+}
+
+#[test]
+fn add_nonexistent_path_does_not_pollute_config() {
+    let dir = TempDir::new().unwrap();
+    let _agents_dir = dir.child("project").child(".agents");
+
+    mars()
+        .args([
+            "init",
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    let missing = dir.child("does-not-exist").path().to_path_buf();
+    mars()
+        .args([
+            "add",
+            missing.to_str().unwrap(),
+            "--root",
+            dir.child("project").path().to_str().unwrap(),
+        ])
+        .assert()
+        .failure();
+
+    let config_content =
+        fs::read_to_string(dir.child("project").child("mars.toml").path()).unwrap();
+    let config: Value = toml::from_str(&config_content).unwrap();
+    let deps = config["dependencies"].as_table().unwrap();
+    assert!(
+        deps.is_empty(),
+        "expected no dependencies after failed add, got: {config_content}"
+    );
+}

@@ -1,0 +1,15 @@
+identifiers:
+  cnames: []
+  ips: []
+  nameservers:
+  - type: word
+    value: ns1.digitalocean.com
+  - type: word
+    value: ns2.digitalocean.com
+  - type: word
+    value: ns3.digitalocean.com
+  not_cnames: []
+matcher_rule: null
+mode: dns_nosoa
+service_name: digitalocean.com
+source: dnsreaper

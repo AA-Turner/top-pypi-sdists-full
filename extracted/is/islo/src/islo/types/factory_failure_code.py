@@ -20,6 +20,8 @@ class FactoryFailureCode(enum.StrEnum):
     AMBIGUOUS_AGENTIC_TRANSITION = "ambiguous_agentic_transition"
     TRANSITION_PARAMS_INVALID = "transition_params_invalid"
     MAX_ITERATIONS_EXHAUSTED = "max_iterations_exhausted"
+    LINE_TIMEOUT = "line_timeout"
+    BUDGET_EXHAUSTED = "budget_exhausted"
     JOB_RESULT_INVALID = "job_result_invalid"
     JOB_OUTPUTS_INVALID = "job_outputs_invalid"
     STAGE_PARAMS_INVALID = "stage_params_invalid"
@@ -33,6 +35,7 @@ class FactoryFailureCode(enum.StrEnum):
     CONTROL_STOP_NOT_APPLIED = "control_stop_not_applied"
     RETRY_SNAPSHOT_INVALID = "retry_snapshot_invalid"
     STAGE_FAILED = "stage_failed"
+    MANAGER_FAILED = "manager_failed"
     ROUTING_WAIT_EXPIRED = "routing_wait_expired"
     USER_CANCELLED = "user_cancelled"
     UNKNOWN = "unknown"
@@ -57,6 +60,8 @@ class FactoryFailureCode(enum.StrEnum):
         ambiguous_agentic_transition: typing.Callable[[], T_Result],
         transition_params_invalid: typing.Callable[[], T_Result],
         max_iterations_exhausted: typing.Callable[[], T_Result],
+        line_timeout: typing.Callable[[], T_Result],
+        budget_exhausted: typing.Callable[[], T_Result],
         job_result_invalid: typing.Callable[[], T_Result],
         job_outputs_invalid: typing.Callable[[], T_Result],
         stage_params_invalid: typing.Callable[[], T_Result],
@@ -70,6 +75,7 @@ class FactoryFailureCode(enum.StrEnum):
         control_stop_not_applied: typing.Callable[[], T_Result],
         retry_snapshot_invalid: typing.Callable[[], T_Result],
         stage_failed: typing.Callable[[], T_Result],
+        manager_failed: typing.Callable[[], T_Result],
         routing_wait_expired: typing.Callable[[], T_Result],
         user_cancelled: typing.Callable[[], T_Result],
         unknown: typing.Callable[[], T_Result],
@@ -91,6 +97,10 @@ class FactoryFailureCode(enum.StrEnum):
             return transition_params_invalid()
         if self is FactoryFailureCode.MAX_ITERATIONS_EXHAUSTED:
             return max_iterations_exhausted()
+        if self is FactoryFailureCode.LINE_TIMEOUT:
+            return line_timeout()
+        if self is FactoryFailureCode.BUDGET_EXHAUSTED:
+            return budget_exhausted()
         if self is FactoryFailureCode.JOB_RESULT_INVALID:
             return job_result_invalid()
         if self is FactoryFailureCode.JOB_OUTPUTS_INVALID:
@@ -117,6 +127,8 @@ class FactoryFailureCode(enum.StrEnum):
             return retry_snapshot_invalid()
         if self is FactoryFailureCode.STAGE_FAILED:
             return stage_failed()
+        if self is FactoryFailureCode.MANAGER_FAILED:
+            return manager_failed()
         if self is FactoryFailureCode.ROUTING_WAIT_EXPIRED:
             return routing_wait_expired()
         if self is FactoryFailureCode.USER_CANCELLED:

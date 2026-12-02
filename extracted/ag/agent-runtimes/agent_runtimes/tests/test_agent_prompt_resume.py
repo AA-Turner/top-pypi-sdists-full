@@ -28,13 +28,13 @@ from agent_runtimes.commands import sessions as sessions_command
 def _row(uid: str, **fields: Any) -> Paused:
     said: dict = {
         "uid": uid,
-        "kind": "agent",
+        "kind": "runtime-agent",
         "agent": "default",
         "title": "A conversation",
         "where": ON_DATALAYER,
         "store": RECORD,
         "started_at": "2026-11-11T09:00:00+00:00",
-        "app_uid": "agent:chat-agent",
+        "agentspec_uid": "agent:chat-agent",
         "state": "paused",
     }
     said.update(fields)
@@ -47,10 +47,10 @@ ROWS = [
         "01LOCALFILES",
         where=ON_THIS_MACHINE,
         store=FILE,
-        app_uid="agent:marketer",
+        agentspec_uid="agent:marketer",
         started_at="2026-11-10T09:00:00+00:00",
     ),
-    _row("01APPSESSION", kind="application", app_uid="app-1", agent="desk"),
+    _row("01APPSESSION", kind="agent", agentspec_uid="app-1", agent="desk"),
     _row("01ENDEDONE", state="ended"),
 ]
 
@@ -120,7 +120,7 @@ def test_what_prompt_cannot_go_on_with_is_refused_in_a_sentence(
 
     app = runner.invoke(cli.app, ["--resume", "01APPSESSION", "--prompt", "Hi"])
     assert app.exit_code == 2
-    assert "an application's session" in app.output
+    assert "an agent's session" in app.output
     assert "`agent --resume 01APPSESSION` without --prompt" in app.output
 
     missing = runner.invoke(cli.app, ["--resume", "01NOSUCH", "--prompt", "Hi"])

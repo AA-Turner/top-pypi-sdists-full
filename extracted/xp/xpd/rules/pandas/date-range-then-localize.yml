@@ -1,0 +1,15 @@
+id: date-range-then-localize
+language: python
+severity: warning
+message: date_range takes tz=, which steps over a daylight saving change where tz_localize raises. Write $PD.date_range($$$A, tz=$TZ).
+rule:
+  pattern: $PD.date_range($$$A).tz_localize($TZ)
+  all:
+    - not: { has: { stopBy: end, kind: keyword_argument, has: { field: name, regex: ^tz$ } } }
+    - not: { has: { stopBy: end, kind: argument_list, regex: ',\s*\)$' } }
+    - not: { has: { stopBy: end, kind: comment } }
+constraints:
+  PD: { regex: '^(pd|pandas)$' }
+  TZ: { not: { any: [{ kind: keyword_argument }, { regex: ^None$ }] } }
+fix: $PD.date_range($$$A, tz=$TZ)
+metadata: { fix: unsafe }

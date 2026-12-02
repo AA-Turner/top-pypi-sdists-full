@@ -1,0 +1,23 @@
+# An organisation's own documents (policies, contracts, runbooks, wikis): fewer sources, mostly uploads and
+# connectors, department and owner facets, and no public crawling.
+description: An organisation's internal documents
+languages: [en]
+facets:
+  - {name: department, label: Department}
+  - {name: doc_type, label: Document type, values: [policy, contract, procedure, runbook, report, presentation, page]}
+  - {name: owner, label: Owner}
+  - {name: confidentiality, label: Confidentiality, values: [public, internal, confidential]}
+chunking:
+  max_tokens: 420
+  overlap_tokens: 60
+embedding:
+  model: bge-m3
+  dim: 1024
+retrieval:
+  final_k: 8
+  recency_half_life_days: 365
+  recency_weight: 0.1
+answer:
+  min_support: 0.3
+  require_citations: true
+  refusal_message: "I could not find this in the documents I have access to."

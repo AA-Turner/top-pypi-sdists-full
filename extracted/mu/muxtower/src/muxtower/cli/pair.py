@@ -1,0 +1,99 @@
+"""`muxtower pair`: show a one-time pairing code.
+
+The daemon cannot know which address a device will reach it at (container, LAN, tailnet, proxy,
+tunnel). With --url or `public_url` it shows a QR code for that address; otherwise it shows just the
+code and the addresses it can see, and the device enters the code on whichever address it opened."""
+
+import argparse
+import socket
+import sys
+from urllib.parse import quote
+
+import segno
+
+from muxtower.cli.client import LocalDaemon
+from muxtower.cli.expose import tailscale_url
+
+
+def _lan_ip() -> str | None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))  # TEST-NET address: picks the outbound interface, sends nothing
+            ip: str = s.getsockname()[0]
+        except OSError:
+            return None
+    return None if ip.startswith("127.") else ip
+
+
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+
+
+def candidates(
+    port: int, host: str = "127.0.0.1", tailscale: str | None = None, lan: str | None = None
+) -> list[tuple[str, str]]:
+    """The addresses a device might reach this daemon at, each with what it is good for."""
+    found = []
+    if tailscale:
+        found.append((tailscale, "Tailscale (https): works from any app, a hosted one too"))
+    if lan:
+        if host in LOOPBACK:
+            found.append(
+                (f"http://{lan}:{port}", "not reachable: the daemon listens on this machine only (set `host`)")
+            )
+        else:
+            found.append((
+                f"http://{lan}:{port}",
+                "LAN, plain HTTP: open it directly in a browser; a hosted https app (such as app.muxtower.dev) "
+                "cannot pair with plain HTTP, and there are no push notifications",
+            ))  # fmt: skip
+    found.append((f"http://127.0.0.1:{port}", "this machine only"))
+    return found
+
+
+def cmd_join(args: argparse.Namespace, daemon: LocalDaemon) -> int:
+    """This daemon reports to a hub: its sessions are listed and driven there too."""
+    if args.leave:
+        daemon.request("DELETE", "/v1/hub")
+        print("left the hub; remove this node there too (Daemons › Nodes) to drop its sessions")
+        return 0
+    code = args.code or input("pairing code from the hub: ").strip()
+    status = daemon.request("POST", "/v1/hub", {"url": args.join, "code": code})
+    print(f"joined {status['url']} as {status['name']}")
+    if not status["connected"]:
+        print("linking… `muxtower` shows whether it is connected")
+    return 0
+
+
+def cmd_pair(args: argparse.Namespace, daemon: LocalDaemon) -> int:
+    daemon.ensure_running()
+    if args.join or args.leave:
+        return cmd_join(args, daemon)
+    if args.revoke:
+        daemon.request("DELETE", f"/v1/devices/{quote(args.revoke)}")
+        print(f"revoked {args.revoke!r}")
+        return 0
+
+    code = daemon.request("POST", "/v1/pair/codes")
+    expires = code["expires_at"][11:19]
+    url = (args.url or daemon.settings.public_url or "").rstrip("/")
+    if url:
+        app = (args.app or url).rstrip("/")
+        link = f"{app}/pair#u={quote(url, safe='')}&c={code['code']}"
+        segno.make(link, error="L").terminal(compact=True)
+        print(f"\nScan with the device's camera, or open {link}")
+        print(f"Or open {url} on the device and enter the code: {code['code']}")
+        if not url.startswith("https://") and "127.0.0.1" not in url:
+            print("\nwarning: without HTTPS the app cannot install or receive notifications.", file=sys.stderr)
+    else:
+        # Which address a device will use (LAN, tailnet, a proxy, a tunnel) is not knowable from here, so
+        # nothing is baked into a QR code. The device opens whatever address works for it.
+        print(f"Pairing code: {code['code']}\n")
+        tailscale = tailscale_url()
+        if not tailscale:
+            print("No https address yet: `muxtower expose tailscale` gives it one (any app, push notifications).\n")
+        print("Open this daemon's address on the new device and enter the code. Addresses seen from here:")
+        for candidate, note in candidates(daemon.settings.port, daemon.settings.host, tailscale, _lan_ip()):
+            print(f"  {candidate}  ({note})")
+        print("\nFor a QR code, pass --url, set public_url in the config, or run `muxtower expose tailscale`.")
+    print(f"The code works once and expires at {expires} UTC.")
+    return 0

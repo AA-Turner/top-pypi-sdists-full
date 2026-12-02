@@ -325,6 +325,53 @@ async fn test_init_called() {
 
 #[tokio::test]
 #[serial]
+async fn test_init_timeout_reports_whether_specs_were_received() {
+    let obs_client = Arc::new(MockObservabilityClient {
+        calls: Mutex::new(Vec::new()),
+    });
+    let adapter = Arc::new(utils::mock_specs_adapter::MockSpecsAdapter::delayed(
+        "tests/data/eval_proj_dcs.json",
+        100,
+    ));
+    let statsig = Statsig::new(
+        SDK_KEY,
+        Some(Arc::new(StatsigOptions {
+            observability_client: Some(Arc::downgrade(&obs_client) as Weak<dyn ObservabilityClient>),
+            specs_adapter: Some(adapter.clone()),
+            init_timeout_ms: Some(10),
+            disable_network: Some(true),
+            disable_all_logging: Some(true),
+            ..StatsigOptions::new()
+        })),
+    );
+
+    for populated in [false, true] {
+        if populated {
+            adapter.resync().await.unwrap();
+        }
+        assert!(statsig.initialize().await.is_err());
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                for call in obs_client.calls.lock().unwrap().drain(..) {
+                    let RecordedCall::Dist(name, _, Some(tags)) = call else {
+                        continue;
+                    };
+                    if name == "statsig.sdk.initialization" {
+                        assert_eq!(tags["source"], "Uninitialized");
+                        assert_eq!(tags["store_populated"], populated.to_string());
+                        return;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+#[serial]
 async fn test_sdk_initialization_dist_recorded() {
     let obs_client = Arc::new(MockObservabilityClient {
         calls: Mutex::new(Vec::new()),

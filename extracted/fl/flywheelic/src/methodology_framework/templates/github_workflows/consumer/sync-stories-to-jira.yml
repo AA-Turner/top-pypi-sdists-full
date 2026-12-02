@@ -1,0 +1,73 @@
+# Adopter-side consumer workflow for Jira story sync.
+#
+# This file is materialized and managed by Flywheel; do not edit it by hand.
+# Binding values (e.g. project_key) are rendered from
+# .flywheel/playbook-bindings.yml at materialization time.
+#
+# This workflow fires on pushes to main that touch story files, on a daily
+# schedule, and on manual dispatch; it delegates to the local Flywheel sync
+# wrapper at .github/workflows/flywheel-sync.yml.
+
+name: Sync stories to Jira (caller)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/stories/**/*.md'
+  # Daily clock for the stalled-story detector (METH-115). A stalled repo
+  # produces no pushes, so a push-triggered sync is exactly the run that never
+  # happens when detection is needed. Replay idempotency makes the extra runs
+  # byte-level no-ops apart from detection — the same argument that justified
+  # the weekly contract-smoke cron (METH-78) — and the concurrency group below
+  # removes the overlap the extra trigger would otherwise create. It also buys
+  # every adopter a daily Waiting-set reconcile sweep.
+  schedule:
+    - cron: '0 9 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Sync mode'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - since-ref
+      dedupe_strict:
+        description: 'Fail the run on pre-create duplicate candidates instead of warning only'
+        required: false
+        default: false
+        type: boolean
+
+# One sync run per repository at a time. The sync's create path is
+# check-then-act (search/prefetch -> create), so two overlapping mode=all runs
+# could both see an unkeyed story and both mint a ticket; serializing also keeps
+# the writeback's push to the shared rolling branch from racing itself. Never
+# cancel: a run killed mid-create is worse than a queued one, and runs are ~30s.
+# GitHub's default `queue: single` still replaces a *pending* run when a newer
+# one arrives; that is harmless here because every run re-derives its whole plan
+# from live Jira state, so the survivor does the dropped run's work too.
+#
+# Workflow level, on this caller: the wrapper and the Flywheel reusable it calls
+# run inside *this* workflow run, so this group covers the whole chain. Putting
+# the same group on a called workflow as well would make the nested leg wait on
+# the group its own parent run already holds.
+concurrency:
+  group: flywheel-sync-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: ./.github/workflows/flywheel-sync.yml
+    with:
+      project_key: {{PROJECT_KEY}}
+      # Scheduled runs carry no inputs and have no meaningful since-ref window,
+      # so the daily clock runs the full sweep.
+      mode: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || (github.event_name == 'schedule' && 'all') || 'since-ref' }}
+      writeback_mode: pull-request
+      dedupe_strict: ${{ github.event_name == 'workflow_dispatch' && inputs.dedupe_strict || false }}
+    secrets: inherit

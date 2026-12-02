@@ -2,6 +2,7 @@
 use std::path::Path;
 use std::{
     cell::Cell,
+    collections::HashMap,
     fs::File,
     sync::{Arc, OnceLock},
 };
@@ -10,17 +11,21 @@ use ahash::AHashMap;
 use fancy_regex::Regex as FancyRegex;
 use memmap2::Mmap;
 use ouroboros::self_referencing;
-use rkyv::{collections::swiss_table::ArchivedHashMap, string::ArchivedString};
+use rkyv::{
+    collections::swiss_table::ArchivedHashMap, primitive::ArchivedU64, string::ArchivedString,
+};
 use sha2::{Digest, Sha256};
 
 use crate::{
     DynamicReturnable, StatsigErr,
     evaluation::{
-        dynamic_returnable::archived_returnable_stable_hash, rkyv_value::ArchivedRkyvValue,
+        dynamic_returnable::archived_returnable_stable_hash,
+        rkyv_value::{ArchivedRkyvValue, RkyvValue},
     },
     interned_values::mmap_data_v2::{
         ArchivedMmapDataV2, ArchivedMmapEvaluatorValue, ArchivedMmapReturnable, ArchivedMmapSpec,
-        MmapDataV2,
+        Current, MmapDataV2, MmapEvaluatorValue, MmapSpecHandle, PREVIOUS, Previous, SpecLayout,
+        archived_fields,
     },
     specs_adapter::remote_config_value_hydrator::{VerifiedRemoteValue, VerifiedRemoteValues},
     specs_response::explicit_params::ExplicitParameters,
@@ -38,18 +43,56 @@ mod blob_provenance_tests;
 
 pub use memory::MmapReaderMemorySnapshot;
 
+#[derive(Clone, Copy)]
+enum MappedData<'a> {
+    Previous(&'a ArchivedMmapDataV2<Previous>),
+    Current(&'a ArchivedMmapDataV2),
+}
+
+impl<'a> MappedData<'a> {
+    archived_fields! {
+        format_version: u32,
+        strings: HashMap<u64, String>,
+        returnables: HashMap<u64, HashMap<String, RkyvValue>>,
+        evaluator_values: HashMap<u64, MmapEvaluatorValue>,
+    }
+
+    fn access(bytes: &'a [u8], version: u32) -> Result<Self, StatsigErr> {
+        let data = if version == MmapDataV2::FORMAT_VERSION {
+            rkyv::access(bytes).map(Self::Current)
+        } else if Some(version) == PREVIOUS {
+            rkyv::access(bytes).map(Self::Previous)
+        } else {
+            return Err(StatsigErr::SerializationError(format!(
+                "Unsupported interned mmap format version {version}"
+            )));
+        }
+        .map_err(|err: rkyv::rancor::Error| StatsigErr::SerializationError(err.to_string()))?;
+        let format_version = data.format_version().to_native();
+        if format_version != version {
+            return Err(StatsigErr::SerializationError(format!(
+                "Unsupported interned mmap format version {format_version}; expected {version}"
+            )));
+        }
+
+        Ok(data)
+    }
+}
+
 #[self_referencing]
 struct LoadedMmapArchiveV2 {
     file: File,
     mmap: Mmap,
 
     #[borrows(mmap)]
-    archived: &'this ArchivedMmapDataV2,
+    #[covariant]
+    archived: MappedData<'this>,
 }
 
 struct LoadedMmapProject {
     id: MmapProjectId,
     archive: LoadedMmapArchiveV2,
+    session_update_modes: bool,
     regexes: AHashMap<u64, FancyRegex>,
     verified_remote_values: OnceLock<VerifiedRemoteValues>,
 }
@@ -87,9 +130,13 @@ impl MmapRegistryBuilder {
         }
     }
 
+    pub(super) fn format_version(&self) -> u32 {
+        format_version(&self.projects)
+    }
+
     #[cfg(test)]
     pub(super) fn add_file(&mut self, id: MmapProjectId, file: File) -> Result<(), StatsigErr> {
-        self.add_file_with_remote_values(id, file, None)
+        self.add_file_with_remote_values(id, file, None, MmapDataV2::FORMAT_VERSION, true)
     }
 
     pub(super) fn add_file_with_remote_values(
@@ -97,6 +144,8 @@ impl MmapRegistryBuilder {
         id: MmapProjectId,
         file: File,
         provenance: Option<MmapBlobProvenance>,
+        version: u32,
+        session_update_modes: bool,
     ) -> Result<(), StatsigErr> {
         if self
             .projects
@@ -109,7 +158,7 @@ impl MmapRegistryBuilder {
             )));
         }
 
-        let project = load_v2_file(id, file)?;
+        let project = load_v2_file(id, file, version, session_update_modes)?;
         let provenance = match provenance {
             Some(provenance) => validate_remote_values(&project, provenance)?,
             None => None,
@@ -187,7 +236,7 @@ fn validate_remote_values(
         proof.is_valid()
             && seen.insert(proof.sha256.as_str())
             && data
-                .returnables
+                .returnables()
                 .contains_key(&rkyv::primitive::ArchivedU64::from_native(
                     proof.returnable_hash,
                 ))
@@ -206,7 +255,7 @@ fn initialize_verified_remote_values(
             .into_iter()
             .filter_map(|proof| {
                 let value = data
-                    .returnables
+                    .returnables()
                     .get(&rkyv::primitive::ArchivedU64::from_native(
                         proof.returnable_hash,
                     ))?;
@@ -254,6 +303,14 @@ pub(super) fn has_project(id: MmapProjectId) -> bool {
         .is_some_and(|registry| registry.projects.iter().any(|project| project.id == id))
 }
 
+fn format_version(projects: &[LoadedMmapProject]) -> u32 {
+    projects
+        .iter()
+        .map(|p| p.archive.borrow_archived().format_version().to_native())
+        .min()
+        .unwrap_or(MmapDataV2::FORMAT_VERSION)
+}
+
 pub(super) fn memory_snapshot() -> Result<Option<MmapReaderMemorySnapshot>, StatsigErr> {
     let Some(registry) = MMAP_DATA.get() else {
         return Ok(None);
@@ -264,7 +321,7 @@ pub(super) fn memory_snapshot() -> Result<Option<MmapReaderMemorySnapshot>, Stat
             .projects
             .iter()
             .map(|project| (project.archive.borrow_file(), project.archive.borrow_mmap())),
-        MmapDataV2::FORMAT_VERSION,
+        format_version(&registry.projects),
     )
 }
 
@@ -293,22 +350,27 @@ pub(super) fn preload_v2(path: &Path, options: &MmapPreloadOptions) -> Result<()
     builder.install(options)
 }
 
-fn load_v2_file(id: MmapProjectId, file: File) -> Result<LoadedMmapProject, StatsigErr> {
+fn load_v2_file(
+    id: MmapProjectId,
+    file: File,
+    version: u32,
+    session_update_modes: bool,
+) -> Result<LoadedMmapProject, StatsigErr> {
     let mmap =
         unsafe { Mmap::map(&file).map_err(|error| StatsigErr::FileError(error.to_string()))? };
 
     let archive = LoadedMmapArchiveV2TryBuilder {
         file,
         mmap,
-        archived_builder: |mmap| rkyv::access::<ArchivedMmapDataV2, rkyv::rancor::Error>(mmap),
+        archived_builder: |mmap| MappedData::access(mmap, version),
     }
-    .try_build()
-    .map_err(|error| StatsigErr::SerializationError(error.to_string()))?;
+    .try_build()?;
 
     let regexes = validate_archive(archive.borrow_archived())?;
     Ok(LoadedMmapProject {
         id,
         archive,
+        session_update_modes,
         regexes,
         verified_remote_values: OnceLock::new(),
     })
@@ -323,9 +385,9 @@ fn validate_global_leaf_conflicts(
     for project in loaded {
         let existing_data = project.archive.borrow_archived();
 
-        for (hash, value) in candidate_data.strings.iter() {
+        for (hash, value) in candidate_data.strings().iter() {
             if existing_data
-                .strings
+                .strings()
                 .get(hash)
                 .is_some_and(|existing| existing.as_str() != value.as_str())
             {
@@ -333,9 +395,9 @@ fn validate_global_leaf_conflicts(
             }
         }
 
-        for (hash, value) in candidate_data.returnables.iter() {
+        for (hash, value) in candidate_data.returnables().iter() {
             if existing_data
-                .returnables
+                .returnables()
                 .get(hash)
                 .is_some_and(|existing| existing != value)
             {
@@ -343,9 +405,9 @@ fn validate_global_leaf_conflicts(
             }
         }
 
-        for (hash, value) in candidate_data.evaluator_values.iter() {
+        for (hash, value) in candidate_data.evaluator_values().iter() {
             if existing_data
-                .evaluator_values
+                .evaluator_values()
                 .get(hash)
                 .is_some_and(|existing| !evaluator_values_equal(existing, value))
             {
@@ -360,7 +422,7 @@ fn validate_global_leaf_conflicts(
 fn precompute_returnable_stable_hashes(projects: &[LoadedMmapProject]) -> AHashMap<u64, u64> {
     let mut hashes = AHashMap::new();
     for project in projects {
-        for (hash, value) in project.archive.borrow_archived().returnables.iter() {
+        for (hash, value) in project.archive.borrow_archived().returnables().iter() {
             hashes
                 .entry(hash.to_native())
                 .or_insert_with(|| archived_returnable_stable_hash(value));
@@ -416,30 +478,24 @@ pub(super) fn validate_v2(path: &Path) -> Result<(), StatsigErr> {
     let file = File::open(path).map_err(|error| StatsigErr::FileError(error.to_string()))?;
     let mmap =
         unsafe { Mmap::map(&file).map_err(|error| StatsigErr::FileError(error.to_string()))? };
-    let archived = rkyv::access::<ArchivedMmapDataV2, rkyv::rancor::Error>(&mmap)
-        .map_err(|error| StatsigErr::SerializationError(error.to_string()))?;
-    validate_archive(archived).map(|_| ())
+    let archived = MappedData::access(&mmap, MmapDataV2::FORMAT_VERSION)?;
+    validate_archive(&archived).map(|_| ())
 }
 
-fn validate_archive(data: &ArchivedMmapDataV2) -> Result<AHashMap<u64, FancyRegex>, StatsigErr> {
-    let format_version = data.format_version.to_native();
-    if format_version != MmapDataV2::FORMAT_VERSION {
-        return Err(StatsigErr::SerializationError(format!(
-            "Unsupported interned mmap format version {format_version}; expected {}",
-            MmapDataV2::FORMAT_VERSION
-        )));
-    }
-
+fn validate_archive(data: &MappedData) -> Result<AHashMap<u64, FancyRegex>, StatsigErr> {
     let regexes = validate_and_compile_evaluator_values(data)?;
-    validate_spec_references(data)?;
+    match data {
+        MappedData::Previous(data) => validate_spec_references(data)?,
+        MappedData::Current(data) => validate_spec_references(data)?,
+    }
     Ok(regexes)
 }
 
 fn validate_and_compile_evaluator_values(
-    data: &ArchivedMmapDataV2,
+    data: &MappedData,
 ) -> Result<AHashMap<u64, FancyRegex>, StatsigErr> {
     let require_string = |hash: u64, field: &str| {
-        data.strings
+        data.strings()
             .get(&rkyv::primitive::ArchivedU64::from_native(hash))
             .map(|value| value.as_str())
             .ok_or_else(|| {
@@ -450,7 +506,7 @@ fn validate_and_compile_evaluator_values(
     };
 
     let mut regexes = AHashMap::new();
-    for (value_hash, value) in data.evaluator_values.iter() {
+    for (value_hash, value) in data.evaluator_values().iter() {
         let string_hash = value.string_value.as_ref().map(|hash| hash.to_native());
         if let Some(hash) = string_hash {
             require_string(hash, "evaluator string")?;
@@ -484,7 +540,7 @@ fn validate_and_compile_evaluator_values(
     Ok(regexes)
 }
 
-fn validate_spec_references(data: &ArchivedMmapDataV2) -> Result<(), StatsigErr> {
+fn validate_spec_references<V: SpecLayout>(data: &ArchivedMmapDataV2<V>) -> Result<(), StatsigErr> {
     for (map_name, specs) in [
         ("feature gate", &data.feature_gates),
         ("dynamic config", &data.dynamic_configs),
@@ -554,7 +610,11 @@ fn validate_spec_references(data: &ArchivedMmapDataV2) -> Result<(), StatsigErr>
     Ok(())
 }
 
-fn require_string(data: &ArchivedMmapDataV2, hash: u64, field: &str) -> Result<(), StatsigErr> {
+fn require_string<V: SpecLayout>(
+    data: &ArchivedMmapDataV2<V>,
+    hash: u64,
+    field: &str,
+) -> Result<(), StatsigErr> {
     let hash = rkyv::primitive::ArchivedU64::from_native(hash);
     if data.strings.get(&hash).is_some() {
         return Ok(());
@@ -566,8 +626,8 @@ fn require_string(data: &ArchivedMmapDataV2, hash: u64, field: &str) -> Result<(
     )))
 }
 
-fn validate_returnable_reference(
-    data: &ArchivedMmapDataV2,
+fn validate_returnable_reference<V: SpecLayout>(
+    data: &ArchivedMmapDataV2<V>,
     value: &ArchivedMmapReturnable,
     field: &str,
 ) -> Result<(), StatsigErr> {
@@ -591,7 +651,7 @@ pub(super) fn get_string(hash: u64) -> Option<&'static str> {
         project
             .archive
             .borrow_archived()
-            .strings
+            .strings()
             .get(&archived_hash)
             .map(|value| value.as_str())
     })
@@ -606,7 +666,7 @@ pub(super) fn get_returnable(
         project
             .archive
             .borrow_archived()
-            .returnables
+            .returnables()
             .get(&archived_hash)
     })
 }
@@ -627,15 +687,30 @@ pub(super) enum MmapSpecKind {
     LayerConfig,
 }
 
-pub(super) fn get_spec(kind: MmapSpecKind, hash: u64) -> Option<&'static ArchivedMmapSpec> {
+pub(super) fn get_spec(kind: MmapSpecKind, hash: u64) -> Option<MmapSpecHandle<'static>> {
     let registry = MMAP_DATA.get()?;
     let project = active_project(registry)?;
     let hash = rkyv::primitive::ArchivedU64::from_native(hash);
-    let data = project.archive.borrow_archived();
-    match kind {
-        MmapSpecKind::FeatureGate => data.feature_gates.get(&hash),
-        MmapSpecKind::DynamicConfig => data.dynamic_configs.get(&hash),
-        MmapSpecKind::LayerConfig => data.layer_configs.get(&hash),
+    match project.archive.borrow_archived() {
+        MappedData::Previous(data) => data.get_spec(kind, &hash).map(|spec| {
+            MmapSpecHandle::Previous(
+                spec,
+                project.session_update_modes && Previous::is_live(spec),
+            )
+        }),
+        MappedData::Current(data) => data.get_spec(kind, &hash).map(|spec| {
+            MmapSpecHandle::Current(spec, project.session_update_modes && Current::is_live(spec))
+        }),
+    }
+}
+
+impl<V: SpecLayout> ArchivedMmapDataV2<V> {
+    fn get_spec(&self, kind: MmapSpecKind, hash: &ArchivedU64) -> Option<&ArchivedMmapSpec<V>> {
+        match kind {
+            MmapSpecKind::FeatureGate => self.feature_gates.get(hash),
+            MmapSpecKind::DynamicConfig => self.dynamic_configs.get(hash),
+            MmapSpecKind::LayerConfig => self.layer_configs.get(hash),
+        }
     }
 }
 
@@ -651,7 +726,7 @@ pub(super) fn get_evaluator_value(
         project
             .archive
             .borrow_archived()
-            .evaluator_values
+            .evaluator_values()
             .get(&archived_hash)
     })?;
     let regex = registry

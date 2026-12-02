@@ -64,7 +64,7 @@ from nab_project.conflicts import (
 from nab_project.lock_policy import LockPolicy
 from nab_project.paths import is_usable_path_name, resolve_path
 from nab_project.value import ValueType
-from nab_project.workspace import WorkspaceConfig
+from nab_project.workspace import WorkspaceConfig, WorkspaceDiscoveryError
 from nab_provider.archive import ArchiveRequest, ArchiveRequestError
 from nab_provider.errors import ConfigError
 from nab_provider.iso8601 import parse_iso_datetime
@@ -117,6 +117,7 @@ if TYPE_CHECKING:
         metadata_policy: MetadataPolicy
         assume_universal_deps: bool
         assume_consistent_metadata: bool
+        cache_built_metadata: bool
         allow_zip_sdists: bool
         build_policy: BuildPolicy
         uploaded_prior_to: datetime
@@ -159,6 +160,7 @@ __all__ = [
     "parse_resolution",
     "parse_string_list",
     "parse_uploaded_prior_to",
+    "parse_uv_packages",
     "parse_vcs",
     "parse_vcs_sources",
     "parse_workspace",
@@ -631,7 +633,14 @@ def parse_run_selection(value: object, where: str) -> tuple[str, ...]:
 
 def parse_lock_format(value: object, where: str) -> str:
     """Read the output format selected for lock generation."""
-    formats = ("pylock", "requirements", "requirements-without-hashes")
+    formats = (
+        "pylock",
+        "pdm",
+        "poetry",
+        "uv",
+        "requirements",
+        "requirements-without-hashes",
+    )
     if not isinstance(value, str) or value not in formats:
         msg = f"{where} must be one of {formats!r}, got {value!r}"
         raise SourceConfigError(msg)
@@ -908,6 +917,7 @@ _PACKAGE_OVERRIDE_BODY_KEYS = frozenset(
         "metadata-policy",
         "assume-universal-deps",
         "assume-consistent-metadata",
+        "cache-built-metadata",
         "allow-zip-sdists",
         "build-policy",
         "uploaded-prior-to",
@@ -926,6 +936,7 @@ _INDEX_OVERRIDE_KEYS = frozenset(
         "metadata-policy",
         "assume-universal-deps",
         "assume-consistent-metadata",
+        "cache-built-metadata",
         "allow-zip-sdists",
         "build-policy",
         "uploaded-prior-to",
@@ -947,6 +958,7 @@ _PACKAGE_POLICY_FIELDS = (
     ("dist-policy.trust-unverified-deps", "dist_trust_unverified_deps"),
     ("assume-universal-deps", "assume_universal_deps"),
     ("assume-consistent-metadata", "assume_consistent_metadata"),
+    ("cache-built-metadata", "cache_built_metadata"),
     ("allow-zip-sdists", "allow_zip_sdists"),
     ("build-policy", "build_policy"),
     ("uploaded-prior-to", "uploaded_prior_to"),
@@ -1296,12 +1308,7 @@ def _parse_override_policy(
     body: Mapping[str, object], where: str, *, anchor: datetime
 ) -> _OverridePolicy:
     """Read the shared policy fields, retaining explicit false values."""
-    policy: _OverridePolicy = {}
-    dist, trust = _parse_override_dist(body.get("dist-policy"), where)
-    if dist is not None:
-        policy["dist_policy"] = dist
-    if trust is not None:
-        policy["dist_trust_unverified_deps"] = trust
+    policy = _parse_override_dist(body.get("dist-policy"), where)
     if "metadata-policy" in body:
         policy["metadata_policy"] = parse_metadata_policy(
             body["metadata-policy"], f"{where}.metadata-policy"
@@ -1318,6 +1325,10 @@ def _parse_override_policy(
             f"{where}.assume-consistent-metadata",
             body["assume-consistent-metadata"],
             default=False,
+        )
+    if "cache-built-metadata" in body:
+        policy["cache_built_metadata"] = _parse_bool(
+            f"{where}.cache-built-metadata", body["cache-built-metadata"], default=False
         )
     if "allow-zip-sdists" in body:
         policy["allow_zip_sdists"] = _parse_bool(
@@ -1356,21 +1367,16 @@ def _parse_match(value: object, where: str) -> tuple[Requirement, ...]:
     return tuple(_requirement_from_selector(raw, f"{where}.match") for raw in names)
 
 
-def _parse_override_dist(
-    value: object, where: str
-) -> tuple[DistPolicy | None, bool | None]:
+def _parse_override_dist(value: object, where: str) -> _OverridePolicy:
     """Parse the ``dist-policy`` body: an enum string or a policy table.
 
     The table form ``{ policy = ..., trust-unverified-deps = bool }``
     folds the sdist-trust flag into the dist body.
     """
     if value is None:
-        return (None, None)
+        return {}
     if isinstance(value, str):
-        return (
-            _parse_dist_policy_value(value, f"{where}.dist-policy"),
-            None,
-        )
+        return {"dist_policy": _parse_dist_policy_value(value, f"{where}.dist-policy")}
     if not isinstance(value, dict):
         msg = (
             f"{where}.dist-policy must be a policy string or a table"
@@ -1388,11 +1394,15 @@ def _parse_override_dist(
         msg = f"{where}.dist-policy table must set 'policy'"
         raise SourceConfigError(msg)
     policy = _parse_dist_policy_value(value["policy"], f"{where}.dist-policy.policy")
+    result: _OverridePolicy = {"dist_policy": policy}
     trust = value.get("trust-unverified-deps")
-    if trust is not None and not isinstance(trust, bool):
-        msg = f"{where}.dist-policy.trust-unverified-deps must be a boolean"
-        raise SourceConfigError(msg)
-    return (policy, trust)
+    if trust is not None:
+        if not isinstance(trust, bool):
+            msg = f"{where}.dist-policy.trust-unverified-deps must be a boolean"
+            raise SourceConfigError(msg)
+
+        result["dist_trust_unverified_deps"] = trust
+    return result
 
 
 def _parse_override_cutoff(value: object, where: str, *, anchor: datetime) -> datetime:
@@ -1549,7 +1559,7 @@ def parse_vcs(value: object, where: str) -> VcsConfig:
         msg = f"{where} has unknown keys: {unknown!r}; expected {allowed!r}"
         raise SourceConfigError(msg)
     policy = parse_enum(
-        value.get("policy"), f"{where}.policy", VcsPolicy, VcsPolicy.BLOCK
+        value.get("policy"), f"{where}.policy", VcsPolicy, VcsPolicy.DECLARED
     )
     allowed_schemes = parse_string_list(
         value.get("allowed-schemes", []), f"{where}.allowed-schemes"
@@ -1608,7 +1618,9 @@ def _validate_source_name(where: str, index: int, name: str) -> None:
         raise SourceConfigError(msg) from exc
 
 
-_LOCAL_SOURCE_KEYS = frozenset({"name", "path", "editable", "subdirectory"})
+_LOCAL_SOURCE_KEYS = frozenset(
+    {"name", "path", "editable", "subdirectory", "cache-built-metadata"}
+)
 
 
 def _parse_local_source(
@@ -1661,6 +1673,11 @@ def _parse_local_source(
         path=str(resolved),
         editable=editable,
         subdirectory=subdirectory,
+        cache_built_metadata=_parse_bool(
+            f"{where}[{i}].cache-built-metadata",
+            entry.get("cache-built-metadata"),
+            default=False,
+        ),
     )
 
 
@@ -1677,22 +1694,45 @@ def parse_local_sources(
     )
 
 
+_REMOTE_SOURCE_KEYS = _NAME_URL_KEYS | {"cache-built-metadata"}
+
+
+def _source_build_cache(entry: _NameUrlTable, where: str) -> bool:
+    return _parse_bool(
+        f"{where}[{entry.position}].cache-built-metadata",
+        entry.table.get("cache-built-metadata"),
+        default=False,
+    )
+
+
 def parse_vcs_sources(value: object, where: str) -> tuple[VcsSource, ...]:
     """Read ``vcs-sources``, one name and url per table."""
     out: list[VcsSource] = []
-    for entry in _iter_name_url_tables(where, value):
+    for entry in _iter_name_url_tables(where, value, keys=_REMOTE_SOURCE_KEYS):
         _validate_source_name(where, entry.position, entry.name)
-        out.append(VcsSource(name=entry.name, url=entry.url))
+        out.append(
+            VcsSource(
+                name=entry.name,
+                url=entry.url,
+                cache_built_metadata=_source_build_cache(entry, where),
+            )
+        )
     return tuple(out)
 
 
 def parse_archive_sources(value: object, where: str) -> tuple[ArchiveSource, ...]:
     """Read ``archive-sources``, one name and url per table, each url validated."""
     out: list[ArchiveSource] = []
-    for entry in _iter_name_url_tables(where, value):
+    for entry in _iter_name_url_tables(where, value, keys=_REMOTE_SOURCE_KEYS):
         _validate_source_name(where, entry.position, entry.name)
         _validate_archive_url(where, entry.position, entry.url)
-        out.append(ArchiveSource(name=entry.name, url=entry.url))
+        out.append(
+            ArchiveSource(
+                name=entry.name,
+                url=entry.url,
+                cache_built_metadata=_source_build_cache(entry, where),
+            )
+        )
     return tuple(out)
 
 
@@ -1757,24 +1797,35 @@ def _parse_python_patches(value: object, where: str) -> dict[str, str] | None:
 
 
 def parse_workspace(value: object, where: str) -> WorkspaceConfig | None:
-    """Parse the optional ``[tool.nab.workspace]`` table.
+    """Read the member paths and version policy without accessing the filesystem."""
+    try:
+        return WorkspaceConfig.from_table(value, where)
+    except WorkspaceDiscoveryError as exc:
+        raise SourceConfigError(str(exc)) from exc
 
-    Schema today is a single ``members`` field listing literal paths.
-    Globs and member-existence checks happen in
-    :func:`nab_project.workspace.workspace_local_sources`; this layer only
-    validates the table shape so typos like ``member = ...`` (missing
-    the ``s``) fail loud at config-parse time.
-    """
+
+def parse_uv_packages(value: object, where: str) -> Mapping[str, bool]:
+    """Read editable and virtual choices keyed by canonical package name."""
     if not isinstance(value, dict):
-        msg = f"{where} must be a table, got {type(value).__name__}"
+        msg = f"{where} must be a table"
         raise SourceConfigError(msg)
-    allowed = {"members"}
-    unknown = sorted(set(value) - allowed)
-    if unknown:
-        msg = f"{where} has unknown keys: {unknown!r}; expected {sorted(allowed)!r}"
-        raise SourceConfigError(msg)
-    members = parse_string_list(value.get("members", []), f"{where}.members")
-    return WorkspaceConfig(members=members)
+
+    packages: dict[str, bool] = {}
+    for name, package in value.items():
+        try:
+            key = canonicalize_name(name, validate=True)
+        except (InvalidName, TypeError) as exc:
+            msg = f"{where}: invalid package name {name!r}"
+            raise SourceConfigError(msg) from exc
+        if key in packages:
+            msg = f"{where}: duplicate package name {key!r}"
+            raise SourceConfigError(msg)
+        if not isinstance(package, bool):
+            msg = f"{where}.{name} must be a boolean"
+            raise SourceConfigError(msg)
+
+        packages[key] = package
+    return MappingProxyType(packages)
 
 
 # A declared conflict set must list at least this many members to mean

@@ -192,6 +192,20 @@ def _edge_already_there(op: dict, exc: Exception) -> bool:
     return edge_already_exists(exc)
 
 
+#: On a dead letter the drain moved to failed/ for a first-attempt 409 naming ``existing_id``.
+CONFLICT_KEY = "refused_as_conflict"
+
+
+def _is_conflict_letter(op: dict) -> bool:
+    """Whether ``op`` became a dead letter for a 409 naming ``existing_id`` on its first try
+    (`CONFLICT_KEY`; a letter from before the mark: its `last_error`): that try did not land, so the
+    same 409 again is the same natural-key conflict, never this write's own earlier delivery. A
+    conflict letter sent again by itself (`auto_retries`) stays a dead letter."""
+    if op.get(CONFLICT_KEY) is True:
+        return True
+    return str(op.get("last_error") or "").partition(": ")[0] == errors.ConflictError.__name__
+
+
 def _resolve_queued_run_ref(
     client, ref: str | None, cache: dict[str, str]
 ) -> tuple[str, str] | None:

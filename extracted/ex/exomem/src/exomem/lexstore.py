@@ -93,7 +93,8 @@ from . import (
     reserved_paths,
     state_paths,
 )
-from .find_types import ParsedPage, RankingPage
+from .find_types import ParsedPage, RankingInputs, RankingPage
+from .find_types import emitted_parent as page_emitted_parent
 from .kbdir import managed_join, managed_root, managed_root_rel, managed_split_parts
 from .log_events import log_event
 from .published_admission import Admission, admission_of, deciding
@@ -875,7 +876,9 @@ def _ranking_frontmatter(authored: str, memo: dict[str, dict] | None) -> dict:
 class _RankingFrontmatter(Mapping[str, Any]):
     """One request's exact structural YAML, with its existing typed status projection."""
 
-    def __init__(self, authored: str, status: list[Any] | None, memo: dict[str, dict] | None) -> None:
+    def __init__(
+        self, authored: str | Callable[[], str], status: list[Any] | None, memo: dict[str, dict] | None
+    ) -> None:
         self._authored = authored
         self._status = status
         self._memo = memo
@@ -883,7 +886,8 @@ class _RankingFrontmatter(Mapping[str, Any]):
 
     def _load(self) -> dict:
         if self._decoded is None:
-            self._decoded = _ranking_frontmatter(self._authored, self._memo)
+            authored = self._authored() if callable(self._authored) else self._authored
+            self._decoded = _ranking_frontmatter(authored, self._memo)
         return self._decoded
 
     def __getitem__(self, key: str) -> Any:
@@ -921,6 +925,157 @@ def _ranking_metadata(
     if not isinstance(payload["title"], str):
         raise ValueError("invalid ranking title")
     return RankingPage(frontmatter=frontmatter, **payload)
+
+
+# The fields of a stored ranking row that ordering a candidate reads. SQLite extracts them, so a pool
+# of candidates costs no decode of the page text; the other fields decode when a consumer asks.
+# nosemgrep: ep-word-set -- The ranking payload's own field names, a closed set that `_ranking_metadata_json` fixes.
+_ORDERING_FIELDS = (
+    "page_type", "updated", "media_type", "parent_media", "media_file", "frame_ts", "part_of",
+    "superseded_by",
+)
+_ORDERING_FIELDS_SQL = ", ".join(f"'$.{name}'" for name in _ORDERING_FIELDS)
+
+
+# The stored text fields whose JSON type `_ranking_metadata` requires before it builds a page; the same
+# set, so a slim read declines where the full one does. A closed set that the ranking payload fixes.
+# nosemgrep: ep-word-set -- The ranking payload's own field names and JSON types.
+_RANKING_TEXT_TYPES = (("title", ("text",)), ("stem_set", ("array",)), ("outbound_targets", ("array",)))
+# Proving a field's type costs about what one more column does, and does not decode the text. Proving the
+# elements of its lists, and the YAML of the front matter, costs about what the decode does, so those are
+# checked on first read.
+_RANKING_TEXT_SHAPE_SQL = " AND ".join(
+    f"json_type(p.ranking_json, '$.{name}') IN ({', '.join(repr(kind) for kind in kinds)})"
+    for name, kinds in _RANKING_TEXT_TYPES
+)
+
+
+class _OrderedRankingPage:
+    """A stored row's ranking inputs: the fields that order a candidate, and the page's text decoded on first read.
+
+    Ordering a pool reads each candidate's type, status, date and media links; only a candidate that is
+    emitted or corroborated reads its text, so the pool never pays for the rest.
+    """
+
+    def __init__(
+        self, fields: dict[str, Any], raw: str, status: list[Any], frontmatter_memo: dict[str, dict] | None
+    ) -> None:
+        self.page_type: str | None = fields["page_type"]
+        self.updated: str = fields["updated"]
+        self.media_type: str | None = fields["media_type"]
+        self.parent_media: str | None = fields["parent_media"]
+        self.media_file: str | None = fields["media_file"]
+        self.frame_ts: float | None = fields["frame_ts"]
+        self.part_of: str | None = fields["part_of"]
+        self.superseded_by: tuple[str, ...] = fields["superseded_by"]
+        self.frontmatter: Mapping[str, Any] = _RankingFrontmatter(
+            lambda: json.loads(raw)["frontmatter_yaml"], status, frontmatter_memo,
+        )
+        self._raw, self._status = raw, status
+        self._full: RankingPage | None = None
+
+    @property
+    def emitted_parent(self) -> str | None:
+        return page_emitted_parent(self.parent_media, self.part_of)
+
+    def _text(self) -> RankingPage:
+        if self._full is None:
+            self._full = _ranking_metadata(self._raw, None, status_view={"status": self._status})
+        return self._full
+
+    @property
+    def title(self) -> str:
+        return self._text().title
+
+    @property
+    def title_norm(self) -> str:
+        return self._text().title_norm
+
+    @property
+    def body_norm(self) -> str:
+        return self._text().body_norm
+
+    @property
+    def stem_set(self) -> frozenset[str]:
+        return self._text().stem_set
+
+    @property
+    def letter_script(self) -> str | None:
+        return self._text().letter_script
+
+    @property
+    def outbound_targets(self) -> tuple[str, ...]:
+        return self._text().outbound_targets
+
+
+def _ordered_ranking_page(
+    raw: str, ordering: str, status: str, frontmatter_memo: dict[str, dict] | None
+) -> RankingInputs:
+    fields = dict(zip(_ORDERING_FIELDS, json.loads(ordering), strict=True))
+    superseded = fields["superseded_by"]
+    if not isinstance(superseded, list) or not all(isinstance(value, str) for value in superseded):
+        raise ValueError("invalid ranking text projection")
+    fields["superseded_by"] = tuple(superseded)
+    return _OrderedRankingPage(fields, raw, json.loads(status), frontmatter_memo)
+
+
+# Both ranking reads take the requested pages and their emitted parents that the vault holds. A page the
+# catalogue holds with a content hash has a ranking row; one that has no hash has none.
+_WANTED_PAGES_SQL = (
+    "WITH requested AS (SELECT value AS path FROM json_each(?)), "
+    "wanted AS (SELECT path FROM requested UNION "
+    "SELECT emitted_parent_path FROM pages WHERE path IN (SELECT path FROM requested)) "
+    "SELECT {columns} FROM wanted w CROSS JOIN pages p ON p.path = w.path WHERE p.in_vault = 1"
+)
+
+
+def _wanted_page_rows(conn: sqlite3.Connection, paths: set[str], columns: str) -> list[tuple]:
+    return conn.execute(
+        _WANTED_PAGES_SQL.format(columns=columns), (json.dumps(sorted(paths), ensure_ascii=False),)
+    ).fetchall()
+
+
+def _require_ranking_row(ranking_json: str | None, content_hash: str | None) -> None:
+    if ranking_json is None and content_hash is not None:
+        raise ValueError("missing ranking metadata")
+
+
+def _ordering_metadata_query(
+    conn: sqlite3.Connection, paths: set[str]
+) -> dict[str, EligibilityMetadata]:
+    """Ranking rows of stored pages for ordering: no filter view, no decode of the page text.
+
+    A row with no stored filter view has no typed status to read, so it takes the full decode. A row
+    whose text fields have the wrong JSON type declines the read, as the full decode does.
+    """
+    rows = _wanted_page_rows(
+        conn, paths,
+        "p.path, p.emitted_parent_path, p.updated, p.ranking_json, p.content_hash, "
+        f"json_extract(p.ranking_json, {_ORDERING_FIELDS_SQL}), "
+        "json_quote(json_extract(p.eligibility_view_json, '$.view.status')), "
+        f"p.eligibility_view_json IS NULL, {_RANKING_TEXT_SHAPE_SQL}",
+    )
+    result = {}
+    frontmatter_memo: dict[str, dict] = {}
+    try:
+        for path, parent, updated, raw, content_hash, ordering, status, no_view, text_shaped in rows:
+            _require_ranking_row(raw, content_hash)
+            if raw is None:
+                result[str(path)] = EligibilityMetadata(None, parent, updated, None, None, content_hash=content_hash)
+                continue
+            if not text_shaped:
+                raise ValueError("invalid ranking text projection")
+            ranking = (
+                _ranking_metadata(raw, frontmatter_memo) if no_view
+                else _ordered_ranking_page(raw, ordering, status, frontmatter_memo)
+            )
+            result[str(path)] = EligibilityMetadata(
+                None, parent, updated, ranking.media_file, ranking.frame_ts, ranking=ranking,
+                content_hash=content_hash,
+            )
+    except (ValueError, TypeError, KeyError, AttributeError) as error:
+        raise sqlite3.DatabaseError("invalid eligibility metadata snapshot") from error
+    return result
 
 
 def unit_eligibility_columns(unit: object) -> tuple[str | None, ...]:
@@ -1200,7 +1355,9 @@ def _selected_axis_labels(vault_root: Path, conn: sqlite3.Connection) -> Selecte
 #: `capture_day` now holds the source-date fallback of a media sidecar that records no evidence date. A v18
 #: catalogue is rebuilt from canonical pages, which also derives both for every sidecar that exists.
 #: 20: `unit_row_keys` projects authored governed key presence; `title_fts` indexes title contact without BM25 statistics.
-SCHEMA_VERSION = 20
+#: 21: a picture's stemmed text also holds its metadata terms (`ParsedPage.metadata_terms`). A v20 catalogue
+#: is rebuilt from canonical pages, which also derives the terms of every picture that exists.
+SCHEMA_VERSION = 21
 
 #: FTS5 tokenizer for every pre-stemmed full-text column. Tokens arrive
 #: already NFKC-casefolded and stemmed; unicode61 must store each one verbatim:
@@ -1668,6 +1825,8 @@ _OCCURRENCE_COLUMNS = (
 #: Occurrence rows interpreted per batch. Batches are transport: a row the
 #: selected interpretation rejects never counts toward a result or a cap.
 _OCCURRENCE_TRANSPORT_BATCH = 256
+#: Paths bound in one `IN (...)` lookup: under SQLite's smallest default host-parameter limit.
+_PATH_BATCH = 500
 
 
 def _unit_hit(row: tuple, unit: Any, score: float | None) -> SemanticUnitLexicalHit:
@@ -4020,7 +4179,7 @@ def _page_identity(context: bytes, content_hash: str | None, text: str | None) -
     """What stands for a page's stemmed text, a fixed 17 bytes: change the text and the identity changes.
 
     `_insert_page` writes `fts.stemmed` and `pages.content_hash` from one parse of one byte string. The text is
-    `tokenize(title + search_body)`, and the title, the body and the origin-carrier rule read only those bytes,
+    `tokenize(ParsedPage.lexical_text)`, and the title, the body, the metadata terms and the origin-carrier rule read only those bytes,
     the page path and the KB folder name. So, with `context` keying it, the hash of the bytes names the text
     without reading it. A page with no hash is an unparseable one, whose text is its identity.
     """
@@ -4377,6 +4536,12 @@ class _PageRow(NamedTuple):
     #: admitted corpus fingerprint hashes it. Both are None for a page with no full-text row.
     identity: bytes | None
     framed: bytes | None
+    #: The row's id, which keys the page's rows in both full-text tables (`_FTS_PAGES`). A write
+    #: that gives a path another row is a page write, which moves the generation and the journal,
+    #: so a kept state never holds an old id.
+    rowid: int
+    updated: str
+    is_nav: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -4418,7 +4583,7 @@ def _read_catalogue_rows(
     )
     found = conn.execute(
         "SELECT p.path, p.title, p.emitted_parent_path, p.in_vault, p.in_kb, "
-        f"(1{raw_clause}), p.content_hash, {has_text} FROM {pages_from}",
+        f"(1{raw_clause}), p.content_hash, {has_text}, p.rowid, p.updated, p.is_nav FROM {pages_from}",
         (*raw_params, *wanted),
     ).fetchall()
     # A page with no content hash is an unparseable one, whose text is its identity (`_page_identity`).
@@ -4429,11 +4594,12 @@ def _read_catalogue_rows(
         (json.dumps(unparsed, ensure_ascii=False),),
     )) if unparsed else {}
     pages: dict[str, _PageRow] = {}
-    for path, title, parent, in_vault, in_kb, carried, content_hash, has_row in found:
+    for path, title, parent, in_vault, in_kb, carried, content_hash, has_row, rowid, updated, is_nav in found:
         identity = _page_identity(key, content_hash, texts.get(path)) if has_row else None
         pages[path] = _PageRow(
             title, parent, in_vault, in_kb, carried, identity,
             _framed(path, identity) if identity is not None else None,
+            rowid, updated, is_nav,
         )
     revisions_from = (
         "unit_revisions" if paths is None
@@ -5742,7 +5908,7 @@ class EligibilityMetadata:
     media_file: str | None
     frame_ts: float | None
     units: tuple[dict[str, Any], ...] = ()
-    ranking: RankingPage | None = None
+    ranking: RankingInputs | None = None
     occurrences: tuple[tuple[SemanticUnitLexicalHit, Any, Mapping[str, Any], str], ...] = ()
     content_hash: str | None = None
     selected_parent: Any | None = None
@@ -5785,9 +5951,14 @@ def eligibility_metadata_result(
     include_ranking: bool = False,
     include_occurrences: bool = False,
     include_structure: bool = False,
+    ordering_only: bool = False,
     recall_checkpoint: Any | None = None,
 ) -> CatalogQueryResult[dict[str, EligibilityMetadata]]:
     """Exact filter views and parent hints from one proven catalogue snapshot.
+
+    `ordering_only` asks for the ranking rows alone, as `include_ranking` shapes them, with no filter
+    view; a store-mode vault answers them without decoding each page's text, and another vault
+    answers as `include_ranking` does.
 
     `parents_only` reads no filter view: its rows carry only the parent and
     `updated`, for a caller that decides on parents alone (recall admission).
@@ -5801,11 +5972,15 @@ def eligibility_metadata_result(
     return get_store(vault_root)._serve_from_ready_catalog_result(
         scope,
         freshness,
-        lambda conn: _eligibility_metadata_query(
-            vault_root, conn, paths, include_units=include_units, parents_only=parents_only,
-            include_ranking=include_ranking,
-            include_occurrences=include_occurrences,
-            include_structure=include_structure,
+        lambda conn: (
+            _ordering_metadata_query(conn, paths)
+            if ordering_only and store_rows_serve(vault_root)
+            else _eligibility_metadata_query(
+                vault_root, conn, paths, include_units=include_units, parents_only=parents_only,
+                include_ranking=include_ranking,
+                include_occurrences=include_occurrences,
+                include_structure=include_structure,
+            )
         ),
         "lexical eligibility metadata query failed (%s); filter eligibility declines",
         recall_checkpoint=recall_checkpoint,
@@ -5829,14 +6004,9 @@ def _eligibility_metadata_query(
     view = "NULL" if parents_only else "p.eligibility_view_json"
     ranking = "p.ranking_json" if include_ranking else "NULL"
     content_hash = "p.content_hash" if include_ranking or include_occurrences or include_structure else "NULL"
-    rows = conn.execute(
-        "WITH requested AS (SELECT value AS path FROM json_each(?)), "
-        "wanted AS (SELECT path FROM requested UNION "
-        "SELECT emitted_parent_path FROM pages WHERE path IN (SELECT path FROM requested)) "
-        f"SELECT p.path, {view}, p.emitted_parent_path, p.updated, {ranking}, {content_hash} "
-        "FROM wanted w CROSS JOIN pages p ON p.path = w.path WHERE p.in_vault = 1",
-        (json.dumps(sorted(paths), ensure_ascii=False),),
-    ).fetchall()
+    rows = _wanted_page_rows(
+        conn, paths, f"p.path, {view}, p.emitted_parent_path, p.updated, {ranking}, {content_hash}"
+    )
     result = {}
     frontmatter_memo: dict[str, dict] = {}
     stored_ranking = include_ranking and store_rows_serve(vault_root)
@@ -5848,8 +6018,8 @@ def _eligibility_metadata_query(
                 if payload is None
                 else {key: _decode_filter_value(value) for key, value in payload["view"].items()}
             )
-            if include_ranking and content_hash is not None and ranking is None:
-                raise ValueError("missing ranking metadata")
+            if include_ranking:
+                _require_ranking_row(ranking, content_hash)
             result[str(path)] = EligibilityMetadata(
                 view,
                 parent,
@@ -6160,6 +6330,31 @@ def record_payload_commit(vault_root: Path, rel_paths: Iterable[str]) -> bool:
     if not wanted or not lexical_path(vault_root).exists():
         return True
     return get_store(vault_root).record_payload_commit(wanted)
+
+
+def page_file_types(vault_root: Path, rel_paths: Iterable[str]) -> dict[str, str]:
+    """The stored `pages.file_type` of each path that has a row, in one query; a path without a row is left out.
+
+    An unusable or absent catalogue answers nothing, so a caller that only enriches its answer
+    leaves the enrichment out.
+    """
+    wanted = list(dict.fromkeys(str(rel) for rel in rel_paths))
+    if not wanted or not _custody_catalogue_live(vault_root):
+        return {}
+    return get_store(vault_root).page_file_types(wanted)
+
+
+def paths_of_file_type(vault_root: Path, file_type: str, *, after: str = "", limit: int) -> list[str] | None:
+    """One page of catalogued paths whose `pages.file_type` is `file_type`, in path order after `after`.
+
+    The caller pages by keyset, so no listing grows with the library. None while the catalogue cannot say.
+
+    None (absent, unusable, unreadable or mid-rebuild) is not "no such pages": a caller that must
+    see every page waits for a catalogue that can answer.
+    """
+    if not _custody_catalogue_live(vault_root):
+        return None
+    return get_store(vault_root).paths_of_file_type(file_type, after=after, limit=limit)
 
 
 def page_eligibility_rows(
@@ -6632,7 +6827,7 @@ def page_rows(
         title = page.title
         title_lower = page.title_norm if title else ""
         body_lower = page.body_norm
-        stemmed = " ".join(bm25_module.tokenize((title or "") + " " + page.search_body))
+        stemmed = " ".join(bm25_module.tokenize(page.lexical_text))
         updated = page.updated or UNDATED
         # Scene-frame children carry the parent video they collapse into;
         # unparseable rows (page is None) stay NULL like ordinary pages.
@@ -12701,6 +12896,26 @@ class LexicalStore:
                 if self._catalogue_row_fills.get(key) is fill:
                     del self._catalogue_row_fills[key]
 
+    def _stored_page_rows(self, conn: sqlite3.Connection) -> Mapping[str, _PageRow] | None:
+        """Every page row at `conn`'s pinned snapshot, when the catalogue is the store's own rows.
+
+        A reader that a caller narrows to a set of paths takes each path's row from these kept
+        rows, so it joins no page row again for a path that every step of the request names. None
+        for a file-built sidecar, whose readers keep their own queries, and outside a transaction,
+        where a later statement could read rows that these no longer describe.
+        """
+        if not self._reads_store() or not conn.in_transaction:
+            return None
+        generation = self._snapshot_generation(conn)
+        # Every write to a page row or its full-text row moves the generation (the frequency
+        # revision's triggers), so a state kept at this generation holds these rows, wherever the
+        # journal stands. A request that finds one reads no journal row.
+        with self._term_frequency_cache_lock:
+            for state in reversed(self._catalogue_row_states.values()):
+                if state.generation == generation:
+                    return state.pages
+        return self._catalogue_rows(conn, generation).pages
+
     @staticmethod
     def _read_catalogue_state(
         conn: sqlite3.Connection, generation: tuple, position: _JournalPosition | None,
@@ -13341,6 +13556,22 @@ class LexicalStore:
                         ),
                     )
                 )
+                pages = None if postings is None or excluded_clause else self._stored_page_rows(conn)
+                if pages is not None:
+                    # The pool holds admitted pages alone, so no other page's row can match.
+                    pool = self._pool_rowids(
+                        pages, col,
+                        admitted_paths if allowed_paths is None
+                        else (path for path in allowed_paths if path in admitted_paths),
+                    )
+                    paths = [
+                        pool[rowid]
+                        for rowid, _rank in self._pool_matches(conn, ranking_params[0], pool, ranked=False)
+                    ]
+                    call_spans.measure(call_spans.CANDIDATES, len(paths))
+                    return admitted.score_counts(
+                        admitted_entry.postings.documents(paths, postings), tokens, k, **filters,
+                    )
                 columns = "p.path, fts.stemmed" if postings is None else "p.path"
                 rows = conn.execute("SELECT " + columns + " " + ranked_rows, ranking_params)
                 try:
@@ -13377,6 +13608,16 @@ class LexicalStore:
                 params[corroboration_at:corroboration_end],
                 k,
             )
+        pages = None if allowed_paths is None or excluded_clause else self._stored_page_rows(conn)
+        if pages is not None:
+            # The statement below, for a store's pool of paths: its rows, scores and order. The
+            # rank is the same MATCH's bm25 over the catalogue, and ties order by path, whose
+            # binary collation is Python's string order.
+            pool = self._pool_rowids(pages, col, allowed_paths)
+            ranked = sorted(
+                (rank, pool[rowid]) for rowid, rank in self._pool_matches(conn, match, pool, ranked=True)
+            )
+            return [(path, -float(rank)) for rank, path in (ranked if k < 0 else ranked[:k])]
         params.append(k)
         rows = conn.execute(
             "SELECT p.path, -bm25(fts) AS score "
@@ -13386,6 +13627,32 @@ class LexicalStore:
             params,
         ).fetchall()
         return [(p, float(s)) for p, s in rows]
+
+    @staticmethod
+    def _pool_rowids(pages: Mapping[str, _PageRow], col: str, paths: Iterable[str]) -> dict[int, str]:
+        """The row id of each of `paths` that the kept rows hold in the scope `col` names, with its path."""
+        in_scope = operator.attrgetter(col)
+        return {
+            row.rowid: path for path in paths
+            if (row := pages.get(path)) is not None and in_scope(row) == 1
+        }
+
+    @staticmethod
+    def _pool_matches(
+        conn: sqlite3.Connection, match: str, pool: Mapping[int, str], *, ranked: bool,
+    ) -> list[tuple[int, float | None]]:
+        """`(row id, bm25)` for each row of `fts` that `match` selects and `pool` names.
+
+        The pool is a store's kept page rows by row id (`_pool_rowids`), so this reads the
+        full-text index alone and joins no page row. On `+fts.rowid`, which keeps the pool test
+        out of the full-text cursor: pushed into it, each row of the pool runs the MATCH again.
+        A reader that scores the rows itself passes `ranked=False` and gets None for each bm25.
+        """
+        return conn.execute(
+            f"SELECT fts.rowid, {'bm25(fts)' if ranked else 'NULL'} FROM fts "
+            "WHERE fts MATCH ? AND +fts.rowid IN (SELECT value FROM json_each(?))",
+            (match, json.dumps(list(pool))),
+        ).fetchall()
 
     @staticmethod
     def _corroborated_in_rank_order(
@@ -13692,6 +13959,48 @@ class LexicalStore:
             for rel, row in rows.items()
         }
 
+    def page_file_types(self, rel_paths: list[str]) -> dict[str, str]:
+        """Stored `pages.file_type` per path that has a row and a file type: one query per batch of paths."""
+        found: dict[str, str] = {}
+        if self._sidecar_unreadable():
+            return found
+        try:
+            with self._query_connection() as conn:
+                if not self._schema_is_current(conn):
+                    return found
+                for start in range(0, len(rel_paths), _PATH_BATCH):
+                    batch = rel_paths[start : start + _PATH_BATCH]
+                    marks = ", ".join("?" for _path in batch)
+                    for path, file_type in conn.execute(
+                        f"SELECT path, file_type FROM pages WHERE path IN ({marks})",  # noqa: S608 - placeholders only
+                        batch,
+                    ):
+                        if file_type is not None:
+                            found[str(path)] = str(file_type)
+                return found
+        except sqlite3.Error as error:
+            self._note_query_failure(error, "lexical file-type probe declined (%s)")
+            return {}
+
+    def paths_of_file_type(self, file_type: str, *, after: str, limit: int) -> list[str] | None:
+        """Up to `limit` paths after `after` whose stored `pages.file_type` is `file_type`; None when this catalogue cannot answer."""
+        if self._sidecar_unreadable():
+            return None
+        try:
+            with self._query_connection() as conn:
+                if not self._schema_is_current(conn):
+                    return None
+                return [
+                    str(path)
+                    for (path,) in conn.execute(
+                        "SELECT path FROM pages WHERE path > ? AND file_type = ? ORDER BY path LIMIT ?",
+                        (after, file_type, int(limit)),
+                    )
+                ]
+        except sqlite3.Error as error:
+            self._note_query_failure(error, "lexical file-type listing declined (%s)")
+            return None
+
     def page_eligibility_rows(
         self, rel_paths: list[str]
     ) -> dict[str, tuple[str | None, ...] | None]:
@@ -13801,6 +14110,10 @@ class LexicalStore:
         """
         from . import duplicates
 
+        if self._reads_store():
+            # The commit derived these rows in its own transaction. Reading a page file that store mode
+            # never wrote would flag the catalogue stale, and the next lookup would walk the whole vault.
+            return True
         if self._failed:
             self._payload_stale = True
             return False
@@ -15232,6 +15545,13 @@ class LexicalStore:
         the whole JSON array for each, so a few hundred candidates cost ~0.2 s.
         """
         col = "in_vault" if scope == "vault" else "in_kb"
+        pages = self._stored_page_rows(conn)
+        if pages is not None:
+            in_scope = operator.attrgetter(col)
+            return {
+                path: row.emitted_parent for path in paths
+                if (row := pages.get(path)) is not None and in_scope(row) == 1
+            }
         rows = conn.execute(
             "SELECT p.path, p.emitted_parent_path FROM json_each(?) requested "
             "CROSS JOIN pages p ON p.path = requested.value "
@@ -15382,11 +15702,15 @@ class LexicalStore:
 
     @staticmethod
     def _substring_predicate(
-        tokens: list[str], scope: str,
+        tokens: list[str], scope: str, *, page_filters: bool = True,
     ) -> tuple[list[str], list[object]]:
-        """The shared trigram accelerator and exact all-token substring predicate."""
+        """The shared trigram accelerator and exact all-token substring predicate.
+
+        `page_filters=False` leaves the scope and navigation tests out, for a reader that applies
+        them to its paths before the query and reads `tri` alone.
+        """
         col = "in_vault" if scope == "vault" else "in_kb"
-        clauses: list[str] = [f"p.{col} = 1", "p.is_nav = 0"]
+        clauses: list[str] = [f"p.{col} = 1", "p.is_nav = 0"] if page_filters else []
         params: list[object] = []
         long_tokens = [t for t in tokens if len(t) >= 3]
         if long_tokens:
@@ -15424,6 +15748,9 @@ class LexicalStore:
         allowed_paths: set[str] | None = None,
     ) -> list[str]:
         """Return the recency-ordered exact substring matches, capped after ordering."""
+        pages = None if allowed_paths is None else self._stored_page_rows(conn)
+        if pages is not None:
+            return self._pool_substring_query(conn, tokens, scope, k, allowed_paths, pages)
         if allowed_paths is None:
             clauses, params = self._substring_predicate(tokens, scope)
             source = "FROM tri JOIN pages p ON p.rowid = tri.rowid WHERE " + " AND ".join(clauses)
@@ -15442,6 +15769,40 @@ class LexicalStore:
             params,
         ).fetchall()
         return [r[0] for r in rows]
+
+    def _pool_substring_query(
+        self, conn: sqlite3.Connection, tokens: list[str], scope: str, k: int | None,
+        allowed_paths: Set[str], pages: Mapping[str, _PageRow],
+    ) -> list[str]:
+        """`_substring_query` for a store's pool of paths: the same matches, in the same order.
+
+        The kept rows decide scope and navigation and name each page's row id, so the query tests
+        only the pool's rows of `tri` and joins no page row. The kept `updated` values order the
+        matches as `ORDER BY p.updated DESC, p.path DESC` does: both columns are text, and the
+        binary collation of text is Python's string order.
+        """
+        in_scope = operator.attrgetter("in_vault" if scope == "vault" else "in_kb")
+        pool = {
+            row.rowid: (row.updated, path) for path in allowed_paths
+            if (row := pages.get(path)) is not None and in_scope(row) == 1 and row.is_nav == 0
+        }
+        clauses, params = self._substring_predicate(tokens, scope, page_filters=False)
+        matches = bool(clauses) and clauses[0] == "tri MATCH ?"
+        # MATCH stays first, as above. The unary plus keeps the pool test out of the full-text
+        # cursor, which would otherwise run the MATCH again for each row of the pool. Without a
+        # MATCH the pool leads, and each of its rows is one probe by row id.
+        clauses.insert(int(matches), ("+" if matches else "") + "tri.rowid IN (SELECT value FROM json_each(?))")
+        params.insert(int(matches), json.dumps(list(pool)))
+        rows = conn.execute("SELECT tri.rowid FROM tri WHERE " + " AND ".join(clauses), params)
+        matched: list[tuple[str, str]] = []
+        try:
+            while batch := rows.fetchmany(request_budget.CHECKPOINT_EVERY):
+                request_budget.checkpoint()
+                matched.extend(pool[rowid] for (rowid,) in batch)
+        finally:
+            rows.close()
+        matched.sort(reverse=True)
+        return [path for _updated, path in (matched if k is None else matched[:max(0, int(k))])]
 
     def _keyword_groups_query(
         self, conn: sqlite3.Connection, tokens: list[str], scope: str, limit: int,

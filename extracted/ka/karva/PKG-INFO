@@ -1,0 +1,106 @@
+Metadata-Version: 2.4
+Name: karva
+Version: 0.0.1a14
+Classifier: Development Status :: 3 - Alpha
+Classifier: Environment :: Console
+Classifier: Intended Audience :: Developers
+Classifier: License :: OSI Approved :: MIT License
+Classifier: Operating System :: OS Independent
+Classifier: Programming Language :: Python
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
+Classifier: Programming Language :: Python :: 3 :: Only
+Classifier: Programming Language :: Rust
+Classifier: Topic :: Software Development :: Quality Assurance
+Classifier: Topic :: Software Development :: Testing
+License-File: LICENSE
+Summary: A Python test framework, written in Rust.
+Keywords: karva,pytest,rust,testing
+Home-Page: https://github.com/MatthewMckee4/karva
+Author-email: Matthew Mckee <matthewmckee04@yahoo.co.uk>
+License-Expression: MIT
+Requires-Python: >=3.11, <3.16
+Description-Content-Type: text/markdown; charset=UTF-8; variant=GFM
+Project-URL: Changelog, https://github.com/MatthewMckee4/karva/blob/main/CHANGELOG.md
+Project-URL: Documentation, https://matthewmckee4.github.io/karva/
+Project-URL: Homepage, https://matthewmckee4.github.io/karva/
+Project-URL: Issues, https://github.com/MatthewMckee4/karva/issues
+Project-URL: Repository, https://github.com/MatthewMckee4/karva
+
+# Karva
+
+![PyPI - Version](https://img.shields.io/pypi/v/karva)
+[![Discord](https://img.shields.io/badge/Discord-%235865F2.svg?logo=discord&logoColor=white)](https://discord.gg/XG95vNz4Zu)
+
+A Python test framework, written in Rust.
+
+<div align="center">
+  <img src="https://raw.githubusercontent.com/MatthewMckee4/karva/main/docs/assets/benchmark_results.svg" alt="Benchmark results" width="70%">
+</div>
+
+**We'd love for you to try Karva!** It's currently in alpha, and your feedback helps shape the project. [Get started](#getting-started) or join us on [Discord](https://discord.gg/XG95vNz4Zu).
+
+## About Karva
+
+Karva aims to be an efficient alternative to `pytest` and `unittest`.
+
+Karva is intentionally narrower in scope than `pytest`. Not every pytest
+feature encourages high quality tests, and we'd rather omit features than
+ship ones that quietly make test suites worse. Karva draws on the Rust testing ecosystem,
+where projects like [uv](https://github.com/astral-sh/uv) and
+[ruff](https://github.com/astral-sh/ruff) show what a high quality test suite
+can look like. By keeping the surface area small, we hope to nudge
+Python testing in the same direction.
+
+[nextest](https://nexte.st) is the clearest example of what we're aiming for,
+and meeting the bar it sets is an explicit goal of this project.
+
+## Getting started
+
+### Installation
+
+Karva is available as [`karva`](https://pypi.org/project/karva/) on PyPI.
+
+Install karva with `uv`:
+
+```bash
+# Add karva to your project.
+uv add --dev karva
+```
+
+You can also install karva with `pip`, but we strongly recommend using `uv` instead.
+
+### Usage
+
+By default, Karva will respect your `.gitignore` files when discovering tests in specified directories.
+
+To run your tests, try any of the following:
+
+```bash
+# Run all tests.
+uv run karva test
+
+# Run tests in a specific directory.
+uv run karva test tests/
+
+# Run tests in a specific file.
+uv run karva test tests/test_example.py
+```
+
+## Contributing
+
+Contributions are very welcome! See [CONTRIBUTING.md](https://github.com/MatthewMckee4/karva/blob/main/CONTRIBUTING.md) for more information.
+
+## Support
+
+Use [GitHub issues](https://github.com/MatthewMckee4/karva/issues) for bug reports and feature requests, or join the [Discord](https://discord.gg/XG95vNz4Zu) for discussion.
+
+Please report security issues privately; see [SECURITY.md](https://github.com/MatthewMckee4/karva/blob/main/SECURITY.md).
+
+## License
+
+Karva is licensed under the [MIT License](https://github.com/MatthewMckee4/karva/blob/main/LICENSE).
+

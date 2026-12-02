@@ -317,6 +317,11 @@ class ExecuteMixin:
             # ONE deadline for the whole close -- every window and the delivery.
             timeout = self._resolve_finish_timeout(None, default=None)
             deadline = None if timeout is None else time.monotonic() + max(timeout, 0.0)
+            # `probe exec --config-file/--config-input`: the kept file and the links land before the verdict.
+            from ...fluent.config_args import SETTLE_CONFIG_S, settle_run_config
+
+            settle_run_config(self, time.monotonic() + (SETTLE_CONFIG_S if deadline is None else min(
+                SETTLE_CONFIG_S, 0.25 * max(0.0, deadline - time.monotonic()))))
             for window in (capture, existing):
                 if window is None:
                     continue

@@ -1,5 +1,5 @@
 """samples: `run.samples`, one producer's RL samples on a run; `attach_producer`, a producer process joining the
-run (RL plan §4); `ProxySidecar`, the rollout proxy as a process of its own (`probe samples proxy`). DESIGN.md.
+run (RL plan §4); `ProxySidecar`, the rollout proxy as a process of its own (`probe episodes proxy`). DESIGN.md.
 Names load on first use: the sample contract costs about 80 ms to import, and a run that never logs a sample
 should not pay it."""
 

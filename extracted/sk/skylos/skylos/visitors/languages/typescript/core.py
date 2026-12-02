@@ -10,6 +10,7 @@ import tree_sitter_typescript as tsts
 from tree_sitter import Language, Parser, Query, QueryCursor
 
 from skylos.core.js_ast import first_call_argument
+from skylos.core.source_encoding import decode_ecmascript_source
 from skylos.visitors.base import Definition
 from skylos.visitors.languages.typescript.grammar_gaps import (
     is_typescript_path,
@@ -462,10 +463,17 @@ def _parse_tsx_masking_raw_ampersands(parser: Parser, source: bytes):
     return tree, bytes(parsed)
 
 
+def ecmascript_parser_bytes(data: bytes) -> bytes:
+    """Return the UTF-8 buffer used for both parsing and node text."""
+    if data.isascii() and b"\0" not in data:
+        return data
+    return decode_ecmascript_source(data).encode("utf-8")
+
+
 def parse_typescript_source(
     parser: Parser, source: bytes, *, file_path: str, jsx: bool
 ):
-    """Parse JS/TS source, repairing known grammar gaps without moving offsets."""
+    """Parse UTF-8 JS/TS, repairing known grammar gaps without moving offsets."""
     if jsx:
         tree, parsed = _parse_tsx_masking_raw_ampersands(parser, source)
     else:
@@ -484,10 +492,14 @@ def parse_typescript_source(
 
 
 class TypeScriptCore:
-    def __init__(self, file_path: str, source_bytes: bytes) -> None:
+    def __init__(
+        self, file_path: str, source_bytes: bytes, *, project_root=None
+    ) -> None:
         self.file_path: str = file_path
         self.source: bytes = source_bytes
+        self._project_root = project_root
         self.defs: list[Definition] = []
+        self._callable_sites: dict[int, Definition] = {}
         self.refs: list[tuple[str, str]] = []
         self.imports: list[dict[str, str | int]] = []
         self._namespace_reads = None
@@ -604,6 +616,10 @@ class TypeScriptCore:
         ts_only = self._run_batch("defs_ts_only", _DEFS_TS_ONLY_PATTERN)
         for k, v in ts_only.items():
             self._defs_captures.setdefault(k, []).extend(v)
+        # Captures within a group have no ordering guarantee. The analyzer
+        # assigns the unsuffixed report key to the first same-name declaration.
+        for sites in self._defs_captures.values():
+            sites.sort(key=lambda node: node.start_byte)
         self._refs_captures = self._run_batch("refs", _REFS_PATTERN)
         if self.lang is TS_LANG:
             ts_only_refs = self._run_batch("refs_ts_only", _REFS_TS_ONLY_PATTERN)
@@ -1055,6 +1071,8 @@ class TypeScriptCore:
             d.references = max(d.references, 1)
             d.framework_signals.append("route attachment export")
         self.defs.append(d)
+        if type_name in {"function", "method"}:
+            self._callable_sites[node.start_byte] = d
 
     def _is_route_attachment_function(self, name_node) -> bool:
         parameters, body = self._function_signature_and_body(name_node)
@@ -1957,21 +1975,102 @@ class TypeScriptCore:
             return [relative]
         return ["./" + relative]
 
-    def _glob_import_sources(self, node) -> list[str]:
-        matches: list[str] = []
-        for pattern in self._string_sources_from_node(node):
-            if not pattern:
+    def _has_bounded_vite_patterns(
+        self, node, patterns: list[str], options, *, has_root_pattern: bool
+    ) -> bool:
+        literals = node.named_children if node.type == "array" else [node]
+        literal_nodes = [child for child in literals if child.type != "comment"]
+        if len(literal_nodes) != len(patterns) or any(
+            child.type != "string" for child in literal_nodes
+        ):
+            return False
+        for pattern in patterns:
+            relative = pattern.removeprefix("!")
+            prefix_length = 2 if relative.startswith("./") else 1
+            if (
+                not relative.startswith(("./", "/"))
+                or any(
+                    part in {"", ".", ".."}
+                    for part in relative[prefix_length:].split("/")
+                )
+                or re.search(r"[\\{}\[\]()+!?]", relative)
+            ):
+                return False
+        if options is None:
+            return True
+        if options.type != "object":
+            return False
+        option_names = {"eager"} if has_root_pattern else {"eager", "import", "query"}
+        for child in options.named_children:
+            if child.type == "comment":
                 continue
-            base_dir = os.path.dirname(self.file_path)
-            for matched in safe_glob_paths(
-                base_dir,
+            key = child.child_by_field_name("key") if child.type == "pair" else None
+            if key is None or self._get_text(key).strip("'\"") not in option_names:
+                return False
+        return True
+
+    def _glob_import_sources(self, node, options) -> list[str]:
+        patterns = self._string_sources_from_node(node)
+        positive_patterns = [
+            pattern for pattern in patterns if not pattern.startswith("!")
+        ]
+        negative_patterns = [
+            pattern[1:] for pattern in patterns if pattern.startswith("!")
+        ]
+        base_dir = os.path.dirname(self.file_path)
+        has_root_pattern = any(
+            pattern.removeprefix("!").startswith("/") for pattern in patterns
+        )
+        bounded = (bool(negative_patterns) or has_root_pattern) and (
+            self._has_bounded_vite_patterns(
+                node, patterns, options, has_root_pattern=has_root_pattern
+            )
+        )
+        vite_root = None
+        if bounded and has_root_pattern and self._project_root is not None:
+            from .vite_globs import vite_root_for_script
+
+            vite_root = vite_root_for_script(
+                Path(self.file_path).resolve(), Path(self._project_root).resolve()
+            )
+        use_exclusions = (
+            bounded
+            and bool(negative_patterns)
+            and (not has_root_pattern or vite_root is not None)
+        )
+
+        def matches(pattern, *, lexical):
+            directory = base_dir
+            if vite_root is not None and pattern.startswith("/"):
+                directory = str(vite_root)
+                pattern = "." + pattern
+            return safe_glob_paths(
+                directory,
                 pattern,
                 allowed_suffixes=_RAW_IMPORT_FILE_EXTENSIONS,
-            ):
-                matches.append(
-                    self._relative_source_for_match(os.path.realpath(matched))
-                )
-        return matches
+                preserve_lexical_paths=lexical,
+            )
+
+        excluded = set()
+        if use_exclusions:
+            excluded = {
+                match
+                for pattern in negative_patterns
+                for match in matches(pattern, lexical=True)
+            }
+        real_matches = (
+            os.path.realpath(match)
+            for pattern in positive_patterns
+            for match in matches(pattern, lexical=use_exclusions)
+            if match not in excluded
+        )
+        # Vite does not import the module containing the glob itself.
+        importer = os.path.realpath(self.file_path) if vite_root is not None else None
+        return [
+            self._relative_source_for_match(match)
+            for match in real_matches
+            if match != importer
+        ]
 
     def _scan_dynamic_raw_imports(self) -> None:
         if not self.root_node:
@@ -2086,58 +2185,51 @@ class TypeScriptCore:
                 continue
 
             if property_name in _DYNAMIC_GLOB_METHODS:
-                for source_path in self._glob_import_sources(first_arg):
+                options = first_arg.next_named_sibling
+                while options is not None and options.type == "comment":
+                    options = options.next_named_sibling
+                for source_path in self._glob_import_sources(first_arg, options):
                     self._append_raw_import(source_path, line, consume_all_exports=True)
 
     def _build_call_graph(self) -> None:
         self.call_pairs: list[tuple[str, str]] = []
-        c = self._defs_captures
-
-        for name_node in c.get("func_def", []):
-            caller_name = self._get_text(name_node)
-            func_node = name_node.parent
-            if func_node:
-                body = func_node.child_by_field_name("body")
-                if body:
-                    self._collect_calls_in_body(caller_name, body)
-
-        for name_node in c.get("var_def", []):
-            var_decl = name_node.parent
-            if var_decl:
-                value = var_decl.child_by_field_name("value")
-                if value and value.type == "arrow_function":
-                    caller_name = self._get_text(name_node)
-                    body = value.child_by_field_name("body")
-                    if body:
-                        self._collect_calls_in_body(caller_name, body)
-
-        for name_node in c.get("method_prop_def", []):
-            method_name = self._get_text(name_node)
-            class_name = self._find_containing_class(name_node)
-            if class_name:
-                caller_name = f"{class_name}.{method_name}"
-            else:
-                caller_name = method_name
-            method_node = name_node.parent
-            if method_node:
-                body = method_node.child_by_field_name("body")
-                if body:
-                    self._collect_calls_in_body(caller_name, body)
-
         name_to_def: dict[str, Definition] = {}
-        for d in self.defs:
-            name_to_def[d.name] = d
-            if d.simple_name not in name_to_def:
-                name_to_def[d.simple_name] = d
+        for definition in self.defs:
+            name_to_def[definition.name] = definition
+            name_to_def.setdefault(definition.simple_name, definition)
 
-        for caller, callee in self.call_pairs:
-            caller_def = name_to_def.get(caller)
-            callee_def = name_to_def.get(callee)
-            if caller_def and callee_def and caller_def is not callee_def:
-                caller_def.calls.add(callee_def.name)
-                callee_def.called_by.add(caller_def.name)
+        for tag in ("func_def", "var_def", "method_prop_def"):
+            for site in self._defs_captures.get(tag, ()):
+                owner = site.parent
+                if owner is None:
+                    continue
+                if tag == "var_def":
+                    owner = owner.child_by_field_name("value")
+                    if owner is None or owner.type != "arrow_function":
+                        continue
+                body = owner.child_by_field_name("body")
+                if body is None:
+                    continue
 
-    def _collect_calls_in_body(self, caller: str, body_node) -> None:
+                # The caller's declaration is known exactly, even when several
+                # callbacks have the same spelling and line. A skipped method
+                # still contributes its raw pair but owns no definition edge.
+                caller = self._callable_sites.get(site.start_byte)
+                name = self._get_text(site)
+                if tag == "method_prop_def":
+                    name = self._qualified_method_name(site, name)
+                for target_name in self._calls_in_body(body):
+                    self.call_pairs.append((name, target_name))
+                    callee = name_to_def.get(target_name)
+                    if (
+                        caller is not None
+                        and callee is not None
+                        and caller is not callee
+                    ):
+                        caller.calls.add(callee.name)
+                        callee.called_by.add(caller.name)
+
+    def _calls_in_body(self, body_node):
         stack = [body_node]
         while stack:
             node = stack.pop()
@@ -2145,7 +2237,7 @@ class TypeScriptCore:
                 func = node.child_by_field_name("function")
                 if func:
                     if func.type == "identifier":
-                        self.call_pairs.append((caller, self._get_text(func)))
+                        yield self._get_text(func)
                     elif func.type == "member_expression":
                         prop = func.child_by_field_name("property")
                         obj = func.child_by_field_name("object")
@@ -2153,9 +2245,7 @@ class TypeScriptCore:
                             if obj and self._get_text(obj) == "this":
                                 class_name = self._find_containing_class(node)
                                 if class_name:
-                                    self.call_pairs.append(
-                                        (caller, f"{class_name}.{self._get_text(prop)}")
-                                    )
-                            self.call_pairs.append((caller, self._get_text(prop)))
+                                    yield f"{class_name}.{self._get_text(prop)}"
+                            yield self._get_text(prop)
             for child in node.children:
                 stack.append(child)

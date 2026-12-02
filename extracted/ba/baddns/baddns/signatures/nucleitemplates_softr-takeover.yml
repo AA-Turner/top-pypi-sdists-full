@@ -1,0 +1,19 @@
+identifiers:
+  cnames: []
+  ips: []
+  nameservers: []
+  not_cnames: []
+matcher_rule:
+  matchers:
+  - condition: and
+    part: body
+    type: word
+    words:
+    - The application you were looking for was built on Softr
+    - Get started with Softr
+  - status: 404
+    type: status
+  matchers-condition: and
+mode: http
+service_name: Softr.io Takeover Detection
+source: nucleitemplates

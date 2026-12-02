@@ -63,6 +63,9 @@ class Artifact(Record):
     name: str
     # Dirname of `name`, derived by the database (0029); '' for a root-level file.
     path: str = ""
+    # Optional dataset label and path of a concrete file within its capture root.
+    display_name: str | None = None
+    file_path: str | None = None
     uri: str | None = None
     content_hash: str | None = None
     content_type: str | None = None

@@ -83,6 +83,21 @@ class CatalogMixin:
         README and the runs that used it."""
         return self.transport.get(f"/v1/catalog/environments/{name.strip()}", params=_present({"version": version}))
 
+    def create_eval(self, body: dict) -> dict:
+        """``POST /v1/evals``: register an eval version, or get the one registered under the same name@version
+        (409 when its harness, prompt hash or dataset differ). ``{id, ref, name, version, harness, created}``."""
+        return self.transport.post("/v1/evals", body)
+
+    def list_evals(self, **params: Any) -> dict:
+        """``GET /v1/catalog/evals`` (``q``, ``tag``, ``cursor``, ``limit``): one row per name, its newest version
+        and the runs using it."""
+        return self.transport.get("/v1/catalog/evals", params=_present(params))
+
+    def get_eval(self, name: str, version: str | None = None) -> dict:
+        """``GET /v1/catalog/evals/{name}``: the version asked for (else the newest), every version, the README and
+        the runs that used it with the scores that count for their version."""
+        return self.transport.get(f"/v1/catalog/evals/{name.strip()}", params=_present({"version": version}))
+
     def get_source(self, ref: str) -> dict:
         """``GET /v1/sources/{ref}``: one source with its use counts."""
         return self.transport.get(f"/v1/sources/{catalog_path_ref(ref)}")

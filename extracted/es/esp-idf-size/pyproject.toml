@@ -7,11 +7,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "esp-idf-size"
-dynamic = ["version"]
+dynamic = ["version", "license"]
 description = "Firmware size analysis for ESP-IDF"
 readme = "README.md"
 requires-python = ">=3.7"
-license = { text = "Apache-2.0" }
 authors = [
     { name = "Espressif Systems" },
 ]
@@ -22,7 +21,6 @@ classifiers = [
     "Natural Language :: English",
     "Environment :: Console",
     "Topic :: Software Development :: Embedded Systems",
-    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3.7",
     "Programming Language :: Python :: 3.8",
     "Programming Language :: Python :: 3.9",
@@ -31,6 +29,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Operating System :: POSIX",
     "Operating System :: Microsoft :: Windows",
     "Operating System :: MacOS :: MacOS X",
@@ -67,7 +66,7 @@ esp_idf_size = ["chip_info/*", "docs/readme.md"]
 # --- Commitizen (czespressif) ---
 [tool.commitizen]
 name = "czespressif"
-version = "2.3.2"
+version = "2.4.0"
 update_changelog_on_bump = true
 tag_format = "v$version"
 changelog_start_rev = "v1.0.2"

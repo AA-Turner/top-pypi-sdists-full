@@ -1,1 +1,0 @@
-cython_extension(lib LINKS matrices)

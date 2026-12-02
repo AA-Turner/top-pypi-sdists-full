@@ -17,6 +17,7 @@ Usage::
         ListDomainObjectTypesPaginator,
         ListEventStreamsPaginator,
         ListEventTriggersPaginator,
+        ListIntentTypesPaginator,
         ListObjectTypeAttributesPaginator,
         ListRecommenderFiltersPaginator,
         ListRecommenderRecipesPaginator,
@@ -36,6 +37,7 @@ Usage::
     list_domain_object_types_paginator: ListDomainObjectTypesPaginator = client.get_paginator("list_domain_object_types")
     list_event_streams_paginator: ListEventStreamsPaginator = client.get_paginator("list_event_streams")
     list_event_triggers_paginator: ListEventTriggersPaginator = client.get_paginator("list_event_triggers")
+    list_intent_types_paginator: ListIntentTypesPaginator = client.get_paginator("list_intent_types")
     list_object_type_attributes_paginator: ListObjectTypeAttributesPaginator = client.get_paginator("list_object_type_attributes")
     list_recommender_filters_paginator: ListRecommenderFiltersPaginator = client.get_paginator("list_recommender_filters")
     list_recommender_recipes_paginator: ListRecommenderRecipesPaginator = client.get_paginator("list_recommender_recipes")
@@ -66,6 +68,8 @@ from .type_defs import (
     ListEventStreamsResponseTypeDef,
     ListEventTriggersRequestPaginateTypeDef,
     ListEventTriggersResponseTypeDef,
+    ListIntentTypesRequestPaginateTypeDef,
+    ListIntentTypesResponseTypeDef,
     ListObjectTypeAttributesRequestPaginateTypeDef,
     ListObjectTypeAttributesResponseTypeDef,
     ListRecommenderFiltersRequestPaginateTypeDef,
@@ -97,6 +101,7 @@ __all__ = (
     "ListDomainObjectTypesPaginator",
     "ListEventStreamsPaginator",
     "ListEventTriggersPaginator",
+    "ListIntentTypesPaginator",
     "ListObjectTypeAttributesPaginator",
     "ListRecommenderFiltersPaginator",
     "ListRecommenderRecipesPaginator",
@@ -196,6 +201,24 @@ class ListEventTriggersPaginator(_ListEventTriggersPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/paginator/ListEventTriggers.html#CustomerProfiles.Paginator.ListEventTriggers.paginate)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_customer_profiles/paginators/#listeventtriggerspaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListIntentTypesPaginatorBase = Paginator[ListIntentTypesResponseTypeDef]
+else:
+    _ListIntentTypesPaginatorBase = Paginator  # type: ignore[assignment]
+
+class ListIntentTypesPaginator(_ListIntentTypesPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/paginator/ListIntentTypes.html#CustomerProfiles.Paginator.ListIntentTypes)
+    [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_customer_profiles/paginators/#listintenttypespaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListIntentTypesRequestPaginateTypeDef]
+    ) -> PageIterator[ListIntentTypesResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/customer-profiles/paginator/ListIntentTypes.html#CustomerProfiles.Paginator.ListIntentTypes.paginate)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_customer_profiles/paginators/#listintenttypespaginator)
         """
 
 if TYPE_CHECKING:

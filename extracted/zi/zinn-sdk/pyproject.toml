@@ -1,0 +1,44 @@
+[project]
+name = "zinn-sdk"
+version = "0.1.2473"
+description = "A client library for accessing Zinn Digital® Platform API"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = [
+    "zinn",
+    "hosting",
+    "api",
+    "sdk",
+]
+requires-python = ">=3.11"
+readme = "README.md"
+dependencies = [
+    "httpx>=0.23.1,<0.29.0",
+    "attrs>=22.2.0",
+]
+
+[[project.authors]]
+name = "Zinn Digital Ltd"
+email = "office@zinndigital.com"
+
+[project.urls]
+Homepage = "https://zinndigital.com/developers/sdk-python"
+Documentation = "https://zinndigital.com/developers/api"
+
+[tool.uv.build-backend]
+module-name = "zinn_sdk"
+module-root = ""
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = [
+    "F",
+    "I",
+    "UP",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.0,<0.13.0"]
+build-backend = "uv_build"

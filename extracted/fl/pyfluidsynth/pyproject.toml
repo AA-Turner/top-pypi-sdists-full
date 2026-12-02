@@ -1,0 +1,110 @@
+[build-system]
+build-backend = "setuptools.build_meta"
+
+requires = [ "setuptools>=61.2" ]
+
+[project]
+name = "pyfluidsynth"
+version = "1.4.0"
+description = "Python bindings for FluidSynth, a MIDI synthesizer that uses SoundFont instruments"
+license = "MIT"
+readme = { file = "README.md", content-type = "text/markdown" }
+authors = [ { name = "Nathan Whitehead", email = "nwhitehe@gmail.com" } ]
+classifiers = [
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+]
+dependencies = [ "numpy" ]
+requires-python = ">= 3.10"
+
+urls.Homepage = "https://github.com/nwhitehead/pyfluidsynth"
+
+[tool.setuptools]
+py-modules = [ "fluidsynth" ]
+include-package-data = false
+
+[tool.uv]
+upgrade = true
+
+[project.optional-dependencies]
+pyaudio = [ "pyaudio" ]
+test = [ "pytest>=9.0" ]
+
+[tool.ruff]
+line-length = 123
+lint.select = [
+  "AIR",   # Airflow
+  "ASYNC", # flake8-async
+  "B",     # flake8-bugbear
+  "BLE",   # flake8-blind-except
+  "C4",    # flake8-comprehensions
+  "C90",   # McCabe cyclomatic complexity
+  "COM",   # flake8-commas
+  "DJ",    # flake8-django
+  "DTZ",   # flake8-datetimez
+  "E",     # pycodestyle
+  "F",     # Pyflakes
+  "FA",    # flake8-future-annotations
+  "FIX",   # flake8-fixme
+  "FLY",   # flynt
+  "G",     # flake8-logging-format
+  "I",     # isort
+  "INP",   # flake8-no-pep420
+  "INT",   # flake8-gettext
+  "ISC",   # flake8-implicit-str-concat
+  "LOG",   # flake8-logging
+  "NPY",   # NumPy-specific rules
+  "PD",    # pandas-vet
+  "PERF",  # Perflint
+  "PGH",   # pygrep-hooks
+  "PIE",   # flake8-pie
+  "PL",    # Pylint
+  "PT",    # flake8-pytest-style
+  "PYI",   # flake8-pyi
+  "RET",   # flake8-return
+  "RSE",   # flake8-raise
+  "RUF",   # Ruff-specific rules
+  "S",     # flake8-bandit
+  "SIM",   # flake8-simplify
+  "SLF",   # flake8-self
+  "SLOT",  # flake8-slots
+  "T10",   # flake8-debugger
+  "TCH",   # flake8-type-checking
+  "TD",    # flake8-todos
+  "TID",   # flake8-tidy-imports
+  "UP",    # pyupgrade
+  "W",     # pycodestyle
+  "YTT",   # flake8-2020
+  # "A",     # flake8-builtins
+  # "ANN",   # flake8-annotations
+  # "ARG",   # flake8-unused-arguments
+  # "CPY",   # flake8-copyright
+  # "D",     # pydocstyle
+  # "EM",    # flake8-errmsg
+  # "ERA",   # eradicate
+  # "EXE",   # flake8-executable
+  # "FBT",   # flake8-boolean-trap
+  # "FURB",  # refurb
+  # "ICN",   # flake8-import-conventions
+  # "N",     # pep8-naming
+  # "PTH",   # flake8-use-pathlib
+  # "Q",     # flake8-quotes
+  # "T20",   # flake8-print
+  # "TRY",   # tryceratops
+]
+lint.ignore = [ "COM812", "PLC0415" ]
+lint.per-file-ignores."__init__.py" = [ "E402" ]
+lint.per-file-ignores."fluidsynth.py" = [ "RET505" ]
+lint.per-file-ignores."test/*" = [ "S101" ]
+lint.per-file-ignores."tests/*" = [ "S101" ]
+lint.pylint.allow-magic-value-types = [ "int", "str" ]
+lint.pylint.max-args = 8
+
+[tool.pydoctor]
+intersphinx = ["https://docs.python.org/3/objects.inv"]
+docformat = "restructuredtext"
+verbose = 1

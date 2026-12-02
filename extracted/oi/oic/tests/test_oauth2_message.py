@@ -1,37 +1,39 @@
 import json
 from unittest import TestCase
-from urllib.parse import parse_qs
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from jwkest.jwk import SYMKey
 
-from oic.oauth2.message import OPTIONAL_LIST_OF_STRINGS
-from oic.oauth2.message import REQUIRED_LIST_OF_STRINGS
-from oic.oauth2.message import SINGLE_OPTIONAL_INT
-from oic.oauth2.message import SINGLE_OPTIONAL_JSON
-from oic.oauth2.message import SINGLE_OPTIONAL_STRING
-from oic.oauth2.message import SINGLE_REQUIRED_STRING
-from oic.oauth2.message import AccessTokenRequest
-from oic.oauth2.message import AccessTokenResponse
-from oic.oauth2.message import AuthorizationErrorResponse
-from oic.oauth2.message import AuthorizationRequest
-from oic.oauth2.message import AuthorizationResponse
-from oic.oauth2.message import CCAccessTokenRequest
-from oic.oauth2.message import DecodeError
-from oic.oauth2.message import ErrorResponse
-from oic.oauth2.message import Message
-from oic.oauth2.message import MessageException
-from oic.oauth2.message import MessageFactory
-from oic.oauth2.message import MessageTuple
-from oic.oauth2.message import MissingRequiredAttribute
-from oic.oauth2.message import ParamDefinition
-from oic.oauth2.message import RefreshAccessTokenRequest
-from oic.oauth2.message import ROPCAccessTokenRequest
-from oic.oauth2.message import TokenErrorResponse
-from oic.oauth2.message import json_deserializer
-from oic.oauth2.message import json_serializer
-from oic.oauth2.message import sp_sep_list_deserializer
+from oic.oauth2.message import (
+    OPTIONAL_LIST_OF_STRINGS,
+    REQUIRED_LIST_OF_STRINGS,
+    SINGLE_OPTIONAL_INT,
+    SINGLE_OPTIONAL_JSON,
+    SINGLE_OPTIONAL_STRING,
+    SINGLE_REQUIRED_STRING,
+    AccessTokenRequest,
+    AccessTokenResponse,
+    AuthorizationErrorResponse,
+    AuthorizationRequest,
+    AuthorizationResponse,
+    CCAccessTokenRequest,
+    DecodeError,
+    ErrorResponse,
+    Message,
+    MessageException,
+    MessageFactory,
+    MessageTuple,
+    MissingRequiredAttribute,
+    ParamDefinition,
+    RefreshAccessTokenRequest,
+    ROPCAccessTokenRequest,
+    TokenErrorResponse,
+    WrongSigningAlgorithm,
+    json_deserializer,
+    json_serializer,
+    sp_sep_list_deserializer,
+)
 from oic.utils.keyio import build_keyjar
 
 __author__ = "rohe0002"
@@ -131,7 +133,7 @@ class MessageListMessage(Message):
     c_param = {"opt_message_list": ParamDefinition([Message], False, None, None, False)}
 
 
-class TestMessage(object):
+class TestMessage:
     def test_json_serialization(self):
         item = DummyMessage(
             req_str="Fair",
@@ -157,7 +159,7 @@ class TestMessage(object):
         )
 
     def test_from_json(self):
-        jso = '{"req_str": "Fair", "req_str_list": ["spike", "lee"], ' '"opt_int": 9}'
+        jso = '{"req_str": "Fair", "req_str_list": ["spike", "lee"], "opt_int": 9}'
         item = DummyMessage().deserialize(jso, "json")
 
         assert _eq(item.keys(), ["req_str", "req_str_list", "opt_int"])
@@ -174,15 +176,12 @@ class TestMessage(object):
             DummyMessage().from_json(jso)
 
     def test_single_optional(self):
-        jso = (
-            '{"req_str": "Fair", "req_str_list": ["spike", "lee"], '
-            '"opt_int": [9, 10]}'
-        )
+        jso = '{"req_str": "Fair", "req_str_list": ["spike", "lee"], "opt_int": [9, 10]}'
         with pytest.raises(MessageException):
             DummyMessage().deserialize(jso, "json")
 
     def test_extra_param(self):
-        jso = '{"req_str": "Fair", "req_str_list": ["spike", "lee"], "extra": ' '"out"}'
+        jso = '{"req_str": "Fair", "req_str_list": ["spike", "lee"], "extra": "out"}'
         item = DummyMessage().deserialize(jso, "json")
 
         assert _eq(item.keys(), ["req_str", "req_str_list", "extra"])
@@ -213,6 +212,24 @@ class TestMessage(object):
                 "opt_int",
             ],
         )
+
+    def test_from_jwt_rejects_alg_none_when_verify_true(self):
+        item = DummyMessage(req_str="Fair", req_str_list=["spike", "lee"])
+        unsigned = item.to_jwt(algorithm="none")
+
+        with pytest.raises(WrongSigningAlgorithm):
+            DummyMessage().from_jwt(unsigned, key=[SYMKey(key="A1B2C3D4")], verify=True)
+
+        with pytest.raises(WrongSigningAlgorithm):
+            DummyMessage().from_jwt(unsigned, verify=True, algs={})
+
+        # Explicitly opted-in alg=none via algs={"sign": "none"} still works
+        parsed_opt_in = DummyMessage().from_jwt(unsigned, verify=True, algs={"sign": "none"})
+        assert parsed_opt_in["req_str"] == "Fair"
+
+        # verify=False still parses alg=none
+        parsed_unverified = DummyMessage().from_jwt(unsigned, verify=False)
+        assert parsed_unverified["req_str"] == "Fair"
 
     def test_verify(self):
         _dict = {
@@ -279,9 +296,7 @@ class TestMessage(object):
         )
 
     def test_request(self):
-        req = DummyMessage(req_str="Fair", req_str_list=["game"]).request(
-            "http://example.com"
-        )
+        req = DummyMessage(req_str="Fair", req_str_list=["game"]).request("http://example.com")
         assert url_compare(req, "http://example.com?req_str=Fair&req_str_list=game")
 
     def test_get(self):
@@ -368,7 +383,7 @@ class TestMessage(object):
         assert message.to_dict() == {"opt_message_list": [{"req_str": "test"}]}
 
 
-class TestAuthorizationRequest(object):
+class TestAuthorizationRequest:
     def test_authz_req_urlencoded(self):
         ar = AuthorizationRequest(response_type=["code"], client_id="foobar")
         ue = ar.to_urlencoded()
@@ -385,8 +400,7 @@ class TestAuthorizationRequest(object):
         ue = ar.to_urlencoded()
         assert query_string_compare(
             ue,
-            "state=cold&redirect_uri=http%3A%2F%2Ffoobar.example.com%2Foaclient&"
-            "response_type=code&client_id=foobar",
+            "state=cold&redirect_uri=http%3A%2F%2Ffoobar.example.com%2Foaclient&response_type=code&client_id=foobar",
         )
 
     def test_urlencoded_resp_type_token(self):
@@ -400,8 +414,7 @@ class TestAuthorizationRequest(object):
         ue = ar.to_urlencoded()
         assert query_string_compare(
             ue,
-            "state=xyz&redirect_uri=https%3A%2F%2Fclient.example.com%2Fcb&response_type=token&"
-            "client_id=s6BhdRkqt3",
+            "state=xyz&redirect_uri=https%3A%2F%2Fclient.example.com%2Fcb&response_type=token&client_id=s6BhdRkqt3",
         )
 
     def test_deserialize_urlencoded(self):
@@ -527,10 +540,7 @@ class TestAuthorizationRequest(object):
         assert ar == ar2
 
     def test_verify(self):
-        query = (
-            "redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fauthz"
-            "&response_type=code&client_id=0123456789"
-        )
+        query = "redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fauthz&response_type=code&client_id=0123456789"
         ar = AuthorizationRequest().deserialize(query, "urlencoded")
         assert ar.verify()
 
@@ -590,9 +600,7 @@ class TestAuthorizationRequest(object):
         )
         ue = ar.to_urlencoded()
         ue_splits = ue.split("&")
-        expected_ue_splits = (
-            "scope=openid+foxtrot&response_type=code+token&client_id=foobar".split("&")
-        )
+        expected_ue_splits = "scope=openid+foxtrot&response_type=code+token&client_id=foobar".split("&")
         assert _eq(ue_splits, expected_ue_splits)
 
         are = AuthorizationRequest().deserialize(ue, "urlencoded")
@@ -632,7 +640,7 @@ class TestAuthorizationRequest(object):
         assert _eq(are["scope"], ["openid", "foxtrot"])
 
 
-class TestAuthorizationErrorResponse(object):
+class TestAuthorizationErrorResponse:
     def test_init(self):
         aer = AuthorizationErrorResponse(error="access_denied", state="xyz")
         assert aer["error"] == "access_denied"
@@ -641,7 +649,7 @@ class TestAuthorizationErrorResponse(object):
     def test_extra_params(self):
         aer = AuthorizationErrorResponse(
             error="access_denied",
-            error_description="brewers has a " "four game series",
+            error_description="brewers has a four game series",
             foo="bar",
         )
         assert aer["error"] == "access_denied"
@@ -649,7 +657,7 @@ class TestAuthorizationErrorResponse(object):
         assert aer["foo"] == "bar"
 
 
-class TestTokenErrorResponse(object):
+class TestTokenErrorResponse:
     def test_init(self):
         ter = TokenErrorResponse(error="access_denied", state="xyz")
 
@@ -659,7 +667,7 @@ class TestTokenErrorResponse(object):
     def test_extra_params(self):
         ter = TokenErrorResponse(
             error="access_denied",
-            error_description="brewers has a four game " "series",
+            error_description="brewers has a four game series",
             foo="bar",
         )
 
@@ -668,11 +676,9 @@ class TestTokenErrorResponse(object):
         assert ter["foo"] == "bar"
 
 
-class TestAccessTokenResponse(object):
+class TestAccessTokenResponse:
     def test_json_serialize(self):
-        at = AccessTokenResponse(
-            access_token="SlAV32hkKG", token_type="Bearer", expires_in=3600
-        )
+        at = AccessTokenResponse(access_token="SlAV32hkKG", token_type="Bearer", expires_in=3600)
 
         atj = at.serialize(method="json")
         atj_obj = json.loads(atj)
@@ -758,7 +764,7 @@ class TestAccessTokenResponse(object):
         )
 
 
-class TestAccessTokenRequest(object):
+class TestAccessTokenRequest:
     def test_extra(self):
         atr = AccessTokenRequest(
             grant_type="authorization_code",
@@ -778,29 +784,25 @@ class TestAccessTokenRequest(object):
         assert atr == atr2
 
 
-class TestAuthorizationResponse(object):
+class TestAuthorizationResponse:
     def test_init(self):
-        atr = AuthorizationResponse(
-            code="SplxlOBeZQQYbYS6WxSbIA", state="Fun_state", extra="foo"
-        )
+        atr = AuthorizationResponse(code="SplxlOBeZQQYbYS6WxSbIA", state="Fun_state", extra="foo")
 
         assert atr["code"] == "SplxlOBeZQQYbYS6WxSbIA"
         assert atr["state"] == "Fun_state"
         assert atr["extra"] == "foo"
 
 
-class TestROPCAccessTokenRequest(object):
+class TestROPCAccessTokenRequest:
     def test_init(self):
-        ropc = ROPCAccessTokenRequest(
-            grant_type="password", username="johndoe", password="A3ddj3w"
-        )
+        ropc = ROPCAccessTokenRequest(grant_type="password", username="johndoe", password="A3ddj3w")
 
         assert ropc["grant_type"] == "password"
         assert ropc["username"] == "johndoe"
         assert ropc["password"] == "A3ddj3w"
 
 
-class TestCCAccessTokenRequest(object):
+class TestCCAccessTokenRequest:
     def test_init(self):
         cc = CCAccessTokenRequest(scope="/foo")
 
@@ -808,11 +810,9 @@ class TestCCAccessTokenRequest(object):
         assert cc["scope"] == ["/foo"]
 
 
-class TestRefreshAccessTokenRequest(object):
+class TestRefreshAccessTokenRequest:
     def test_init(self):
-        ratr = RefreshAccessTokenRequest(
-            refresh_token="ababababab", client_id="Client_id"
-        )
+        ratr = RefreshAccessTokenRequest(refresh_token="ababababab", client_id="Client_id")
 
         assert ratr["grant_type"] == "refresh_token"
         assert ratr["refresh_token"] == "ababababab"
@@ -821,7 +821,7 @@ class TestRefreshAccessTokenRequest(object):
         assert ratr.verify()
 
 
-class TestErrorResponse(object):
+class TestErrorResponse:
     def test_omit(self):
         err = ErrorResponse(
             error="invalid_request",
@@ -902,11 +902,9 @@ def test_get_verify_keys_no_kid_multiple_keys_no_kid_issuer():
     a_kids = [k.kid for k in KEYJARS["A"].get_verify_key(owner="A", key_type="RSA")]
     no_kid_issuer = {"A": a_kids}
 
-    msg.get_verify_keys(
-        KEYJARS["A"], keys, {"iss": "A"}, header, {}, no_kid_issuer=no_kid_issuer
-    )
+    msg.get_verify_keys(KEYJARS["A"], keys, {"iss": "A"}, header, {}, no_kid_issuer=no_kid_issuer)
     assert len(keys) == 3
-    assert set([k.kid for k in keys]) == set(a_kids)
+    assert {k.kid for k in keys} == set(a_kids)
 
 
 def test_get_verify_keys_no_kid_multiple_keys_no_kid_issuer_lim():
@@ -919,11 +917,9 @@ def test_get_verify_keys_no_kid_multiple_keys_no_kid_issuer_lim():
     a_kids = a_kids[:-1]
     no_kid_issuer = {"A": a_kids}
 
-    msg.get_verify_keys(
-        KEYJARS["A"], keys, {"iss": "A"}, header, {}, no_kid_issuer=no_kid_issuer
-    )
+    msg.get_verify_keys(KEYJARS["A"], keys, {"iss": "A"}, header, {}, no_kid_issuer=no_kid_issuer)
     assert len(keys) == 2
-    assert set([k.kid for k in keys]) == set(a_kids)
+    assert {k.kid for k in keys} == set(a_kids)
 
 
 def test_get_verify_keys_matching_kid():

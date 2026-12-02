@@ -1,0 +1,281 @@
+[build-system]
+requires = ["setuptools", "setuptools_scm"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flyteplugins-union"
+dynamic = ["version"]
+authors = [{ name = "unionai", email = "info@union.ai" }]
+description = "Union SDK - Proprietary extensions for Flyte"
+readme = "README.md"
+requires-python = ">=3.10"
+# flyte provides, and pins, everything the two share: flyteidl2, rich-click,
+# connectrpc, httpx, pyyaml. Only what flyte does not ship is listed here.
+dependencies = [
+    # Fork's action overrides need flyte 2.13.4, the first with the context-key overrides and their
+    # SDK helpers (flyte-sdk#1708).
+    "flyte>=2.13.4,<2.16.0",
+    # ws_proxy (flyte-ws-proxy ssh ProxyCommand) speaks WebSocket over flyte's httpx.
+    "httpx-ws>=0.6.0",
+    # allow_volumes() builds a V1PodSpec, as flyte.PodTemplate.allow_fuse() does,
+    # and both run when a task module is imported: on the laptop and in the task
+    # image. flyte does not declare kubernetes, so without this an image that
+    # pip-installs only flyteplugins-union fails at import.
+    "kubernetes>=27.2.0",
+]
+classifiers = [
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "License :: Other/Proprietary License",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Software Development",
+]
+
+[project.optional-dependencies]
+# Interactive TUI surface for `flyte explore volume` and friends. Kept
+# optional so headless installs (runtime container images) don't pull
+# the textual / rich-pixels / linkify-it tree. The `dev` group below
+# pulls it in so the TUI tests run in CI.
+tui = ["textual>=0.85"]
+# GuardrailAppEnvironment and guardrail_router serve the LLM gateway's guardrail protocol over
+# FastAPI. Optional so installs that never write a guardrail skip the web stack.
+guardrails = ["fastapi>=0.110", "uvicorn>=0.29"]
+
+[dependency-groups]
+dev = [
+    "build>=1.2.2.post1",
+    "mock>=5.2.0",
+    "pytest>=8.3.5",
+    "pytest-asyncio>=0.26.0",
+    "pytest-benchmark>=5.1.0",
+    "ruff>=0.11.0",
+    "setuptools-scm>=8.2.0",
+    "mypy>=1.16.0",
+    "wheel>=0.47.0",
+    # Run the full test suite (incl. the `flyte explore volume` TUI tests,
+    # which import textual) in CI / local dev.
+    "textual>=0.85",
+    # Run the guardrails tests (fastapi.testclient needs httpx, which flyte ships).
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    # ty: Astral's (ruff/uv team) Rust type checker. Pre-1.0/preview, so
+    # pin a floor and expect the rule surface to keep moving.
+    "ty>=0.0.39",
+]
+
+[tool.check-manifest]
+# The `.gitkeep` only exists to keep the juicefs `bin/` dir in git; the binary
+# is dropped in at wheel-build time (see maint_tools/bundle_juicefs.py). It's
+# tracked but intentionally not shipped in the sdist.
+ignore = ["src/flyteplugins/union/io/_internal/_juicefs/bin/.gitkeep"]
+
+[tool.ty.src]
+# Generated protobuf stubs are not worth type-checking (ruff excludes them too).
+exclude = ["src/flyteplugins/union/internal"]
+
+[tool.setuptools_scm]
+
+[project.urls]
+Homepage = "https://www.union.ai/"
+Documentation = "https://docs.union.ai/"
+
+[project.scripts]
+# Stdio<->WebSocket proxy used as the ssh ProxyCommand for SSH-into-task debug.
+flyte-ws-proxy = "flyteplugins.union.ws_proxy:main"
+# Mount a Union Volume read-only, then run a wrapped command against the mount (serving shim).
+union-volume-exec = "flyteplugins.union.io._volume_exec:main"
+
+[project.entry-points."flyte.plugins.cli.commands"]
+# CLI plugins for Union commands
+"create.volume" = "flyteplugins.union.cli.mount:create_volume"
+"create.api-key" = "flyteplugins.union.cli.api_key:create_api_key"
+"delete.api-key" = "flyteplugins.union.cli.api_key:delete_api_key"
+"get.api-key" = "flyteplugins.union.cli.api_key:get_api_key"
+"create.role" = "flyteplugins.union.cli.role:create_role"
+"get.role" = "flyteplugins.union.cli.role:get_role"
+"delete.role" = "flyteplugins.union.cli.role:delete_role"
+"update.role" = "flyteplugins.union.cli.role:update_role"
+"create.policy" = "flyteplugins.union.cli.policy:create_policy"
+"get.policy" = "flyteplugins.union.cli.policy:get_policy"
+"delete.policy" = "flyteplugins.union.cli.policy:delete_policy"
+"update.policy" = "flyteplugins.union.cli.policy:update_policy"
+"create.user" = "flyteplugins.union.cli.user:create_user"
+"get.user" = "flyteplugins.union.cli.user:get_user"
+"delete.user" = "flyteplugins.union.cli.user:delete_user"
+"get.member" = "flyteplugins.union.cli.member:get_member"
+"create.cluster" = "flyteplugins.union.cli.cluster:create_cluster"
+"get.cluster" = "flyteplugins.union.cli.cluster:get_cluster"
+"update.cluster" = "flyteplugins.union.cli.cluster:update_cluster"
+"delete.cluster" = "flyteplugins.union.cli.cluster:delete_cluster"
+"get.cluster-config" = "flyteplugins.union.cli.cluster_config:get_cluster_config"
+"get.system-logs" = "flyteplugins.union.cli.system_logs:get_system_logs"
+"get.metrics" = "flyteplugins.union.cli.metrics:get_metrics"
+"get.node-groups" = "flyteplugins.union.cli.node_groups:get_node_groups"
+"update.node-groups" = "flyteplugins.union.cli.node_groups:update_node_groups"
+"create.cluster-pool" = "flyteplugins.union.cli.cluster_pool:create_cluster_pool"
+"get.cluster-pool" = "flyteplugins.union.cli.cluster_pool:get_cluster_pool"
+"update.cluster-pool" = "flyteplugins.union.cli.cluster_pool:update_cluster_pool"
+"delete.cluster-pool" = "flyteplugins.union.cli.cluster_pool:delete_cluster_pool"
+"create.queue" = "flyteplugins.union.cli.queue:create_queue"
+"get.queue" = "flyteplugins.union.cli.queue:get_queue"
+"update.queue" = "flyteplugins.union.cli.queue:update_queue"
+"delete.queue" = "flyteplugins.union.cli.queue:delete_queue"
+"create.assignment" = "flyteplugins.union.cli.assignment:create_assignment"
+"get.assignment" = "flyteplugins.union.cli.assignment:get_assignment"
+"delete.assignment" = "flyteplugins.union.cli.assignment:delete_assignment"
+"get.environment" = "flyteplugins.union.cli.environment:get_environment"
+"get.org" = "flyteplugins.union.cli.org:get_org"
+# Top-level `flyte explore` group (a single click.Group with a `volume`
+# subcommand → `flyte explore volume`). Registered as a top-level group rather
+# than an `explore.volume` entry because the plugin loader won't auto-create a
+# missing `explore` verb group (it warns + skips).
+"explore" = "flyteplugins.union.cli.volume:explore"
+# Top-level `flyte mount` group (a `volume` subcommand -> `flyte mount volume`).
+# Top-level for the same reason as `explore`: `mount` is not a verb group the
+# flyte CLI ships, and the plugin loader warns and skips a missing one.
+"mount" = "flyteplugins.union.cli.mount:mount"
+# Top-level `flyte warmup` group (a `volume` subcommand -> `flyte warmup
+# volume`), top-level for the same reason as `mount` and `explore`.
+"warmup" = "flyteplugins.union.cli.mount:warmup_group"
+# `flyte status volume`, `flyte unmount volume`, `flyte forget volume`: the
+# commands that inspect and remove a local working copy. Top-level groups for
+# the same reason as `mount` and `warmup`.
+"status" = "flyteplugins.union.cli.volume_state:status_group"
+"unmount" = "flyteplugins.union.cli.volume_state:unmount_group"
+"forget" = "flyteplugins.union.cli.volume_state:forget_group"
+# Top-level `flyte undelete` group (`queue`, `cluster` and `cluster-pool`
+# subcommands). Registered as a top-level group for the same reason as
+# `explore`: `undelete` is not a verb group the flyte CLI ships, and the
+# plugin loader won't auto-create a missing verb group (it warns + skips).
+"undelete" = "flyteplugins.union.cli.undelete:undelete"
+# Top-level `flyte debug <run> [action]` command: relaunch an existing run with
+# ssh-debug (via flyte.rerun) and connect — the single ssh-into-task entry point.
+# A single command (no group needed).
+"debug" = "flyteplugins.union.cli.debug:debug"
+# Union on this machine: one Docker container with onebox (unionai/cloud
+# onebox/deploy/local). `start`, `stop` and `update` are verb groups the flyte CLI ships.
+"start.onebox" = "flyteplugins.union.cli.onebox:start_onebox"
+"stop.onebox" = "flyteplugins.union.cli.onebox:stop_onebox"
+"update.onebox" = "flyteplugins.union.cli.onebox:update_onebox"
+# Self-hosted Base is onebox's public name; the onebox commands stay as aliases.
+"start.selfhosted-base" = "flyteplugins.union.cli.onebox:start_selfhosted_base"
+"stop.selfhosted-base" = "flyteplugins.union.cli.onebox:stop_selfhosted_base"
+"update.selfhosted-base" = "flyteplugins.union.cli.onebox:update_selfhosted_base"
+# `flyte install onebox`: preflight checks, then the onebox Helm chart on a
+# cluster you have. `install` is not a verb group the flyte CLI ships, so it is
+# a top-level group (see `explore`).
+"install" = "flyteplugins.union.cli.onebox_install:install"
+# Top-level `flyte fork` verb: create a new run from a prior run, reusing its
+# succeeded actions while incorporating local code changes. Union-only wedge on
+# top of the SDK's recover surface.
+"fork" = "flyteplugins.union.cli.fork:fork"
+# `flyte get sandbox [NAME]`: the project's sandboxes, or one and the runs it has had.
+"get.sandbox" = "flyteplugins.union.cli.sandbox:get_sandbox"
+# `flyte delete sandbox NAME...`: ends sandboxes for good, with the disks their runs kept.
+"delete.sandbox" = "flyteplugins.union.cli.sandbox:delete_sandbox"
+# `flyte suspend sandbox NAME`: pauses a running sandbox for --keep, for a connect to resume.
+"suspend" = "flyteplugins.union.cli.sandbox:suspend"
+# `flyte get volumes [NAME]` and `flyte get snapshots [NAME]`: the artifacts of those kinds, from
+# the artifact service: volumes (committed with an artifact name, or a sandbox's disk), and the
+# snapshots of sandboxes (a disk with its session's memory).
+"get.volumes" = "flyteplugins.union.cli.artifact_kinds:get_volumes"
+"get.snapshots" = "flyteplugins.union.cli.artifact_kinds:get_snapshots"
+# Top-level `flyte connect` group (a `sandbox` subcommand -> `flyte connect sandbox NAME`):
+# a shell in the sandbox of that name, created if there is none. Top-level for the same
+# reason as `mount`: `connect` is not a verb group the flyte CLI ships.
+"connect" = "flyteplugins.union.cli.sandbox:connect"
+# Top-level `flyte factory` group: deploy / materialize / plan / get for artifact factories.
+"factory" = "flyteplugins.union.cli.factory:factory"
+
+[project.entry-points."flyte.plugins.types"]
+# Custom TypeTransformer that auto-commits a still-mounted Volume at
+# task-return time. Loaded by flyte's TypeEngine on first use; no
+# explicit user-side registration needed.
+"flyteplugins.union.volume" = "flyteplugins.union.io._volume_transformer:register_volume_type"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.package-data]
+# Platform-specific wheels stage the juicefs binary here (see
+# maint_tools/bundle_juicefs.py). The sdist ships an empty bin/ — runtime
+# resolver falls back to `juicefs` on PATH when no bundled binary is
+# present.
+"flyteplugins.union.io._internal._juicefs" = ["bin/juicefs", "bin/juicefs.exe"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["flyteplugins*"]
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["src/flyteplugins/union/internal"]
+
+[tool.ruff.lint]
+select = [
+    "E",
+    "W",
+    "F",
+    "I",
+    "PLW",
+    "YTT",
+    "ASYNC",
+    "C4",
+    "T10",
+    "EXE",
+    "ISC",
+    "LOG",
+    "PIE",
+    "Q",
+    "RSE",
+    "FLY",
+    "PGH",
+    "PLC",
+    "PLE",
+    "PLW",
+    "FURB",
+    "RUF",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Volume code wraps sync subprocess / pathlib ops in asyncio.to_thread inside
+# async methods; ASYNC240 fires on the inner sync calls but they're never
+# executed on the event loop. PLC0415 fires on the late ``import kubernetes``
+# inside volume_pod_template() — that's intentional so the dep is only loaded
+# when callers actually build a pod template.
+"src/flyteplugins/union/io/**/*.py" = ["ASYNC240", "PLC0415"]
+"tests/unit/test_volume.py" = ["ASYNC240", "PLC0415"]
+# CLI modules sit behind entry points that every `flyte --help` imports, and
+# importing flyte.cli._common while one loads re-enters the plugin loader. So
+# they defer flyte, remote objects and the volume stack into command bodies.
+"src/flyteplugins/union/cli/**/*.py" = ["PLC0415"]
+# VolumeExplore lazy-imports flyte.io / msgpack / boto3 / the Volume model so
+# `import flyteplugins.union.remote` stays light for non-volume callers.
+"src/flyteplugins/union/remote/_volume_explore.py" = ["PLC0415"]
+# _debug defers the ssh-debug import (launch_env) so `import flyteplugins.union` stays light.
+"src/flyteplugins/union/_debug.py" = ["PLC0415"]
+# `flyte fork` lazy-imports flyte / flyte.config inside command bodies so loading the
+# entry point stays cheap.
+"src/flyteplugins/union/cli/fork.py" = ["PLC0415"]
+# utils/_queue builds its accelerator-spelling table on first use, importing the SDK's
+# device map then: the queue CLI imports this module at startup.
+"src/flyteplugins/union/utils/_queue.py" = ["PLC0415"]
+# `flyte install onebox` loads the kubernetes client only when it checks a cluster.
+"src/flyteplugins/union/cli/onebox_install.py" = ["PLC0415"]
+"tests/unit/test_onebox_install.py" = ["PLC0415"]
+# The beans example imports its ML libraries inside the tasks, so defining the factory needs no torch,
+# and its tasks do blocking file I/O in async functions, which is fine in a task pod.
+"examples/factory/beans/*.py" = ["PLC0415", "ASYNC240"]
+# The e2e test imports in its task (the task image) and builds an HTML report.
+"examples/sandbox/sandbox_sessions_e2e.py" = ["PLC0415", "E501"]
+# factory: the driver lazy-imports flyte / remote objects so
+# `import flyteplugins.union.factory` stays light and avoids loader re-entry.
+"src/flyteplugins/union/factory/**/*.py" = ["PLC0415"]
+# _fork defers the SDK internals it builds on (runtime convert, remote objects, flyteidl2)
+# into the call paths that need them, so `import flyteplugins.union` stays light.
+"src/flyteplugins/union/_fork.py" = ["PLC0415"]
+"src/flyteplugins/union/remote/_ssh_debug.py" = ["PLC0415"]

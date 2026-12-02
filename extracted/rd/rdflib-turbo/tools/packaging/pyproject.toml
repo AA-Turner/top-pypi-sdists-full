@@ -1,0 +1,11 @@
+[project]
+name = "turbo-packaging-tools"
+version = "0.1.0"
+requires-python = ">=3.13.16"
+dependencies = []
+
+[dependency-groups]
+packaging = [
+    "abi3audit==0.0.26",
+    "twine==7.0.0",
+]

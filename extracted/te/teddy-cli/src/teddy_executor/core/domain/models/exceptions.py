@@ -1,6 +1,18 @@
 from typing import Optional
 
 
+class TeddyError(Exception):
+    """Root base exception for every project domain and boundary failure."""
+
+
+class PdfExtractionError(TeddyError):
+    """Raised when a PDF payload cannot be parsed into its text layer."""
+
+    def __init__(self, message: str, source: str):
+        super().__init__(message)
+        self.source = source
+
+
 class SearchTextNotFoundError(ValueError):
     """Exception for when search text is not found during an edit operation."""
 
@@ -38,3 +50,36 @@ class ConfigurationError(Exception):
 
     def __init__(self, message: str):
         super().__init__(message)
+
+
+class WebContentCacheError(TeddyError):
+    """Raised when a fetched body cannot be persisted to the session cache."""
+
+    def __init__(self, message: str, session_root: str):
+        super().__init__(message)
+        self.session_root = session_root
+
+
+class WebContentFetchError(TeddyError):
+    """Raised when a remote resource is known to be unfetchable.
+
+    The message states the recorded reason, so each surface's existing
+    ``Failed to fetch URL`` translation can name it.
+    """
+
+    def __init__(self, message: str, url: str):
+        super().__init__(message)
+        self.url = url
+
+
+class AgentCatalogError(TeddyError):
+    """Raised when the workspace's agent personas cannot be listed."""
+
+
+class InvalidSessionNameError(TeddyError):
+    """Raised when a session name cannot serve as one portable path segment."""
+
+    def __init__(self, fragment: str, reason: str):
+        super().__init__(f"Invalid session name '{fragment}': {reason}")
+        self.fragment = fragment
+        self.reason = reason

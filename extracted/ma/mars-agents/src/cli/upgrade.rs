@@ -1,0 +1,83 @@
+//! `mars upgrade` — upgrade dependencies to newest versions.
+
+use crate::error::MarsError;
+use crate::sync::{DependencyUpsertChange, ResolutionMode, SyncOptions, SyncRequest};
+use crate::types::SourceName;
+
+use super::output;
+
+/// Arguments for `mars upgrade`.
+#[derive(Debug, clap::Args)]
+pub struct UpgradeArgs {
+    /// Specific dependencies to upgrade (default: all).
+    pub names: Vec<String>,
+
+    /// Bump direct dependency version constraints to resolved latest tags.
+    #[arg(long)]
+    pub bump: bool,
+
+    /// Show per-item detail for every lossy field: dropped restrictions, approximate mappings, quiet ones, and launch-time fields handled by meridian at spawn.
+    #[arg(long)]
+    pub verbose: bool,
+
+    /// Ignore package `requires-mars` version constraints.
+    #[arg(long)]
+    pub ignore_requires_mars: bool,
+
+    /// Ignore package `requires-meridian` version constraints.
+    #[arg(long)]
+    pub ignore_requires_meridian: bool,
+
+    #[command(flatten)]
+    pub host: super::sync::HostArg,
+}
+
+/// Run `mars upgrade`.
+pub fn run(args: &UpgradeArgs, ctx: &super::MarsContext, json: bool) -> Result<i32, MarsError> {
+    let request = SyncRequest {
+        resolution: ResolutionMode::Maximize {
+            targets: args
+                .names
+                .iter()
+                .map(|s| SourceName::from(s.as_str()))
+                .collect(),
+            bump: args.bump,
+        },
+        mutation: None,
+        options: SyncOptions {
+            ignore_requires_mars: args.ignore_requires_mars,
+            ignore_requires_meridian: args.ignore_requires_meridian,
+            host: args.host.host()?,
+            ..SyncOptions::default()
+        },
+        recovery: crate::sync::RecoveryPolicy::DeferOnUnreadable,
+        lossiness_mode: if args.verbose {
+            crate::diagnostic::LossinessMode::Verbose
+        } else {
+            crate::diagnostic::LossinessMode::Written
+        },
+    };
+
+    let report = crate::sync::execute(ctx, &request)?;
+
+    if args.bump && !json {
+        print_bump_messages(&report.dependency_changes);
+    }
+    output::print_sync_report(&report, json, true, args.verbose);
+
+    Ok(if report.recovery_halt.is_some() { 2 } else { 0 })
+}
+
+fn print_bump_messages(changes: &[DependencyUpsertChange]) {
+    for change in changes {
+        if change.old_version == change.new_version {
+            continue;
+        }
+        let from = change.old_version.as_deref().unwrap_or("latest");
+        let to = change.new_version.as_deref().unwrap_or("latest");
+        output::print_info(&format!(
+            "bumped dependency `{}`: {from} -> {to}",
+            change.name
+        ));
+    }
+}

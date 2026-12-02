@@ -202,7 +202,6 @@ class ReadsMixin:
         limit: int | None = None,
         cursor: str | None = None,
         runs_cursor: str | None = None,
-        subprojects_cursor: str | None = None,
         continuation_handles: bool | None = None,
         exclude_origin_session: str | None = None,
         owner: str | None = None,
@@ -264,12 +263,11 @@ class ReadsMixin:
             "workspace_id": workspace_id,
             "limit": limit,
             "cursor": cursor,
-            # 0148: per-LEVEL continuation for the project scope's side lists
+            # 0148: per-LEVEL continuation for the project scope's side list
             # (from a prior response's `cursors`). Tokens are level-specific;
             # a project-scope token means nothing on another scope and the
             # server refuses it there.
             "runs_cursor": runs_cursor,
-            "subprojects_cursor": subprojects_cursor,
             "continuation_handles": continuation_handles,
             "exclude_origin_session": exclude_origin_session,
             **people_filters,
@@ -522,8 +520,7 @@ class ReadsResource(Resource):
     def get_tree(
         self, *, scope: str | None = None, depth: int | None = None, status: str | None = None,
         tags: list[str] | None = None, workspace_id: str | None = None, limit: int | None = None,
-        cursor: str | None = None, runs_cursor: str | None = None,
-        subprojects_cursor: str | None = None, continuation_handles: bool | None = None,
+        cursor: str | None = None, runs_cursor: str | None = None, continuation_handles: bool | None = None,
         exclude_origin_session: str | None = None, owner: str | None = None, since: str | None = None,
         until: str | None = None, order: str | None = None, query: str | None = None,
     ) -> BrowseResponse:
@@ -532,8 +529,7 @@ class ReadsResource(Resource):
             BrowseResponse,
             self._client.browse(
                 scope=scope, depth=depth, status=status, tags=tags, workspace_id=workspace_id,
-                limit=limit, cursor=cursor, runs_cursor=runs_cursor,
-                subprojects_cursor=subprojects_cursor, continuation_handles=continuation_handles,
+                limit=limit, cursor=cursor, runs_cursor=runs_cursor, continuation_handles=continuation_handles,
                 exclude_origin_session=exclude_origin_session, owner=owner, since=since, until=until,
                 order=order, query=query,
             ),

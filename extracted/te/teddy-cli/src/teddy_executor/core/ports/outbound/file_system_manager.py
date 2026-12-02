@@ -86,9 +86,12 @@ class IFileSystemManager(Protocol):
         """
         ...
 
-    def remove_file(self, path: str) -> None:
+    def read_file_bytes(self, path: str) -> bytes:
         """
-        Deletes a file from the file system.
+        Reads the raw bytes of a file at the specified path.
+
+        Unlike ``read_file``, this performs no text decoding or truncation, so
+        binary payloads (such as PDF documents) survive intact.
 
         Raises:
             FileNotFoundError: If no file exists at the specified path.
@@ -143,11 +146,34 @@ class IFileSystemManager(Protocol):
         """
         ...
 
-    def move_directory(self, old_path: str, new_path: str) -> None:
+    def move_path(self, old_path: str, new_path: str) -> None:
         """
-        Moves or renames a directory.
+        Moves or renames a file or a directory as one operation.
+
+        Missing parent directories of the destination are created first, so a
+        move into a directory that does not exist yet still succeeds.
+
+        Raises:
+            FileNotFoundError: If no file or directory exists at ``old_path``.
+            FileExistsError: If anything already exists at ``new_path``, because
+                a half-applied rename is worse than a rejected plan.
         """
-        _ = old_path
+        ...
+
+    def remove_path(self, path: str, recursive: bool = False) -> None:
+        """
+        Removes a file, or a directory.
+
+        A file is always removed. A directory is removed only when it is empty,
+        unless ``recursive`` is True, in which case its whole subtree goes with
+        it. The removal walks the raw file system: ignore rules never shield a
+        path from an explicit removal.
+
+        Raises:
+            FileNotFoundError: If nothing exists at ``path``.
+            OSError: If ``path`` is a non-empty directory and ``recursive`` is
+                False.
+        """
         ...
 
     def open_file_for_append(self, path: str) -> TextIO:

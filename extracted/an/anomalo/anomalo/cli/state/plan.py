@@ -10,6 +10,7 @@ from graphlib import CycleError, TopologicalSorter
 from .errors import ClobberingWrite
 from .models import (
     Action,
+    AnomaloViewAction,
     CheckAction,
     LabelAction,
     NotificationChannelAction,
@@ -20,6 +21,10 @@ from .models import (
 # A stable identity for one piece of server state. Tuples so keys are hashable,
 # comparable, and readable in error messages.
 ResourceKey = Tuple[str, ...]
+
+
+def anomalo_view_key(table_ref: str) -> ResourceKey:
+    return ("anomalo_view", table_ref)
 
 
 def table_config_key(table_ref: str) -> ResourceKey:
@@ -55,6 +60,8 @@ def _channels_key(
 
 def resource_key(action: Action) -> ResourceKey:
     """The piece of server state this action writes."""
+    if isinstance(action, AnomaloViewAction):
+        return anomalo_view_key(action.table_ref)
     if isinstance(action, TableConfigAction):
         return table_config_key(action.table_ref)
     if isinstance(action, CheckAction):
@@ -114,29 +121,39 @@ def required_resources(action: Action) -> Tuple[ResourceKey, ...]:
     so it is safe to declare a dependency that is already satisfied on the server.
     These are ordering edges; see `prerequisite_resources` for the stricter question
     of what an action cannot do without.
+
+    Every write to a table requires its Anomalo View, so a view the plan creates
+    exists before anything else touches it. `build_plan` reverses those edges for a
+    view the plan deletes.
     """
-    if isinstance(action, TableConfigAction):
+    if isinstance(action, AnomaloViewAction):
         return ()
+    if not isinstance(
+        action, (TableConfigAction, CheckAction, LabelAction, NotificationChannelAction)
+    ):
+        raise TypeError(f"No dependencies defined for {type(action).__name__}")
+    view = anomalo_view_key(action.table_ref)
+    if isinstance(action, TableConfigAction):
+        return (view,)
     if isinstance(action, CheckAction):
         # A check belongs to a configured table, so configuration goes first — the
         # server creates a table's system checks as a side effect of it.
-        return (table_config_key(action.table_ref),)
-    if isinstance(action, (LabelAction, NotificationChannelAction)):
-        if not action.check_ref:
-            return (table_config_key(action.table_ref),)
-        # Attaching to a check requires that check to exist. Bind the variant this
-        # action actually targets: depending on both would make a failed system
-        # check skip label work for a healthy user check with the same ref, and
-        # vice versa.
-        return (
-            check_key(
-                action.table_ref,
-                action.check_ref,
-                is_system_check=action.is_system_check,
-            ),
-            table_config_key(action.table_ref),
-        )
-    raise TypeError(f"No dependencies defined for {type(action).__name__}")
+        return (table_config_key(action.table_ref), view)
+    if not action.check_ref:
+        return (table_config_key(action.table_ref), view)
+    # Attaching to a check requires that check to exist. Bind the variant this
+    # action actually targets: depending on both would make a failed system
+    # check skip label work for a healthy user check with the same ref, and
+    # vice versa.
+    return (
+        check_key(
+            action.table_ref,
+            action.check_ref,
+            is_system_check=action.is_system_check,
+        ),
+        table_config_key(action.table_ref),
+        view,
+    )
 
 
 def prerequisite_resources(action: Action) -> Tuple[ResourceKey, ...]:
@@ -256,6 +273,7 @@ def build_plan(
             if prerequisite not in nodes and not is_satisfied(prerequisite):
                 unsatisfiable.append((node, prerequisite))
 
+    _order_view_deletes_last(nodes)
     graph = {key: node.depends_on for key, node in nodes.items()}
     try:
         ordered = [nodes[key] for key in _stable_topological_order(graph, nodes)]
@@ -271,6 +289,24 @@ def build_plan(
 
     _reject_clobbering_writes(ordered)
     return Plan(ordered, unsatisfiable)
+
+
+def _order_view_deletes_last(nodes: Dict[ResourceKey, PlanNode]) -> None:
+    """Put the deletion of an Anomalo View after every other write to that view.
+
+    Every action on a table requires the table's view, which puts a created view
+    first. A deleted view has to go last instead: a write after the delete finds
+    no table. The differ emits nothing else for a view it deletes, so this only
+    matters if a later change makes it.
+    """
+    for node in nodes.values():
+        action = node.action
+        if not (isinstance(action, AnomaloViewAction) and action.is_delete):
+            continue
+        for other in nodes.values():
+            if other is not node and other.action.table_ref == action.table_ref:
+                other.depends_on.discard(node.key)
+                node.depends_on.add(other.key)
 
 
 def _reject_clobbering_writes(ordered: List[PlanNode]) -> None:

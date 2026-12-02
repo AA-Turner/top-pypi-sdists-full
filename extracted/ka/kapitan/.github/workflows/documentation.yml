@@ -1,0 +1,75 @@
+---
+name: Build and deploy kapitan.dev from docs
+
+concurrency:
+  group: '${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}'
+  cancel-in-progress: true
+
+on:
+  workflow_dispatch:
+  release:
+    # Publish a versioned docs set (e.g. /0.36/) and move the "latest" alias
+    # on every stable GitHub release. See the "Deploy release docs" step.
+    types: [published]
+  pull_request:
+    paths:
+      - 'docs/**'
+      - '.github/workflows/documentation.yml'
+      - 'mkdocs.yml'
+      - 'CNAME'
+  push:
+    branches:
+      - master
+    paths:
+      - 'docs/**'
+      - '.github/workflows/documentation.yml'
+      - 'mkdocs.yml'
+      - 'CNAME'
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout kapitan recursively
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version-file: pyproject.toml
+      - name: Set up uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - name: Install libraries dependencies
+        run: |
+          uv sync --group docs
+          uv run mike --version
+          uv run mkdocs --version
+
+      - name: Build docs (strict, timeout-guarded)
+        run: make docs_build
+
+      - name: Verify rendering and flag-table generation
+        run: make docs_check
+
+      # On master pushes (and manual dispatch): refresh the rolling "dev" docs.
+      - name: Deploy dev docs
+        if: github.event_name != 'pull_request' && github.event_name != 'release' && github.ref_name == github.event.repository.default_branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GIT_COMMITTER_NAME: mike-mkdocs-bot
+          GIT_COMMITTER_EMAIL: admins@kapicorp
+        run: uv run mike deploy --push dev master
+
+      # On a stable release (tag v0.36.0): publish the docs under the
+      # major.minor version (0.36) and point the "latest" alias at it.
+      - name: Deploy release docs
+        if: github.event_name == 'release'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GIT_COMMITTER_NAME: mike-mkdocs-bot
+          GIT_COMMITTER_EMAIL: admins@kapicorp
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"   # 0.36.0
+          DOCS_VERSION="${VERSION%.*}"     # 0.36
+          uv run mike deploy --push --update-aliases "$DOCS_VERSION" latest

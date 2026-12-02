@@ -17,10 +17,16 @@ Usage::
         ListAccessGrantsPaginator,
         ListAccessProfilesPaginator,
         ListAlertsPaginator,
+        ListAnomaliesPaginator,
         ListDomainAccessGrantsForOrganizationPaginator,
         ListDomainsPaginator,
+        ListExperimentRunsPaginator,
+        ListExperimentsPaginator,
         ListIntegrationsPaginator,
+        ListLookupsPaginator,
+        ListObservationsPaginator,
         ListOmniDashboardsPaginator,
+        ListOmniSlosPaginator,
         ListSpacesForOrganizationPaginator,
         ListSpacesPaginator,
         ListTelemetryFieldsPaginator,
@@ -37,10 +43,16 @@ Usage::
     list_access_grants_paginator: ListAccessGrantsPaginator = client.get_paginator("list_access_grants")
     list_access_profiles_paginator: ListAccessProfilesPaginator = client.get_paginator("list_access_profiles")
     list_alerts_paginator: ListAlertsPaginator = client.get_paginator("list_alerts")
+    list_anomalies_paginator: ListAnomaliesPaginator = client.get_paginator("list_anomalies")
     list_domain_access_grants_for_organization_paginator: ListDomainAccessGrantsForOrganizationPaginator = client.get_paginator("list_domain_access_grants_for_organization")
     list_domains_paginator: ListDomainsPaginator = client.get_paginator("list_domains")
+    list_experiment_runs_paginator: ListExperimentRunsPaginator = client.get_paginator("list_experiment_runs")
+    list_experiments_paginator: ListExperimentsPaginator = client.get_paginator("list_experiments")
     list_integrations_paginator: ListIntegrationsPaginator = client.get_paginator("list_integrations")
+    list_lookups_paginator: ListLookupsPaginator = client.get_paginator("list_lookups")
+    list_observations_paginator: ListObservationsPaginator = client.get_paginator("list_observations")
     list_omni_dashboards_paginator: ListOmniDashboardsPaginator = client.get_paginator("list_omni_dashboards")
+    list_omni_slos_paginator: ListOmniSlosPaginator = client.get_paginator("list_omni_slos")
     list_spaces_for_organization_paginator: ListSpacesForOrganizationPaginator = client.get_paginator("list_spaces_for_organization")
     list_spaces_paginator: ListSpacesPaginator = client.get_paginator("list_spaces")
     list_telemetry_fields_paginator: ListTelemetryFieldsPaginator = client.get_paginator("list_telemetry_fields")
@@ -57,10 +69,16 @@ from .paginator import (
     ListAccessGrantsPaginator,
     ListAccessProfilesPaginator,
     ListAlertsPaginator,
+    ListAnomaliesPaginator,
     ListDomainAccessGrantsForOrganizationPaginator,
     ListDomainsPaginator,
+    ListExperimentRunsPaginator,
+    ListExperimentsPaginator,
     ListIntegrationsPaginator,
+    ListLookupsPaginator,
+    ListObservationsPaginator,
     ListOmniDashboardsPaginator,
+    ListOmniSlosPaginator,
     ListSpacesForOrganizationPaginator,
     ListSpacesPaginator,
     ListTelemetryFieldsPaginator,
@@ -79,10 +97,16 @@ __all__ = (
     "ListAccessGrantsPaginator",
     "ListAccessProfilesPaginator",
     "ListAlertsPaginator",
+    "ListAnomaliesPaginator",
     "ListDomainAccessGrantsForOrganizationPaginator",
     "ListDomainsPaginator",
+    "ListExperimentRunsPaginator",
+    "ListExperimentsPaginator",
     "ListIntegrationsPaginator",
+    "ListLookupsPaginator",
+    "ListObservationsPaginator",
     "ListOmniDashboardsPaginator",
+    "ListOmniSlosPaginator",
     "ListSpacesForOrganizationPaginator",
     "ListSpacesPaginator",
     "ListTelemetryFieldsPaginator",

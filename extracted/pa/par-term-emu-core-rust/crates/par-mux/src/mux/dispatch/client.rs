@@ -1,0 +1,685 @@
+//! Client-facing query and sizing handlers: refresh-client, list-agents,
+//! and client-snapshot.
+
+use super::*;
+use crate::mux::layout::PaneChrome;
+
+/// The client group's router; `route_command` sends only this group's
+/// variants here.
+pub(super) fn route_client_command(ctx: &Ctx<'_>, command: MuxCommand) -> Outcome {
+    match command {
+        MuxCommand::RefreshClient {
+            pane,
+            size,
+            cell_pixels,
+            chrome,
+            graphics,
+            tui,
+        } => cmd_refresh_client(
+            ctx,
+            pane,
+            size,
+            cell_pixels,
+            chrome.unwrap_or_default(),
+            graphics,
+            tui,
+        ),
+        MuxCommand::ListAgents => cmd_list_agents(ctx),
+        MuxCommand::Events { since } => cmd_events(ctx, since),
+        MuxCommand::ClientSnapshot { window } => cmd_client_snapshot(ctx, window),
+        // The socket's connection loop serves pane streams before dispatch
+        // (it owns the queue the stream narrows); a dispatch with no
+        // connection behind it has nothing to stream into.
+        MuxCommand::PaneStream { control, .. } => Outcome::err(
+            ctx,
+            if control {
+                "control-pane: needs a socket connection"
+            } else {
+                "observe-pane: needs a socket connection"
+            },
+        ),
+        other => unreachable!("route_command sent a non-client command: {other:?}"),
+    }
+}
+
+pub(super) fn cmd_refresh_client(
+    ctx: &Ctx<'_>,
+    pane: Option<Target<PaneId>>,
+    size: Option<(u16, u16)>,
+    cell_pixels: Option<(u16, u16)>,
+    chrome: PaneChrome,
+    graphics: bool,
+    tui: bool,
+) -> Outcome {
+    // `-T`: the connection is the attach TUI until it disconnects. A
+    // dispatch with no connection identity (embedder/test) declares nothing.
+    if tui {
+        if let Some(client_id) = ctx.client_id {
+            ctx.tree.lock().declare_attach_tui(client_id);
+        }
+    }
+    // `-p` is applied first and independently of `-C` and of the target:
+    // the cell size is daemon-wide state every later re-fit reads
+    // (sync_pane_sizes), so a report lands the pixels even when the grid
+    // resize below fails, and a pixels-only report re-fits at the current
+    // grid through the same sync path. This runs before pane resolution so
+    // the attach handshake's target-less report takes effect.
+    if let Some((cell_w, cell_h)) = cell_pixels {
+        ctx.tree.lock().set_client_cell_pixels(cell_w, cell_h);
+    }
+    match (pane, size) {
+        (None, Some(size)) => refresh_newest_window(ctx, size, chrome),
+        // Sizeless and targetless is meaningless (the parser
+        // rejects it), but dispatch stays total: an empty ok.
+        (None, None) => Outcome::ok(ctx, ""),
+        (Some(pane), size) => {
+            let resolved = ctx.tree.lock().resolve_pane_target(pane);
+            let pane = match resolved {
+                Ok(id) => id,
+                Err(err) => return Outcome::err(ctx, &err.to_string()),
+            };
+            match size {
+                Some(size) => refresh_pane_window(ctx, pane, size, chrome),
+                None => replay_pane_screen(ctx, pane, graphics),
+            }
+        }
+    }
+}
+
+/// The target-less size-report form (the attach handshake's shape):
+/// never a replay — replay is what the -t form exists for, and resyncing
+/// a pane the client never named would push it screen bytes of the wrong
+/// pane. `-C` records the report as the connection's sizing contribution
+/// against the window it displays (the bare form's documented stand-in:
+/// the newest session's active window) and re-fits that window to the
+/// smallest-attached-client minimum.
+fn refresh_newest_window(ctx: &Ctx<'_>, size: (u16, u16), chrome: PaneChrome) -> Outcome {
+    let outcome: Result<(WindowId, Vec<WindowId>), String> = {
+        let mut guard = ctx.tree.lock();
+        // Newest = highest id (ids are monotonic). The map has no
+        // insertion order, so this is the deterministic spelling of bare
+        // new-window's documented stand-in.
+        match guard.sessions().into_iter().max() {
+            Some(session) => {
+                let window = guard
+                    .session(session)
+                    .and_then(|s| s.windows.get(s.active).copied());
+                match window {
+                    Some(window_id) => apply_size_report(
+                        ctx,
+                        &mut guard,
+                        window_id,
+                        size,
+                        chrome,
+                        crate::mux::tree::FocusSource::Fallback,
+                    )
+                    .map(|resized| (window_id, resized))
+                    .map_err(|err| err.to_string()),
+                    None => Err(format!("no such session: {session}")),
+                }
+            }
+            None => Err("no sessions exist to size".to_string()),
+        }
+    };
+    match outcome {
+        Ok((window_id, resized)) => size_report_outcome(ctx, window_id, resized),
+        Err(err) => Outcome::err(ctx, &err),
+    }
+}
+
+/// The window-size policy's input: a client's renderer reports its grid
+/// against one of the window's panes; the report is recorded as that
+/// connection's sizing contribution and the window re-fits to the
+/// smallest-attached-client minimum. Every pane terminal re-fits to the
+/// re-divided geometry (less the declared `-I` chrome) — followed by a
+/// %layout-change so clients re-render (the seed path requires one even
+/// when the minimum did not move the grid).
+fn refresh_pane_window(
+    ctx: &Ctx<'_>,
+    pane: PaneId,
+    size: (u16, u16),
+    chrome: PaneChrome,
+) -> Outcome {
+    let outcome = {
+        let mut guard = ctx.tree.lock();
+        match guard.window_of_pane(pane) {
+            Some(window_id) => apply_size_report(
+                ctx,
+                &mut guard,
+                window_id,
+                size,
+                chrome,
+                crate::mux::tree::FocusSource::Report,
+            )
+            .map(|resized| (window_id, resized)),
+            None => Err(MuxError::NoSuchPane(pane)),
+        }
+    };
+    match outcome {
+        Ok((window_id, resized)) => size_report_outcome(ctx, window_id, resized),
+        Err(err) => Outcome::err(ctx, &err.to_string()),
+    }
+}
+
+/// Resync (D5.4): replay the pane's state as the screen-restore
+/// encoder's byte stream so a reattached client's emulator reproduces it
+/// exactly — the main screen's scrollback first (a reattached pane can
+/// scroll back), alt-screen selection (a TUI replays its TUI screen),
+/// then the styled content with absolute row addressing (`\x1b[R;1H`; a
+/// `\n`-joined reply staircases: LF preserves the column), attributes via
+/// SGR (a plain reply loses every color), trailing background-styled
+/// cells (plain text trims them), and finally the cursor
+/// position/visibility/style and the input modes a full-screen app's next
+/// %output deltas assume.
+fn replay_pane_screen(ctx: &Ctx<'_>, pane: PaneId, graphics: bool) -> Outcome {
+    let guard = ctx.tree.lock();
+    match guard.pane(pane) {
+        Some(target) => {
+            let terminal = target.terminal();
+            let terminal = terminal.read();
+            // The export-time apply stamp rides the closing line's flags,
+            // not the body: the body is the seed byte stream (card
+            // 01a205ba). Sample it under the same read guard as the seed:
+            // an unapplied `%output` chunk's stamp will be higher.
+            Outcome::ok_flags(
+                ctx,
+                &replay_reply_body(&terminal, graphics),
+                &replay_reply_flags(&terminal, target.apply_generation()),
+            )
+        }
+        None => Outcome::err(ctx, &format!("no such pane: {pane}")),
+    }
+}
+
+/// The closing line's flag space of a pane replay reply: the export-time
+/// apply stamp `gen=<N>`, the client's replay fence (card 01a205ba), and
+/// `reflow=1` when the pane's terminal resizes the xterm.js way (ENH-045).
+/// A client that mirrors the pane's bytes reads the second token to resize
+/// its own terminal the same way (card 01a22d75): a refit replays no pane
+/// that is already on screen, so a mirror left on the default reflow sits
+/// one row off this grid after every change to the pane's row count. Read
+/// under the same guard as the body.
+pub(crate) fn replay_reply_flags(
+    terminal: &par_term_emu_core::terminal::Terminal,
+    generation: u64,
+) -> String {
+    let mut flags = format!("1 gen={generation}");
+    if terminal.xterm_resize() {
+        flags.push_str(" reflow=1");
+    }
+    flags
+}
+
+/// The streaming `Connected.graphics` replay caps the seed section
+/// mirrors (src/streaming/session.rs): the mirror re-applies its own
+/// authoritative caps at ingest, these bound the transfer.
+const SEED_GRAPHICS_MAX_FRAMES: usize = 24;
+const SEED_GRAPHICS_MAX_BYTES: usize = 8 * 1024 * 1024;
+
+/// Marker lines framing the seed's graphics section. Reply-block bodies
+/// are inert on the wire (only `%begin`/`%end` frame them), but a pane
+/// can print any text, so the mirror splits on the LAST begin marker.
+const GRAPHICS_SEED_BEGIN: &str = "%graphics-begin";
+const GRAPHICS_SEED_END: &str = "%graphics-end";
+
+/// The pane's graphics placements as the seed's `%gfx` section: newest
+/// first, bounded like the streaming connect replay (frame count,
+/// aggregate bytes, per-frame payload), `None` when the walk yields
+/// nothing so a pane without graphics seeds byte-identical to before.
+/// One line per placement: `%gfx <id> <col> <row> <width> <height>
+/// <base64-rgba>` — the shape `apply_inline_image` ingests, so a mirror
+/// reconstructs every placement without re-decoding an image format.
+pub(crate) fn replay_reply_body(
+    terminal: &par_term_emu_core::terminal::Terminal,
+    graphics: bool,
+) -> String {
+    let mut seed = terminal.export_screen_restore_sequence();
+    if graphics {
+        if let Some(section) = graphics_seed_section(terminal) {
+            seed.push('\n');
+            seed.push_str(&section);
+        }
+    }
+    seed
+}
+
+fn graphics_seed_section(terminal: &par_term_emu_core::terminal::Terminal) -> Option<String> {
+    use base64::Engine as _;
+    let store = terminal.all_graphics();
+    if store.is_empty() {
+        return None;
+    }
+    let mut lines: Vec<String> = Vec::new();
+    let mut aggregate = 0usize;
+    for graphic in store.iter().rev() {
+        if lines.len() >= SEED_GRAPHICS_MAX_FRAMES
+            || aggregate + graphic.pixels.len() > SEED_GRAPHICS_MAX_BYTES
+        {
+            break;
+        }
+        if graphic.pixels.len() > SEED_GRAPHICS_MAX_BYTES {
+            continue;
+        }
+        aggregate += graphic.pixels.len();
+        lines.push(format!(
+            "%gfx {} {} {} {} {} {}",
+            graphic.id,
+            graphic.position.0,
+            graphic.position.1,
+            graphic.width,
+            graphic.height,
+            base64::engine::general_purpose::STANDARD.encode(graphic.pixels.as_ref()),
+        ));
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let mut section = String::from(GRAPHICS_SEED_BEGIN);
+    for line in lines {
+        section.push('\n');
+        section.push_str(&line);
+    }
+    section.push('\n');
+    section.push_str(GRAPHICS_SEED_END);
+    Some(section)
+}
+
+/// The issuing connection selected `window` for itself (`select-window`,
+/// `switch-client -t`, `select-workspace`): its seen focus lands there
+/// and holds against size reports still in flight for the window it
+/// left. Embedder/test dispatch has no connection and pins nothing.
+pub(super) fn pin_issuer_focus(ctx: &Ctx<'_>, guard: &mut MuxTree, window: WindowId) {
+    if let Some(client_id) = ctx.client_id {
+        guard.set_client_focus(client_id, window, crate::mux::tree::FocusSource::Selection);
+    }
+}
+
+/// Record a `-C` size report against `window_id` — the connection's
+/// sizing contribution, or the legacy direct resize when dispatch has no
+/// connection identity (embedder/test dispatch) — and return every
+/// window the re-fit moved.
+fn apply_size_report(
+    ctx: &Ctx<'_>,
+    guard: &mut MuxTree,
+    window_id: WindowId,
+    (cols, rows): (u16, u16),
+    chrome: PaneChrome,
+    focus: crate::mux::tree::FocusSource,
+) -> Result<Vec<WindowId>, MuxError> {
+    match ctx.client_id {
+        Some(client_id) => {
+            guard.set_client_focus(client_id, window_id, focus);
+            Ok(guard.set_client_view(client_id, window_id, cols, rows, chrome))
+        }
+        None => guard
+            .resize_window_with_chrome(window_id, cols, rows, chrome)
+            .map(|()| vec![window_id]),
+    }
+}
+
+/// The ok reply for a size report: the reported window's
+/// `%layout-change` first, then every other window the re-fit moved.
+/// A report that did not move its window (a viewer larger than the
+/// window's minimum, or a repeat) broadcasts nothing for it — but the
+/// reporter still needs the geometry: a client that just switched windows
+/// learns the layout from its own re-seed report, so the window's
+/// `%layout-change` goes to the issuer alone. Broadcasting it woke every
+/// other client into a re-seed and re-report, and two differently-sized
+/// clients flip-flopped (the manual-pass htop sort-panel oscillation).
+fn size_report_outcome(ctx: &Ctx<'_>, window_id: WindowId, resized: Vec<WindowId>) -> Outcome {
+    if !resized.contains(&window_id) {
+        let notification = {
+            let guard = ctx.tree.lock();
+            layout_change_notification(&guard, window_id)
+        };
+        let outcome = match notification {
+            Some(notification) => Outcome::ok(ctx, "").telling_issuer(notification),
+            None => Outcome::ok(ctx, ""),
+        };
+        return resized
+            .into_iter()
+            .fold(outcome, |outcome, extra| outcome.with_layout(extra));
+    }
+    resized
+        .into_iter()
+        .filter(|extra| *extra != window_id)
+        .fold(
+            Outcome::ok(ctx, "").with_layout(window_id),
+            |outcome, extra| outcome.with_layout(extra),
+        )
+}
+
+/// How long a `working` agent's silence — no pane output AND no accepted
+/// hook report — before the roster derives `stalled=1` for it. The card
+/// bound: a hung tool call is distinguishable from active work within five
+/// minutes.
+/// cap: Milliseconds of no output and no report before a working agent reads stalled.
+const STALLED_AFTER_MS: u64 = 5 * 60 * 1000;
+
+/// Build one roster row: pane, agent, state, source, then zero or more
+/// whitespace-free `key=value` tokens — `reason=<base64>` (blocked
+/// reason), `telemetry=<base64>`, `host_telemetry=<base64>`, and
+/// `ws=<id>` (the owning workspace, `+N` — the side panel's grouping
+/// key), then the activity tokens: `last_activity_at=<epoch-ms>` (the
+/// later of the last processed pane output and the last accepted hook
+/// report; absent when the pane never showed either),
+/// `last_report_at=<epoch-ms>` (absent until a hook report),
+/// `last_input_at=<epoch-ms>` (absent until a client sends a keystroke
+/// or paste — the send-keys/paste-buffer stamp, separate from the hook
+/// clock), and
+/// `stalled=1` when the state is `working` with no activity for five
+/// minutes. Every token
+/// after `source` is key=value, so a consumer parses positions 1-4 then
+/// splits each remaining token on its first `=` (ARC-060: a free-text
+/// reason column was ambiguous).
+pub(super) struct RosterTokens<'a> {
+    pub reason: Option<&'a str>,
+    pub telemetry: Option<&'a str>,
+    pub host_telemetry: Option<&'a str>,
+    /// The pane's `last_activity_at` epoch ms (0 = none observed).
+    pub activity_at: u64,
+    /// The pane's `last_report_at` epoch ms (0 = no accepted report yet).
+    pub report_at: u64,
+    /// The pane's `last_input_at` epoch ms (0 = no client-sent input yet).
+    pub input_at: u64,
+}
+
+pub(super) fn roster_row(
+    pane: PaneId,
+    agent: &str,
+    state: &str,
+    source: &str,
+    tokens: RosterTokens<'_>,
+    ws: String,
+) -> crate::mux::ipc::AgentRow {
+    let mut extras = Vec::new();
+    if let Some(reason) = tokens.reason {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(reason.as_bytes());
+        extras.push(("reason".to_string(), encoded));
+    }
+    if let Some(telemetry) = tokens.telemetry {
+        extras.push(("telemetry".to_string(), telemetry.to_string()));
+    }
+    if let Some(host) = tokens.host_telemetry {
+        extras.push(("host_telemetry".to_string(), host.to_string()));
+    }
+    if !ws.is_empty() {
+        extras.push(("ws".to_string(), ws));
+    }
+    if tokens.activity_at > 0 {
+        extras.push((
+            "last_activity_at".to_string(),
+            tokens.activity_at.to_string(),
+        ));
+    }
+    if tokens.report_at > 0 {
+        extras.push(("last_report_at".to_string(), tokens.report_at.to_string()));
+    }
+    if tokens.input_at > 0 {
+        extras.push(("last_input_at".to_string(), tokens.input_at.to_string()));
+    }
+    if state == "working" && tokens.activity_at > 0 {
+        let now = crate::mux::pane::now_epoch_ms();
+        if now.saturating_sub(tokens.activity_at) >= STALLED_AFTER_MS {
+            extras.push(("stalled".to_string(), "1".to_string()));
+        }
+    }
+    crate::mux::ipc::AgentRow {
+        pane: pane.to_string(),
+        agent: agent.to_string(),
+        state: state.to_string(),
+        source: source.to_string(),
+        extras,
+    }
+}
+
+/// `events [--since <seq>]`: the replayable lifecycle ring read. One reply
+/// block, first line `head <seq>` (the highest recorded sequence number, 0
+/// before the first event), then one line per retained event with a
+/// sequence number strictly greater than `since`, in sequence order:
+/// `<seq> <epoch-ms> <wire-line>` — the wire line exactly as a live client
+/// would have received it on the push stream. Eviction past the ring
+/// capacity shows up as holes in the sequence numbers, never renumbering.
+pub(super) fn cmd_events(ctx: &Ctx<'_>, since: Option<u64>) -> Outcome {
+    let guard = ctx.tree.lock();
+    let mut body = format!("head {}", guard.events.head());
+    for event in guard.events.since(since.unwrap_or(0)) {
+        body.push_str(&format!("\n{} {} {}", event.seq, event.at_ms, event.line));
+    }
+    Outcome::ok(ctx, &body)
+}
+
+pub(super) fn cmd_list_agents(ctx: &Ctx<'_>) -> Outcome {
+    // Wire contract: list-agents is the roster — one line per pane a
+    // hook has CLAIMED or a pattern has MATCHED, `%N <agent> <state>
+    // <source>` with source `hook` or `scrape` (T5.4 + the scrape
+    // tier's provenance rule: a consumer must tell a claim from a
+    // guess), then zero or more whitespace-free `key=value` tokens:
+    // `reason=<base64>` (the blocked reason, standard base64 of the
+    // whitespace-collapsed message), `telemetry=<base64>` /
+    // `host_telemetry=<base64>` (fresh samples only), and the
+    // activity/presence timestamps (`last_activity_at`, `last_report_at`,
+    // `last_input_at` — the client-keystroke stamp, separate from the
+    // hook clock). Every token
+    // after `source` is key=value, so a consumer parses positions 1-4
+    // then splits each remaining token on its first `=` — a free-text
+    // reason column after `source` was ambiguous (ARC-060: a reason
+    // reading `hook` or containing `telemetry=` defeated positional
+    // parsers). Panes without state are absent outright: `unknown`
+    // means no hook ever reported and no rule ever matched, never
+    // "idle" (the Phase 5 ruling). Fixed shape, no -F — the T4.E
+    // decision.
+    let guard = ctx.tree.lock();
+    Outcome::ok(ctx, &roster_rows(&guard).join("\n"))
+}
+
+/// The roster rows `list-agents` replies with, `%N <entry>` each, sorted
+/// by pane id. Shared with `client-snapshot`'s `agent` rows (ENH-043).
+pub(super) fn roster_rows(guard: &MuxTree) -> Vec<String> {
+    let mut roster: Vec<(PaneId, crate::mux::ipc::AgentRow)> = guard
+        .sessions()
+        .iter()
+        .filter_map(|sid| {
+            let session = guard.session(*sid)?;
+            // The pane's owning workspace (`ws=` extra on every row):
+            // the side panel's grouping key.
+            let ws = guard
+                .session_workspace
+                .get(sid)
+                .map(ToString::to_string)
+                .unwrap_or_default();
+            let inner: Vec<(PaneId, crate::mux::ipc::AgentRow)> = session
+                .windows
+                .iter()
+                .filter_map(|w| guard.window(*w).map(|win| (*w, win)))
+                .flat_map(|(w, win)| win.panes().into_iter().map(move |p| (p, w)))
+                .filter_map(|(p, w)| {
+                    let pane = guard.pane(p)?;
+                    let state = pane.metadata().get("agent_state")?;
+                    let agent = pane.metadata().get("agent")?;
+                    let source = pane
+                        .metadata()
+                        .get("agent_state_source")
+                        .map(String::as_str)
+                        .unwrap_or("hook");
+                    // The blocked reason rides as one whitespace-free
+                    // `reason=<base64>` token (same standard engine as the
+                    // telemetry tokens). Absent message, no token.
+                    let reason = pane.metadata().get("agent_message").map(String::as_str);
+                    // Fresh telemetry rides as one final whitespace-free token
+                    // (base64 of the canonical JSON — string values carry
+                    // spaces). Stale or absent telemetry adds nothing, so a
+                    // pane without it keeps the exact pre-telemetry row. The
+                    // host probe's sibling token follows the same rule, aged
+                    // per field — and neither ever triggers a probe: the roster
+                    // reads only what the cadence thread already wrote.
+                    let telemetry = crate::mux::hooks::fresh_telemetry_b64(pane.telemetry.as_ref());
+                    let host = crate::mux::host_probe::fresh_host_telemetry_b64(
+                        pane.host_telemetry.as_ref(),
+                    );
+                    let mut row = roster_row(
+                        p,
+                        agent,
+                        state,
+                        source,
+                        RosterTokens {
+                            reason,
+                            telemetry,
+                            host_telemetry: host.as_deref(),
+                            activity_at: pane.last_activity_at(),
+                            report_at: pane.last_report_at(),
+                            input_at: pane.last_client_input_at(),
+                        },
+                        ws.clone(),
+                    );
+                    // The owning session and window (`session=`/`win=`
+                    // extras): the session strip's and the tabs' agent dots
+                    // scope a roster row to its entry. Additive tokens — a
+                    // client that never reads them parses the row fine.
+                    row.extras.push(("session".to_string(), sid.to_string()));
+                    row.extras.push(("win".to_string(), w.to_string()));
+                    Some((p, row))
+                })
+                .collect::<Vec<_>>();
+            Some(inner)
+        })
+        .flatten()
+        .collect();
+    roster.sort_by_key(|(pane, _)| *pane);
+    roster.iter().map(|(_, row)| row.to_string()).collect()
+}
+
+/// `client-snapshot -t <window>` (ENH-043): the attach client's whole
+/// status read in one reply, taken under one tree lock so it is
+/// consistent. Wire contract, one row per line, first word the kind:
+///
+/// ```text
+/// snapshot 1
+/// workspace +W <*|-> <name>
+/// session $N <*|-> +W <name>
+/// restored <secs-since-boot-restore>
+/// window @N <*|-> <name>
+/// pane %N [<title>]
+/// agent %N <agent> <state> <source> [key=value…]
+/// worktree +W <repo|worktree> <+P|-> <branch|-> <checkout>
+/// git +W <branch> <ahead|-> <behind|->
+/// ```
+///
+/// `workspace` rows in id order (`*` = the daemon's active workspace);
+/// `session` rows in `list-sessions` order (`*` = the session owning the
+/// window); a `restored` row names the boot restore's age in seconds and
+/// is present only on a daemon whose tree came from a restart's restore;
+/// `window` rows are the owner's windows (`*` = its active
+/// window); `pane` rows follow `Window::panes()` with every `\r`/`\n` in
+/// the title turned into a space; `agent` rows are exactly the
+/// `list-agents` rows; `worktree` rows are exactly the `list-worktrees`
+/// rows (the side panel's grouping); the `git` row is the displayed
+/// session's workspace's git badge — the active pane's live cwd, else
+/// the workspace's launch folder, served from the refresher thread's
+/// cache alone (a reply path never spawns git); absent until the
+/// refresher's first tick on the workspace, for a detached HEAD, a
+/// non-repo, or when `[client] git-status` is off. Additive rule: clients ignore unknown row kinds and
+/// trailing `key=value` tokens; a positional change bumps the version.
+pub(super) fn cmd_client_snapshot(ctx: &Ctx<'_>, window: Target<WindowId>) -> Outcome {
+    let guard = ctx.tree.lock();
+    let window_id = match guard.resolve_window_target(window) {
+        Ok(id) => id,
+        Err(err) => return Outcome::err(ctx, &err.to_string()),
+    };
+    let Some(shown) = guard.window(window_id) else {
+        return Outcome::err(ctx, &MuxError::NoSuchWindow(window_id).to_string());
+    };
+    let Some(owner) = guard.session_of_window(window_id) else {
+        return Outcome::err(ctx, &format!("no session owns {window_id}"));
+    };
+    let mut lines = vec!["snapshot 1".to_string()];
+    let active_workspace = guard.active_workspace();
+    let mut workspaces = guard.workspaces();
+    workspaces.sort();
+    // Per-workspace git sources, resolved under the lock: each
+    // workspace's active session's active pane's live cwd, else its
+    // worktree checkout (the shared chain the refresher tick runs).
+    let git_sources = crate::mux::git_status::badge_sources(&guard);
+    for ws in workspaces.iter().filter_map(|id| guard.workspace(*id)) {
+        let marker = if Some(ws.id) == active_workspace {
+            '*'
+        } else {
+            '-'
+        };
+        lines.push(format!("workspace {} {marker} {}", ws.id, ws.name));
+    }
+    for ws in workspaces.iter().filter_map(|id| guard.workspace(*id)) {
+        for session in ws.sessions.iter().filter_map(|id| guard.session(*id)) {
+            let marker = if session.id == owner { '*' } else { '-' };
+            lines.push(format!(
+                "session {} {marker} {} {}",
+                session.id, ws.id, session.name
+            ));
+        }
+    }
+    // The boot-restore marker: present only on a daemon whose tree came
+    // from a restart's restore, carrying its age in seconds. The client
+    // decides freshness; the additive rule keeps older clients parsing.
+    if let Some(age) = guard.restored_age_secs() {
+        lines.push(format!("restored {age}"));
+    }
+    if let Some(session) = guard.session(owner) {
+        lines.extend(
+            super::windows::session_window_rows(&guard, session)
+                .into_iter()
+                .map(|row| format!("window {row}")),
+        );
+    }
+    for pane_id in shown.panes() {
+        let title = guard
+            .pane(pane_id)
+            .map(|pane| pane.effective_title().replace(['\r', '\n'], " "))
+            .unwrap_or_default();
+        if title.is_empty() {
+            lines.push(format!("pane {pane_id}"));
+        } else {
+            lines.push(format!("pane {pane_id} {title}"));
+        }
+    }
+    lines.extend(
+        roster_rows(&guard)
+            .into_iter()
+            .map(|row| format!("agent {row}")),
+    );
+    lines.extend(
+        super::worktrees::worktree_rows(&guard)
+            .into_iter()
+            .map(|row| format!("worktree {row}")),
+    );
+    drop(guard);
+    // The git rows serve from the badge cache ALONE — the refresher
+    // thread runs the bounded `git status` reads off every reply path
+    // (the freeze contract), so a snapshot costs a map read per
+    // workspace. The chain is per workspace, id order: the workspace's
+    // active pane's live cwd, else its launch folder (its worktree
+    // checkout). A workspace the refresher has not ticked on yet serves
+    // no row until the next one.
+    let git_enabled = ctx
+        .config
+        .map(|config| config.lock().git_status)
+        .unwrap_or(true);
+    if git_enabled {
+        for (ws, cwd, launch) in &git_sources {
+            if let Some(badge) = crate::mux::git_status::cached(crate::mux::git_status::badge_dir(
+                cwd.as_deref(),
+                launch.as_deref(),
+            )) {
+                lines.push(format!(
+                    "git {}",
+                    crate::mux::ipc::GitStatusRow {
+                        id: ws.to_string(),
+                        branch: badge.branch,
+                        ahead: badge.ahead,
+                        behind: badge.behind,
+                    }
+                ));
+            }
+        }
+    }
+    Outcome::ok(ctx, &lines.join("\n"))
+}

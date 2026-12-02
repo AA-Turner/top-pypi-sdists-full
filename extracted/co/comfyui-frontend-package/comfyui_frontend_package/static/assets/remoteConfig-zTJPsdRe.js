@@ -1,0 +1,1 @@
+import{s as e}from"./remoteConfig-CrgorBoc.js";export{e as remoteConfigState};

@@ -38,6 +38,7 @@ from .constants import (
     VIEW_WRITE_TOOL_NAME,
     WRITE_TOOL_NAME,
     ZERO_CREATE_TOOL_NAME,
+    ZERO_DELETE_TOOL_NAME,
 )
 from .docs_search import DocsSearch
 from .error_classification import (
@@ -207,14 +208,19 @@ class Operator:
         """The exposed tools, with the MCP Apps view tools when ``apps``."""
         return [public.tool for public in self._tools(apps).values()]
 
-    def has_public_tool(self, name: str, *, apps: bool = False) -> bool:
-        return name in self._tools(apps)
+    def has_public_tool(self, name: str) -> bool:
+        """Whether ``name`` is a tool this server runs. The view tools are
+        among them for every client: a view's own calls reach the server
+        through its host."""
+        return name in self._tools(apps=True)
 
     def approval(self, name: str, arguments: dict[str, Any]) -> str | None:
         """What to ask the user before this public call runs, when it is a write
         that needs their approval. ``None`` for any other call, and for a write
         the model has not confirmed or explained yet: that is refused first, so
         the user is never asked about a call that will not run."""
+        if name == ZERO_DELETE_TOOL_NAME and self._zero is not None:
+            return self._zero.approval()
         if name != WRITE_TOOL_NAME:
             return None
         tool_name = arguments.get("tool_name", arguments.get("toolName"))
@@ -518,15 +524,13 @@ class Operator:
             )
         ]
 
-    def read_resource(
-        self, uri: str, *, apps: bool = False
-    ) -> list[ReadResourceContents]:
+    def read_resource(self, uri: str) -> list[ReadResourceContents]:
         parsed = urlparse(uri)
 
         if uri == CATALOG_URI:
             return [ReadResourceContents(self._cached_catalog_json, "application/json")]
 
-        if apps and view_resource.serves(uri):
+        if view_resource.serves(uri):
             return [view_resource.read()]
 
         if (
@@ -661,7 +665,11 @@ class Operator:
     ) -> list[ToolContent]:
         tool_name = raw_arguments.get("tool_name", raw_arguments.get("toolName"))
         content = self._run_hidden_tool(raw_arguments, write)
-        return self._preview_or_store_result(str(tool_name), content)
+        content = self._preview_or_store_result(str(tool_name), content)
+        warning = self._zero.warning() if self._zero is not None else None
+        if warning:
+            content = [*content, types.TextContent(type="text", text=warning)]
+        return content
 
     def _run_view_tool(
         self, raw_arguments: dict[str, Any], write: bool
@@ -742,15 +750,22 @@ class Operator:
             raw_arguments.get("reveal_secrets", raw_arguments.get("revealSecrets"))
         )
         arguments_object = _normalize_arguments(raw_arguments)
-        return self._execute_tool(
-            tool_name,
-            arguments_object,
-            project_id,
-            organization_id,
-            environment_id or None,
-            reason,
-            reveal,
-        )
+        try:
+            return self._execute_tool(
+                tool_name,
+                arguments_object,
+                project_id,
+                organization_id,
+                environment_id or None,
+                reason,
+                reveal,
+            )
+        except RuntimeError as exc:
+            # A Zero project that ran out or is gone: say what to do instead.
+            explained = self._zero.explain(exc.__cause__) if self._zero else None
+            if explained:
+                raise RuntimeError(explained) from exc
+            raise
 
     def _preview_or_store_result(
         self, tool_name: str, content: list[ToolContent]

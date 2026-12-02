@@ -1,14 +1,21 @@
-"""SampleReadsMixin, Client's methods: the RL sample store's reads (list, show, compare, stats, capture,
+"""SampleReadsMixin, Client's methods: the RL sample store's reads (branches, one branch, compare, stats, capture,
 weights, tasks, logs, tokens, best checkpoint), each a dict as the route answers it, and SamplesResource
-(client.samples), the same reads as the contract's models (twin: app/runs/samples)."""
+(client.samples), the same reads as the contract's models (twin: app/runs/samples). A branch is one stored sample;
+the old `*sample*` names stay one release (`client/renamed.py`)."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from ...resource import Resource
+from ...renamed import make_renamed
+
+#: What a scored rollout with no pass/fail says to do (H3): a mark for new runs, an edit for this one.
+NO_PASS_FAIL_FIX = ("no check and no pass mark: `PROBE_PASS_MARK` for new runs; "
+                    '`probe run edit RUN set_pass_mark --mark X --reason "…"` for this one (`--yes` applies)')
 
 if TYPE_CHECKING:
     from .....generated.samples import (
@@ -25,6 +32,8 @@ if TYPE_CHECKING:
         TaskList,
         WeightList,
     )
+    from .....generated.samples.episodes import BranchTurns
+    from .....generated.samples.failures import RolloutVerdict, StepFailures
 
 
 def _build_query(**values: Any) -> dict[str, Any]:
@@ -78,10 +87,27 @@ def _quote(value: str) -> str:
     return quote(str(value), safe="")
 
 
+def add_pass_fail_fix(verdict: dict) -> dict:
+    """A verdict as the server sent it, with `next`: the fix (H3), only when the server says no check and no mark
+    judged it (`verdict_source` `none`, `pass_mark` None) and it holds a finite, graded reward (grade status graded
+    or absent; an errored one too: the rule judges a valid reward whatever broke). An older server that sends no
+    `verdict_source` gets no fix: never guessed."""
+    from .....generated.samples.episodes import VerdictSource
+    from .....generated.samples.evidence.evidence import GradeStatus
+
+    reward = verdict.get("reward")
+    is_scored = isinstance(reward, (int, float)) and not isinstance(reward, bool) and math.isfinite(reward)
+    is_graded = verdict.get("grade_status") in (None, GradeStatus.GRADED)
+    if (verdict.get("verdict_source") == VerdictSource.NONE and verdict.get("pass_mark") is None and is_scored
+            and is_graded):
+        verdict.setdefault("next", NO_PASS_FAIL_FIX)
+    return verdict
+
+
 class SampleReadsMixin:
     """Part of Client: its methods run with `self` the Client; compose() folds them into Client."""
 
-    def list_samples(
+    def list_branches(
         self,
         run_id: str,
         *,
@@ -100,7 +126,7 @@ class SampleReadsMixin:
         cursor: str | None = None,
         limit: int | None = None,
     ) -> dict:
-        """`GET /v1/runs/{id}/samples`: a page of sample rows (`SampleList`), the response cut to
+        """`GET /v1/runs/{id}/samples`: a page of branch rows (`SampleList`), the response cut to
         4 KiB. ``include``: `dropped`, and `rewound` for the abandoned branch; ``stale_after``: the
         in-flight rows silent this long (`10m`); ``grep``: text in the response, turns or log tail."""
         query = _build_sample_query(
@@ -110,7 +136,7 @@ class SampleReadsMixin:
         )
         return self.transport.get(f"/v1/runs/{_quote(run_id)}/samples", params=query)
 
-    def export_samples(
+    def export_branches(
         self,
         run_id: str,
         *,
@@ -118,29 +144,47 @@ class SampleReadsMixin:
         cursor: str | None = None,
         **filters: Any,
     ) -> dict:
-        """`GET /v1/runs/{id}/samples/export`: a page of the run's samples whole (`SampleExportPage`: `items`,
+        """`GET /v1/runs/{id}/samples/export`: a page of the run's branches whole (`SampleExportPage`: `items`,
         `next_cursor`, `skipped`), up to 100, ``export_format`` `probe` (list rows with complete turns) or `atif`
-        (ATIF trajectories). ``filters`` are `list_samples`'s; the population is the list's. A server older than
+        (ATIF trajectories). ``filters`` are `list_branches`'s; the population is the list's. A server older than
         the route answers 404 (`NotFoundError`)."""
         query = _build_sample_query(cursor=cursor, **filters)
         query["format"] = export_format
         return self.transport.get(f"/v1/runs/{_quote(run_id)}/samples/export", params=query)
 
-    def get_sample_hardware(self, sample_id: str) -> dict:
+    def get_branch_hardware(self, sample_id: str) -> dict:
         return self.transport.get(f"/v1/samples/{_quote(sample_id)}/hardware")
 
-    def get_sample(self, sample_id: str) -> dict:
-        """`GET /v1/samples/{id}`: one merged sample, its text whole (`SampleOut`)."""
+    def get_branch(self, sample_id: str) -> dict:
+        """`GET /v1/samples/{id}`: one merged branch, its text whole (`SampleOut`)."""
         return self.transport.get(f"/v1/samples/{_quote(sample_id)}")
 
     def get_sample_log(self, sample_id: str) -> dict:
         """`GET /v1/samples/{id}/logs`: one sample's full log (`SampleLog`)."""
         return self.transport.get(f"/v1/samples/{_quote(sample_id)}/logs")
 
-    def get_sample_tokens(self, sample_id: str, *, start: int | None = None, end: int | None = None) -> dict:
+    def get_branch_tokens(self, sample_id: str, *, start: int | None = None, end: int | None = None) -> dict:
         """`GET /v1/samples/{id}/tokens`: a slice of its per-token arrays (`SampleTokens`)."""
         query = _build_query(start=start, end=end)
         return self.transport.get(f"/v1/samples/{_quote(sample_id)}/tokens", params=query)
+
+    def get_branch_turns(self, branch_id: str, *, start: int | None = None, end: int | None = None) -> dict:
+        """`GET /v1/samples/{id}/turns`: a window of one branch's turns whole, ``start`` to ``end`` (exclusive, at
+        most 50), with `next_start` (`BranchTurns`); a start past the last turn is 422 (`ValidationError`)."""
+        query = _build_query(start=start, end=end)
+        return self.transport.get(f"/v1/samples/{_quote(branch_id)}/turns", params=query)
+
+    def get_step_failures(self, run_id: str, *, step: int, split: str | None = None) -> dict:
+        """`GET /v1/runs/{id}/samples/failures`: why one step's rollouts failed (`StepFailures`): reasons with counts,
+        the run's top reasons, each task's trend and each failed rollout's reason. ``split``: train (default) or eval."""
+        query = _build_query(step=step, split=split)
+        return self.transport.get(f"/v1/runs/{_quote(run_id)}/samples/failures", params=query)
+
+    def get_branch_verdict(self, branch_id: str) -> dict:
+        """`GET /v1/samples/{id}/verdict`: why the rollout this branch belongs to passed or failed (`RolloutVerdict`);
+        any branch of a multi-branch rollout answers its grade branch's verdict, named by `sample_id`. With no pass/fail
+        on a scored rollout, `next` names the fix (`add_pass_fail_fix`)."""
+        return add_pass_fail_fix(dict(self.transport.get(f"/v1/samples/{_quote(branch_id)}/verdict")))
 
     def compare_samples(
         self,
@@ -211,8 +255,8 @@ class SampleReadsMixin:
         """`GET /v1/runs/{id}/tasks/{task_id}`: what the task is, with its totals (`TaskDetail`)."""
         return self.transport.get(f"/v1/runs/{_quote(run_id)}/tasks/{_quote(task_id)}")
 
-    def list_task_samples(self, run_id: str, task_id: str, *, cursor: str | None = None) -> dict:
-        """`GET /v1/runs/{id}/tasks/{task_id}/samples`: every sample of one task (`SampleList`)."""
+    def list_task_branches(self, run_id: str, task_id: str, *, cursor: str | None = None) -> dict:
+        """`GET /v1/runs/{id}/tasks/{task_id}/samples`: every branch of one task (`SampleList`)."""
         query = _build_query(cursor=cursor)
         return self.transport.get(f"/v1/runs/{_quote(run_id)}/tasks/{_quote(task_id)}/samples", params=query)
 
@@ -235,6 +279,14 @@ class SampleReadsMixin:
         query = _build_query(metric=metric, mode=mode, from_evals=is_from_evals or None)
         return self.transport.get(f"/v1/runs/{_quote(run_id)}/checkpoints/best", params=query)
 
+    # The old names, one release (RL agent reads PR1): each warns.
+    list_samples = make_renamed(list_branches, "list_samples")
+    export_samples = make_renamed(export_branches, "export_samples")
+    get_sample_hardware = make_renamed(get_branch_hardware, "get_sample_hardware")
+    get_sample = make_renamed(get_branch, "get_sample")
+    get_sample_tokens = make_renamed(get_branch_tokens, "get_sample_tokens")
+    list_task_samples = make_renamed(list_task_branches, "list_task_samples")
+
 
 class SamplesResource(Resource):
     """`client.samples`: the sample reads as the contract's models (`probe.generated.samples`)."""
@@ -243,22 +295,22 @@ class SamplesResource(Resource):
         """Recorded serving GPU observations for exactly this sample."""
         from probe.generated.samples.hardware import SampleHardware
 
-        return self._to_model(SampleHardware, self._client.get_sample_hardware(sample_id))
+        return self._to_model(SampleHardware, self._client.get_branch_hardware(sample_id))
 
     __slots__ = ()
 
     def list(self, run_id: str, **filters: Any) -> "SampleList":
-        """A page of a run's samples (`Client.list_samples`)."""
-        return self._to_model(_get_contract().SampleList, self._client.list_samples(run_id, **filters))
+        """A page of a run's branches (`Client.list_branches`)."""
+        return self._to_model(_get_contract().SampleList, self._client.list_branches(run_id, **filters))
 
     def get(self, sample_id: str) -> "SampleOut":
-        return self._to_model(_get_contract().SampleOut, self._client.get_sample(sample_id))
+        return self._to_model(_get_contract().SampleOut, self._client.get_branch(sample_id))
 
     def get_log(self, sample_id: str) -> "SampleLog":
         return self._to_model(_get_contract().SampleLog, self._client.get_sample_log(sample_id))
 
     def get_tokens(self, sample_id: str, *, start: int | None = None, end: int | None = None) -> "SampleTokens":
-        return self._to_model(_get_contract().SampleTokens, self._client.get_sample_tokens(sample_id, start=start, end=end))
+        return self._to_model(_get_contract().SampleTokens, self._client.get_branch_tokens(sample_id, start=start, end=end))
 
     def compare(self, task_id: str, at: Iterable[str], **options: Any) -> "SampleCompare":
         return self._to_model(_get_contract().SampleCompare, self._client.compare_samples(task_id, at, **options))
@@ -278,11 +330,31 @@ class SamplesResource(Resource):
     def get_task(self, run_id: str, task_id: str) -> "TaskDetail":
         return self._to_model(_get_contract().TaskDetail, self._client.get_sample_task(run_id, task_id))
 
-    def list_task_samples(self, run_id: str, task_id: str, *, cursor: str | None = None) -> "SampleList":
-        return self._to_model(_get_contract().SampleList, self._client.list_task_samples(run_id, task_id, cursor=cursor))
+    def list_task_branches(self, run_id: str, task_id: str, *, cursor: str | None = None) -> "SampleList":
+        return self._to_model(_get_contract().SampleList, self._client.list_task_branches(run_id, task_id, cursor=cursor))
 
     def get_task_curve(self, run_id: str, task_id: str, **options: Any) -> "TaskCurve":
         return self._to_model(_get_contract().TaskCurve, self._client.get_task_curve(run_id, task_id, **options))
 
+    def get_branch_turns(self, branch_id: str, *, start: int | None = None, end: int | None = None) -> "BranchTurns":
+        """A window of one branch's turns (`Client.get_branch_turns`)."""
+        from probe.generated.samples.episodes import BranchTurns
+
+        return self._to_model(BranchTurns, self._client.get_branch_turns(branch_id, start=start, end=end))
+
+    def get_step_failures(self, run_id: str, *, step: int, split: str | None = None) -> "StepFailures":
+        """Why one step's rollouts failed (`Client.get_step_failures`)."""
+        from probe.generated.samples.failures import StepFailures
+
+        return self._to_model(StepFailures, self._client.get_step_failures(run_id, step=step, split=split))
+
+    def get_branch_verdict(self, branch_id: str) -> "RolloutVerdict":
+        """The verdict of the rollout a branch belongs to (`Client.get_branch_verdict`)."""
+        from probe.generated.samples.failures import RolloutVerdict
+
+        return self._to_model(RolloutVerdict, self._client.get_branch_verdict(branch_id))
+
     def get_best_checkpoint(self, run_id: str, metric: str, **options: Any) -> "BestCheckpoint":
         return self._to_model(_get_contract().BestCheckpoint, self._client.get_best_checkpoint(run_id, metric, **options))
+
+    list_task_samples = make_renamed(list_task_branches, "list_task_samples")

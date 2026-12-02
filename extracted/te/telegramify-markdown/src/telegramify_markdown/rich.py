@@ -291,6 +291,7 @@ class _RichHtmlWalker:
             self._leave_block()
         elif isinstance(tag, dict):
             if "Heading" in tag:
+                self._close_inlines()
                 level = self._heading_level(tag["Heading"])
                 self._emit(f"</h{level}>")
                 self._leave_block()
@@ -444,6 +445,7 @@ class _RichHtmlWalker:
         self._table_rows = []
 
     def _on_end_table_cell(self) -> None:
+        self._close_inlines()
         content = "".join(self._cell_parts)
         self._current_row.append((content, self._in_table_head))
         self._cell_parts = []
@@ -503,6 +505,13 @@ class _RichHtmlWalker:
         if closer:
             self._write_inline(closer)
 
+    def _close_inlines(self) -> None:
+        # Inline tags never outlive their leaf block. Parser events stay
+        # balanced on their own, but a spoiler is raw inline HTML whose
+        # ``||`` pair may straddle two blocks.
+        while self._inline_closers:
+            self._close_inline()
+
     def _write_inline(self, value: str) -> None:
         self._open_paragraph_if_pending()
         self._emit(value)
@@ -520,6 +529,7 @@ class _RichHtmlWalker:
         self._pending_paragraph = False
 
     def _close_paragraph(self) -> None:
+        self._close_inlines()
         self._pending_paragraph = False
         if self._paragraph_open:
             self._parts.append("</p>")
@@ -961,6 +971,9 @@ def _split_oversized_block(
     if pre is not None:
         open_tag, content, close_tag = pre
         budget = byte_limit - len((open_tag + close_tag).encode("utf-8"))
+        if budget <= 0:
+            # A long info string can leave no room for code text.
+            return []
         return [
             _make_block(open_tag + _escape_text(part) + close_tag)
             for part in _split_text_by_escaped_utf8_bytes(
@@ -1113,8 +1126,15 @@ def _extract_wrapped_text(html_text: str, tag: str) -> str | None:
     return None
 
 
+# A code block with a language and one without are matched separately: a single
+# pattern with a greedy body and an alternated close tag settles on "</pre>" and
+# leaves "</code>" in the body, which then gets escaped into visible text.
+_PRE_CODE_RE = re.compile(r'(<pre><code class="[^"]+">)(.*)(</code></pre>)', re.DOTALL)
+_PRE_RE = re.compile(r"(<pre>)(.*)(</pre>)", re.DOTALL)
+
+
 def _extract_pre_text(html_text: str) -> tuple[str, str, str] | None:
-    match = re.fullmatch(r"(<pre(?:><code class=\"[^\"]+\">|>))(.*)(</code></pre>|</pre>)", html_text, re.DOTALL)
+    match = _PRE_CODE_RE.fullmatch(html_text) or _PRE_RE.fullmatch(html_text)
     if not match:
         return None
     return match.group(1), match.group(2), match.group(3)

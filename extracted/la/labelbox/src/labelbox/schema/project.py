@@ -356,7 +356,9 @@ class Project(DbObject, Updateable, Deletable):
         saved from the editor, approved or rejected in a review step,
         submitted from a rework step, or moved into a rework step. Review and
         rework edit the same label, so one label's versions show what each
-        reviewer and rework changed. Autosaves and drafts record none, there
+        reviewer and rework changed. A review decision on a whole data row
+        records a version for each label on it, all with the same time and
+        reviewer. Autosaves and drafts record none, there
         are none from before recording was enabled for the project, and
         versions are never changed or deleted.
 
@@ -389,8 +391,9 @@ class Project(DbObject, Updateable, Deletable):
             ValueError: A bad page size or time range.
 
         Example:
-            >>> for version in project.label_versions(label=label_id):
-            >>>     print(version.action, version.created_by_id,
+            >>> for version in project.label_versions(data_row=data_row_id):
+            >>>     print(version.label_id, version.action,
+            >>>           version.created_by_email,
             >>>           version.stage and version.stage.name)
             >>>
             >>> # Everything reviewers did in October, without annotations.
@@ -1720,6 +1723,11 @@ class Project(DbObject, Updateable, Deletable):
         Returns:
             None if successful, or a raised error on failure
 
+        Raises:
+            ResourceNotFoundError: If the task queue or the project does
+                not exist.
+            LabelboxError: If the data rows could not be moved.
+
         """
 
         if not isinstance(data_row_ids, get_args(DataRowIdentifiers)):
@@ -1744,19 +1752,32 @@ class Project(DbObject, Updateable, Deletable):
             % method
         )
 
-        task_id = self.client.execute(
-            query_str,
-            {
-                "projectId": self.uid,
-                "queueId": task_queue_id,
-                "dataRowIdentifiers": {
-                    "ids": [id for id in data_row_ids],
-                    "idType": data_row_ids.id_type,
+        try:
+            result = self.client.execute(
+                query_str,
+                {
+                    "projectId": self.uid,
+                    "queueId": task_queue_id,
+                    "dataRowIdentifiers": {
+                        "ids": [id for id in data_row_ids],
+                        "idType": data_row_ids.id_type,
+                    },
                 },
-            },
-            timeout=180.0,
-            experimental=True,
-        )["project"][method]["taskId"]
+                timeout=180.0,
+                experimental=True,
+                raise_return_resource_not_found=True,
+            )
+        except ResourceNotFoundError as e:
+            missing = (
+                f"project {self.uid!r}"
+                if task_queue_id is None
+                else f"task queue {task_queue_id!r} or project {self.uid!r}"
+            )
+            raise ResourceNotFoundError(
+                message=f"Data rows were not moved: {missing} was not found "
+                f"({e.message})"
+            ) from e
+        task_id = result["project"][method]["taskId"]
 
         task = self._wait_for_task(task_id)
         if task.status != "COMPLETE":

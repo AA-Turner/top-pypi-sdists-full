@@ -5,11 +5,19 @@ import typing
 import pydantic
 from ..core.pydantic_utilities import UniversalBaseModel
 from .line_limits_input_budget_usd import LineLimitsInputBudgetUsd
+from .line_limits_input_timeout import LineLimitsInputTimeout
 
 
 class LineLimitsInput(UniversalBaseModel):
+    budget_usd: typing.Optional[LineLimitsInputBudgetUsd] = pydantic.Field(default=None)
+    """
+    USD spend cap for one unattended usage window, checked before a stage.
+    """
+
     max_iterations: typing.Optional[int] = None
-    budget_usd: typing.Optional[LineLimitsInputBudgetUsd] = None
-    timeout: typing.Optional[str] = None
+    timeout: typing.Optional[LineLimitsInputTimeout] = pydantic.Field(default=None)
+    """
+    Active stage and manager time cap for one unattended usage window; parked time is excluded.
+    """
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)

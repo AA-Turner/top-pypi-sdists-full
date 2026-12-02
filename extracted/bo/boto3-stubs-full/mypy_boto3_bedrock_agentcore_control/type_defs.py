@@ -27,8 +27,11 @@ from .literals import (
     AgentInsightStoreEncryptionModeType,
     AgentInsightStoreStatusType,
     AgentManagedRuntimeTypeType,
+    AgentRuntimeArchitectureType,
     AgentRuntimeEndpointStatusType,
     AgentRuntimeStatusType,
+    AmazonPayEnvironmentTypeType,
+    AmazonPayRegionTypeType,
     ApiKeyCredentialLocationType,
     AuthorizerTypeType,
     BrowserEnterprisePolicyTypeType,
@@ -104,6 +107,7 @@ from .literals import (
     PaymentCredentialProviderVendorTypeType,
     PaymentManagerStatusType,
     PaymentsAuthorizerTypeType,
+    PayPalEnvironmentTypeType,
     PeriodType,
     PolicyEngineStatusType,
     PolicyGenerationStatusType,
@@ -159,6 +163,8 @@ __all__ = (
     "AllowedWorkloadConfigurationOutputTypeDef",
     "AllowedWorkloadConfigurationTypeDef",
     "AllowedWorkloadConfigurationUnionTypeDef",
+    "AmazonPayConfigurationInputTypeDef",
+    "AmazonPayConfigurationOutputTypeDef",
     "ApiGatewayTargetConfigurationOutputTypeDef",
     "ApiGatewayTargetConfigurationTypeDef",
     "ApiGatewayToolConfigurationOutputTypeDef",
@@ -255,6 +261,7 @@ __all__ = (
     "ContainerConfigurationTypeDef",
     "ContentConfigurationTypeDef",
     "ContentTypeDef",
+    "CpuConfigurationTypeDef",
     "CpuOptionsTypeDef",
     "CreateAgentRuntimeEndpointRequestTypeDef",
     "CreateAgentRuntimeEndpointResponseTypeDef",
@@ -901,6 +908,8 @@ __all__ = (
     "PaginatorConfigTypeDef",
     "PassthroughTargetConfigurationOutputTypeDef",
     "PassthroughTargetConfigurationTypeDef",
+    "PayPalConfigurationInputTypeDef",
+    "PayPalConfigurationOutputTypeDef",
     "PaymentConnectorSummaryTypeDef",
     "PaymentCredentialProviderConfigurationTypeDef",
     "PaymentCredentialProviderItemTypeDef",
@@ -1030,6 +1039,8 @@ __all__ = (
     "StringValidationOutputTypeDef",
     "StringValidationTypeDef",
     "StringValidationUnionTypeDef",
+    "StripeConfigurationInputTypeDef",
+    "StripeConfigurationOutputTypeDef",
     "StripePrivyConfigurationInputTypeDef",
     "StripePrivyConfigurationOutputTypeDef",
     "SubmitRegistryRecordForApprovalRequestTypeDef",
@@ -1254,6 +1265,15 @@ class HostingEnvironmentTypeDef(TypedDict):
     arn: str
 
 
+class SecretReferenceTypeDef(TypedDict):
+    secretId: str
+    jsonKey: str
+
+
+class SecretTypeDef(TypedDict):
+    secretArn: str
+
+
 class ApiGatewayToolFilterOutputTypeDef(TypedDict):
     filterPath: str
     methods: list[RestApiMethodType]
@@ -1292,11 +1312,6 @@ class S3ConfigurationTypeDef(TypedDict):
 
 class ApprovalConfigurationTypeDef(TypedDict):
     autoApproval: NotRequired[bool]
-
-
-class SecretReferenceTypeDef(TypedDict):
-    secretId: str
-    jsonKey: str
 
 
 class OAuth2AuthorizationDataTypeDef(TypedDict):
@@ -1466,10 +1481,6 @@ class S3LocationTypeDef(TypedDict):
     versionId: NotRequired[str]
 
 
-class SecretTypeDef(TypedDict):
-    secretArn: str
-
-
 class CoinbaseCdpRotationTargetsTypeDef(TypedDict):
     secrets: Sequence[CoinbaseCdpSecretType]
 
@@ -1545,6 +1556,10 @@ ContentConfigurationTypeDef = TypedDict(
 
 class ContentTypeDef(TypedDict):
     rawText: NotRequired[str]
+
+
+class CpuConfigurationTypeDef(TypedDict):
+    architecture: AgentRuntimeArchitectureType
 
 
 class CpuOptionsTypeDef(TypedDict):
@@ -3791,34 +3806,14 @@ class AllowedWorkloadConfigurationTypeDef(TypedDict):
     workloadIdentities: NotRequired[Sequence[str]]
 
 
-class ApiGatewayToolConfigurationOutputTypeDef(TypedDict):
-    toolFilters: list[ApiGatewayToolFilterOutputTypeDef]
-    toolOverrides: NotRequired[list[ApiGatewayToolOverrideTypeDef]]
-
-
-class ApiGatewayToolConfigurationTypeDef(TypedDict):
-    toolFilters: Sequence[ApiGatewayToolFilterTypeDef]
-    toolOverrides: NotRequired[Sequence[ApiGatewayToolOverrideTypeDef]]
-
-
-class ListApiKeyCredentialProvidersResponseTypeDef(TypedDict):
-    credentialProviders: list[ApiKeyCredentialProviderItemTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    nextToken: NotRequired[str]
-
-
-class ApiSchemaConfigurationTypeDef(TypedDict):
-    s3: NotRequired[S3ConfigurationTypeDef]
-    inlinePayload: NotRequired[str]
-
-
-class McpToolSchemaConfigurationTypeDef(TypedDict):
-    s3: NotRequired[S3ConfigurationTypeDef]
-    inlinePayload: NotRequired[str]
-
-
-class UpdatedApprovalConfigurationTypeDef(TypedDict):
-    optionalValue: NotRequired[ApprovalConfigurationTypeDef]
+class AmazonPayConfigurationInputTypeDef(TypedDict):
+    merchantId: str
+    storeId: str
+    environment: AmazonPayEnvironmentTypeType
+    amazonPayRegion: AmazonPayRegionTypeType
+    authorizationToken: NotRequired[str]
+    authorizationTokenSource: NotRequired[SecretSourceTypeType]
+    authorizationTokenConfig: NotRequired[SecretReferenceTypeDef]
 
 
 class AtlassianOauth2ProviderConfigInputTypeDef(TypedDict):
@@ -3885,6 +3880,14 @@ class MicrosoftOauth2ProviderConfigInputTypeDef(TypedDict):
     tenantId: NotRequired[str]
 
 
+class PayPalConfigurationInputTypeDef(TypedDict):
+    clientId: str
+    environment: PayPalEnvironmentTypeType
+    clientSecret: NotRequired[str]
+    clientSecretSource: NotRequired[SecretSourceTypeType]
+    clientSecretConfig: NotRequired[SecretReferenceTypeDef]
+
+
 class SalesforceOauth2ProviderConfigInputTypeDef(TypedDict):
     clientId: str
     clientSecret: NotRequired[str]
@@ -3897,6 +3900,13 @@ class SlackOauth2ProviderConfigInputTypeDef(TypedDict):
     clientSecret: NotRequired[str]
     clientSecretConfig: NotRequired[SecretReferenceTypeDef]
     clientSecretSource: NotRequired[SecretSourceTypeType]
+
+
+class StripeConfigurationInputTypeDef(TypedDict):
+    restrictedKey: NotRequired[str]
+    restrictedKeySource: NotRequired[SecretSourceTypeType]
+    restrictedKeyConfig: NotRequired[SecretReferenceTypeDef]
+    publishableKey: NotRequired[str]
 
 
 class StripePrivyConfigurationInputTypeDef(TypedDict):
@@ -3915,6 +3925,114 @@ class UpdateApiKeyCredentialProviderRequestTypeDef(TypedDict):
     apiKey: NotRequired[str]
     apiKeySecretConfig: NotRequired[SecretReferenceTypeDef]
     apiKeySecretSource: NotRequired[SecretSourceTypeType]
+
+
+class AmazonPayConfigurationOutputTypeDef(TypedDict):
+    merchantId: str
+    storeId: str
+    authorizationTokenArn: SecretTypeDef
+    environment: AmazonPayEnvironmentTypeType
+    authorizationTokenJsonKey: NotRequired[str]
+    authorizationTokenSource: NotRequired[SecretSourceTypeType]
+    amazonPayRegion: NotRequired[AmazonPayRegionTypeType]
+
+
+class CoinbaseCdpConfigurationOutputTypeDef(TypedDict):
+    apiKeyId: str
+    apiKeySecretArn: SecretTypeDef
+    walletSecretArn: SecretTypeDef
+    apiKeySecretJsonKey: NotRequired[str]
+    apiKeySecretSource: NotRequired[SecretSourceTypeType]
+    walletSecretJsonKey: NotRequired[str]
+    walletSecretSource: NotRequired[SecretSourceTypeType]
+
+
+class CreateApiKeyCredentialProviderResponseTypeDef(TypedDict):
+    apiKeySecretArn: SecretTypeDef
+    apiKeySecretJsonKey: str
+    apiKeySecretSource: SecretSourceTypeType
+    name: str
+    credentialProviderArn: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetApiKeyCredentialProviderResponseTypeDef(TypedDict):
+    apiKeySecretArn: SecretTypeDef
+    apiKeySecretJsonKey: str
+    apiKeySecretSource: SecretSourceTypeType
+    name: str
+    credentialProviderArn: str
+    createdTime: datetime
+    lastUpdatedTime: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class PayPalConfigurationOutputTypeDef(TypedDict):
+    clientId: str
+    clientSecretArn: SecretTypeDef
+    environment: PayPalEnvironmentTypeType
+    clientSecretJsonKey: NotRequired[str]
+    clientSecretSource: NotRequired[SecretSourceTypeType]
+
+
+class StripeConfigurationOutputTypeDef(TypedDict):
+    restrictedKeyArn: SecretTypeDef
+    restrictedKeyJsonKey: NotRequired[str]
+    restrictedKeySource: NotRequired[SecretSourceTypeType]
+    connectedAccountId: NotRequired[str]
+    publishableKey: NotRequired[str]
+
+
+class StripePrivyConfigurationOutputTypeDef(TypedDict):
+    appId: str
+    appSecretArn: SecretTypeDef
+    authorizationPrivateKeyArn: SecretTypeDef
+    authorizationId: str
+    appSecretJsonKey: NotRequired[str]
+    appSecretSource: NotRequired[SecretSourceTypeType]
+    authorizationPrivateKeyJsonKey: NotRequired[str]
+    authorizationPrivateKeySource: NotRequired[SecretSourceTypeType]
+
+
+class UpdateApiKeyCredentialProviderResponseTypeDef(TypedDict):
+    apiKeySecretArn: SecretTypeDef
+    apiKeySecretJsonKey: str
+    apiKeySecretSource: SecretSourceTypeType
+    name: str
+    credentialProviderArn: str
+    createdTime: datetime
+    lastUpdatedTime: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ApiGatewayToolConfigurationOutputTypeDef(TypedDict):
+    toolFilters: list[ApiGatewayToolFilterOutputTypeDef]
+    toolOverrides: NotRequired[list[ApiGatewayToolOverrideTypeDef]]
+
+
+class ApiGatewayToolConfigurationTypeDef(TypedDict):
+    toolFilters: Sequence[ApiGatewayToolFilterTypeDef]
+    toolOverrides: NotRequired[Sequence[ApiGatewayToolOverrideTypeDef]]
+
+
+class ListApiKeyCredentialProvidersResponseTypeDef(TypedDict):
+    credentialProviders: list[ApiKeyCredentialProviderItemTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
+class ApiSchemaConfigurationTypeDef(TypedDict):
+    s3: NotRequired[S3ConfigurationTypeDef]
+    inlinePayload: NotRequired[str]
+
+
+class McpToolSchemaConfigurationTypeDef(TypedDict):
+    s3: NotRequired[S3ConfigurationTypeDef]
+    inlinePayload: NotRequired[str]
+
+
+class UpdatedApprovalConfigurationTypeDef(TypedDict):
+    optionalValue: NotRequired[ApprovalConfigurationTypeDef]
 
 
 class AuthorizationDataTypeDef(TypedDict):
@@ -4039,58 +4157,6 @@ class RecordingConfigTypeDef(TypedDict):
 
 class ResourceLocationTypeDef(TypedDict):
     s3: NotRequired[S3LocationTypeDef]
-
-
-class CoinbaseCdpConfigurationOutputTypeDef(TypedDict):
-    apiKeyId: str
-    apiKeySecretArn: SecretTypeDef
-    walletSecretArn: SecretTypeDef
-    apiKeySecretJsonKey: NotRequired[str]
-    apiKeySecretSource: NotRequired[SecretSourceTypeType]
-    walletSecretJsonKey: NotRequired[str]
-    walletSecretSource: NotRequired[SecretSourceTypeType]
-
-
-class CreateApiKeyCredentialProviderResponseTypeDef(TypedDict):
-    apiKeySecretArn: SecretTypeDef
-    apiKeySecretJsonKey: str
-    apiKeySecretSource: SecretSourceTypeType
-    name: str
-    credentialProviderArn: str
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class GetApiKeyCredentialProviderResponseTypeDef(TypedDict):
-    apiKeySecretArn: SecretTypeDef
-    apiKeySecretJsonKey: str
-    apiKeySecretSource: SecretSourceTypeType
-    name: str
-    credentialProviderArn: str
-    createdTime: datetime
-    lastUpdatedTime: datetime
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class StripePrivyConfigurationOutputTypeDef(TypedDict):
-    appId: str
-    appSecretArn: SecretTypeDef
-    authorizationPrivateKeyArn: SecretTypeDef
-    authorizationId: str
-    appSecretJsonKey: NotRequired[str]
-    appSecretSource: NotRequired[SecretSourceTypeType]
-    authorizationPrivateKeyJsonKey: NotRequired[str]
-    authorizationPrivateKeySource: NotRequired[SecretSourceTypeType]
-
-
-class UpdateApiKeyCredentialProviderResponseTypeDef(TypedDict):
-    apiKeySecretArn: SecretTypeDef
-    apiKeySecretJsonKey: str
-    apiKeySecretSource: SecretSourceTypeType
-    name: str
-    credentialProviderArn: str
-    createdTime: datetime
-    lastUpdatedTime: datetime
-    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class CredentialRotationConfigTypeDef(TypedDict):
@@ -4319,6 +4385,9 @@ class HarnessGatewayOutboundAuthOutputTypeDef(TypedDict):
 class CredentialsProviderConfigurationTypeDef(TypedDict):
     coinbaseCDP: NotRequired[PaymentCredentialProviderConfigurationTypeDef]
     stripePrivy: NotRequired[PaymentCredentialProviderConfigurationTypeDef]
+    stripe: NotRequired[PaymentCredentialProviderConfigurationTypeDef]
+    payPal: NotRequired[PaymentCredentialProviderConfigurationTypeDef]
+    amazonPay: NotRequired[PaymentCredentialProviderConfigurationTypeDef]
     awsBilling: NotRequired[AwsBillingConnectorConfigurationTypeDef]
 
 
@@ -5246,6 +5315,22 @@ AllowedWorkloadConfigurationUnionTypeDef = Union[
 ]
 
 
+class PaymentProviderConfigurationInputTypeDef(TypedDict):
+    coinbaseCdpConfiguration: NotRequired[CoinbaseCdpConfigurationInputTypeDef]
+    stripePrivyConfiguration: NotRequired[StripePrivyConfigurationInputTypeDef]
+    stripeConfiguration: NotRequired[StripeConfigurationInputTypeDef]
+    payPalConfiguration: NotRequired[PayPalConfigurationInputTypeDef]
+    amazonPayConfiguration: NotRequired[AmazonPayConfigurationInputTypeDef]
+
+
+class PaymentProviderConfigurationOutputTypeDef(TypedDict):
+    coinbaseCdpConfiguration: NotRequired[CoinbaseCdpConfigurationOutputTypeDef]
+    stripePrivyConfiguration: NotRequired[StripePrivyConfigurationOutputTypeDef]
+    stripeConfiguration: NotRequired[StripeConfigurationOutputTypeDef]
+    payPalConfiguration: NotRequired[PayPalConfigurationOutputTypeDef]
+    amazonPayConfiguration: NotRequired[AmazonPayConfigurationOutputTypeDef]
+
+
 class ApiGatewayTargetConfigurationOutputTypeDef(TypedDict):
     restApiId: str
     stage: str
@@ -5267,11 +5352,6 @@ class McpServerTargetConfigurationTypeDef(TypedDict):
     mcpToolSchema: NotRequired[McpToolSchemaConfigurationTypeDef]
     listingMode: NotRequired[ListingModeType]
     resourcePriority: NotRequired[int]
-
-
-class PaymentProviderConfigurationInputTypeDef(TypedDict):
-    coinbaseCdpConfiguration: NotRequired[CoinbaseCdpConfigurationInputTypeDef]
-    stripePrivyConfiguration: NotRequired[StripePrivyConfigurationInputTypeDef]
 
 
 class TargetSummaryTypeDef(TypedDict):
@@ -5349,11 +5429,6 @@ BrowserEnterprisePolicyTypeDef = TypedDict(
         "type": NotRequired[BrowserEnterprisePolicyTypeType],
     },
 )
-
-
-class PaymentProviderConfigurationOutputTypeDef(TypedDict):
-    coinbaseCdpConfiguration: NotRequired[CoinbaseCdpConfigurationOutputTypeDef]
-    stripePrivyConfiguration: NotRequired[StripePrivyConfigurationOutputTypeDef]
 
 
 class RotatePaymentConnectorCredentialsRequestTypeDef(TypedDict):
@@ -6179,6 +6254,48 @@ class UpdatedAgentSkillsDescriptorTypeDef(TypedDict):
     optionalValue: NotRequired[UpdatedAgentSkillsDescriptorFieldsTypeDef]
 
 
+class CreatePaymentCredentialProviderRequestTypeDef(TypedDict):
+    name: str
+    credentialProviderVendor: PaymentCredentialProviderVendorTypeType
+    providerConfigurationInput: PaymentProviderConfigurationInputTypeDef
+    tags: NotRequired[Mapping[str, str]]
+
+
+class UpdatePaymentCredentialProviderRequestTypeDef(TypedDict):
+    name: str
+    credentialProviderVendor: PaymentCredentialProviderVendorTypeType
+    providerConfigurationInput: PaymentProviderConfigurationInputTypeDef
+
+
+class CreatePaymentCredentialProviderResponseTypeDef(TypedDict):
+    name: str
+    credentialProviderVendor: PaymentCredentialProviderVendorTypeType
+    credentialProviderArn: str
+    providerConfigurationOutput: PaymentProviderConfigurationOutputTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetPaymentCredentialProviderResponseTypeDef(TypedDict):
+    name: str
+    credentialProviderArn: str
+    credentialProviderVendor: PaymentCredentialProviderVendorTypeType
+    providerConfigurationOutput: PaymentProviderConfigurationOutputTypeDef
+    createdTime: datetime
+    lastUpdatedTime: datetime
+    tags: dict[str, str]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class UpdatePaymentCredentialProviderResponseTypeDef(TypedDict):
+    name: str
+    credentialProviderVendor: PaymentCredentialProviderVendorTypeType
+    credentialProviderArn: str
+    providerConfigurationOutput: PaymentProviderConfigurationOutputTypeDef
+    createdTime: datetime
+    lastUpdatedTime: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class PassthroughTargetConfigurationOutputTypeDef(TypedDict):
     endpoint: str
     protocolType: PassthroughProtocolTypeType
@@ -6201,19 +6318,6 @@ class RuntimeTargetConfigurationTypeDef(TypedDict):
     arn: str
     qualifier: NotRequired[str]
     schema: NotRequired[HttpApiSchemaConfigurationTypeDef]
-
-
-class CreatePaymentCredentialProviderRequestTypeDef(TypedDict):
-    name: str
-    credentialProviderVendor: PaymentCredentialProviderVendorTypeType
-    providerConfigurationInput: PaymentProviderConfigurationInputTypeDef
-    tags: NotRequired[Mapping[str, str]]
-
-
-class UpdatePaymentCredentialProviderRequestTypeDef(TypedDict):
-    name: str
-    credentialProviderVendor: PaymentCredentialProviderVendorTypeType
-    providerConfigurationInput: PaymentProviderConfigurationInputTypeDef
 
 
 class ListGatewayTargetsResponseTypeDef(TypedDict):
@@ -6299,35 +6403,6 @@ class GetBrowserResponseTypeDef(TypedDict):
     failureReason: str
     createdAt: datetime
     lastUpdatedAt: datetime
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class CreatePaymentCredentialProviderResponseTypeDef(TypedDict):
-    name: str
-    credentialProviderVendor: PaymentCredentialProviderVendorTypeType
-    credentialProviderArn: str
-    providerConfigurationOutput: PaymentProviderConfigurationOutputTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class GetPaymentCredentialProviderResponseTypeDef(TypedDict):
-    name: str
-    credentialProviderArn: str
-    credentialProviderVendor: PaymentCredentialProviderVendorTypeType
-    providerConfigurationOutput: PaymentProviderConfigurationOutputTypeDef
-    createdTime: datetime
-    lastUpdatedTime: datetime
-    tags: dict[str, str]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class UpdatePaymentCredentialProviderResponseTypeDef(TypedDict):
-    name: str
-    credentialProviderVendor: PaymentCredentialProviderVendorTypeType
-    credentialProviderArn: str
-    providerConfigurationOutput: PaymentProviderConfigurationOutputTypeDef
-    createdTime: datetime
-    lastUpdatedTime: datetime
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -6987,6 +7062,7 @@ class GetAgentRuntimeResponseTypeDef(TypedDict):
     platformVersion: str
     allowedPorts: list[AllowedPortTypeDef]
     resourceConfigurations: list[ResourceConfigurationTypeDef]
+    cpuConfigurations: list[CpuConfigurationTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -7710,6 +7786,7 @@ class CreateAgentRuntimeRequestTypeDef(TypedDict):
     environmentVariables: NotRequired[Mapping[str, str]]
     filesystemConfigurations: NotRequired[Sequence[FilesystemConfigurationTypeDef]]
     capacityProviderConfiguration: NotRequired[CapacityProviderConfigurationTypeDef]
+    cpuConfigurations: NotRequired[Sequence[CpuConfigurationTypeDef]]
     tags: NotRequired[Mapping[str, str]]
     platformVersion: NotRequired[str]
     allowedPorts: NotRequired[Sequence[AllowedPortTypeDef]]
@@ -7772,6 +7849,7 @@ class UpdateAgentRuntimeRequestTypeDef(TypedDict):
     allowedPorts: NotRequired[Sequence[AllowedPortTypeDef]]
     resourceConfigurations: NotRequired[Sequence[ResourceConfigurationTypeDef]]
     clientToken: NotRequired[str]
+    cpuConfigurations: NotRequired[Sequence[CpuConfigurationTypeDef]]
 
 
 class UpdateGatewayRequestTypeDef(TypedDict):

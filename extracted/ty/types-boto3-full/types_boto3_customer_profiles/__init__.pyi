@@ -17,6 +17,7 @@ Usage::
         ListDomainObjectTypesPaginator,
         ListEventStreamsPaginator,
         ListEventTriggersPaginator,
+        ListIntentTypesPaginator,
         ListObjectTypeAttributesPaginator,
         ListRecommenderFiltersPaginator,
         ListRecommenderRecipesPaginator,
@@ -36,6 +37,7 @@ Usage::
     list_domain_object_types_paginator: ListDomainObjectTypesPaginator = client.get_paginator("list_domain_object_types")
     list_event_streams_paginator: ListEventStreamsPaginator = client.get_paginator("list_event_streams")
     list_event_triggers_paginator: ListEventTriggersPaginator = client.get_paginator("list_event_triggers")
+    list_intent_types_paginator: ListIntentTypesPaginator = client.get_paginator("list_intent_types")
     list_object_type_attributes_paginator: ListObjectTypeAttributesPaginator = client.get_paginator("list_object_type_attributes")
     list_recommender_filters_paginator: ListRecommenderFiltersPaginator = client.get_paginator("list_recommender_filters")
     list_recommender_recipes_paginator: ListRecommenderRecipesPaginator = client.get_paginator("list_recommender_recipes")
@@ -55,6 +57,7 @@ from .paginator import (
     ListDomainObjectTypesPaginator,
     ListEventStreamsPaginator,
     ListEventTriggersPaginator,
+    ListIntentTypesPaginator,
     ListObjectTypeAttributesPaginator,
     ListRecommenderFiltersPaginator,
     ListRecommenderRecipesPaginator,
@@ -76,6 +79,7 @@ __all__ = (
     "ListDomainObjectTypesPaginator",
     "ListEventStreamsPaginator",
     "ListEventTriggersPaginator",
+    "ListIntentTypesPaginator",
     "ListObjectTypeAttributesPaginator",
     "ListRecommenderFiltersPaginator",
     "ListRecommenderRecipesPaginator",

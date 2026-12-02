@@ -30,8 +30,6 @@ from .....generated.models import (
     SandboxDiffResult,
     SandboxFileContent,
     SpanOut,
-    TrialListOut,
-    TrialOut,
     WriterOut,
 )
 from ....delivery.transport.transport import Page
@@ -58,6 +56,17 @@ from probe.sdk.client.resources.runs.home import (
     print_notice,
     resolve_run_home,
 )
+
+
+def _watch_for_preemption(run: Run) -> None:
+    """Hand a process-bound handle to the cloud preemption notice watcher (`run/launch/preempt_notice`).
+    Never raises."""
+    try:
+        from ....run.launch.preempt_notice import start_preempt_notice_watcher
+
+        start_preempt_notice_watcher(run)
+    except Exception:  # noqa: BLE001 -- a run never fails to open over this
+        pass
 
 
 class RunsMixin:
@@ -117,6 +126,8 @@ class RunsMixin:
             # started inside it would carry init's deadline for the whole run.
             with without_patience():
                 run.start_heartbeat(attached=attached)
+                # This machine's cloud may reclaim it: watch for the notice (its own thread, never blocks).
+                _watch_for_preemption(run)
         # Every run open in this process counts when deciding whether spawned
         # workers may be bound to one (lineage plan 3, F5): a second run --
         # recording or not -- and a worker's reads belong to neither for sure.
@@ -181,7 +192,7 @@ class RunsMixin:
         before anything is created when you have none. ``started_at`` (ISO 8601 with an
         offset, or an aware datetime) is a re-logged past run's real start; close it with
         ``run.set_status(status, ended_at=...)``. ``run_type`` says what the run is: ``"sft"`` for supervised
-        fine-tuning, ``"rl"`` for RL training or an agent eval (RL tabs and Trials), ``"general"`` for anything else;
+        fine-tuning, ``"rl"`` for RL training or an agent eval (its RL tabs), ``"general"`` for anything else;
         omitted, the run reads ``general`` until RL data marks it. ``total_steps`` is the step the run is set to end
         at (its progress reads ``current/total``); a trainer integration fills it when it knows its own count. ``key_metrics``
         (``[kind:]key`` names, at most 12) pins those metrics for this run type in the project unless a person saved
@@ -335,10 +346,12 @@ class RunsMixin:
         mark_home_source(home, run_kw)
         with explain_missing_home(home):
             project_row = self._resolve_run_project(project, experiment, question, workspace, run_kw)
-            project_id = project_row["id"] if project_row is not None else None
-            exp = None if not experiment else self._resolve_run_experiment(
-                experiment, experiment_name, question, project, project_id, run_kw
-            )
+        project_id = project_row["id"] if project_row is not None else None
+        # Outside: a session home is only a project, so an experiment the run named and
+        # mistyped is that name's error, never "this session's project home was not found".
+        exp = None if not experiment else self._resolve_run_experiment(
+            experiment, experiment_name, question, project, project_id, run_kw
+        )
         if exp is None:
             # Project-direct (0054): the run attaches straight to the project.
             _refuse_group_without_experiment(run_kw, "a project-direct run")
@@ -534,24 +547,13 @@ class RunsResource(Resource):
         """`Client.get_span` as a `SpanOut`."""
         return self._to_model(SpanOut, self._client.get_span(span_id))
 
-    def list_trials(
-        self, run_ref: str, *, cursor: str | None = None, limit: int | None = None,
-    ) -> Page:
-        """`Client.list_run_trials` with its items as `TrialListOut`; `next_cursor` unchanged."""
-        return self._to_typed_page(
-            TrialListOut,
-            self._client.list_run_trials(run_ref, cursor=cursor, limit=limit),
-        )
-
-    def get_trial(self, trial_id: str) -> TrialOut:
-        """`Client.get_trial` as a `TrialOut`."""
-        return self._to_model(TrialOut, self._client.get_trial(trial_id))
-
-    def get_bundle(self, run_id: str, *, source_read_contract: str | None = None) -> RunBundle:
+    def get_bundle(
+        self, run_id: str, *, source_read_contract: str | None = None, include: str | None = None
+    ) -> RunBundle:
         """`Client.run_bundle` as a `RunBundle`."""
         return self._to_model(
             RunBundle,
-            self._client.run_bundle(run_id, source_read_contract=source_read_contract),
+            self._client.run_bundle(run_id, source_read_contract=source_read_contract, include=include),
         )
 
     def get_reproduction(self, run_id: str) -> RunReproduce:

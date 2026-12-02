@@ -1143,3 +1143,47 @@ def test_execution_speed():
                     )
     elapsed = timeit.default_timer() - t0
     print("Elapsed:", elapsed)
+
+
+def test_vcd_dump_on_off_after_close(capsys: pytest.CaptureFixture[str]):
+    vcd = VCDWriter(sys.stdout, date="")
+    _ = vcd.register_var("a", "b", "integer")
+    vcd.close()
+    _ = capsys.readouterr()
+    with pytest.raises(VCDPhaseError):
+        vcd.dump_off(1)
+    with pytest.raises(VCDPhaseError):
+        vcd.dump_on(2)
+    assert not split_lines(capsys)
+
+
+@pytest.mark.parametrize(
+    "size, exc",
+    [
+        (0, ValueError),
+        (-1, ValueError),
+        ((), ValueError),
+        ((4, 0), ValueError),
+        (True, TypeError),
+        (1.5, TypeError),
+        ("8", TypeError),
+        ((4, 1.5), TypeError),
+    ],
+)
+def test_vcd_invalid_size(size: object, exc: type[Exception]):
+    with VCDWriter(sys.stdout, date="today") as vcd:
+        with pytest.raises(exc):
+            _ = vcd.register_var("a", "b", "wire", size=size)  # pyright: ignore[reportArgumentType]
+
+
+def test_vcd_index_size(capsys: pytest.CaptureFixture[str]):
+    class Width:
+        def __index__(self) -> int:
+            return 4
+
+    with VCDWriter(sys.stdout, date="today") as vcd:
+        _ = vcd.register_var("a", "b", "wire", size=Width())  # pyright: ignore[reportArgumentType]
+        _ = vcd.register_var("a", "c", "wire", size=(Width(), 2))  # pyright: ignore[reportArgumentType]
+    lines = split_lines(capsys)
+    assert "$var wire 4 ! b $end" in lines
+    assert '$var wire 6 " c $end' in lines

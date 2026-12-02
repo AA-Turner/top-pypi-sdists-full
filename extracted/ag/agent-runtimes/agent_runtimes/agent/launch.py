@@ -126,7 +126,7 @@ def choose_where(
     can_ask: Optional[bool] = None,
     cloud_offered: bool = True,
 ) -> str:
-    """Where an application runs (`agent apps run`): what the flags say,
+    """Where an agent runs (`agent specs run`): what the flags say,
     else what the person answers, this machine proposed.
 
     Without a person to ask, on this machine — a script never starts
@@ -309,7 +309,7 @@ _HOP_HEADERS = frozenset(
 
 
 def relay_app(target: str, token: str) -> Any:
-    """An application that forwards every request to ``target``, as the person."""
+    """An agent that forwards every request to ``target``, as the person."""
     import httpx
     from starlette.applications import Starlette
     from starlette.background import BackgroundTask
@@ -460,8 +460,8 @@ class CloudLaunch:
     attached: bool = False
     #: The agentspec the runtime's agent was created from, when known.
     agent_spec_id: Optional[str] = None
-    #: Whether it runs an application (`agent apps run --cloud`, an
-    #: application's session resumed, a deployment's) rather than an agent.
+    #: Whether it runs an agent (`agent specs run --cloud`, an
+    #: agent's session resumed, a deployment's) rather than an agent.
     app: bool = False
     #: Whether it is not billed: an unmetered launch.
     unmetered: bool = False
@@ -588,14 +588,16 @@ class CloudOffer:
     def agent_runtimes(self) -> list[Any]:
         """The running agent runtimes the prompt can go back to.
 
-        An application's runtime (the Operator's ``kind``) is left out: it
-        serves that application's own routes only, so going back to it
-        waited for an answer that never came.
+        A deployment's runtime (one naming its agent spec or its
+        deployment) is left out: it serves that agent's own routes only,
+        so going back to it waited for an answer that never came.
         """
         return [
             r
             for r in self.running
-            if is_agent_runtime(r) and getattr(r, "kind", "") != "application"
+            if is_agent_runtime(r)
+            and not getattr(r, "agentspec_uid", "")
+            and not getattr(r, "deployment_uid", "")
         ]
 
 
@@ -826,7 +828,7 @@ def wait_until_set_up(relay_url: str, timeout: float = 180.0) -> bool:
     """Whether Datalayer has set the runtime up before the timeout.
 
     Its agent answers from the moment the pod starts, before the runtime is
-    set up for the account: an application configured on it then finds none
+    set up for the account: an agent configured on it then finds none
     of the account's secrets (an owner's connection does not start), and is
     replaced by the platform's own configuration when it comes.
     """
@@ -912,7 +914,9 @@ def speak_ag_ui(relay_url: str, timeout: float = 120.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
-            listed = httpx.get(f"{relay_url}/api/v1/agents", timeout=10.0).json()
+            listed = httpx.get(
+                f"{relay_url}/api/v1/runtime-agents", timeout=10.0
+            ).json()
             agents = listed.get("agents") or []
         except (httpx.HTTPError, ValueError):
             agents = []
@@ -922,7 +926,7 @@ def speak_ag_ui(relay_url: str, timeout: float = 120.0) -> bool:
                 return True
             try:
                 response = httpx.patch(
-                    f"{relay_url}/api/v1/agents/{CLOUD_AGENT_NAME}/transport",
+                    f"{relay_url}/api/v1/runtime-agents/{CLOUD_AGENT_NAME}/transport",
                     json={"transport": "ag-ui"},
                     timeout=20.0,
                 )
@@ -940,7 +944,7 @@ def library_has(relay_url: str, agent_spec_id: str) -> Optional[bool]:
 
     try:
         response = httpx.get(
-            f"{relay_url}/api/v1/agents/library/{agent_spec_id}", timeout=15.0
+            f"{relay_url}/api/v1/runtime-agents/library/{agent_spec_id}", timeout=15.0
         )
     except httpx.HTTPError:
         return None
@@ -997,7 +1001,7 @@ def ensure_agentspec(
         raise unavailable(agent_spec_id, runtime_name)
     try:
         response = httpx.post(
-            f"{relay_url}/api/v1/agents/configure-from-spec",
+            f"{relay_url}/api/v1/runtime-agents/configure-from-spec",
             json={
                 "agent_spec_id": agent_spec_id,
                 "transport": "ag-ui",
@@ -1027,7 +1031,7 @@ def label_agent(client: Any, token: str, runtime: Any, agent_spec_id: str) -> bo
     WHAT_RUNS 2.2): an agent created on a sandbox's runtime turns it into
     an agent's, through ``POST /api/runtimes/v1/runtimes/{uid}/agent``, so
     every list reads it as an agent from then on. Only a sandbox's runtime
-    is relabelled: an agent's or an application's keeps its kind (the
+    is relabelled: an agent's or an agent's keeps its kind (the
     Operator refuses them), so nothing is asked for one.
     """
     import httpx
@@ -1129,17 +1133,17 @@ def _attach(
     return back
 
 
-def attached_refusal(runtime_name: str, app_name: str) -> str:
-    """Why an application refused on a runtime it was attached to cannot be
+def attached_refusal(runtime_name: str, agentspec_name: str) -> str:
+    """Why an agent refused on a runtime it was attached to cannot be
     set up there, and what to do.
 
     Secrets reach a runtime once, from its companion, when it is launched:
     a runtime launched for something else was given that one's, and nothing
-    can give it the application's afterwards.
+    can give it the agent's afterwards.
     """
     return (
-        f"{runtime_name} was not launched for {app_name}: a runtime is given "
-        "an application's secrets when it is launched for it. Run it without "
+        f"{runtime_name} was not launched for {agentspec_name}: a runtime is given "
+        "an agent's secrets when it is launched for it. Run it without "
         "--runtime to launch one for it."
     )
 
@@ -1156,7 +1160,7 @@ def launch_cloud(
     can_ask: Optional[bool] = None,
     status: Callable[[str], None] = lambda message: None,
     note: Callable[[str], None] = lambda message: None,
-    app_spec: Optional[dict[str, Any]] = None,
+    agentspec: Optional[dict[str, Any]] = None,
     agent_setup: Optional[dict[str, Any]] = None,
 ) -> CloudLaunch:
     """Launch a cloud runtime for an agent, or go back to one, and the relay that reaches it.
@@ -1168,13 +1172,13 @@ def launch_cloud(
     for: the runtime's agent is ``agent_id``, else the person's default
     agentspec (`default_agentspec`), said through ``note``.
 
-    ``app_spec`` is the Appspec of the application the runtime is launched
-    for (`agent apps run --cloud`): sent with the launch, so the runtime is
+    ``agentspec`` is the agent spec of the agent the runtime is launched
+    for (`agent specs run --cloud`): sent with the launch, so the runtime is
     given the secrets its connections declare and a missing one is said
-    before the application is configured. A running runtime is
-    not offered for it: one not launched for the application was not given
+    before the agent is configured. A running runtime is
+    not offered for it: one not launched for the agent was not given
     its secrets. ``runtime`` still attaches to the one the person names; its
-    configure then declares the application's secrets and refuses, in a
+    configure then declares the agent's secrets and refuses, in a
     sentence, one the runtime was not given (`attached_refusal`).
 
     ``agent_setup`` is how the runtime's agent is configured, at its launch
@@ -1200,7 +1204,7 @@ def launch_cloud(
         if back is None:
             raise CloudRefused(f"{named.runtime_name} is running but does not answer.")
         return back
-    if reconnect and not app_spec:
+    if reconnect and not agentspec:
         again = choose_running(offer.running, can_ask=asking)
         if again is not None:
             back = _attach(
@@ -1246,7 +1250,7 @@ def launch_cloud(
             environment=chosen.name,
             time_reservation=reserved,
             agent_spec_id=agent_id,
-            **({"app_spec": dict(app_spec)} if app_spec else {}),
+            **({"agentspec": dict(agentspec)} if agentspec else {}),
             **({"agent_setup": dict(agent_setup)} if agent_setup else {}),
         )
     except (RuntimeError, ValueError) as error:
@@ -1264,7 +1268,7 @@ def launch_cloud(
         jupyter_token=str(created.jupyter_token),
         credits=0.0 if unmetered else credits_for(chosen, reserved),
         agent_spec_id=agent_id,
-        app=bool(app_spec),
+        app=bool(agentspec),
         unmetered=bool(unmetered),
     )
     status(f"Waiting for runtime {launch.runtime_name}…")

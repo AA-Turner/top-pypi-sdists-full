@@ -80,6 +80,9 @@ class Zotero:
         local_api_key: str | None = None,
     ) -> None:
         self.client: httpx2.Client | None = None
+        # Close only a client that Pyzotero creates. Set this before anything
+        # can raise, because __del__ also runs if __init__ fails.
+        self._owns_client = client is None
         """Store Zotero credentials"""
         if not local:
             self.endpoint = "https://api.zotero.org"
@@ -90,6 +93,8 @@ class Zotero:
         self._server_id: str | None = server_id
         self.local_api_key: str | None = local_api_key
         """The key that permits local API writes. See :meth:`authorize_local`."""
+        # A key from authorize_local() that permits one write request only
+        self._single_use_key: str | None = None
         if library_id is not None and library_type:
             self.library_id = library_id
             # library_type determines whether query begins w. /users or /groups
@@ -182,9 +187,12 @@ class Zotero:
         self.backoff_until: float = 0.0
 
     def __del__(self) -> None:
-        """Remove client before cleanup."""
+        """Close the client that Pyzotero created, if any.
+
+        A client that the caller supplies is not closed: the caller owns it.
+        """
         # this isn't guaranteed to run, but that's OK
-        if c := self.client:
+        if getattr(self, "_owns_client", False) and (c := self.client):
             c.close()
 
     @property
@@ -334,8 +342,9 @@ class Zotero:
         Returns:
             The server's response: a dict with a ``key`` str and a
             ``remember`` bool. If ``remember`` is False, the key is valid for
-            one write only: the first successful write uses it, and the write
-            that follows raises :class:`LocalAPIKeyRequiredError`. Then you
+            one write request only: the first write request that sends it
+            uses it, even if the write then fails, and the write that follows
+            raises :class:`LocalAPIKeyRequiredError`. Then you
             must call this method again. If ``remember`` is True, you can
             store the key and give it to ``Zotero()`` as the
             ``local_api_key`` argument on a later run.
@@ -375,7 +384,29 @@ class Zotero:
         self._post_check(req)
         authorised = req.json()
         self.local_api_key = authorised["key"]
+        self._single_use_key = None if authorised.get("remember") else authorised["key"]
         return authorised
+
+    def _require_reusable_key(self, operation: str) -> None:
+        """Raise if the operation can need more write requests than the key permits.
+
+        A single-use local API key permits one write request. An operation
+        that needs more stops after its first request, and can leave partial
+        data in the library: for example, an attachment item without its
+        file. Only a key from :meth:`authorize_local` is known to be
+        single-use, so a key given to the constructor is not checked.
+        """
+        if (
+            self.local
+            and self.local_api_key is not None
+            and self.local_api_key == self._single_use_key
+        ):
+            msg = (
+                f"{operation} can need more than one write request, but the local "
+                "API key is single-use, and the first write request consumes it. "
+                "Call authorize_local() again and choose 'Always Allow'."
+            )
+            raise ze.LocalAPIKeyRequiredError(msg)
 
     def _check_for_component(self, url: str | None, component: str) -> bool:
         """Check a url path query fragment for a specific query parameter."""
@@ -1060,12 +1091,12 @@ class Zotero:
             # not have /items/new. Thus there is no fallback here.
             msg = (
                 "The local Zotero API doesn't implement the /items/new "
-                "template endpoint, so item_template() (and the "
-                "attachment_simple() / attachment_both() methods that rely on "
-                "it) are unavailable in local mode. Build the item dict "
-                "directly and pass it to create_items(), or to "
-                "upload_attachments() for a file attachment. Item types and "
-                "fields are available via item_types() and item_type_fields()."
+                "template endpoint, so item_template() is unavailable in "
+                "local mode. Build the item dict directly and pass it to "
+                "create_items(). For a file attachment, use "
+                "attachment_simple(), attachment_both() or "
+                "upload_attachments(). Item types and fields are available "
+                "via item_types() and item_type_fields()."
             )
             raise ze.CallDoesNotExistError(msg) from None
         return self._cache(retrieved, template_name)
@@ -1074,7 +1105,27 @@ class Zotero:
         """Return a new attachment template of the required type.
 
         Types: imported_file, imported_url, linked_file, linked_url
+
+        The local API does not implement /items/new. For imported_file, which
+        attachment_simple() and attachment_both() use, local mode returns a
+        copy of the template that the web API supplies. See #409.
         """
+        if self.local and attachment_type == "imported_file":
+            return {
+                "itemType": "attachment",
+                "linkMode": "imported_file",
+                "title": "",
+                "accessDate": "",
+                "note": "",
+                "tags": [],
+                "collections": [],
+                "relations": {},
+                "contentType": "",
+                "charset": "",
+                "filename": "",
+                "md5": None,
+                "mtime": None,
+            }
         return self.item_template("attachment", linkmode=attachment_type)
 
     def _attachment(
@@ -1479,6 +1530,8 @@ class Zotero:
         their own version. Thus only payloads that the caller makes by hand
         need ``last_modified``.
         """
+        if len(payload) > DEFAULT_NUM_ITEMS:
+            self._require_reusable_key(f"Writing {len(payload)} objects")
         to_send = [self.check_items([p])[0] for p in payload]
         url = build_url(
             self.endpoint,

@@ -18,6 +18,7 @@ from git import Repo
 
 from pr_agent.agent.request_policy import policy_metadata
 from pr_agent.algo.file_filter import filter_ignored, filter_ignored_with_status
+from pr_agent.algo.git_patch_processing import count_patch_lines
 from pr_agent.algo.language_handler import partition_files_by_language_filter
 from pr_agent.algo.token_budget import clip_tokens
 from pr_agent.algo.types import EDIT_TYPE, FilePatchInfo
@@ -29,7 +30,7 @@ from pr_agent.git_providers.git_provider import (
     get_git_ssl_env,
     redact_credentials,
 )
-from pr_agent.git_providers.local_git_provider import PullRequestMimic
+from pr_agent.git_providers.local_git_provider import PullRequestMimic, read_diff_side
 from pr_agent.git_providers.request_timeout import get_http_request_timeout
 from pr_agent.log import get_logger
 
@@ -430,19 +431,7 @@ class GerritProvider(GitProvider):
         diff_files = []
         for diff_item in diffs:
             filename = diff_item.b_path or diff_item.a_path
-            try:
-                if diff_item.a_blob is not None:
-                    original_file_content_str = diff_item.a_blob.data_stream.read().decode("utf-8")
-                else:
-                    original_file_content_str = ""  # empty file
-                if diff_item.b_blob is not None:
-                    new_file_content_str = diff_item.b_blob.data_stream.read().decode("utf-8")
-                else:
-                    new_file_content_str = ""  # empty file
-                patch = diff_item.diff.decode("utf-8")
-            except UnicodeDecodeError as e:
-                get_logger().warning(f"Skipping non-UTF-8 file in Gerrit diff: {filename!r} ({e})")
-                continue
+            old_filename = None if diff_item.a_path == diff_item.b_path else diff_item.a_path
             edit_type = EDIT_TYPE.MODIFIED
             if diff_item.new_file:
                 edit_type = EDIT_TYPE.ADDED
@@ -450,16 +439,35 @@ class GerritProvider(GitProvider):
                 edit_type = EDIT_TYPE.DELETED
             elif diff_item.renamed_file:
                 edit_type = EDIT_TYPE.RENAMED
+            try:
+                original_file_content_str = read_diff_side(diff_item.a_blob)
+                new_file_content_str = read_diff_side(diff_item.b_blob)
+                patch = diff_item.diff.decode("utf-8")
+            except UnicodeDecodeError as e:
+                # Keep the file in the inventory: the shared diff renderer shows a manual-review
+                # notice for it. Dropping it would make the review look complete without it.
+                get_logger().warning(f"Could not decode non-UTF-8 file in Gerrit diff: {filename!r} ({e})")
+                diff_files.append(FilePatchInfo(
+                    base_file="",
+                    head_file="",
+                    patch="",
+                    filename=filename,
+                    edit_type=edit_type,
+                    old_filename=old_filename,
+                    content_fetch_failed=True,
+                ))
+                continue
+            num_plus_lines, num_minus_lines = count_patch_lines(patch)
             diff_files.append(
                 FilePatchInfo(
                     original_file_content_str,
                     new_file_content_str,
                     patch,
                     filename,
+                    num_plus_lines=num_plus_lines,
+                    num_minus_lines=num_minus_lines,
                     edit_type=edit_type,
-                    old_filename=None
-                    if diff_item.a_path == diff_item.b_path
-                    else diff_item.a_path
+                    old_filename=old_filename
                 )
             )
         self.diff_files = diff_files
@@ -495,7 +503,10 @@ class GerritProvider(GitProvider):
         if capability in [
             # 'get_issue_comments',
             'get_labels',
-            'gfm_markdown'
+            'gfm_markdown',
+            'head_ci_status',
+            'head_staleness',
+            'author_human_check',
         ]:
             return False
         return True

@@ -1,1 +1,0 @@
-"""Cooldown document schema tests."""

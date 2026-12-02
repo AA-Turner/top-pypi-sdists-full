@@ -1,32 +1,34 @@
 Metadata-Version: 2.4
 Name: zope.browser
-Version: 4.0
+Version: 4.1
 Summary: Shared Zope Toolkit browser components
-Home-page: https://zopebrowser.readthedocs.io
-Author: Zope Foundation and Contributors
-Author-email: zope-dev@zope.dev
-License: ZPL-2.1
-Keywords: zope browser component
+Author-email: Zope Foundation and contributors <zope-dev@zope.dev>
+Maintainer-email: Plone Foundation and contributors <zope-dev@zope.dev>
+License-Expression: ZPL-2.1
+Project-URL: Documentation, https://zopebrowser.readthedocs.io/
+Project-URL: Source, https://github.com/zopefoundation/zope.browser
+Project-URL: Issues, https://github.com/zopefoundation/zope.browser/issues
+Project-URL: Changelog, https://raw.githubusercontent.com/zopefoundation/zope.browser/master/CHANGES.rst
+Keywords: zope,browser,component
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Environment :: Web Environment
 Classifier: Intended Audience :: Developers
-Classifier: License :: OSI Approved :: Zope Public License
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Classifier: Natural Language :: English
 Classifier: Operating System :: OS Independent
 Classifier: Topic :: Internet :: WWW/HTTP
 Classifier: Framework :: Zope :: 3
-Requires-Python: >=3.9
+Requires-Python: >=3.11
+Description-Content-Type: text/x-rst
 License-File: LICENSE.txt
-Requires-Dist: setuptools
 Requires-Dist: zope.interface
 Provides-Extra: docs
 Requires-Dist: Sphinx; extra == "docs"
@@ -34,18 +36,7 @@ Requires-Dist: sphinx_rtd_theme; extra == "docs"
 Requires-Dist: repoze.sphinx.autointerface; extra == "docs"
 Provides-Extra: test
 Requires-Dist: zope.testrunner>=6.4; extra == "test"
-Dynamic: author
-Dynamic: author-email
-Dynamic: classifier
-Dynamic: description
-Dynamic: home-page
-Dynamic: keywords
-Dynamic: license
 Dynamic: license-file
-Dynamic: provides-extra
-Dynamic: requires-dist
-Dynamic: requires-python
-Dynamic: summary
 
 ==============
  zope.browser
@@ -82,10 +73,23 @@ concepts, including:
 
 Documentation is hosted at https://zopebrowser.readthedocs.io
 
-
 ===========
  Changelog
 ===========
+
+4.1 (2026-12-01)
+================
+
+- Add support for Python 3.15.
+
+- Drop support for Python 3.10.
+
+- Move package metadata from setup.py to pyproject.toml.
+
+- Add support for Python 3.14.
+
+- Drop support for Python 3.9.
+
 
 4.0 (2025-09-12)
 ================

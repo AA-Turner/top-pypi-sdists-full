@@ -1,0 +1,9 @@
+id: polar-bar-area
+language: python
+severity: warning
+message: A polar bar is a wedge whose radius follows the value, so its area grows with the square. Wedges for 1, 2, 3 and 4 were drawn with areas in the ratio 1, 4, 9 and 16, which is a Lie Factor of 3 in Tufte's terms. Draw the same values with px.bar, where the length of a bar follows the value.
+rule:
+  kind: call
+  any:
+    - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(bar_polar)$' } }, { has: { field: object, matches: { px: { ALIAS: { pattern: $PX } } } } }] }
+    - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(Barpolar)$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }

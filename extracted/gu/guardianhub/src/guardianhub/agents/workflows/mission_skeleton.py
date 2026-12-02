@@ -1,0 +1,1301 @@
+import os
+import re
+import uuid
+import json
+from datetime import timedelta
+from typing import Dict, Any, List
+from temporalio import workflow
+from temporalio.common import RetryPolicy
+
+# Contract Imports
+from guardianhub.models.agent.contracts.discovery import DiscoveryRequest, DiscoveryResponse
+from guardianhub.models.agent.contracts.history import HistoryRequest, HistoryResponse
+from guardianhub.models.agent.contracts.tactical import TacticalBundle, TacticalAuditReport
+from guardianhub.models.agent.contracts.attainment import AttainmentCheck, AttainmentReport
+from guardianhub.models.agent.contracts.debrief import SummaryBrief, IntelligenceReport
+from guardianhub.models.agent.contracts.learning import AfterActionReport, LearningAnchor
+from guardianhub.models.agent.contracts.completion import MissionManifest, CallbackAck, TacticalExecutionReport
+from guardianhub.agents.workflows.temporal_interceptors import X_TENANT_ID, X_USER_ID
+
+# Centralized Lifecycle & Gate Schema Helpers
+from guardianhub.agents.contracts.lifecycle import HandshakeSignals
+from guardianhub.agents.lessons import find_key as _find_key
+from guardianhub.agents.contracts.gateway_evaluator import CategoryGatewayResolver
+
+from .agent_contract import ActivityRoles
+from .plan_graph import PlanGraphError, validate_plan_edges
+from .constants import get_activity_options
+from guardianhub.config.settings import settings
+from guardianhub.models.template.agent_plan import MacroPlan, MissionRequest
+from guardianhub import get_logger
+
+logger = get_logger(__name__)
+
+# An objective that asks for a change to the system ("remediate", "restore", "deploy a playbook") is not met by a
+# plan whose every step is a dry run: diagnosis alone is a partial result, not a success
+_REMEDIATION_INTENT = re.compile(
+    r"\b(remediat\w*|restor\w*|fix\w*|repair\w*|resolv\w*|mitigat\w*|patch\w*|deploy\w*|rollback|roll back|restart\w*)\b",
+    re.IGNORECASE,
+)
+
+
+def _plan_steps(plan: Any) -> List[Any]:
+    """Steps of a macro plan, whether it is a MacroPlan or the plain dict the proposal activity returns.
+    getattr(plan, "steps") alone saw no steps on the dict, so the attainment check and the constraint
+    learning edge both worked from an empty plan."""
+    if isinstance(plan, dict):
+        return list(plan.get("steps") or [])
+    return list(getattr(plan, "steps", None) or [])
+
+
+def _remediation_not_performed(request: "MissionRequest") -> bool:
+    """True when the objective asks for remediation but no plan step was allowed to change anything."""
+    if not _REMEDIATION_INTENT.search(str(request.sub_objective or "")):
+        return False
+    steps = _plan_steps(request.macro_plan)
+    if request.is_dry_run:
+        return True
+    return bool(steps) and all(
+        (s.get("is_dry_run", False) if isinstance(s, dict) else getattr(s, "is_dry_run", False)) for s in steps
+    )
+
+
+def _read_only_mission(request: "MissionRequest") -> bool:
+    """The mission's DNA forbids changes (safety constraint 'Read-Only'): whatever it does, nothing is remediated."""
+    meta = request.metadata if isinstance(request.metadata, dict) else {}
+    dna = meta.get("mission_dna") if isinstance(meta.get("mission_dna"), dict) else {}
+    constraints = dna.get("safety_constraints") or meta.get("safety_constraints") or []
+    if isinstance(constraints, str):
+        constraints = [constraints]
+    return any(str(c).strip().lower().replace("_", "-") in ("read-only", "readonly") for c in constraints)
+
+
+def _diagnosis_only(request: "MissionRequest") -> bool:
+    """
+    An objective that asks for remediation, in a mission that cannot change anything: its read-only steps
+    (inspect, investigate, verify, escalate) all attain, which scored 1.0 / COMPLETED / RESOLVED for a fault nobody
+    touched, and Dhruv then treated every recurrence as a regression. Only dry runs counted before.
+    """
+    return bool(_REMEDIATION_INTENT.search(str(request.sub_objective or ""))) and _read_only_mission(request)
+
+
+def _get_metadata(payload) -> dict:
+    meta = payload.get("metadata") if isinstance(payload, dict) else getattr(payload, "metadata", None)
+    return meta if isinstance(meta, dict) else {}
+
+
+def _fingerprint_of(metadata) -> "str | None":
+    """The incident's fault fingerprint, wherever the mission metadata carries it (lessons are keyed by it)."""
+    fp = _find_key(metadata or {}, "fingerprint")
+    return str(fp) if fp else None
+
+
+@workflow.defn(name="SpecialistMissionWorkflow")
+class SpecialistMissionWorkflow:
+    def __init__(self):
+        self.tenant_id = None
+        # Mission ledger (tool registry): set when the mission is opened, used to close it
+        self._ledger_tenant = None
+        self._ledger_session = None
+        self._constraint_ids: List[str] = []
+        self._eval_wait_seconds = 90
+        # 🎯 Ordered List of Gate Items
+        self.gate_statuses: List[Dict[str, Any]] = []
+        # Gate signals that land before the mission has loaded its gates are held here and replayed once it has
+        self._gates_loaded = False
+        self._early_gate_signals: List[Dict[str, Any]] = []
+        self.active_category: str = "GENERAL_RECON"
+        self.active_profile: str = "default"
+
+        # =====================================================================
+        # 🔍 TEMPORAL QUERIES
+        # =====================================================================
+
+        @workflow.query(name="get_current_gates")
+        def get_current_gates(self) -> List[Dict[str, Any]]:
+            """Allows external HTTP services to inspect ordered gate states."""
+            return self.gate_statuses
+
+        @workflow.query(name="all_gates_cleared")
+        def all_gates_cleared(self) -> bool:
+            """Returns True if all required gates are strictly in 'APPROVED' state."""
+            return all(item.get("status") == "APPROVED" for item in self.gate_statuses)
+
+        @workflow.query(name="find_all_blocking_gates")
+        def find_all_blocking_gates(self) -> List[Dict[str, Any]]:
+            """Returns a list of all gate items currently blocking (status != APPROVED)."""
+            return [item for item in self.gate_statuses if item.get("status") != "APPROVED"]
+
+    # =====================================================================
+    # ⚡ SIGNAL HANDLER
+    # =====================================================================
+
+    @workflow.signal(name="gate_update_signal")
+    async def handle_gate_update(self, payload: Dict[str, Any]):
+        print("[Workflow SIGNAL TRIGGERED] Processing gate update...")
+        logger.info(f"[Workflow SIGNAL TRIGGERED] Processing gate update...: {payload}")
+
+        gate = payload.get("gate")
+        status = payload.get("status")
+        actor = payload.get("actor")
+
+        if not self._gates_loaded and workflow.patched("early-gate-signals-v1"):
+            workflow.logger.info(f"⏸️ [GATE UPDATE SIGNAL] {gate}={status} arrived before gates were loaded; holding it")
+            self._early_gate_signals.append(payload)
+            return
+        sutram_base_url = payload.get("sutram_base_url")
+        source_state = payload.get("sutram_source_state")
+        gateway_status = "APPROVED" if (status == "APPROVED_BY_ENDUSER" and gate == "PROPOSAL") else status
+
+        session_id = payload.get("session_id")
+        current_tenant = payload.get("tenant_id")
+        mission_request_id = payload.get("mission_request_id") or session_id
+
+        sutram_base_url = settings.endpoints.get("SUTRAM_BASE_URL", "http://127.0.0.1:7002")
+        sutram_call_back = settings.endpoints.SUTRAM_CHAT_CALLBACK
+        sutram_resume = settings.endpoints.SUTRAM_CHAT_RESUME
+
+        logger.info(f"[ GATE UPDATE SIGNALL] Check the sutram_base_url = {sutram_base_url} \n"
+                    f" sutram_resume : {sutram_resume} \n"
+                    f" sutram_call_back : {sutram_call_back}")
+
+
+        callback_url = f"{sutram_base_url}{sutram_call_back}"
+        resume_url = f"{sutram_base_url}{sutram_resume}"
+
+        logger.info(f"[ GATE UPDATE SIGNAL ] Check the fully constructed urls \n"
+                    f" resume_url : {resume_url} \n"
+                    f" callback_url : {callback_url}")
+
+        workflow.logger.info(f"[ GATE UPDATE SIGNAL ] Current Gate Status: {self.gate_statuses} \n"
+                             f"Current Gate - {gate} \n"
+                             f"Current gate status: {status} \n")
+
+        token = X_TENANT_ID.set(current_tenant)
+
+        # Update matching gate item in the ordered list
+        updated_any = False
+        for item in self.gate_statuses:
+            # Match gate name and optional actor
+            if item.get("gateway") == gate and item.get("status") != "APPROVED":
+                gateway_actor = item.get("actor")
+                if actor and gateway_actor != actor:
+                    workflow.logger.warn(f"[GATE UPDATE SIGNAL] Could not clear gateway , Please amke sure you are trying from autrherized user \n"
+                                         f"For current gate - {gate},{actor} is not autherized user \n"
+                                         f"Please approve from  {gateway_actor} \n"
+                                         f"Clearing these gates for now , Later only particular tenant admin should approve the gate")
+                    #TODO  MultiTenant break, As we are removing this check any admin can approve the gate
+
+
+                workflow.logger.info(f"[GATE UPDATE SIGNAL], For Gate - {gate}, Approving Actor - {actor},is valid approving \n"
+                                     f"Approving agte - {gate} with Gateway status - {gateway_status}")
+
+                #Commenting out only for debugging
+
+                item["status"] = gateway_status
+                updated_any = True
+                break
+            elif item.get("gateway") == gate:
+                workflow.logger.warn(
+                    f"[GATE UPDATE SIGNAL] Gate ia already approved , Skipping further processing \n"
+                    f"For current gate - {gate},status - {item.get('status')} \n")
+
+        logger.info(f"[GATE UPDATE SIGNAL] Updated gate - {gate} ? : {updated_any}")
+
+        if updated_any:
+            logger.info(f"[GATE UPDATE SIGNAL] Successfully updated gate status: {gate}, Processing callback \n")
+
+            # 🟢 STREAM GATE STATUS UPDATE CARD TO SUTRAM STREAM
+            safe_actor_name = actor if actor is not None else "tenantadmin.testing3@yantramops.com"
+            dummy_request = MissionRequest(
+                session_id=session_id,
+                mission_request_id=mission_request_id,
+                template_id=getattr(self, "active_profile", "STANDARD_RECON"),
+                agent_name="specialist-mission",
+                sub_objective=f"{gate} Gate Status Update",
+                metadata={
+                    "tenant_id": self.tenant_id,
+                    "sutram_source_state": source_state,
+                }
+            )
+
+            await self._stream_gate_status_notification(
+                request=dummy_request,
+                gate_name=gate,
+                status=gateway_status,
+                actor_name=safe_actor_name,
+                custom_message=f"Gate '{gate}' was marked as {gateway_status} by {actor}."
+            )
+
+            agent_url = resume_url if gate == HandshakeSignals.IGNITION else callback_url
+            handshake_status = HandshakeSignals.IGNITION.value if gate == HandshakeSignals.IGNITION else f"{gate}_{status}"
+
+            blocked = [
+                f"{i['gateway']}({i['actor']})"
+                for i in self.gate_statuses
+                if i.get('status') not in {"APPROVED", "COMPLETED"}
+            ]
+
+            # Calculate the count of remaining blocked gates
+            remaining_count = len(blocked)
+
+            # Convert the list to a pretty-printed JSON array
+            pretty_blocked = json.dumps(blocked, indent=4)
+
+            # Log both the count and the formatted JSON
+            workflow.logger.info(
+                f"⏳ [GATEKEEPER SIGNAL] Updated {gate}. Remaining: {remaining_count}. Currently waiting on:\n{pretty_blocked}")
+
+            payload_data = {
+                "source": f"From : SDK : GateUpdateSignal, Tenant: {self.tenant_id}",
+                "sutram_source_state": source_state,
+                "session_id": session_id,
+                "mission_request_id": mission_request_id,
+                "gate": gate,
+                "actor": actor,
+                "gate_status": status,
+                "status": status,
+                "handshake_status": handshake_status
+            }
+
+            discord_payload = {
+                "username": "Sutram Orchestrator",
+                "embeds": [{
+                    "title": f"Gate Update: {gate}",
+                    "description": f"Gate {gate} updated to {status} by {actor or 'System'}",
+                    "color": 0x3498db,
+                    "footer": {"text": f"Session: {session_id} | YantramOps"}
+                }]
+            }
+
+            await workflow.execute_activity(
+                "transmit_proposal_ready_notification",
+                arg={
+                    "session_id": session_id,
+                    "callback_url": agent_url,
+                    "tenant_id": self.tenant_id,
+                    "callback_payload": payload_data,
+                    "discord_payload": discord_payload
+                },
+                start_to_close_timeout=timedelta(seconds=45)
+            )
+        elif not self.gate_statuses:
+            # Missions without gates still receive the IGNITION handshake: nothing to clear, not an error
+            workflow.logger.info(f"[GATE UPDATE SIGNAL] {gate}={status}: this mission has no gates; nothing to update")
+        elif not any(item.get("gateway") == gate for item in self.gate_statuses if isinstance(item, dict)):
+            workflow.logger.warn(f"[ GATE UPDATE SIGNALL] Could not find gate - {gate} in current gateways : {self.gate_statuses} \n"
+                                 f" We do not have upsert gates from GATE UPDATE SIGNAL")
+
+
+    # =====================================================================
+    # 🟢 DYNAMIC GATE SYNCHRONIZATION HELPER
+    # =====================================================================
+
+    def _sync_dynamic_gates(self, enable_gates: Dict[str, Any]):
+        """
+        Extracts required_gates / gate_statuses from MacroPlan's enable_gates dictionary
+        and updates the status of existing gates in self.gate_statuses dynamically.
+        No new gates are inserted.
+        """
+        workflow.logger.info(
+            f"➕ [DYNAMIC GATE SYNCHRONIZED] START | enable_gates: {enable_gates}"
+        )
+
+        incoming_gates = (
+                enable_gates.get("required_gates") or
+                enable_gates.get("gate_statuses") or
+                []
+        )
+        if not incoming_gates:
+            return
+
+        # Build a lookup dictionary mapping uppercase gateway names to their dict references
+        # Example: {"EMPLOYEE_ONBOARDING": gate_dict_ref}
+        existing_gates_map = {
+            str(item.get("gateway")).upper(): item
+            for item in self.gate_statuses
+            if isinstance(item, dict) and item.get("gateway")
+        }
+
+        for gate_entry in incoming_gates:
+            if not isinstance(gate_entry, dict):
+                continue
+
+            # Extract gateway identifier and incoming status
+            incoming_gate_name = str(gate_entry.get("gateway") or gate_entry.get("Gateway") or "").upper()
+            incoming_status = gate_entry.get("status") or gate_entry.get("Status")
+
+            # Only update if the gate already exists in self.gate_statuses
+            if incoming_gate_name in existing_gates_map and incoming_status:
+                existing_item = existing_gates_map[incoming_gate_name]
+
+                # Optional: Enforce state machine progression (e.g., prevent backward status updates)
+                # if is_valid_state_transition(existing_item.get("status"), incoming_status):
+
+                existing_item["status"] = incoming_status
+                existing_item["Status"] = incoming_status
+
+                # Optionally update message/actor if provided in incoming gate
+                if "message" in gate_entry:
+                    existing_item["message"] = gate_entry["message"]
+                if "actor" in gate_entry:
+                    existing_item["actor"] = gate_entry["actor"]
+
+                workflow.logger.info(
+                    f"✅ [DYNAMIC GATE UPDATED] Gate '{incoming_gate_name}' status updated to '{incoming_status}'"
+                )
+
+    # =====================================================================
+    # 🚀 WORKFLOW RUN EXECUTION
+    # =====================================================================
+
+    @workflow.run
+    async def run(self, input_payload: Any) -> Dict[str, Any]:
+        """Mission lifecycle, bracketed by the mission ledger (open at start, final status at the end)."""
+        # The mission's user travels to every activity (header x-user-id): managed prompts read their persona
+        user_id = _find_key(_get_metadata(input_payload), "user_id", depth=1)
+        if user_id:
+            X_USER_ID.set(str(user_id))
+        try:
+            result = await self._run_mission(input_payload)
+        except Exception as e:  # CancelledError is a BaseException: cancellations pass straight through
+            await self._ledger_close("FAILED", f"{type(e).__name__}: {e}")
+            raise
+        status = str((result or {}).get("status") or "COMPLETED").upper()
+        # The mission sidebar knows COMPLETED / FAILED / HEALTHY_EQUILIBRIUM / CANCELLED as final states
+        if status == "PARTIAL":
+            await self._ledger_close("COMPLETED", "Partial success: not every plan step attained its objective")
+        elif status == "HALTED":
+            await self._ledger_close("FAILED", f"Halted by tactical audit: {(result or {}).get('reason', '')}")
+        else:
+            await self._ledger_close(status)
+        await self._collect_evaluations()
+        return result
+
+    async def _collect_evaluations(self) -> None:
+        """Langfuse evaluators score the mission trace asynchronously: wait, then record their scores."""
+        if not self._ledger_tenant or not workflow.patched("evaluations-v1"):
+            return
+        wait = max(0, min(int(self._eval_wait_seconds), 900))
+        if wait:
+            await workflow.sleep(timedelta(seconds=wait))
+        try:
+            await workflow.execute_activity(
+                "collect_mission_evaluations",
+                arg={"tenant_id": self._ledger_tenant, "session_id": self._ledger_session},
+                start_to_close_timeout=timedelta(seconds=60),
+                retry_policy=RetryPolicy(maximum_attempts=2),
+            )
+        except Exception as e:
+            workflow.logger.warning(f"⚠️ [EVAL] collection failed: {e}")
+
+    async def _ledger_call(self, activity_name: str, payload: Dict[str, Any]) -> None:
+        """Ledger I/O runs in activities; a ledger failure never fails the mission."""
+        try:
+            await workflow.execute_activity(
+                activity_name, arg=payload,
+                start_to_close_timeout=timedelta(seconds=30),
+                retry_policy=RetryPolicy(maximum_attempts=3),
+            )
+        except Exception as e:
+            workflow.logger.warning(f"⚠️ [LEDGER] {activity_name} failed: {e}")
+
+    async def _ledger_open(self, request: MissionRequest) -> None:
+        # workflow.patched: missions started before this change replay without the ledger calls
+        if not workflow.patched("lifecycle-ledger-v1"):
+            return
+        # The real tenant only (never self.tenant_id's "testing3" fallback): no tenant, no ledger row
+        tenant_id = (request.metadata or {}).get("tenant_id") or X_TENANT_ID.get()
+        if not tenant_id:
+            return
+        self._ledger_tenant, self._ledger_session = tenant_id, request.session_id
+        # metadata.evaluation_wait_seconds: how long Langfuse evaluators get before scores are read (0 = no wait)
+        self._eval_wait_seconds = int((request.metadata or {}).get("evaluation_wait_seconds", 90))
+        mission_doc = request.model_dump(mode="json")
+        mission_doc["metadata"] = {k: v for k, v in (request.metadata or {}).items() if k != "mission_board"}
+        await self._ledger_call("mission_ledger_open", {
+            "tenant_id": tenant_id,
+            "mission": mission_doc,
+            "step_count": len(_plan_steps(request.macro_plan)),
+        })
+
+    async def _ledger_close(self, status: str, error: str = None) -> None:
+        if not self._ledger_tenant:
+            return
+        await self._ledger_call("mission_ledger_close", {
+            "tenant_id": self._ledger_tenant, "session_id": self._ledger_session,
+            "status": status, "error": error,
+        })
+
+    async def _run_mission(self, input_payload: Any) -> Dict[str, Any]:
+        # 1. 🛡️ CONTRACT INGESTION
+        workflow.logger.info(f" Current input for workflow: {str(input_payload)[:1500]}")
+        try:
+            raw_data = input_payload[0] if isinstance(input_payload, list) else input_payload
+            request = MissionRequest.model_validate(raw_data)
+        except Exception as e:
+            workflow.logger.error(f"❌ [DENIED] Input Schema Violation: {str(e)}")
+            raise
+
+        workflow.set_signal_handler("gate_update_signal", self.handle_gate_update)
+
+        self.tenant_id = X_TENANT_ID.get() or "testing3"
+        await self._ledger_open(request)
+
+        # 🎯 2. DYNAMIC GATE RESOLUTION (BASED ON CATEGORY & PROFILE)
+        mission_dna = request.metadata.get("mission_dna") or {}
+        gate_statuses = request.metadata.get("gate_statuses") or []
+        self.gate_statuses = gate_statuses
+        self._gates_loaded = True
+        early_signals, self._early_gate_signals = self._early_gate_signals, []
+        for held in early_signals:
+            await self.handle_gate_update(held)
+
+        # 🟢 Format gate statuses into a readable list of dictionaries
+        formatted_gate_summary = [
+            {
+                "gate": item.get("gateway", "N/A"),
+                "status": item.get("status", "N/A"),
+                "actor": item.get("actor", "N/A")
+            }
+            if isinstance(item, dict)
+            else {"gate": item, "status": "UNKNOWN", "actor": "N/A"}
+            for item in self.gate_statuses
+        ]
+
+        workflow.logger.info(
+            f"🎯 Dynamic Gates Loaded:\n {json.dumps(formatted_gate_summary, indent=2)}"
+        )
+
+        # =====================================================================
+        # 🟢 MISSION BOARD IN-FLIGHT STATE ACCUMULATOR INITIALIZATION
+        # =====================================================================
+
+        if not isinstance(request.metadata, dict):
+            request.metadata = {}
+
+        mission_board = request.metadata.setdefault("mission_board", {})
+        anchored_data = mission_board.setdefault("anchored_data", {})
+        anchored_history = mission_board.setdefault("anchored_data_history", {})
+
+        workflow.logger.info(
+            f"🚀 [MISSION START] Session: {request.session_id} | "
+            f"Agent: {request.agent_name} | Objective: {request.sub_objective}"
+        )
+
+        wf_settings = getattr(settings, "workflow_settings", None) or {}
+        mapping = wf_settings.get("activity_mapping", {}) if isinstance(wf_settings, dict) else getattr(wf_settings,
+                                                                                                        "activity_mapping",
+                                                                                                        {})
+
+        debug_mode = request.metadata.get("debug_mode", True)
+        execution_results = []
+        workflow.logger.debug(f"Activity mapping loaded with {len(mapping)} roles")
+
+        # =====================================================================
+        # 2. 📡 RECONNAISSANCE: The Eyes (Kurma)
+        # =====================================================================
+        workflow.logger.info(f"🔍 [RECON] Starting discovery for: {request.sub_objective}")
+        intelligence: DiscoveryResponse = await workflow.execute_activity(
+            mapping[ActivityRoles.RECON],
+            arg=DiscoveryRequest(
+                sub_objective=request.sub_objective,
+                environment=request.metadata.get("environment", "production"),
+                metadata=request.metadata,
+                **request.technical_context
+            ),
+            **get_activity_options(ActivityRoles.RECON)
+        )
+
+        intel_dump = intelligence.model_dump() if hasattr(intelligence, "model_dump") else intelligence
+        anchored_data["recon_discovery"] = intel_dump
+
+        intel_meta = intel_dump.get("metadata", {})
+        resolved_pod = intel_meta.get("target_pod")
+        resolved_ns = intel_meta.get("namespace")
+        golden_signals = intel_meta.get("golden_signals", {})
+
+        if resolved_pod:
+            request.metadata["target_pod"] = resolved_pod
+            request.metadata["target_entities"] = resolved_pod
+        if resolved_ns:
+            request.metadata["namespace"] = resolved_ns
+        if golden_signals:
+            request.metadata["golden_signals"] = golden_signals
+
+        workflow.logger.info(
+            f"📌 [BOARD HYDRATED] RECON Anchored | "
+            f"Pod: [{request.metadata.get('target_pod', 'N/A')}] | "
+            f"Namespace: [{request.metadata.get('namespace', 'N/A')}] | "
+            f"Facts: {len(intel_dump.get('facts', []))}"
+        )
+
+        # =====================================================================
+        # 3. 📚 HISTORY: The Leela (Varaha)
+        # =====================================================================
+        workflow.logger.info(f"📚 [HISTORY] Retrieving past lessons for: {request.sub_objective}")
+        past_lessons: HistoryResponse = await workflow.execute_activity(
+            mapping[ActivityRoles.HISTORY],
+            arg=HistoryRequest(
+                search_query=request.sub_objective,
+                limit=request.metadata.get("history_limit", 5),
+                min_success_score=0.7,
+                metadata=request.metadata,
+                **request.technical_context
+            ),
+            **get_activity_options(ActivityRoles.HISTORY)
+        )
+
+        history_dump = past_lessons.model_dump() if hasattr(past_lessons, "model_dump") else past_lessons
+        anchored_history["past_lessons"] = history_dump
+
+        workflow.logger.info(
+            f"📌 [BOARD HYDRATED] HISTORY Anchored | Lessons: {len(history_dump.get('lessons_discovered') or history_dump.get('lessons') or []) if isinstance(history_dump, dict) else 'N/A'}"
+        )
+
+        # Learning edge: ACTIVE constraints from past verdicts on this blueprint go to PROPOSAL as rules
+        # (request.metadata["constraints"]), whichever PROPOSAL implementation the agent uses.
+        self._constraint_ids = []
+        if workflow.patched("learning-edge-v1") and request.template_id:
+            try:
+                constraints = await workflow.execute_activity(
+                    "load_mission_constraints",
+                    arg={"template_id": request.template_id, "tenant_id": (request.metadata or {}).get("tenant_id")},
+                    start_to_close_timeout=timedelta(seconds=30),
+                    retry_policy=RetryPolicy(maximum_attempts=2),
+                ) or []
+            except Exception as e:
+                workflow.logger.warning(f"⚠️ [CONSTRAINTS] load failed: {e}")
+                constraints = []
+            request.metadata["constraints"] = constraints
+            self._constraint_ids = [c.get("bullet_id") for c in constraints if c.get("bullet_id")]
+            anchored_history["constraints"] = constraints
+            workflow.logger.info(f"🧠 [CONSTRAINTS] {len(constraints)} active constraint(s) for the planner")
+
+        # Lessons: ACTIVE diagnoses from earlier runs of this fault, for PROPOSAL and the agent's steps
+        # (request.metadata["lessons"]), whichever HISTORY implementation the agent uses
+        if workflow.patched("learning-lessons-v1") and request.template_id:
+            try:
+                lessons = await workflow.execute_activity(
+                    "load_mission_lessons",
+                    arg={"template_id": request.template_id, "tenant_id": (request.metadata or {}).get("tenant_id"),
+                         "fingerprint": _fingerprint_of(request.metadata)},
+                    start_to_close_timeout=timedelta(seconds=30),
+                    retry_policy=RetryPolicy(maximum_attempts=2),
+                ) or []
+            except Exception as e:
+                workflow.logger.warning(f"⚠️ [LESSONS] load failed: {e}")
+                lessons = []
+            request.metadata["lessons"] = lessons
+            anchored_history["lessons"] = lessons
+            workflow.logger.info(f"📘 [LESSONS] {len(lessons)} active lesson(s) for this fault")
+
+
+        # =====================================================================
+        # 4. 📋 PROPOSAL: The Architect (Generate Deterministic Plan)
+        # =====================================================================
+        workflow.logger.info(f"📋 [PROPOSAL] Generating mission plan with hydrated Golden Signals...")
+
+        proposed_plan = await workflow.execute_activity(
+            mapping[ActivityRoles.PROPOSAL],
+            arg=request,
+            **get_activity_options(ActivityRoles.PROPOSAL)
+        )
+        logger.info(f"Macro Plan from Proposal: {str(proposed_plan)[:1500]}")
+
+        request.macro_plan = proposed_plan
+        plan_dump = proposed_plan.model_dump() if hasattr(proposed_plan, "model_dump") else proposed_plan
+
+        # Plan edges must match what steps read (plan_graph): add missing ones, drop self/dangling ones,
+        # fail early on a cycle; unproven "and then" edges are only pruned when the mission opts in.
+        if workflow.patched("plan-edges-v1") and isinstance(plan_dump, dict) and plan_dump.get("steps"):
+            try:
+                plan_dump, edge_report = validate_plan_edges(
+                    plan_dump, prune_unproven=bool(request.metadata.get("prune_unproven_edges")))
+            except PlanGraphError as e:
+                workflow.logger.error(f"🛑 [PLAN] Invalid plan: {e}")
+                return {"status": "HALTED", "mission_id": request.session_id, "reason": f"Invalid plan: {e}"}
+            anchored_data["plan_edges"] = edge_report
+            if edge_report.get("changed"):
+                workflow.logger.info(f"🧭 [PLAN] Dependencies corrected: {edge_report}")
+                proposed_plan = MacroPlan.model_validate(plan_dump)
+                request.macro_plan = proposed_plan
+            elif edge_report.get("unproven"):
+                workflow.logger.info(f"🧭 [PLAN] {len(edge_report['unproven'])} unproven dependencies kept (report mode)")
+        anchored_data["proposed_plan"] = plan_dump
+
+        # =====================================================================
+        # 🟢 DYNAMIC GATE SYNCHRONIZATION FROM PROPOSED PLAN ENABLE_GATES
+        # =====================================================================
+        # Extract enable_gates directly from plan_dump or proposed_plan
+        enable_gates = (
+            plan_dump.get("enable_gates", {})
+            if isinstance(plan_dump, dict)
+            else getattr(proposed_plan, "enable_gates", {}) or {}
+        )
+
+        self._sync_dynamic_gates(enable_gates)
+
+        # =====================================================================
+        # 5. 🛡️ TACTICAL AUDIT: The Safety Gate (Narasimha)
+        # =====================================================================
+        workflow.logger.info(f"⏳ [GATEKEEPER] Active gate states: {self.gate_statuses}")
+        workflow.logger.info(
+            f"🛡️ [TACTICAL] Running safety audit | Risk threshold: {request.metadata.get('risk_threshold', 0.7)}")
+
+        audit = await workflow.execute_activity(
+            mapping[ActivityRoles.TACTICAL],
+            arg=TacticalBundle(
+                proposed_plan=request.macro_plan,
+                recon_intelligence=intelligence,
+                history_intelligence=past_lessons,
+                risk_threshold=request.metadata.get("risk_threshold", 0.7),
+                metadata=request.metadata,
+                **request.technical_context
+            ),
+            **get_activity_options(ActivityRoles.TACTICAL)
+        )
+
+        workflow.logger.info(f"Audit report : {audit}")
+
+        audit_score = getattr(audit, 'risk_score', audit.get('risk_score', 0.0) if isinstance(audit, dict) else 0.0)
+        audit_decision = getattr(audit, 'decision',
+                                 audit.get('decision', 'UNKNOWN') if isinstance(audit, dict) else 'UNKNOWN')
+        suggested_bypass = audit.get('suggested_bypass') if isinstance(audit, dict) else getattr(audit,
+                                                                                                 'suggested_bypass', {})
+
+        workflow.logger.info(
+            f"🛡️ [TACTICAL] Audit complete | Score: {audit_score} | Decision: {audit_decision} | Suggested Bypass: {suggested_bypass}")
+
+        if audit_decision == "HALT":
+            workflow.logger.warning(
+                f"🛑 [TACTICAL HALT] Mission Halted: {getattr(audit, 'justification', audit.get('justification', 'Unknown') if isinstance(audit, dict) else 'Unknown')}"
+            )
+            return {
+                "status": "HALTED",
+                "mission_id": request.session_id,
+                "reason": "Safety Audit Violation"
+            }
+
+        if suggested_bypass:
+            workflow.logger.info(f"🛡️ [TACTICAL] Applying suggested bypasses: {suggested_bypass}")
+            for gate, state in suggested_bypass.items():
+                if gate in self.gate_statuses:
+                    self.gate_statuses[gate] = state
+
+        workflow.logger.info("🛠️ [DEV_MODE] Force-opening cleared gates.")
+        agent_name = request.agent_name
+
+        # =====================================================================
+        #  🚀 DISPATCHING GATE (SALARY & CONSENT)
+        # =====================================================================
+
+        # Dispatch Statutory Consent Child Workflow if CONSENT is in active gates for this category
+
+        # 🟢 FIX 2: Filter blocking gates as dictionaries for the dispatcher
+        #TODO - Actor is hardcoded here, we need to fetch it based on the gateway
+
+        workflow.logger.info(f"⏳ [GATEKEEPER] Currently waiting on: {self.gate_statuses} | Agent: {request.agent_name}")
+
+        # 🛡️ UNIFIED GATE DISPATCH CALLtFWE
+        await self._dispatch_gate_interventions(request, self.gate_statuses)
+        # =====================================================================
+        #  🚀 DISPATCHING GATE (SALARY & CONSENT) COMPLETED
+        # =====================================================================
+
+        # =====================================================================
+        # 6. 🚀 INTERVENTION: Delegate to Child Workflow (e.g. AkshiWorkflow)
+        # =====================================================================
+
+
+        # Trigger auto clearance evaluation
+        args = {
+            "session_id": request.session_id,
+            "tenant_id": self.tenant_id
+        }
+        auto_cleared = await workflow.execute_activity(
+            "evaluate_and_trigger_auto_clearance",
+            arg=args,
+            start_to_close_timeout=timedelta(seconds=20)
+        )
+
+        # 🟢 FIX 3: Safely evaluate wait condition on list of gate items
+        await workflow.wait_condition(
+            lambda: all(
+                (item.get("status") if isinstance(item, dict) else "PENDING") in ["APPROVED", "COMPLETED"]
+                for item in self.gate_statuses
+            )
+        )
+
+        # =====================================================================
+        # 6. 🚀 INTERVENTION: Delegate to Child Workflow (e.g. AkshiWorkflow)
+        # =====================================================================
+        workflow.logger.info(f"🛰️ Delegating intervention to Child Workflow: {request.effective_intervention_workflow}")
+
+        try:
+            mission_outcome: TacticalExecutionReport = await workflow.execute_child_workflow(
+                request.effective_intervention_workflow,
+                arg=request,
+                id=f"intervention-{request.session_id}",
+                parent_close_policy=workflow.ParentClosePolicy.TERMINATE
+            )
+        except Exception as e:
+            workflow.logger.error(f"❌ Child Workflow '{request.effective_intervention_workflow}' failed: {str(e)}")
+            mission_outcome = TacticalExecutionReport(status="FAILED", error_message=str(e))
+        else:
+            workflow.logger.info(
+                f"✅ [INTERVENTION] Child workflow completed | Status: {getattr(mission_outcome, 'status', mission_outcome.get('status', 'Unknown') if isinstance(mission_outcome, dict) else 'Unknown')}"
+            )
+
+        if isinstance(mission_outcome, dict):
+            execution_results = mission_outcome.get("step_reports", [])
+        else:
+            execution_results = getattr(mission_outcome, "step_reports", [])
+
+        # =====================================================================
+        # 7. 📖 DEBRIEF: Narrative Synthesis (Avatar: Rama)
+        # =====================================================================
+        total_steps = len(execution_results)
+
+        def is_attained(res):
+            if hasattr(res, 'attained'):
+                return res.attained
+            if isinstance(res, dict):
+                return res.get('attained', False)
+            return False
+
+        success_count = sum(1 for r in execution_results if is_attained(r))
+        any_step_failed = success_count < total_steps
+
+        # Every step can pass while the objective is still unmet (a read-only plan for a "diagnose and remediate"
+        # mission). Scoring that 1.0 marks the incident RESOLVED and lets history replay the same plan forever.
+        diagnosed_only = workflow.patched("objective-attainment-v1") and (
+            _remediation_not_performed(request)
+            or (workflow.patched("objective-attainment-v2") and _diagnosis_only(request)))
+        if diagnosed_only:
+            workflow.logger.info(
+                "🩹 [ATTAINMENT] Objective asks for remediation but nothing could change (dry run or a Read-Only "
+                "mission): scoring as partial")
+            any_step_failed = True
+
+        formatted_results = []
+        for r in execution_results:
+            if hasattr(r, "model_dump"):
+                formatted_results.append(r.model_dump())
+            elif isinstance(r, dict):
+                formatted_results.append(r)
+            else:
+                formatted_results.append({"result": str(r)})
+
+        debrief_brief = SummaryBrief(
+            session_id=request.session_id,
+            trace_id=request.trace_id,
+            template_id=request.template_id,
+            agent_name=request.agent_name,
+            step_results=formatted_results,
+            original_objective=request.sub_objective,
+            is_partial_success=any_step_failed,
+            total_steps=total_steps,
+            success_count=success_count,
+            metadata=request.metadata
+        )
+
+        logger.debug(f"🎯 [DEBRIEF] Created SummaryBrief: - {debrief_brief.model_dump()}")
+
+        final_report: IntelligenceReport = await workflow.execute_activity(
+            mapping[ActivityRoles.DEBRIEF],
+            args=[debrief_brief.model_dump()],
+            **get_activity_options(ActivityRoles.DEBRIEF)
+        )
+
+        # =====================================================================
+        # 8. 🎓 AAR: Learning Commitment (Avatar: Krishna)
+        # =====================================================================
+        def get_val(obj, key, default=None):
+            if hasattr(obj, key):
+                return getattr(obj, key)
+            if isinstance(obj, dict):
+                return obj.get(key, default)
+            return default
+
+        summary_text = get_val(final_report, "narrative_summary", "No summary available.")
+        takeaways_list = get_val(final_report, "key_takeaways", [])
+        flattened_aha = " | ".join(takeaways_list) if takeaways_list else "Mission completed with standard results."
+
+        execution_data_bundle = []
+        for r in execution_results:
+            if hasattr(r, "model_dump"):
+                execution_data_bundle.append(r.model_dump())
+            elif isinstance(r, dict):
+                execution_data_bundle.append(r)
+            else:
+                execution_data_bundle.append({"raw_result": str(r)})
+
+        all_attained = all(
+            (r.attained if hasattr(r, 'attained') else r.get('attained', False))
+            for r in execution_results
+        ) if execution_results else True
+        steps_attained = all_attained
+        if diagnosed_only:
+            all_attained = False
+
+        aar_request = AfterActionReport(
+            session_id=request.session_id,
+            trace_id=request.trace_id,
+            template_id=request.template_id,
+            agent_name=request.agent_name,
+            mission_id=request.session_id,
+            summary_brief=summary_text,
+            aha_moment=flattened_aha,
+            execution_data=execution_data_bundle,
+            success_score=1.0 if all_attained else 0.5,
+            metadata=request.metadata
+        )
+        workflow.logger.info(f"🎓 [AAR] Preparing learning anchor | Success score: {aar_request.success_score}")
+
+        anchor: LearningAnchor = await workflow.execute_activity(
+            mapping[ActivityRoles.AAR],
+            args=[aar_request.model_dump()],
+            **get_activity_options(ActivityRoles.AAR)
+        )
+
+        memory_id = "unknown"
+        anchor_is_success = False
+
+        if isinstance(anchor, bool):
+            anchor_is_success = anchor
+            memory_id = request.session_id if anchor else "failed_to_anchor"
+            workflow.logger.info(f"🗃️ [AAR] Simple Boolean Anchor received. Status: {anchor_is_success}")
+        elif anchor is not None:
+            if hasattr(anchor, 'success'):
+                anchor_is_success = anchor.success
+                memory_id = anchor.memory_id
+            elif isinstance(anchor, dict):
+                anchor_is_success = anchor.get('success', False)
+                memory_id = anchor.get('memory_id', 'unknown')
+            workflow.logger.info(f"🗃️ [AAR] Wisdom anchored at: {memory_id} | Status: {anchor_is_success}")
+
+        anchored_wisdom_id = memory_id if anchor_is_success else None
+
+        # =====================================================================
+        # 9. 🏁 COMPLETION: The Callback (Avatar: Buddha)
+        # =====================================================================
+        if all_attained:
+            final_status = "COMPLETED"
+        elif diagnosed_only and steps_attained:
+            final_status = "PARTIAL"
+        elif any((r.attained if hasattr(r, 'attained') else r.get('attained', False)) for r in execution_results):
+            final_status = "PARTIAL"
+        else:
+            final_status = "FAILED"
+
+        # Learning edge: derive constraints from this run's verdicts; score the ones it was planned with
+        if workflow.patched("learning-edge-v1") and request.template_id:
+            try:
+                await workflow.execute_activity(
+                    "commit_mission_constraints",
+                    arg={"tenant_id": (request.metadata or {}).get("tenant_id"), "template_id": request.template_id,
+                         "session_id": request.session_id,
+                         "plan_steps": [s.model_dump() if hasattr(s, "model_dump") else s
+                                        for s in _plan_steps(request.macro_plan)],
+                         "step_reports": execution_data_bundle, "used_ids": getattr(self, "_constraint_ids", []),
+                         "final_status": final_status},
+                    start_to_close_timeout=timedelta(seconds=60),
+                    retry_policy=RetryPolicy(maximum_attempts=2),
+                )
+            except Exception as e:
+                workflow.logger.warning(f"⚠️ [CONSTRAINTS] commit failed: {e}")
+
+        # Lessons: what this run proved about the fault (FOUND diagnosis; an approved change's checked outcome)
+        if workflow.patched("learning-lessons-v1") and request.template_id:
+            try:
+                await workflow.execute_activity(
+                    "commit_mission_lessons",
+                    arg={"tenant_id": (request.metadata or {}).get("tenant_id"), "template_id": request.template_id,
+                         "lineage_key": request.lineage_key, "fingerprint": _fingerprint_of(request.metadata),
+                         "session_id": request.session_id, "step_reports": execution_data_bundle},
+                    start_to_close_timeout=timedelta(seconds=60),
+                    retry_policy=RetryPolicy(maximum_attempts=2),
+                )
+            except Exception as e:
+                workflow.logger.warning(f"⚠️ [LESSONS] commit failed: {e}")
+
+        try:
+            if hasattr(final_report, "model_dump"):
+                report_data = final_report.model_dump()
+            elif isinstance(final_report, dict):
+                report_data = final_report
+            else:
+                report_data = {"summary": str(final_report)}
+
+            report_data.update({
+                "anchored_wisdom_id": anchored_wisdom_id,
+                "success_score": getattr(aar_request, 'success_score', 0.95)
+            })
+
+            manifest = MissionManifest(
+                session_id=request.session_id,
+                trace_id=request.trace_id,
+                template_id=request.template_id,
+                agent_name=request.agent_name,
+                mission_id=request.mission_request_id,
+                mission_request_id=request.mission_request_id,
+                final_report=report_data,
+                mission_status=final_status,
+                callback_url=request.callback_url,
+                metadata=request.metadata,
+                # What each step really did, so the orchestrator can mark completed / not performed / failed
+                step_reports=execution_data_bundle,
+            )
+        except Exception as e:
+            workflow.logger.error(f"❌ [MANIFEST] Failed to package mission results: {str(e)}")
+            raise
+
+        ack: CallbackAck = await workflow.execute_activity(
+            mapping[ActivityRoles.COMPLETION],
+            arg=manifest,
+            **get_activity_options(ActivityRoles.COMPLETION)
+        )
+
+        workflow.logger.info(f"📨 [CALLBACK] Sending completion to: {request.callback_url}")
+
+        is_received = ack.orchestrator_received if hasattr(ack, 'orchestrator_received') else (
+            ack.get('orchestrator_received', False) if isinstance(ack, dict) else False)
+        is_success = ack.success if hasattr(ack, 'success') else (
+            ack.get('success', False) if isinstance(ack, dict) else False)
+        token = ack.next_mission_token if hasattr(ack, 'next_mission_token') else (
+            ack.get('next_mission_token') if isinstance(ack, dict) else None)
+
+        continuation_token = token if is_success else None
+
+        if not is_received:
+            error_msg = ack.error_message if hasattr(ack, 'error_message') else (
+                ack.get('error_message', 'Unknown Error') if isinstance(ack, dict) else 'Unknown Error')
+            workflow.logger.error(f"❌ [COMPLETION] Sutram failed to acknowledge: {error_msg}")
+        else:
+            workflow.logger.info(
+                f"✅ [COMPLETION] Sutram acknowledged | Has continuation token: {continuation_token is not None}")
+
+        report_text = get_val(final_report, "narrative_summary", "Mission summary processed.")
+        workflow.logger.info(
+            f"🏁 [MISSION END] Session: {request.session_id} | Status: {final_status} | Wisdom anchored: {anchored_wisdom_id is not None}")
+
+        return {
+            "status": final_status,
+            "mission_id": request.session_id,
+            "category": self.active_category,
+            "profile": self.active_profile,
+            "anchored_wisdom_id": anchored_wisdom_id,
+            "next_steps_token": continuation_token,
+            "debug_mode": debug_mode,
+            "report": report_text
+        }
+
+    # =====================================================================
+    # 🛠️ GATE INTERVENTION DISPATCHER & HELPER METHODS
+    # =====================================================================
+
+    async def _execute_intervention_child_workflow(
+            self,
+            request: MissionRequest,
+            agent_name: str,
+            step_id: str,
+            action_name: str,
+            action_input: Dict[str, Any],
+            reflection: str,
+            task_queue: str,
+            workflow_id_suffix: str = ""
+    ):
+        """Reusable helper to build MacroPlan and dispatch child intervention workflows."""
+        callback = settings.endpoints.get("SUTRAM_CALLBACK_URL")
+        session_id = request.session_id
+        template_id = request.template_id
+
+        steps = [
+            {
+                "step_id": step_id,
+                "step_name": agent_name.split("-")[0],
+                "action_name": action_name,
+                "action_input": action_input,
+                "intervention_workflow_name": "",
+                "dependencies": [],
+                "status": "pending",
+                "is_dry_run": False
+            }
+        ]
+
+        macro_plan_obj = MacroPlan(
+            steps=steps,
+            reflection=reflection,
+            confidence_score=1.0
+        )
+
+        prefix = agent_name.replace("-service", "").capitalize()
+        child_session_id = f"{session_id}--{prefix}-{uuid.uuid4().hex[:4]}"
+
+        mission_payload = MissionRequest(
+            session_id=child_session_id,
+            trace_id=child_session_id,
+            agent_name=agent_name,
+            template_id=template_id,
+            sub_objective=request.sub_objective,
+            macro_plan=macro_plan_obj,
+            callback_url=callback,
+            metadata={"tenant_id": self.tenant_id}
+        )
+
+        workflow_name = f"{agent_name}_InterventionWorkflow"
+        target_workflow_id = f"{child_session_id}{workflow_id_suffix}"
+
+        workflow.logger.info(
+            f"🚀 Spawning Child Workflow '{workflow_name}' [ID: {target_workflow_id}] on queue '{task_queue}'")
+
+        return await workflow.execute_child_workflow(
+            workflow_name,
+            arg=mission_payload,
+            id=target_workflow_id,
+            task_queue=task_queue
+        )
+
+    async def _handle_salary_gate(self, request: MissionRequest):
+        """Handles SALARY gate initialization and clarification dispatch."""
+        workflow.logger.info(f"[SDK WORKFLOW RUN] Processing SALARY gate logic for session: {request.session_id}")
+
+        stream_payload = {
+            "session_id": request.session_id,
+            "tenant_id": self.tenant_id,
+            "message": "Initiating salary details verification. Please provide your basic salary, HRA, and deduction proofs.",
+            "auth_token": request.metadata.get("auth_token") or request.metadata.get("token", ""),
+            "mission_context": {
+                "active_gate": "SALARY",
+                "template_id": request.template_id,
+                "agent_name": request.agent_name,
+                "objective": request.sub_objective,
+                "sub_objective": request.sub_objective
+            }
+        }
+
+        task_queue = settings.credentials.get("CLARIFICATION_AGENT_TASK_QUEUE")
+        # 1. Trigger Clarification Child Workflow
+        await self._execute_intervention_child_workflow(
+            request=request,
+            agent_name="clarification-service",
+            step_id="clarification-01",
+            action_name="seed_salary_questionnaire_ledger",
+            action_input=stream_payload,
+            reflection="Executing clarification validation",
+            task_queue=task_queue
+        )
+
+
+    async def _handle_consent_gate(self, request: MissionRequest, source_gate: str = "CONSENT"):
+        """Handles CONSENT gate initialization and compliance ticket creation."""
+        workflow.logger.info(f"[SDK WORKFLOW RUN] Processing CONSENT gate logic (Source: {source_gate})")
+
+        env_val = os.environ.get("Gateway_Auto_Approved", "false").lower()
+        is_auto_approved = env_val in ("true", "1", "yes")
+        consent_status = "APPROVED" if is_auto_approved else "PENDING"
+        user_id = request.metadata.get("user_id", "default_user")
+
+        updated_consent_payload = {
+            "session_id": request.session_id,
+            "tenant_id": request.metadata.get("tenant_id", "testing3"),
+            "template_id": request.template_id,
+            "user_id": user_id,
+            "target_entity": "hard_coded_file.txt",
+            "target_location": "hard_coded_file_location",
+            "target_approver": user_id,
+            "target_type": "File",
+            "status": consent_status,
+            "purpose": [self.active_category],
+        }
+
+        consent_provision_input = {
+            "tenant_id": request.metadata.get("tenant_id", "testing3"),
+            "consent_data": updated_consent_payload
+        }
+
+        task_queue = settings.credentials.get("CONSENT_AGENT_TASK_QUEUE")
+
+        await self._execute_intervention_child_workflow(
+            request=request,
+            agent_name="consent-management-service",
+            step_id="consent-01",
+            action_name="instantiate_compliance_ticket_node",
+            action_input=consent_provision_input,
+            reflection="Executing consent validation",
+            task_queue=task_queue,
+            workflow_id_suffix="-consent-01"
+        )
+        workflow.logger.info("💤 [HIBERNATION SET] Consent utility phase COMPLETED")
+
+    # =====================================================================
+    # 🛠️ SEQUENTIAL GATE DISPATCHER
+    # =====================================================================
+
+    async def _handle_gate_for_stream(self, request: MissionRequest, gate_item: Dict[str, Any]):
+        """Dispatches an approval card for a specific actor and gate in order."""
+        gate_name = gate_item.get("gateway", "PROPOSAL")
+        actor_name = gate_item.get("actor", "tenantadmin.testing3@yantramops.com")
+        status = gate_item.get("status", "PENDING")
+        task_queue = settings.credentials.get("CLARIFICATION_AGENT_TASK_QUEUE")
+
+        sutram_source_state = request.metadata.get("sutram_source_state","")
+
+        workflow.logger.info(f"📡 [GATE STREAMING] Streaming {gate_name} approval card for Actor: {actor_name} \n"
+                             f"TASK QUEUE : {task_queue} \n"
+                             f"Mission Request Id: {request.mission_request_id} \n"
+                             f"Sutram source node: {sutram_source_state} \n"
+                             f"Session Id: {request.session_id} \n")
+
+        sutram_base_url = settings.endpoints.get("SUTRAM_BASE_URL", "http://127.0.0.1:7002")
+
+        if request.sutram_base_url:
+            sutram_base_url = request.sutram_base_url
+
+        stream_payload = {
+            "session_id": request.session_id,
+            "mission_request_id": request.mission_request_id,
+            "sutram_source_state": sutram_source_state,
+            "sutram_base_url": sutram_base_url,
+            "tenant_id": self.tenant_id,
+            "gate": gate_name,
+            "actor": actor_name,
+            "status": status,
+            "message": f"Please approve {gate_name} gate for processing further.",
+            "auth_token": request.metadata.get("auth_token") or request.metadata.get("token", ""),
+            "mission_context": {
+                "active_gate": gate_name,
+                "target_actor": actor_name,
+                "template_id": request.template_id,
+                "agent_name": request.agent_name,
+                "objective": request.sub_objective,
+                "sub_objective": request.sub_objective
+            }
+        }
+
+        await self._execute_intervention_child_workflow(
+            request=request,
+            agent_name="clarification-service",
+            step_id=f"clarification_{gate_name}_{actor_name.split('@')[0]}_01",
+            action_name="seed_gate_approval_card",
+            action_input=stream_payload,
+            reflection=f"Executing gate approval stream for {gate_name}",
+            task_queue=task_queue
+        )
+
+    # Depricating as all workflow updates should be driven
+    async def _stream_gate_status_notification(
+            self,
+            request: MissionRequest,
+            gate_name: str,
+            status: str,
+            actor_name: str = None,
+            custom_message: str = None
+    ):
+        """
+        Dispatches a dynamic status update card (APPROVED / REJECTED)
+        back to Sutram stream for user notification.
+        """
+        status_upper = str(status or "PENDING").upper()
+        gate_upper = str(gate_name or "PROPOSAL").upper()
+
+        # 🟢 SAFE ACTOR EXTRACTION (Fixes TypeError: argument of type 'NoneType' is not iterable)
+        safe_actor = str(actor_name or "tenantadmin.testing3@yantramops.com")
+        actor_slug = safe_actor.split('@')[0].lower() if '@' in safe_actor else safe_actor.lower()
+        sutram_source_state = request.metadata.get("sutram_source_state","")
+
+        workflow.logger.info(
+            f"📡 [GATE STATUS STREAM] Streaming {gate_upper} ({status_upper}) update card for Actor: {safe_actor}\n"
+            f"Mission Request Id: {request.mission_request_id} \n"
+            f"Sutram source state: {sutram_source_state} \n"
+        )
+
+        sutram_base_url = settings.endpoints.get("SUTRAM_BASE_URL", "http://127.0.0.1:7002")
+
+        if request.sutram_base_url:
+            sutram_base_url = request.sutram_base_url
+
+
+        stream_payload = {
+            "session_id": request.session_id,
+            "mission_request_id": request.mission_request_id,
+            "sutram_source_state": sutram_source_state,
+            "sutram_base_url": sutram_base_url,
+            "tenant_id": self.tenant_id,
+            "gate": gate_upper,
+            "status": status_upper,
+            "actor": safe_actor,
+            "message": custom_message or f"Gate {gate_upper} status updated to {status_upper} by {safe_actor}.",
+            "auth_token": request.metadata.get("auth_token") or request.metadata.get("token", ""),
+            "mission_context": {
+                "active_gate": gate_upper,
+                "target_actor": safe_actor,
+                "template_id": request.template_id,
+                "agent_name": request.agent_name,
+                "objective": request.sub_objective,
+                "sub_objective": request.sub_objective
+            }
+        }
+
+
+
+        #task_queue = settings.credentials.get("CLARIFICATION_AGENT_TASK_QUEUE")
+
+        # # 🟢 DETERMINISTIC WORKFLOW SUFFIX (Fixes Temporal Nondeterminism error)
+        # await self._execute_intervention_child_workflow(
+        #     request=request,
+        #     agent_name="clarification-service",
+        #     step_id=f"clarification_status_{gate_upper.lower()}_{actor_slug}_01",
+        #     action_name="stream_gate_update_card",
+        #     action_input=stream_payload,
+        #     reflection=f"Streaming gate status update for {gate_upper} ({status_upper})",
+        #     task_queue=task_queue,
+        #     workflow_id_suffix=f"-status-{gate_upper.lower()}-{actor_slug}"
+        # )
+
+    async def _dispatch_gate_interventions(self, request: MissionRequest, blocked_gate_items: List[Any]):
+        """
+        Sequentially iterates over blocked gates in strict definition order
+        and streams them to Sutram, skipping any items that are already APPROVED or COMPLETED.
+        """
+        workflow.logger.info(f"🛡️ [GATE DISPATCHER] Gate will be handeled through UI Only : {blocked_gate_items}")
+        workflow.logger.info(f"🛡️ [GATE DISPATCHER] REturning from here ")
+        return
+
+        # Normalize incoming list items into uniform dictionaries
+        normalized_items: List[Dict[str, Any]] = []
+        for item in blocked_gate_items:
+            if isinstance(item, dict):
+                normalized_items.append(item)
+            elif isinstance(item, str):
+                normalized_items.append({
+                    "gateway": item,
+                    "actor": "tenantadmin.testing3@yantramops.com",
+                    "status": "PENDING"
+                })
+
+        # Filter out gates that are already APPROVED or COMPLETED (case-insensitive)
+        active_blocked_items = [
+            item for item in normalized_items
+            if str(item.get("status", "")).strip().upper() not in ("APPROVED", "COMPLETED")
+        ]
+
+        # Extract distinct active blocked gate names for logging or tracking
+        blocked_gate_names = [item["gateway"] for item in active_blocked_items]
+
+        # 3. Sequentially stream approval cards for each remaining blocked gate item
+        for gate_item in active_blocked_items:
+            gate_name = gate_item["gateway"]
+            actor = gate_item.get("actor", "N/A")
+
+            if gate_name == "SALARY":
+                await self._handle_salary_gate(request)
+            elif gate_name == "CONSENT":
+                await self._handle_consent_gate(request)
+                await self._handle_gate_for_stream(request, gate_item)
+            else:
+                logger.info(
+                    f"⏩ [GATE DISPATCH] Streaming gate card: {gate_name} (Actor: {actor})"
+                )
+                await self._handle_gate_for_stream(request, gate_item)

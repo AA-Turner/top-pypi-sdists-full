@@ -148,6 +148,7 @@ def emit_outbox_drained(
     dead_lettered_no_such_run: int = 0,
     dead_lettered_invalid_request: int = 0,
     dead_lettered_in_trash: int = 0,
+    dead_lettered_by_cause: dict[str, int] | None = None,
 ) -> None:
     """Report one finished drain episode. Never raises: the worker owns data.
     ``dead_lettered_by_status``: the server's answer per dead letter, keyed like
@@ -158,7 +159,9 @@ def emit_outbox_drained(
     ``dead_lettered_invalid_request``: how many the server refused for the values they carried
     (`errors.names_invalid_request`), a caller's mistake the alert does not page on.
     ``dead_lettered_in_trash``: how many the server answered with its trash notice
-    (`errors.is_trash_refusal`): the caller trashed the write's target first, not a loss of ours."""
+    (`errors.is_trash_refusal`): the caller trashed the write's target first, not a loss of ours.
+    ``dead_lettered_by_cause``: per `"<status> <METHOD> <route> <reason>"`, at most 10 keys, the
+    rest under `other` (`dead_letters.cap_causes`): why each was lost, never a name or id."""
     try:
         outbox_context(base_url, surface=surface).emit(
             EVENT_OUTBOX_DRAINED,
@@ -169,6 +172,7 @@ def emit_outbox_drained(
             dead_lettered_no_such_run=int(dead_lettered_no_such_run) or None,
             dead_lettered_invalid_request=int(dead_lettered_invalid_request) or None,
             dead_lettered_in_trash=int(dead_lettered_in_trash) or None,
+            dead_lettered_by_cause=dict(dead_lettered_by_cause or {}) or None,
             remaining=remaining,
             passes=passes,
             duration_s=round(duration_s, 2),
@@ -277,6 +281,7 @@ DELIVERY_SUMMARY_FIELDS = frozenset(
         "dead_lettered_no_such_run",
         "dead_lettered_invalid_request",
         "dead_lettered_in_trash",
+        "dead_lettered_by_cause",
         "discarded",
         "pending",
         "oldest_pending_s",

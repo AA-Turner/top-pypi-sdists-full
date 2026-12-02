@@ -9,7 +9,7 @@ import httpx
 from probe.foundation.server_messages import parse_server_message
 from probe.sdk.settings import workspace_limit as _workspace_limit
 
-from ... import errors
+from ... import errors, routes
 from .team_key import explain_key_refusal
 
 
@@ -53,10 +53,12 @@ def _presigned_put_error(resp: httpx.Response, url: str) -> errors.RosError:
             "credential, so this refuses the upload's signed URL, not your login; a "
             "self-hosted server must set public_base_url to its own address"
         )
-        return _with_retry_after(
-            errors.UploadRefused(message, status=resp.status_code, detail=detail), resp
-        )
-    return _with_retry_after(errors.error_for(resp.status_code, resp.text), resp)
+        error = errors.UploadRefused(message, status=resp.status_code, detail=detail)
+    else:
+        error = errors.error_for(resp.status_code, resp.text)
+    # The upload's bytes step: its signed URL is a capability, so only the step is named.
+    error.route = PRESIGNED_PUT_ROUTE
+    return _with_retry_after(error, resp)
 
 
 def _is_trash_notice(resp: httpx.Response) -> bool:
@@ -68,6 +70,27 @@ def _is_trash_notice(resp: httpx.Response) -> bool:
     except (json.JSONDecodeError, ValueError):
         return False
     return isinstance(body, dict) and body.get("detail") == "in_trash"
+
+
+#: The server's one-word reason for a refusal (research-os PR1). Kept only in this shape: a
+#: self-hosted or hostile server's long or odd value becomes `UNRECOGNISED_REFUSAL`.
+REFUSAL_HEADER = "X-Probe-Refusal"
+UNRECOGNISED_REFUSAL = "unrecognised"
+#: A presigned upload's failed PUT, as a route: never its URL.
+PRESIGNED_PUT_ROUTE = "PUT {upload_url}"
+
+
+def _add_refusal_cause(error: errors.RosError, response: httpx.Response) -> None:
+    """Put on ``error`` the server's reason (absent: none) and the shape of the request that
+    failed, so a dead letter names both (B1)."""
+    header = response.headers.get(REFUSAL_HEADER)
+    if header is not None:
+        error.reason = header if errors.is_refusal_code(header) else UNRECOGNISED_REFUSAL
+    try:
+        request = response.request
+    except RuntimeError:  # a Response built without a request (tests)
+        return
+    error.route = routes.get_route_template(request.method, request.url.path)
 
 
 class ErrorMappingMixin:
@@ -115,6 +138,7 @@ class ErrorMappingMixin:
             )
         if resp.status_code == 403:  # only a refusal names its route; a bare test Response has no request
             error = explain_key_refusal(error, resp.request.method, resp.request.url.path)
+        _add_refusal_cause(error, resp)
         return _with_retry_after(error, resp)
 
 from probe.sdk.delivery.transport.blobs import _blob_label  # noqa: E402 -- pieces need each other; the front door loads this one first

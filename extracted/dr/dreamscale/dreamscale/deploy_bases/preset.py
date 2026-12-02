@@ -67,8 +67,8 @@ class PresetUnits:
     noun: str = "export"
     # Detect's lines where the base prints its own (default: ``found_lines``).
     describe_found: Callable[[dict], list[str]] | None = None
-    # The checkpoint camera slots a custom robot (`--preset custom --camera key=slot`) names,
-    # both arms kept; empty: the preset's robot only.
+    # The checkpoint camera slots `--camera key=slot` (and with it `--arm`) names: a custom
+    # robot's (`--preset custom`), or the preset's, which its server keeps or makes custom.
     custom_cameras: tuple[str, ...] = ()
     # The rows a robot executes per chunk when the export doesn't say (default: the chunk).
     default_executed: int | None = None
@@ -83,6 +83,8 @@ class PresetUnits:
     # rate the export doesn't record and the create didn't declare). None: the named robot, or
     # the preset's.
     robot_from_found: Callable[[dict, dict | None, float | None], dict] | None = None
+    # `--preset custom` names the robot its export records (sent as the bare custom preset).
+    custom_from_export: bool = False
     # Custom-robot CLI options accepted only by bases whose server schema declares them.
     supports_gripper_range: bool = False
     ee_frame_pattern: re.Pattern[str] | None = None
@@ -167,9 +169,9 @@ class PresetUnits:
                 print_fn=print, sleep=time.sleep, robot: dict | None = None, hz=None,
                 ee_frame: str | None = None):
         """Read an export (a Hub repo or a local folder), pin the resolved commit, and deploy
-        it on the preset's robot (``robot``: a custom one). ``hz``: the robot's declared control
-        rate, sent as its ``action_hz`` where the family's server takes one (``declared_rates``),
-        for the server to accept or refuse."""
+        it on the preset's robot, or on ``robot``, the one the create names. ``hz``: the
+        robot's declared control rate, sent as its ``action_hz`` where the family's server takes
+        one (``declared_rates``), for the server to accept or refuse."""
         if hz is not None and not self.takes_rate(hz):
             raise cmd._invalid(self._fixed(), "omit the rate (hz)")
         if hz is not None and (isinstance(hz, bool) or not isinstance(hz, int | float)
@@ -260,8 +262,11 @@ class PresetUnits:
                region_fallback=None) -> None:
         """`deployments create --base <its name>`: the options its robot leaves open. A declared
         `--hz` (the preset's robot's or a custom one's) goes to the server where the family's
-        server takes it (``declared_rates``), and is refused here otherwise."""
-        allowed = ("path", "executed", "rtc") if self.trained else ("path", "executed")
+        server takes it (``declared_rates``), and is refused here otherwise; the cameras (with
+        their `--arm`) and joint unit a create names go to it where its preset takes them
+        (``_preset_robot``). `--preset custom` is the robot the create names
+        (``custom_cameras``) or the one its export records (``custom_from_export``)."""
+        allowed = ("path", "executed", "rtc")
         allowed += ("arm",) if self.custom_cameras else ()
         allowed += ("gripper_range",) if self.supports_gripper_range else ()
         allowed += ("ee_frame",) if self.ee_frame_pattern is not None else ()
@@ -271,18 +276,26 @@ class PresetUnits:
             if self.ee_frame_pattern is not None
             else None
         )
+        arm = self._arm_selector(given.get("arm")) if self.custom_cameras else None
+        if arm is not None and preset != "custom" and not camera:
+            raise cli.typer.BadParameter("--arm goes with --preset custom or --camera")
         robot = self._custom_robot(
-            preset, camera, given.get("arm"), given.get("gripper_range")
+            preset, camera, arm if preset == "custom" else None, given.get("gripper_range")
         )
         if robot is not None:
             preset, camera = None, None
-        elif preset == self.preset and not camera:
-            robot = {"preset": self.preset}
-            preset = None
+        elif preset in (None, self.preset) and (camera or joint_unit is not None):
+            robot = self._preset_robot(camera, joint_unit)
+            if robot is not None:
+                preset, camera, joint_unit = None, None, None
+                if arm is not None:
+                    robot["arms"] = self._arms(arm)
+        elif preset == self.preset or (preset == "custom" and self.custom_from_export):
+            robot, preset = {"preset": preset}, None
         if preset not in (None, self.preset) or camera or (
             hz is not None and not self.takes_rate(hz)) or (
             steps is not None or joint_unit is not None
-            or (not self.trained and rtc_prefix is not None)
+            or (not self.trained and (rtc not in (None, "off") or rtc_prefix is not None))
             or any(value is not None for value in unsupported.values())
         ):
             flags = ["--path", "--executed"]
@@ -301,6 +314,14 @@ class PresetUnits:
         )
         if result.get("status") == "failed":
             raise cli.typer.Exit(code=1)
+
+    def _preset_robot(self, camera, joint_unit) -> dict | None:
+        """The preset with the cameras a create names (`--camera key=slot`, ``custom_cameras``),
+        for its server to keep or make custom; None where its preset takes none of them, or a
+        joint unit (refused)."""
+        if not self.custom_cameras or joint_unit is not None:
+            return None
+        return {"preset": self.preset, "cameras": self._custom_cameras(camera)}
 
     def _parse_ee_frame(self, value: str | None) -> str | None:
         if value is None:
@@ -351,13 +372,11 @@ class PresetUnits:
         `--gripper-range closed:open`), or None for the preset's."""
         if arm is not None and (preset != "custom" or not self.custom_cameras):
             raise cli.typer.BadParameter("--arm goes with --preset custom")
-        if arm not in (None, "right", "both"):
-            raise cli.typer.BadParameter(f"--arm is right (one arm) or both, not {arm!r}")
         if gripper_range and (preset != "custom" or not self.supports_gripper_range):
             raise cli.typer.BadParameter("--gripper-range goes with --preset custom")
         if preset != "custom" or not self.custom_cameras:
             return None
-        arms = ["right"] if arm == "right" else ["left", "right"]
+        arms = self._arms(arm)
         out: dict[str, Any] = {
             "preset": "custom", "arms": arms, "cameras": self._custom_cameras(camera)
         }
@@ -365,6 +384,20 @@ class PresetUnits:
         if spans is not None:
             out["gripper_range"] = spans
         return out
+
+    @staticmethod
+    def _arm_selector(arm: str | list[str] | None) -> str | None:
+        """Keep the last value, as a scalar CLI arm selector did."""
+        if isinstance(arm, list):
+            return arm[-1] if arm else None
+        return arm
+
+    @staticmethod
+    def _arms(arm) -> list[str]:
+        """`--arm`: right (one arm), or both (the default)."""
+        if arm not in (None, "right", "both"):
+            raise cli.typer.BadParameter(f"--arm is right (one arm) or both, not {arm!r}")
+        return ["right"] if arm == "right" else ["left", "right"]
 
     def create_official(self, *, official, preset, camera, given, rtc, name, region, wait,
                         keep_warm, slug, region_fallback=None) -> None:
@@ -389,7 +422,7 @@ class PresetUnits:
             else None
         )
         robot = self._custom_robot(
-            preset, camera, given.get("arm"), given.get("gripper_range")
+            preset, camera, self._arm_selector(given.get("arm")), given.get("gripper_range")
         )
         if robot is None and preset is not None:
             if preset not in (self.preset, "custom"):

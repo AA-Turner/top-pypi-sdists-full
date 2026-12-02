@@ -40,7 +40,9 @@ from orbax.checkpoint import utils
 from orbax.checkpoint._src import asyncio_utils
 from orbax.checkpoint._src.futures import future
 from orbax.checkpoint._src.handlers import async_checkpoint_handler
+from orbax.checkpoint._src.handlers import param_info_utils
 from orbax.checkpoint._src.handlers import partial_save_utils
+from orbax.checkpoint._src.handlers import restore_structure_utils
 from orbax.checkpoint._src.logging import event_tracking
 from orbax.checkpoint._src.metadata import array_metadata_store as array_metadata_store_lib
 from orbax.checkpoint._src.metadata import empty_values
@@ -53,11 +55,9 @@ from orbax.checkpoint._src.path import types as path_types
 from orbax.checkpoint._src.serialization import async_io_engine
 from orbax.checkpoint._src.serialization import limits
 from orbax.checkpoint._src.serialization import memory_regulator
-from orbax.checkpoint._src.serialization import tensorstore_utils as ts_utils
 from orbax.checkpoint._src.serialization import type_handler_registry as type_handler_registry_lib
 from orbax.checkpoint._src.serialization import type_handlers
 from orbax.checkpoint._src.serialization import types
-from orbax.checkpoint._src.tree import structure_utils as tree_structure_utils
 from orbax.checkpoint._src.tree import types as tree_types
 from orbax.checkpoint._src.tree import utils as tree_utils
 import tensorstore as ts
@@ -222,6 +222,26 @@ def _fill_missing_save_or_restore_args(
 
 
 
+def _resolve_array_dispatcher(
+    type_handler_registry: TypeHandlerRegistry,
+) -> Any:
+  """Returns the jax.Array handler's dispatcher (v0 or v1-wrapped), if any."""
+  try:
+    array_handler = type_handler_registry.get(jax.Array)
+  except ValueError:
+    return None
+  return getattr(array_handler, 'dispatcher', None)
+
+
+def _array_devices(item: PyTree) -> Tuple[jax.Device, ...]:
+  """Returns the devices of all `jax.Array`s in `item`, sorted by id."""
+  devices = set()
+  for leaf in jax.tree.leaves(item):
+    if isinstance(leaf, jax.Array):
+      devices.update(leaf.sharding.device_set)
+  return tuple(sorted(devices, key=lambda d: d.id))
+
+
 def _format_bytes(bytes_value: Optional[int]) -> str:
   return (
       'None'
@@ -277,7 +297,8 @@ class BasePyTreeCheckpointHandler(
       memory_limit_options: options_lib.MemoryLimitOptions | None = None,
       use_ocdbt: bool = True,
       use_zarr3: bool = False,
-      use_compression: bool = True,
+      use_compression: bool | None = None,
+      compression_spec: types.CompressionSpec | None = None,
       multiprocessing_options: options_lib.MultiprocessingOptions = options_lib.MultiprocessingOptions(),
       type_handler_registry: TypeHandlerRegistry = type_handler_registry_lib.GLOBAL_TYPE_HANDLER_REGISTRY,
       enable_post_merge_validation: bool = True,
@@ -311,7 +332,10 @@ class BasePyTreeCheckpointHandler(
         help to reduce the possibility of OOM's when checkpoints are saved.
       use_ocdbt: Whether to use OCDBT format for saving.
       use_zarr3: If True, use Zarr ver3 otherwise Zarr ver2.
-      use_compression: If True, use zstd compression.
+      use_compression: Deprecated. If True, use zstd compression. Prefer
+        `compression_spec`.
+      compression_spec: Compression configuration for saving arrays. Defaults to
+        `ZstdCompression()`.
       multiprocessing_options: See orbax.checkpoint.options.
       type_handler_registry: a type_handlers.TypeHandlerRegistry. If not
         specified, the global type handler registry will be used.
@@ -376,7 +400,10 @@ class BasePyTreeCheckpointHandler(
       )
     self._use_ocdbt = use_ocdbt
     self._use_zarr3 = use_zarr3
-    self._use_compression = use_compression
+    self._compression_spec = types.resolve_compression_spec(
+        compression_spec=compression_spec,
+        use_compression=use_compression,
+    )
     self._primary_host = multiprocessing_options.primary_host
     self._type_handler_registry = type_handler_registry
     self._enable_post_merge_validation = enable_post_merge_validation
@@ -390,6 +417,10 @@ class BasePyTreeCheckpointHandler(
     )
     if self._array_metadata_store:
       self._array_metadata_store.set_primary_host(self._primary_host)
+    # The jax.Array handler's dispatcher, if it runs serialization on TPU
+    # workers. Used to read the `ArrayMetadata` of the worker primary host that
+    # the jax.Array handler elects during the save.
+    self._array_dispatcher = _resolve_array_dispatcher(type_handler_registry)
     self._array_metadata_validator = array_metadata_validator
     self._metadata_manager = metadata_manager or metadata_manager_lib.MetadataManager(
         primary_host=self._primary_host,
@@ -442,7 +473,7 @@ class BasePyTreeCheckpointHandler(
       directory: epath.Path,
       *,
       use_ocdbt: bool = True,
-      use_compression: bool | None = True,
+      compression_spec: types.CompressionSpec | None = None,
       use_zarr3: Optional[bool] = None,
       ocdbt_target_data_file_size: Optional[int] = None,
       byte_limiter: Optional[limits.ByteLimiter] = None,
@@ -458,7 +489,8 @@ class BasePyTreeCheckpointHandler(
       item: a PyTree to extract information from.
       directory: a directory where checkpoint files are located.
       use_ocdbt: Whether to use OCDBT for writing or reading.
-      use_compression: Whether to use zstd compression
+      compression_spec: Compression configuration for saving arrays. Defaults to
+        `self._compression_spec` when `None`.
       use_zarr3: Whether to use zarr3.
       ocdbt_target_data_file_size: Specifies the target size (in bytes) of each
         OCDBT data file.
@@ -469,43 +501,28 @@ class BasePyTreeCheckpointHandler(
     Returns:
       A PyTree matching `item` of ParamInfo.
     """
+    if compression_spec is None:
+      compression_spec = self._compression_spec
     if use_zarr3 is None:
       use_zarr3 = self._use_zarr3
-    names = self.get_param_names(item)
-    ts_context = ts_utils.get_ts_context(use_ocdbt=use_ocdbt)
-
-    def _param_info(keypath, name, value):
-      if isinstance(value, tree_metadata.ValueMetadataEntry):
-        skip_deserialize = value.skip_deserialize
-      elif isinstance(value, type(PLACEHOLDER)):
-        skip_deserialize = True
-      else:
-        skip_deserialize = False
-      return ParamInfo(
-          name=name,
-          keypath=keypath,
-          parent_dir=directory,
-          skip_deserialize=skip_deserialize,
-          is_ocdbt_checkpoint=use_ocdbt,
-          use_compression=use_compression,
-          use_zarr3=use_zarr3,
-          enable_pinned_host_transfer=self._enable_pinned_host_transfer,
-          ocdbt_target_data_file_size=ocdbt_target_data_file_size,
-          byte_limiter=byte_limiter,
-          device_host_byte_limiter=device_host_byte_limiter,
-          ts_context=ts_context,
-          value_typestr=type_handler_registry_lib.get_param_typestr(
-              value, self._type_handler_registry, self._pytree_metadata_options
-          ),
-          raise_array_data_missing_error=raise_array_data_missing_error,
-          is_prioritized_key_fn=self._is_prioritized_key_fn,
-          copy_device_arrays_for_async_transfer=(
-              self._copy_device_arrays_for_async_transfer
-          ),
-      )
-
-    return jax.tree.map_with_path(
-        _param_info, names, item, is_leaf=utils.is_empty_or_leaf
+    return param_info_utils.build_param_infos(
+        item,
+        directory,
+        names=self.get_param_names(item),
+        type_handler_registry=self._type_handler_registry,
+        pytree_metadata_options=self._pytree_metadata_options,
+        use_ocdbt=use_ocdbt,
+        compression_spec=compression_spec,
+        use_zarr3=use_zarr3,
+        enable_pinned_host_transfer=self._enable_pinned_host_transfer,
+        ocdbt_target_data_file_size=ocdbt_target_data_file_size,
+        byte_limiter=byte_limiter,
+        device_host_byte_limiter=device_host_byte_limiter,
+        raise_array_data_missing_error=raise_array_data_missing_error,
+        is_prioritized_key_fn=self._is_prioritized_key_fn,
+        copy_device_arrays_for_async_transfer=(
+            self._copy_device_arrays_for_async_transfer
+        ),
     )
 
   async def _get_partial_save_batch_requests(
@@ -595,7 +612,7 @@ class BasePyTreeCheckpointHandler(
         ocdbt_target_data_file_size=ocdbt_target_data_file_size,
         byte_limiter=byte_limiter,
         device_host_byte_limiter=device_host_byte_limiter,
-        use_compression=self._use_compression,
+        compression_spec=self._compression_spec,
         use_zarr3=self._use_zarr3,
     )
     # TODO(b/425293362): Add validation for PathAwaitingCreation.
@@ -639,6 +656,10 @@ class BasePyTreeCheckpointHandler(
                   custom_metadata=custom_metadata,
                   use_ocdbt=self._use_ocdbt,
                   use_zarr3=self._use_zarr3,
+                  array_dispatcher=self._array_dispatcher,
+                  array_devices=(
+                      _array_devices(item) if self._array_dispatcher else ()
+                  ),
               ),
               name='write_metadata_after_commits',
           )
@@ -756,74 +777,6 @@ class BasePyTreeCheckpointHandler(
     # nodes (e.g. optax.EmptyState), these will replace None values in
     # flat_restored.
     return tree_utils.from_flat_dict(flat_restored, target=item)
-
-  def _partial_restore_with_omission(
-      self,
-      item: PyTree,
-      serialized_item: PyTree,
-      value_metadata_tree: PyTree,
-      restore_args: PyTree,
-  ) -> Tuple[PyTree, PyTree]:
-    """Restores leaves specified in `item`. Skips omitted leaves."""
-    if not self._pytree_metadata_options.support_rich_types:
-      # Replace empty containers with scalar values (zeros). During saving,
-      # some empty containers (like named tuples) were given
-      # ValueMetadataEntries as if they were scalars. We normalize these
-      # containers to scalars so that tree_trim is none the wiser.
-      serialized_item = jax.tree.map(
-          lambda v: 0 if empty_values.is_empty_container(v) else v,
-          serialized_item,
-          is_leaf=tree_utils.is_empty_or_leaf,
-      )
-
-    value_metadata_tree = tree_structure_utils.tree_trim(
-        serialized_item, value_metadata_tree, strict=False
-    )
-    value_metadata_tree = value_metadata_tree.unsafe_structure
-
-    if restore_args is not None:
-      restore_args = tree_structure_utils.tree_trim(
-          item, restore_args, strict=True
-      )
-
-    return value_metadata_tree, restore_args
-
-  def _partial_restore_with_placeholders(
-      self, serialized_item: PyTree, value_metadata_tree: PyTree
-  ) -> PyTree:
-    """Restores leaves from `item`, except for those marked as placeholders."""
-    diff = (
-        tree_structure_utils.tree_difference(
-            serialized_item,
-            value_metadata_tree,
-            is_leaf=tree_utils.is_empty_or_leaf,
-            leaves_equal=lambda a, b: True,
-        )
-        or {}
-    )
-    for keypath, value_diff in tree_utils.to_flat_dict(
-        diff, is_leaf=lambda x: isinstance(x, tree_structure_utils.Diff)
-    ).items():
-      if value_diff.lhs is PLACEHOLDER and value_diff.rhs is None:
-        parent = value_metadata_tree
-        for key in keypath[:-1]:
-          parent = parent[key]
-        parent[keypath[-1]] = PLACEHOLDER
-      else:
-        formatted_diff = tree_structure_utils.format_tree_diff(
-            diff, source_label='Item', target_label='Metadata'
-        )
-        raise ValueError(
-            'User-provided restore item and on-disk value metadata tree'
-            f' structures do not match:\n{formatted_diff}\nIf this mismatch is'
-            ' intentional, pass `partial_restore=True` to only restore'
-            ' parameters found in `item`.'
-        )
-    return jax.tree.map(
-        lambda v, i: PLACEHOLDER if type_handlers.is_placeholder(i) else v,
-        value_metadata_tree,
-        serialized_item,
-    )
 
   def restore(
       self,
@@ -949,44 +902,16 @@ class BasePyTreeCheckpointHandler(
     serialized_item = tree_metadata.serialize_tree(
         item, self._pytree_metadata_options
     )
-    if item is None:
-      item = value_metadata_tree
-    elif args.partial_restore:
-      value_metadata_tree, restore_args = self._partial_restore_with_omission(
-          item, serialized_item, value_metadata_tree, restore_args
-      )
-    elif any(
-        type_handlers.is_placeholder(leaf) for leaf in jax.tree.leaves(item)
-    ):
-      value_metadata_tree = self._partial_restore_with_placeholders(
-          serialized_item, value_metadata_tree
-      )
-    else:
-      # Deserialize value metadata tree to the same structure as item to allow
-      # for comparison with item that contains rich types.
-      if self._pytree_metadata_options.support_rich_types:
-        value_metadata_tree = tree_utils.deserialize_tree(
-            value_metadata_tree, item
+    item, value_metadata_tree, restore_args = (
+        restore_structure_utils.validate_and_align_restore_structures(
+            item=item,
+            serialized_item=serialized_item,
+            value_metadata_tree=value_metadata_tree,
+            restore_args=restore_args,
+            partial_restore=args.partial_restore,
+            support_rich_types=self._pytree_metadata_options.support_rich_types,
         )
-      # is_empty_or_leaf is necessary here to treat empty nodes (e.g. empty
-      # dicts, lists, custom nodes) as leaves, as they do not contain any
-      # actual data to be restored, but are needed to maintain the structure.
-      diff = tree_structure_utils.tree_difference(
-          serialized_item,
-          value_metadata_tree,
-          is_leaf=tree_utils.is_empty_or_leaf,
-          leaves_equal=lambda a, b: True,
-      )
-      if diff is not None:
-        formatted_diff = tree_structure_utils.format_tree_diff(
-            diff, source_label='Item', target_label='Metadata'
-        )
-        raise ValueError(
-            'User-provided restore item and on-disk value metadata tree'
-            f' structures do not match:\n{formatted_diff}\nIf this mismatch is'
-            ' intentional, pass `partial_restore=True` to only restore'
-            ' parameters found in `item`.'
-        )
+    )
     restore_args = _fill_missing_save_or_restore_args(
         item, restore_args, mode='restore'
     )
@@ -1051,6 +976,8 @@ class BasePyTreeCheckpointHandler(
       custom_metadata: tree_types.JsonType | None,
       use_ocdbt: bool,
       use_zarr3: bool,
+      array_dispatcher: Any = None,
+      array_devices: Tuple[jax.Device, ...] = (),
   ) -> None:
     start_time = time.time()
     if not utils.is_primary_host(self._primary_host):
@@ -1072,6 +999,8 @@ class BasePyTreeCheckpointHandler(
           await self._metadata_manager.get_param_infos_with_write_shape(
               param_infos,
               checkpoint_dir,
+              dispatcher=array_dispatcher,
+              devices=array_devices,
           )
       )
 

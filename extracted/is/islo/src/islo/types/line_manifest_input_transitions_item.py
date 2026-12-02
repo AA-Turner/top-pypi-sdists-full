@@ -10,29 +10,36 @@ from ..core.pydantic_utilities import UniversalBaseModel, update_forward_refs
 from ..core.serialization import FieldMetadata
 from .agentic_transition_input_instructions import AgenticTransitionInputInstructions
 from .agentic_transition_option import AgenticTransitionOption
+from .conditional_transition_input_from import ConditionalTransitionInputFrom
 from .conditional_transition_input_params_value import ConditionalTransitionInputParamsValue
+from .conditional_transition_input_to import ConditionalTransitionInputTo
+from .transition_target import TransitionTarget
 
 
 class LineManifestInputTransitionsItem_Agentic(UniversalBaseModel):
     type: typing.Literal["agentic"] = "agentic"
-    id: str
     from_: typing_extensions.Annotated[str, FieldMetadata(alias="from"), pydantic.Field(alias="from")]
+    id: str
     instructions: AgenticTransitionInputInstructions
-    options: typing.Optional[typing.List[AgenticTransitionOption]] = None
     label: typing.Optional[str] = None
+    options: typing.Optional[typing.List[AgenticTransitionOption]] = None
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
 
 
 class LineManifestInputTransitionsItem_Conditional(UniversalBaseModel):
     type: typing.Literal["conditional"] = "conditional"
+    allowed: typing.Optional[typing.List[str]] = None
+    from_: typing_extensions.Annotated[
+        ConditionalTransitionInputFrom, FieldMetadata(alias="from"), pydantic.Field(alias="from")
+    ]
     id: str
-    from_: typing_extensions.Annotated[str, FieldMetadata(alias="from"), pydantic.Field(alias="from")]
-    to: str
-    when: "LineConditionInput"
     label: typing.Optional[str] = None
     max_iterations: typing.Optional[int] = None
     params: typing.Optional[typing.Dict[str, ConditionalTransitionInputParamsValue]] = None
+    targets: typing.Optional[typing.Dict[str, TransitionTarget]] = None
+    to: ConditionalTransitionInputTo
+    when: "LineConditionInput"
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
 

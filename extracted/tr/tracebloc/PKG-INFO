@@ -1,0 +1,444 @@
+Metadata-Version: 2.4
+Name: tracebloc
+Version: 7.1.2
+Summary: Build AI with anyone. On data that can't move. SDK for the tracebloc collaborative AI workspace.
+Author-email: tracebloc <lukas@tracebloc.io>
+License-Expression: MIT
+Project-URL: Homepage, https://tracebloc.io
+Requires-Python: <3.15,>=3.11
+Description-Content-Type: text/markdown
+License-File: license.txt
+Requires-Dist: numpy
+Requires-Dist: pandas
+Requires-Dist: psutil
+Requires-Dist: libcst>=1.8.0
+Requires-Dist: requests
+Requires-Dist: rich
+Requires-Dist: termcolor
+Requires-Dist: tqdm
+Provides-Extra: pytorch
+Requires-Dist: numpy; extra == "pytorch"
+Requires-Dist: Pillow; extra == "pytorch"
+Requires-Dist: safetensors>=0.4.3; extra == "pytorch"
+Requires-Dist: torch<2.16,>=2.15.0; extra == "pytorch"
+Requires-Dist: torchvision<0.30,>=0.29.2; extra == "pytorch"
+Requires-Dist: torchmetrics>=1.9.0; extra == "pytorch"
+Requires-Dist: timm>=1.0.26; extra == "pytorch"
+Requires-Dist: pycox>=0.3.0; extra == "pytorch"
+Requires-Dist: pytorch-forecasting>=1.4.0; extra == "pytorch"
+Requires-Dist: transformers>=5.8.0; extra == "pytorch"
+Requires-Dist: peft>=0.19.1; extra == "pytorch"
+Requires-Dist: torchao>=0.17.0; extra == "pytorch"
+Provides-Extra: sklearn
+Requires-Dist: numpy; extra == "sklearn"
+Requires-Dist: scikit-learn>=1.8.0; extra == "sklearn"
+Requires-Dist: interpret-core>=0.6.9; extra == "sklearn"
+Requires-Dist: catboost>=1.2.10; extra == "sklearn"
+Requires-Dist: lightgbm>=4.6.0; extra == "sklearn"
+Requires-Dist: xgboost-cpu>=3.2.0; sys_platform == "linux" and extra == "sklearn"
+Requires-Dist: xgboost>=3.2.0; sys_platform != "linux" and extra == "sklearn"
+Provides-Extra: catboost
+Requires-Dist: catboost>=1.2.10; extra == "catboost"
+Provides-Extra: lightgbm
+Requires-Dist: lightgbm>=4.6.0; extra == "lightgbm"
+Provides-Extra: xgboost
+Requires-Dist: xgboost-cpu>=3.2.0; sys_platform == "linux" and extra == "xgboost"
+Requires-Dist: xgboost>=3.2.0; sys_platform != "linux" and extra == "xgboost"
+Provides-Extra: lifelines
+Requires-Dist: lifelines>=0.30.3; extra == "lifelines"
+Requires-Dist: safetensors>=0.4.3; extra == "lifelines"
+Provides-Extra: scikit-survival
+Requires-Dist: scikit-survival>=0.27.0; extra == "scikit-survival"
+Provides-Extra: all
+Requires-Dist: tracebloc[lifelines,pytorch,scikit-survival,sklearn]; extra == "all"
+Provides-Extra: training
+Requires-Dist: numpy==2.4.6; extra == "training"
+Requires-Dist: pandas==2.3.3; extra == "training"
+Requires-Dist: psutil==7.0.0; extra == "training"
+Requires-Dist: requests==2.34.2; extra == "training"
+Requires-Dist: pillow==13.0.0; extra == "training"
+Requires-Dist: safetensors>=0.8.0; extra == "training"
+Requires-Dist: torch==2.15.0; extra == "training"
+Requires-Dist: torchvision==0.29.2; extra == "training"
+Requires-Dist: torchmetrics==1.9.0; extra == "training"
+Requires-Dist: timm==1.0.26; extra == "training"
+Requires-Dist: pycox==0.3.0; extra == "training"
+Requires-Dist: pytorch-forecasting==1.6.1; extra == "training"
+Requires-Dist: transformers==5.22.2; extra == "training"
+Requires-Dist: peft==0.19.1; extra == "training"
+Requires-Dist: torchao==0.17.0; extra == "training"
+Requires-Dist: scikit-learn==1.9.1; extra == "training"
+Requires-Dist: interpret-core==0.6.10; extra == "training"
+Requires-Dist: catboost==1.2.10; extra == "training"
+Requires-Dist: lightgbm==4.6.0; extra == "training"
+Requires-Dist: xgboost-cpu==3.2.0; sys_platform == "linux" and extra == "training"
+Requires-Dist: xgboost==3.2.0; sys_platform != "linux" and extra == "training"
+Requires-Dist: lifelines==0.30.3; extra == "training"
+Requires-Dist: scikit-survival==0.28.0; extra == "training"
+Provides-Extra: dev
+Requires-Dist: pytest==9.2.0; extra == "dev"
+Requires-Dist: pytest-cov==7.1.0; extra == "dev"
+Requires-Dist: coverage==7.17.0; extra == "dev"
+Requires-Dist: jsonschema>=4.18; extra == "dev"
+Requires-Dist: pyyaml>=6.0; extra == "dev"
+Requires-Dist: setuptools>=77.0.0; extra == "dev"
+Requires-Dist: mypy>=1.5; extra == "dev"
+Requires-Dist: ruff==0.16.0; extra == "dev"
+Requires-Dist: pyright==1.1.414; extra == "dev"
+Requires-Dist: import-linter==2.16; extra == "dev"
+Requires-Dist: sentencepiece>=0.2.0; extra == "dev"
+Requires-Dist: protobuf>=5.29.1; extra == "dev"
+Requires-Dist: einops==0.8.2; extra == "dev"
+Dynamic: license-file
+
+# tracebloc
+
+**Build AI with anyone. On data that can't move.**
+
+tracebloc is a collaborative AI workspace you deploy on your own infrastructure. Invite researchers, partners, vendors, or your own teams to train, fine-tune, and benchmark models on your private data — without the data ever leaving your environment.
+
+## Install
+
+Pick the extra for your ML framework — the default install contains the
+core SDK only (~140 MB, ~30 sec) instead of every framework (~8 GB).
+
+```bash
+pip install "tracebloc[pytorch]"          # most users (incl. the HuggingFace stack)
+pip install "tracebloc[sklearn]"          # scikit-learn only
+pip install "tracebloc[xgboost]"          # or [catboost] / [lightgbm]
+pip install "tracebloc[lifelines]"        # or [scikit-survival]
+pip install "tracebloc[all]"              # everything
+```
+
+A model imports its framework when it is checked, so a model whose extra is
+missing fails `upload_model` with a `ModuleNotFoundError`. The message names
+the extra to install, e.g. a lifelines time-to-event template (`cox_ph`)
+asks for `pip install 'tracebloc[lifelines]'`, a scikit-survival one for
+`tracebloc[scikit-survival]`. The extras are the
+`[project.optional-dependencies]` groups in [pyproject.toml](pyproject.toml).
+
+Requires Python 3.11–3.14. A current macOS or Linux `python3` is inside
+that range; if pip tells you *"No matching distribution found for
+tracebloc"*, check `python3 --version` first — that is what an out-of-range
+interpreter looks like, not a missing package.
+
+Upgrading from an earlier version? See [MIGRATION.md](MIGRATION.md).
+
+## Quick Start
+
+```python
+from tracebloc import User
+
+# 1. Log in (User(account=<id>) works in one of your organisations)
+user = User()
+user.login()
+
+# 2. Upload your model to a use case
+user.upload_model(model_name="my_model")
+
+# 3. Link your model to the dataset — returns a training-plan facade
+training_plan = user.link_model_dataset(dataset_id="<your-dataset-key>")
+
+# 4. Start training
+training_plan.start()
+```
+
+For a full walkthrough in your own notebook, follow [Start training](https://docs.tracebloc.io/join-use-case/start-training) with the [quickstart notebook](https://github.com/tracebloc/quickstart/blob/main/notebooks/traceblocTrainingGuide.ipynb).
+
+### Logging in from the environment
+
+`User()` prompts for an email and a password. Where a prompt is not
+possible — a notebook that is already connected, a scheduled job, CI —
+set these instead and `User()` will not ask:
+
+| Variable | Effect |
+| --- | --- |
+| `TRACEBLOC_TOKEN` | Authenticates with this token; no email or password is asked for. |
+| `TRACEBLOC_API_URL` | Sends every request to this API. It is a plain base URL — no query string, fragment, or `user:password@` — and uses `https://`; plain `http://` is accepted only for `localhost`, `127.0.0.1`, `::1` or an in-cluster `*.svc.cluster.local` Service. |
+| `TRACEBLOC_APP_URL` | Where a *human* goes to look — the web app that serves the API above. Never requested by the SDK; it only appears in printed links. Same base-URL rules. |
+
+All three are optional and independent. Credentials you pass yourself
+always win: `User(username=..., password=...)` logs in with those,
+whatever is in the environment. `TRACEBLOC_API_URL` goes the other way —
+it is a deployment-level setting, so it applies whatever else you pass,
+and when it is active `User()` prints the host it is about to talk to.
+
+When `TRACEBLOC_API_URL` points at a deployment the SDK recognises, the
+experiment link `start()` prints follows it automatically, and you do not
+need `TRACEBLOC_APP_URL`. Set that one when the API URL is something only
+your deployment knows — an in-cluster address, a tunnel, a preview
+environment. If neither names a frontend, `start()` prints the experiment
+**id** and no link at all, rather than a link into an environment your
+experiment is not in.
+
+Any of them set to an empty value is an error rather than a silent
+fall-back to the prompt — in a job with no terminal, that prompt would
+never return. So is a token containing whitespace or a control
+character, which the server would reject anyway and which cannot be
+reported without quoting the credential back at you.
+
+### Working in an organisation
+
+You work in one account at a time: your Personal or one of your
+organisations. With no account named, the SDK works in your default
+account, which only you change, in your settings. To work in an
+organisation, name its account when you log in:
+
+```python
+from tracebloc import User
+
+user = User(account=1234)  # the organisation's id
+```
+
+`tracebloc account list` shows your accounts and their ids. The account
+you name wins over the one the tracebloc CLI works in on this machine.
+Name none and the SDK works where the CLI does, if the CLI is signed in as
+you, or else in your default account. To work in your Personal, name its
+id the same way.
+
+An id that isn't a positive number raises `ValueError` before you are
+asked to log in. An account you aren't a member of is refused by the
+platform: "You aren't a member of this account, or it doesn't exist."
+
+## Supported Frameworks
+
+
+| Framework           | Use Cases                                                                                                                                       |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **PyTorch**         | Image classification, object detection, semantic segmentation, tabular, text classification, time series, keypoint detection, survival analysis |
+| **scikit-learn**    | Tabular classification, tabular regression                                                                                                      |
+| **XGBoost**         | Tabular classification, tabular regression                                                                                                      |
+| **CatBoost**        | Tabular classification, tabular regression                                                                                                      |
+| **LightGBM**        | Tabular classification, tabular regression                                                                                                      |
+| **lifelines**       | Survival analysis (time-to-event)                                                                                                               |
+| **scikit-survival** | Survival analysis (time-to-event)                                                                                                               |
+
+### Loading a downloaded lifelines model
+
+Which file a trained lifelines model downloads as depends on how many edges
+trained it:
+
+| Run | Model | Download | Open it with |
+| --- | --- | --- | --- |
+| two or more edges | Cox PH (Breslow baseline), Weibull / log-normal / log-logistic AFT | `<experiment_key>.safetensors`: the coefficients | `load_lifelines_model` |
+| one edge | any lifelines model | `<experiment_key>.pkl`: the pickled fitter | `pickle.load`, if you trust its source |
+
+```python
+from lifelines import CoxPHFitter
+from tracebloc.downloads.lifelines_weights import load_lifelines_model
+
+model = load_lifelines_model("<experiment_key>.safetensors", CoxPHFitter())
+# or build the fitter from the downloaded model file:
+model = load_lifelines_model("<experiment_key>.safetensors", "<model>.py")
+model.predict_partial_hazard(df)
+```
+
+It needs `pip install "tracebloc[lifelines]"` and never unpickles anything.
+A file that is not exactly a coefficients file, a `.pkl` included, raises
+`LifelinesWeightsError`, and so does a fitter of another class.
+
+- **Cox PH** gives relative risk only: `predict_partial_hazard` and
+  `predict_log_partial_hazard`. The baseline hazard is not in the file, so
+  there are no survival curves, median or expectation.
+- **AFT** models are fully parametric: `predict_median`,
+  `predict_expectation`, `predict_percentile`, and
+  `predict_survival_function` / `predict_cumulative_hazard` with explicit
+  `times=`.
+
+
+## How It Works
+
+1. **Deploy** a tracebloc workspace on any machine or Kubernetes cluster
+2. **Define** a use case — select datasets, set evaluation metrics
+3. **Invite** anyone — researchers, partners, your own teams across locations
+4. **Build** — contributors train models inside your environment using this SDK
+5. **Compare** — every submission benchmarked under identical conditions on one leaderboard
+
+## Local development setup
+
+To work on the `tracebloc` SDK and test changes with the **quickstart** Jupyter Notebook (also running locally), clone the [quickstart repository](https://github.com/tracebloc/quickstart) and set up a virtual environment using Python 3.11–3.14 (`{python_version}` below; the SDK itself develops on the one its `.python-version` pins).
+
+Set up virtual environment:
+
+```bash
+python{python_version} -m venv {venv_location}
+source {venv_location}/bin/activate
+pip install jupyter
+```
+
+Or with Pyenv:
+
+```bash
+pyenv virtualenv {python_version} quickstart
+pyenv activate quickstart
+pip install jupyter
+```
+
+Register the venv as a Jupyter kernel so the notebook uses it:
+
+```bash
+python -m ipykernel install --user --name=quickstart --display-name "quickstart"
+```
+
+### Option 1: Editable install (recommended for iterating on source)
+
+```bash
+pip install -e {path_to}/tracebloc-py-package
+```
+
+Source changes are picked up immediately — no reinstall needed. Best for day-to-day development.
+
+### Option 2: Local install (non-editable)
+
+```bash
+pip install {path_to}/tracebloc-py-package
+```
+
+Installs a snapshot into `site-packages`. You must re-run this command after every change. Useful for verifying the package works when installed normally.
+
+### Option 3: Install from a built distribution
+
+Build a wheel or sdist first, then install it:
+
+```bash
+cd {path_to}/tracebloc-py-package
+python -m build
+cd {path_to}/quickstart
+pip install {path_to}/tracebloc-py-package/dist/tracebloc-*.whl
+```
+
+Use this to catch packaging issues (missing files, incorrect metadata, incomplete `install_requires`) before publishing to PyPI.
+
+### Switching between options
+
+`pip install` on the same package name replaces the previous installation automatically. To remove the package entirely:
+
+```bash
+pip uninstall tracebloc -y
+```
+
+### Running the notebook
+
+```bash
+jupyter notebook notebooks/traceblocTrainingGuide.ipynb
+```
+
+Select the **"quickstart"** kernel if it isn't already selected.
+
+**Note**: skip the `!pip install tracebloc[pytorch]` cell in the notebook — the package is already installed locally via one of the options above.
+
+## Releasing
+
+> Maintainer-only. Skip this section unless you're cutting a new
+> tracebloc release.
+
+Releases are tag-driven: pushing a tag matching `v*.*.*` on `develop`
+triggers `.github/workflows/publish-release.yml`, which validates the
+build matrix, publishes to TestPyPI, verifies the install, then waits
+for a manual approval before publishing to PyPI.
+
+End-to-end shape: **version check + validate matrix → TestPyPI → verify-from-TestPyPI → manual approval → PyPI → GitHub release** (~20 min wall-clock with a hold at the approval gate). The release number is the tag's: the version check accepts only the number the release train derived, and the build is stamped with it.
+
+### Pre-flight (one-time per repo)
+
+These are configured once and stay good. Sanity-check them before the
+first release on a new repo:
+
+- **GitHub secrets** in repo settings:
+  - `TEST_PYPI_API_TOKEN` — used by the publish-testpypi stage
+  - `PYPI_API_TOKEN` — used by the publish-pypi stage
+- **GitHub environment `production-pypi`** exists with required
+  reviewers configured. The publish-pypi job uses this environment to
+  force a manual approval gate before the PyPI upload.
+
+### Step 0 — Optional dry-run (first-ever tag pipeline run)
+
+Tag a release candidate first to exercise the pipeline without
+publishing to production PyPI — deny the approval gate to stop just
+before the PyPI upload:
+
+```bash
+git checkout develop && git pull --ff-only
+git tag v0.X.YrcN && git push origin v0.X.YrcN
+```
+
+Skip this step on subsequent releases once the pipeline is known good.
+
+### Step 1 — Tag the real release
+
+```bash
+git checkout develop
+git pull --ff-only
+
+# The tag names the release. The version check accepts only the number the
+# release train derived, and refuses any other.
+
+git tag v0.X.Y
+git push origin v0.X.Y
+```
+
+### Step 2 — Watch the workflow
+
+```bash
+gh run watch
+gh run list --workflow=publish-release.yml --limit 5
+```
+
+Stages:
+
+1. **validate** — Py 3.11 + 3.14 (both ends of the supported range) x 8 extras
+   cells, less `scikit-survival` on 3.14 (that extra source-builds `ecos`, which
+   has no wheel past cp312, and a red cell here blocks the tag — see the
+   `exclude:` comment in the workflow); ~10–15 min
+2. **publish-testpypi** — builds + uploads to TestPyPI; ~2 min
+3. **verify-testpypi** — installs from TestPyPI; ~2 min in the normal case. The
+   index can lag behind the upload (it lagged 78s on v0.18.0 and skipped that
+   release's production publish), so this stage polls instead of
+   sleeping: `scripts/pypi-await-install.sh` retries up to 7 times over ~7 min
+   of backoff, but **only** while pip says our exact version is not listed yet.
+   A missing dependency, a broken wheel or a 403 fails on the first attempt.
+4. **publish-pypi** — paused for approval
+
+### Step 3 — Approve the production publish
+
+GitHub: **Actions → workflow run → publish-pypi job → Review deployments → `production-pypi` → Approve**.
+
+Once approved, the PyPI upload runs (~1 min). Verify:
+
+```bash
+pip index versions tracebloc    # should show the new version
+```
+
+### Step 4 — Same-day cross-repo coordination
+
+Once the version is live on PyPI:
+
+1. **`tracebloc/quickstart`** — bump the notebook pin if the release ships user-facing API changes; flip the coordination PR from draft → ready-for-review; merge.
+2. **The docs site** (Mintlify) — install command + API example updates as a same-day PR.
+3. **The website** — homepage quickstart snippet PR if relevant.
+
+Skip 2 and 3 for quiet patch releases with no doc-visible surface.
+
+### Step 5 — Post-release
+
+1. Close any stale test-trigger PRs if still open.
+2. Announce per team norms.
+
+`CHANGELOG.md` needs no edit after a release. It is an unversioned log with no release headings (RFC-0255 D6); the release's notes are in the [product changelog](https://docs.tracebloc.io/changelog).
+
+## Links
+
+- [Documentation](https://docs.tracebloc.io/)
+- [Quickstart Notebook](https://github.com/tracebloc/quickstart/blob/main/notebooks/traceblocTrainingGuide.ipynb)
+- [Website](https://tracebloc.io)
+- [GitHub](https://github.com/tracebloc)
+
+## License
+
+MIT
+
+## Pre-commit
+
+Optional but recommended: `pip install pre-commit && pre-commit install` sets up the git hooks from [`.pre-commit-config.yaml`](.pre-commit-config.yaml).
+The hooks run automatically on each commit, only on the files you touch.
+They are a fast local guard — CI remains the guarantee.

@@ -1,0 +1,39 @@
+id: mergesort-kind
+language: python
+severity: info
+message: kind="mergesort" is kept only for backwards compatibility, and it runs the same stable sort as kind="stable". Write kind="stable".
+rule:
+  kind: keyword_argument
+  all:
+    - has: { field: name, regex: ^kind$ }
+    - has: { field: value, kind: string, regex: '^["'']mergesort["'']$' }
+    - inside:
+        kind: argument_list
+        inside:
+          kind: call
+          has:
+            field: function
+            regex: '^(np|numpy)\.(sort|argsort)$'
+fix: kind="stable"
+metadata: { fix: safe }
+---
+id: mergesort-kind
+language: python
+severity: info
+message: kind="mergesort" is kept only for backwards compatibility, and it runs the same stable sort as kind="stable". Write kind="stable".
+rule:
+  kind: keyword_argument
+  all:
+    - has: { field: name, regex: ^kind$ }
+    - has: { field: value, kind: string, regex: '^["'']mergesort["'']$' }
+    - inside:
+        kind: argument_list
+        inside:
+          kind: call
+          has:
+            field: function
+            kind: attribute
+            has: { field: attribute, regex: ^(sort|argsort)$ }
+            not: { has: { field: object, regex: '^(np|numpy|jnp|jax|cp|cupy|torch|tf|da|dask|xp|mx|sparse)(\.numpy)?$' } }
+fix: kind="stable"
+metadata: { fix: unsafe }

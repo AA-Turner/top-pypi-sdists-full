@@ -53,10 +53,8 @@ from nab_project._lockfile.disjointness import (
     validate_marker_disjointness,
 )
 from nab_project._lockfile.pylock import (
-    _or_markers,
     _pin_discriminator,
     _pin_to_package,
-    _relativize_path,
 )
 from nab_project.conflicts import (
     ConflictKind,
@@ -97,6 +95,7 @@ from nab_project.lockfile import (
     write_requirements_with_hashes,
     write_requirements_without_hashes,
 )
+from nab_project.paths import relative_lock_path
 from nab_project.resolve import (
     ResolveResult,
     TargetResult,
@@ -1333,6 +1332,35 @@ class TestConflictForkBaseDepDivergence:
         shared = next(p for p in pylock.packages if str(p.name) == "shared")
         assert '"cpu" in extras' in str(shared.marker)
 
+    def test_base_dep_missing_from_one_fork_with_multiple_rows(self) -> None:
+        original = self._lock_input(gpu_has_shared=False)
+        windows = _target(platform="windows_amd64")
+        windows_pins = {"shared": _index_pin(name="shared", version="2.0")}
+        windows_targets = _targets(
+            (windows.with_selection(self._CPU), windows_pins),
+            (windows.with_selection(self._GPU), windows_pins),
+        )
+        lock_input = replace(
+            original,
+            targets={**original.targets, **windows_targets},
+            env_base_names={
+                **original.env_base_names,
+                _env_signature(windows): frozenset({"shared"}),
+            },
+        )
+
+        pylock = build_pylock(lock_input)
+
+        markers = {str(package.version): package.marker for package in pylock.packages}
+        linux_marker = markers["1.0"]
+        windows_marker = markers["2.0"]
+        assert linux_marker is not None
+        assert windows_marker is not None
+        linux = self._LINUX.env_with_membership()
+        assert not linux_marker.evaluate(linux)
+        assert linux_marker.evaluate({**linux, "extras": frozenset({"cpu"})})
+        assert windows_marker.evaluate(windows.env_with_membership())
+
 
 class TestConflictForkBaseDepDivergentClosure:
     """A base dep is agreed across the conflict forks, but the forks pin
@@ -1747,14 +1775,6 @@ class TestErrorPaths:
 
         with pytest.raises(TypeError, match="unknown pin shape"):
             _pin_to_package(Weird(), lock_dir=Path("/tmp"))  # type: ignore[arg-type]
-
-    def test_or_markers_empty_raises(self) -> None:
-        with pytest.raises(ValueError, match="at least one"):
-            _or_markers([])
-
-    def test_or_markers_single_returns_unchanged(self) -> None:
-        m = Marker("python_version >= '3.10'")
-        assert _or_markers([m]) is m
 
     def test_unknown_discriminator_in_pin_raises(self) -> None:
         class Weird:
@@ -5325,7 +5345,7 @@ class TestPathHelpers:
     """Unit coverage for the path-relativisation helper."""
 
     def test_relativize_path_uses_posix_separators(self, tmp_path: Path) -> None:
-        rel = _relativize_path(tmp_path / "a" / "b", tmp_path)
+        rel = relative_lock_path(tmp_path / "a" / "b", tmp_path)
         assert rel == "a/b"
         assert "\\" not in rel
 
@@ -5338,9 +5358,9 @@ class TestPathHelpers:
             msg = "path is on mount 'D:', start on mount 'C:'"
             raise ValueError(msg)
 
-        monkeypatch.setattr("nab_project._lockfile.pylock.os.path.relpath", cross_drive)
+        monkeypatch.setattr("nab_project.paths.os.path.relpath", cross_drive)
         target = tmp_path / "elsewhere"
-        assert _relativize_path(target, tmp_path) == target.as_posix()
+        assert relative_lock_path(target, tmp_path) == target.as_posix()
 
 
 @pytest.mark.parametrize(

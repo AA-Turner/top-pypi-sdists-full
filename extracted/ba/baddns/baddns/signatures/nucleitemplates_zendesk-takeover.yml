@@ -1,0 +1,21 @@
+confidence: MEDIUM
+identifiers:
+  cnames:
+  - type: word
+    value: zendesk.com
+  ips: []
+  nameservers: []
+  not_cnames: []
+matcher_rule:
+  matchers:
+  - condition: or
+    part: header
+    type: word
+    words:
+    - zendesk.com/app/help-center-closed
+  - status: 301
+    type: status
+  matchers-condition: and
+mode: http
+service_name: Zendesk Takeover Detection
+source: nucleitemplates

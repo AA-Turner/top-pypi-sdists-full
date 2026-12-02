@@ -1,0 +1,17 @@
+id: len-of-filter
+language: python
+severity: warning
+ignores: ["**/tests/**", "**/test_*.py", "**/*_test.py", "**/conftest.py"]
+message: Sum the mask instead of building the filtered frame to count it. Write int(($MASK).sum()).
+rule: { pattern: "len($DF[$MASK])" }
+constraints:
+  DF: { regex: '^[A-Za-z_][\w.]*$' }
+  MASK:
+    any:
+      - kind: comparison_operator
+      - kind: binary_operator
+        has: { field: operator, regex: '^[&|]$' }
+      - kind: unary_operator
+        has: { field: operator, regex: ^~$ }
+fix: int(($MASK).sum())
+metadata: { fix: unsafe }

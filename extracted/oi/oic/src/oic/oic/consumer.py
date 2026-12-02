@@ -1,36 +1,24 @@
 import logging
 import os.path
 import warnings
-from typing import Dict
-from typing import Optional
-from typing import Tuple
-from typing import Union
 
 from oic import rndstr
-from oic.exception import AuthzError
-from oic.exception import MessageException
-from oic.exception import NotForMe
-from oic.exception import PyoidcError
-from oic.oauth2.consumer import TokenError
-from oic.oauth2.consumer import UnknownState
-from oic.oauth2.consumer import stateID
+from oic.exception import AuthzError, MessageException, NotForMe, PyoidcError
+from oic.oauth2.consumer import TokenError, UnknownState, stateID
 from oic.oauth2.message import ErrorResponse
-from oic.oic import ENDPOINTS
-from oic.oic import Client
-from oic.oic.message import AccessTokenResponse
-from oic.oic.message import AuthorizationRequest
-from oic.oic.message import AuthorizationResponse
-from oic.oic.message import BackChannelLogoutRequest
-from oic.oic.message import Claims
-from oic.oic.message import ClaimsRequest
-from oic.oic.message import IdToken
+from oic.oic import ENDPOINTS, Client
+from oic.oic.message import (
+    AccessTokenResponse,
+    AuthorizationRequest,
+    AuthorizationResponse,
+    BackChannelLogoutRequest,
+    Claims,
+    ClaimsRequest,
+    IdToken,
+)
 from oic.utils import http_util
 from oic.utils.sanitize import sanitize
-from oic.utils.sdb import DictSessionBackend
-from oic.utils.sdb import SessionBackend
-from oic.utils.sdb import session_extended_get
-from oic.utils.sdb import session_get
-from oic.utils.sdb import session_update
+from oic.utils.sdb import DictSessionBackend, SessionBackend, session_extended_get, session_get, session_update
 
 __author__ = "rohe0002"
 
@@ -38,8 +26,7 @@ logger = logging.getLogger(__name__)
 
 
 def factory(kaka, sdb, config):
-    """
-    Return the right Consumer instance dependent on what's in the cookie.
+    """Return the right Consumer instance dependent on what's in the cookie.
 
     :param kaka: The cookie
     :param sdb: The session database
@@ -57,8 +44,7 @@ def factory(kaka, sdb, config):
 
 
 def build_userinfo_claims(claims, sformat="signed", locale="us-en"):
-    """
-    Create userinfo request based on claims.
+    """Create userinfo request based on claims.
 
     config example::
 
@@ -74,8 +60,7 @@ def build_userinfo_claims(claims, sformat="signed", locale="us-en"):
 
 
 def clean_response(aresp):
-    """
-    Create a new instance with only the standard attributes.
+    """Create a new instance with only the standard attributes.
 
     :param aresp: The original AccessTokenResponse
     :return: An AccessTokenResponse instance
@@ -99,6 +84,9 @@ IGNORE = [
     "wf",
     "events",
     "message_factory",
+    "settings",
+    "code_verifiers",
+    "_own_code_verifier_store",
 ]
 
 CONSUMER_PREF_ARGS = [
@@ -135,8 +123,7 @@ class Consumer(Client):
         client_prefs=None,
         sso_db=None,
     ):
-        """
-        Initialize a Consumer instance.
+        """Initialize a Consumer instance.
 
         :param session_db: Where info are kept about sessions
         :param config: Configuration of the consumer
@@ -168,6 +155,7 @@ class Consumer(Client):
             warnings.warn(
                 "Please use `SessionBackend` to ensure proper API for the database.",
                 DeprecationWarning,
+                stacklevel=2,
             )
         self.sdb = session_db
 
@@ -176,6 +164,7 @@ class Consumer(Client):
                 warnings.warn(
                     "Please use `SessionBackend` to ensure proper API for the database.",
                     DeprecationWarning,
+                    stacklevel=2,
                 )
             self.sso_db: SessionBackend = sso_db
         else:
@@ -191,8 +180,7 @@ class Consumer(Client):
         self.secret_type = "Bearer"  # nosec
 
     def update(self, sid):
-        """
-        Update the instance variables from something stored in the session database.
+        """Update the instance variables from something stored in the session database.
 
         Will not overwrite something that's already there.
         Except for the grant dictionary !!
@@ -200,6 +188,9 @@ class Consumer(Client):
         :param sid: Session identifier
         """
         for key, val in self.sdb[sid].items():
+            if key == "code_verifiers":
+                self._update_code_verifier(sid, val)
+                continue
             try:
                 _val = getattr(self, key)
             except AttributeError:
@@ -213,33 +204,40 @@ class Consumer(Client):
                 setattr(self, key, val)
 
     def restore(self, sid):
-        """
-        Restore the instance variables from something stored in the session database.
+        """Restore the instance variables from something stored in the session database.
 
         :param sid: Session identifier
         """
         for key, val in self.sdb[sid].items():
+            if key == "code_verifiers":
+                self._update_code_verifier(sid, val)
+                continue
             setattr(self, key, val)
 
     def dictionary(self):
-        return dict([(k, v) for k, v in self.__dict__.items() if k not in IGNORE])
+        return {k: v for k, v in self.__dict__.items() if k not in IGNORE}
 
     def _backup(self, sid):
-        """
-        Store instance variable values in the session store under a session identifier.
+        """Store instance variable values in the session store under a session identifier.
 
         :param sid: Session identifier
         """
-        self.sdb[sid] = self.dictionary()
+        res = self.dictionary()
+        # A store from the settings is shared already, only the in-memory one needs saving
+        if self._own_code_verifier_store and sid in self.code_verifiers:
+            res["code_verifiers"] = {sid: self.code_verifiers[sid]}
 
-    def begin(self, scope="", response_type="", use_nonce=False, path="", **kwargs):
-        """
-        Begin the OIDC flow.
+        self.sdb[sid] = res
+
+    def begin(self, scope="", response_type="", use_nonce=False, path="", prompt=None, **kwargs):  # noqa: C901 # was 20
+        """Begin the OIDC flow.
 
         :param scope: Defines which user info claims is wanted
         :param response_type: Controls the parameters returned in the response from the Authorization Endpoint
         :param use_nonce: If not implicit flow nonce is optional. This defines if it should be used anyway.
         :param path: The path part of the redirect URL
+        :param prompt: Specifies whether the authorization server should prompt the user for reauthentication
+                       or consent. Typically "none", "login", "consent", "select_account".
         :return: A 2-tuple, session identifier and URL to which the user should be redirected
         """
         _log_info = logger.info
@@ -252,12 +250,12 @@ class Consumer(Client):
             if _page.startswith("/"):
                 self.redirect_uris = [path + _page]
             else:
-                self.redirect_uris = ["%s/%s" % (path, _page)]
+                self.redirect_uris = ["{}/{}".format(path, _page)]
         else:
             if _page.startswith("/"):
                 self.redirect_uris = [path + _page[1:]]
             else:
-                self.redirect_uris = ["%s/%s" % (path, _page)]
+                self.redirect_uris = ["{}/{}".format(path, _page)]
 
         # Put myself in the dictionary of sessions, keyed on session-id
         if not self.seed:
@@ -270,17 +268,23 @@ class Consumer(Client):
 
         sid = stateID(path, self.seed)
         self.grant[sid] = self.grant_class(seed=self.seed)
+        # Before the backup, so that another instance can send the code_verifier
+        args = self.add_pkce_to_authorization_request(sid)
 
         self._backup(sid)
-        self.sdb["seed:%s" % self.seed] = sid
+        self.sdb["seed:{}".format(self.seed)] = sid
         self.sso_db[sid] = {}
 
-        args = {
-            "client_id": self.client_id,
-            "state": sid,
-            "response_type": response_type,
-            "scope": scope,
-        }
+        args.update(
+            {
+                "client_id": self.client_id,
+                "state": sid,
+                "response_type": response_type,
+                "scope": scope,
+            }
+        )
+        if prompt is not None:
+            args["prompt"] = prompt
 
         # nonce is REQUIRED in implicit flow,
         # OPTIONAL on code flow.
@@ -293,24 +297,18 @@ class Consumer(Client):
 
         _claims = None
         if "user_info" in self.consumer_config:
-            _claims = ClaimsRequest(
-                userinfo=Claims(**self.consumer_config["user_info"])
-            )
+            _claims = ClaimsRequest(userinfo=Claims(**self.consumer_config["user_info"]))
         if "id_token" in self.consumer_config:
             if _claims:
                 _claims["id_token"] = Claims(**self.consumer_config["id_token"])
             else:
-                _claims = ClaimsRequest(
-                    id_token=Claims(**self.consumer_config["id_token"])
-                )
+                _claims = ClaimsRequest(id_token=Claims(**self.consumer_config["id_token"]))
 
         if _claims:
             args["claims"] = _claims
 
         if "request_method" in self.consumer_config:
-            areq = self.construct_AuthorizationRequest(
-                request_args=args, extra_args=None, request_param="request"
-            )
+            areq = self.construct_AuthorizationRequest(request_args=args, extra_args=None, request_param="request")
 
             if self.consumer_config["request_method"] == "file":
                 id_request = areq["request"]
@@ -325,7 +323,7 @@ class Consumer(Client):
                 fid = open(filename, mode="w")
                 fid.write(id_request)
                 fid.close()
-                _webname = "%s%s/%s" % (path, _webpath, _name)
+                _webname = "{}{}/{}".format(path, _webpath, _name)
                 areq["request_uri"] = _webname
                 self.request_uri = _webname
                 self._backup(sid)
@@ -333,14 +331,12 @@ class Consumer(Client):
             if "userinfo_claims" in args:  # can only be carried in an IDRequest
                 raise PyoidcError("Need a request method")
 
-            areq = self.construct_AuthorizationRequest(
-                AuthorizationRequest, request_args=args
-            )
+            areq = self.construct_AuthorizationRequest(AuthorizationRequest, request_args=args)
 
         location = areq.request(self.authorization_endpoint)
 
         if self.debug:
-            _log_info("Redirecting to: %s" % location)
+            _log_info("Redirecting to: {}".format(location))
 
         self.authz_req[areq["state"]] = areq
         return sid, location
@@ -350,33 +346,31 @@ class Consumer(Client):
         # Might be an error response
         _log_info("Expect Authorization Response")
         aresp = self.parse_response(
-            AuthorizationResponse, info=query, sformat="urlencoded", keyjar=self.keyjar
+            AuthorizationResponse,
+            info=query,
+            sformat="urlencoded",
+            keyjar=self.keyjar,
+            **kwargs,
         )
         if isinstance(aresp, ErrorResponse):
-            _log_info("ErrorResponse: %s" % sanitize(aresp))
+            _log_info("ErrorResponse: {}".format(sanitize(aresp)))
             raise AuthzError(aresp.get("error"), aresp)
 
-        _log_info("Aresp: %s" % sanitize(aresp))
+        _log_info("Aresp: {}".format(sanitize(aresp)))
 
         _state = aresp["state"]
         try:
             self.update(_state)
-        except KeyError:
-            raise UnknownState(_state, aresp)
+        except KeyError as err:
+            raise UnknownState(_state, aresp) from err
 
         self.redirect_uris = [self.sdb[_state]["redirect_uris"]]
         return aresp, _state
 
-    def parse_authz(self, query="", **kwargs) -> Union[
-        http_util.BadRequest,
-        Tuple[
-            Optional[AuthorizationResponse],
-            Optional[AccessTokenResponse],
-            Optional[IdToken],
-        ],
-    ]:
-        """
-        Parse authorization response from server.
+    def parse_authz(
+        self, query="", **kwargs
+    ) -> http_util.BadRequest | tuple[AuthorizationResponse | None, AccessTokenResponse | None, IdToken | None]:
+        """Parse authorization response from server.
 
         Couple of cases
         ["code"]
@@ -389,13 +383,13 @@ class Consumer(Client):
         _log_info = logger.info
         logger.debug("- authorization -")
 
-        # FIXME: This shouldn't be here... We should rather raise a sepcific Client error
+        # FIXME: This shouldn't be here... We should rather raise a specific Client error
         # That would simplify the return value of this function
         # and drop bunch of assertions from tests added in this commit.
         if not query:
             return http_util.BadRequest("Missing query")
 
-        _log_info("response: %s" % sanitize(query))
+        _log_info("response: {}".format(sanitize(query)))
 
         if "algs" not in kwargs:
             kwargs["algs"] = self.sign_enc_algs("id_token")
@@ -463,10 +457,9 @@ class Consumer(Client):
         self,
         state,
         authn_method: str = "client_secret_basic",
-        session_state: Optional[str] = None,
+        session_state: str | None = None,
     ):
-        """
-        Do the access token request, the last step in a code flow.
+        """Do the access token request, the last step in a code flow.
 
         'session_state' is an optional parameter that can be provided if the Authorization Server support OIDC Session
         Management.
@@ -498,7 +491,7 @@ class Consumer(Client):
             authn_method=authn_method,
         )
 
-        logger.info("Access Token Response: %s" % sanitize(resp))
+        logger.info("Access Token Response: %s", sanitize(resp))
 
         if resp.type() == "ErrorResponse":
             raise TokenError(resp.error, resp)
@@ -509,6 +502,9 @@ class Consumer(Client):
             self._backup(session_state)
         else:
             self._backup(state)
+
+        # The verifier is used up, the saved copy of the state must not keep it
+        self._drop_saved_code_verifier(self.sdb, state)
 
         return resp
 
@@ -530,8 +526,7 @@ class Consumer(Client):
         pass
 
     def check_session(self):
-        """
-        Check session endpoint.
+        """Check session endpoint.
 
         With python you could use PyQuery to get the onclick attribute of each
         anchor tag, parse that with a regular expression to get the placeId,
@@ -554,11 +549,8 @@ class Consumer(Client):
 
     # LOGOUT related
 
-    def backchannel_logout(
-        self, request: Optional[str] = None, request_args: Optional[Dict] = None
-    ) -> str:
-        """
-        Receives a back channel logout request.
+    def backchannel_logout(self, request: str | None = None, request_args: dict | None = None) -> str:
+        """Receives a back channel logout request.
 
         :param request: A urlencoded request
         :param request_args: The request as a dictionary
@@ -576,7 +568,7 @@ class Consumer(Client):
         try:
             req.verify(**kwargs)
         except (MessageException, ValueError, NotForMe) as err:
-            raise MessageException("Bogus logout request: {}".format(err))
+            raise MessageException("Bogus logout request: {}".format(err)) from err
 
         # Find the subject through 'sid' or 'sub'
 
@@ -587,8 +579,6 @@ class Consumer(Client):
             sm_id = req["logout_token"]["sid"]
             _sid = session_get(self.sso_db, "smid", sm_id)
         else:
-            _sid = session_extended_get(
-                self.sso_db, sub, "issuer", req["logout_token"]["iss"]
-            )
+            _sid = session_extended_get(self.sso_db, sub, "issuer", req["logout_token"]["iss"])
 
         return _sid

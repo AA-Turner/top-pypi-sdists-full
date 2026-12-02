@@ -10,6 +10,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.tree import Tree
 
+from skylos.core.report_context import WRONG_RESULT_LINE
 from skylos.core.test_paths import is_test_code_path
 from skylos.deadcode.confidence import confidence_detail
 from skylos.reporting.advice_display import (
@@ -373,7 +374,11 @@ def _finding_table_cells(item, category, root_path=None, *, verbose=True):
             details.append(f"Proof: {proof}")
     file_path = item.get("file") or item.get("file_path") or item.get("basename")
     line = item.get("line") or item.get("line_number") or item.get("lineno") or 1
-    location = f"{_shorten_path(file_path, root_path)}:{line}"
+    location = (
+        "Repository"
+        if item.get("scope") == "repository"
+        else f"{_shorten_path(file_path, root_path)}:{line}"
+    )
     rule_name = (
         complexity.name
         if complexity is not None
@@ -580,16 +585,17 @@ def _render_finding_table(
     console.print()
 
 
-def _render_advice_groups(console, result, *, root_path=None, limit=None):
+def _render_advice_groups(console, result, *, root_path=None, limit=None) -> bool:
+    """Show the advice groups; whether there were any."""
     groups = group_advice_for_display(result)
     if not groups:
-        return
+        return False
     console.rule("[bold]Maintainability advice")
     table = Table(expand=True)
     table.add_column("Severity", width=15, overflow="fold")
     table.add_column("Rule", width=20, overflow="fold")
     table.add_column("Count", width=5, justify="right")
-    table.add_column("Top files", overflow="fold")
+    table.add_column("Details", overflow="fold")
     show, overflow = _display_cap(groups, limit)
     for group in show:
         counts = Counter(
@@ -597,21 +603,25 @@ def _render_advice_groups(console, result, *, root_path=None, limit=None):
             for finding in group["findings"]
         )
         severities = ", ".join(sorted(counts))
-        files = Counter(
-            str(finding.get("file") or finding.get("file_path") or "?")
-            for finding in group["findings"]
-        )
-        top = sorted(files, key=lambda file: (-files[file], file))[:3]
-        file_labels = [
-            f"{_shorten_path(file, root_path)} ({files[file]})" for file in top
-        ]
-        if len(files) > len(top):
-            file_labels.append(f"+{len(files) - len(top)} more files")
+        first = group["findings"][0]
+        if group["count"] == 1 and first.get("scope") == "repository":
+            labels = [str(first.get("message") or "Repository")]
+        else:
+            files = Counter(
+                str(finding.get("file") or finding.get("file_path") or "?")
+                for finding in group["findings"]
+            )
+            top = sorted(files, key=lambda file: (-files[file], file))[:3]
+            labels = [
+                f"{_shorten_path(file, root_path)} ({files[file]})" for file in top
+            ]
+            if len(files) > len(top):
+                labels.append(f"+{len(files) - len(top)} more files")
         table.add_row(
             escape(severities),
             escape(f"{group['name']}\n{group['rule_id']}"),
             str(group["count"]),
-            escape("\n".join(file_labels)),
+            escape("\n".join(labels)),
         )
     console.print(table)
     if overflow:
@@ -622,6 +632,7 @@ def _render_advice_groups(console, result, *, root_path=None, limit=None):
         "[muted]Use --expand-advice for every location and message, or --format json for full records.[/muted]"
     )
     console.print()
+    return True
 
 
 def _analysis_error_affected_file_count(error):
@@ -1379,13 +1390,18 @@ def render_results(
         console, result, root_path=root_path, limit=limit, verbose=verbose
     )
 
+    listed = False
     for finding_type in ("defect", "review", "advice"):
         if finding_type == "advice" and not expand_advice:
-            _render_advice_groups(console, result, root_path=root_path, limit=limit)
+            listed = (
+                _render_advice_groups(console, result, root_path=root_path, limit=limit)
+                or listed
+            )
             continue
         view = _finding_view(result, finding_type)
         if not any(view.values()):
             continue
+        listed = True
         label = _SECTION_LABELS.get(finding_type, "Maintainability advice")
         console.rule(f"[bold]{label}")
         if tree:
@@ -1410,3 +1426,6 @@ def render_results(
             console.print(
                 "[muted]Review publisher and release provenance; this signal does not establish compromise or fail the quality gate.[/muted]"
             )
+    if listed:
+        # One unbroken line, so the command copies cleanly.
+        console.print(f"[muted]{escape(WRONG_RESULT_LINE)}[/muted]", soft_wrap=True)

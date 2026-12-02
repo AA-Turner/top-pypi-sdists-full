@@ -1,0 +1,220 @@
+name: Build and Publish
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (also completes a partial release)"
+        required: true
+        type: string
+
+jobs:
+  build-wheels:
+    name: Build wheels on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-15-intel, macos-15]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set version from tag
+        shell: bash
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          sed -i.bak "s/^version = \".*\"/version = \"$VERSION\"/" Cargo.toml
+
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: build
+          args: --release --out dist
+
+      - name: Upload wheels as artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: wheels-${{ matrix.os }}
+          path: dist/*.whl
+
+  build-sdist:
+    name: Build sdist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set version from tag
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          sed -i.bak "s/^version = \".*\"/version = \"$VERSION\"/" Cargo.toml
+
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+
+      - name: Upload sdist as artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+
+  build-msys2-wheel:
+    name: Build MSYS2 UCRT64 wheel
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set version from tag
+        shell: bash
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          sed -i.bak "s/^version = \".*\"/version = \"$VERSION\"/" Cargo.toml
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-msgpack
+            mingw-w64-ucrt-x86_64-python-numpy
+            mingw-w64-ucrt-x86_64-python-pip
+            mingw-w64-ucrt-x86_64-python-maturin
+            mingw-w64-ucrt-x86_64-rust
+
+      # maturin takes the platform tag from sysconfig.get_platform() on
+      # Windows, so this wheel is tagged mingw_x86_64_ucrt_gnu and pip
+      # accepts it without a --platform override. For the mingw stable
+      # ABI it also configures PyO3 to link libpython3.dll.
+      - name: Build wheel
+        env:
+          PYO3_USE_RAW_DYLIB: "0"
+        run: |
+          export _PYTHON_HOST_PLATFORM="$(python -c 'import sysconfig; print(sysconfig.get_platform())')"
+          maturin build --release --out dist
+
+      - name: Smoke-test the wheel
+        run: |
+          python -m pip install --break-system-packages --no-deps \
+            --no-index --find-links dist raygeo
+          python -c "import raygeo; from raygeo.geo import Matrix"
+
+      - name: Upload wheels as artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: wheels-windows-msys2
+          path: dist/*.whl
+
+  publish:
+    name: Publish to PyPI
+    needs: [build-wheels, build-sdist, build-msys2-wheel]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      # PyPI rejects the mingw_x86_64_ucrt_gnu platform tag, so that
+      # wheel is only attached to the GitHub release.
+      - name: Split GitHub-only wheels
+        run: |
+          mkdir -p release-assets
+          for wheel in dist/*mingw_*.whl; do
+            [ -e "$wheel" ] && mv "$wheel" release-assets/
+          done
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+          skip-existing: true
+
+      - name: Upload artifacts to GitHub Release
+        uses: softprops/action-gh-release@v3
+        if: startsWith(inputs.tag || github.ref_name, 'v')
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          files: |
+            dist/*
+            release-assets/*
+
+  # Publishes the pure-Rust crates for embedding consumers.
+  # Version numbers never live in git: they are stamped
+  # from the release tag into both Cargo.tomls before publishing.
+  # Uses crates.io trusted publishing: after each crate's first (manual)
+  # publish, register this repository's release.yml as a trusted publisher
+  # on the crate's crates.io settings page; no token lives in this repo.
+  publish-crates:
+    name: Publish to crates.io
+    needs: [build-wheels, build-sdist]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set version from tag
+        run: |
+          VERSION="${GITHUB_REF#refs/tags/v}"
+          sed -i.bak "s/^version = \".*\"/version = \"$VERSION\"/" Cargo.toml
+          sed -i.bak "s/^prof-macros = .*/prof-macros = { path = \"prof-macros\", version = \"$VERSION\" }/" Cargo.toml
+          sed -i.bak "s/^version = \".*\"/version = \"$VERSION\"/" prof-macros/Cargo.toml
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # Trusted publishing: the auth action exchanges GitHub's OIDC token
+      # for a short-lived crates.io token (revoked when the job ends); no
+      # long-lived token lives in this repository. Requires this
+      # repository's release.yml to be registered as a trusted publisher
+      # on each crate's crates.io settings page.
+      - name: Authenticate to crates.io
+        id: crates-auth
+        uses: rust-lang/crates-io-auth-action@v1
+
+      - name: Publish prof-macros
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-auth.outputs.token }}
+        # prof-macros is a path dependency, not a workspace member, so -p
+        # does not see it; publish through its manifest.
+        run: cargo publish --allow-dirty --manifest-path prof-macros/Cargo.toml
+
+      - name: Wait for prof-macros to appear in the index
+        run: |
+          VERSION="${GITHUB_REF#refs/tags/v}"
+          for i in $(seq 1 24); do
+            # crates.io rejects API requests without a User-Agent.
+            code=$(curl -s -o /dev/null -w "%{http_code}" \
+              -A "raygeo-release-workflow" \
+              "https://crates.io/api/v1/crates/prof-macros/$VERSION")
+            [ "$code" = "200" ] && exit 0
+            sleep 5
+          done
+          echo "prof-macros $VERSION did not appear in the index" >&2
+          exit 1
+
+      - name: Publish raygeo
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-auth.outputs.token }}
+        run: cargo publish --allow-dirty

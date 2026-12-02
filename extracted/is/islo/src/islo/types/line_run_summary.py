@@ -6,26 +6,48 @@ import typing
 import pydantic
 from ..core.pydantic_utilities import UniversalBaseModel
 from .artifact_summary import ArtifactSummary
+from .line_run_actor import LineRunActor
 from .line_run_failure import LineRunFailure
+from .line_run_open_question import LineRunOpenQuestion
 from .line_run_stage_summary import LineRunStageSummary
-from .trigger_summary import TriggerSummary
+from .line_run_stop import LineRunStop
+from .manager_turn_summary import ManagerTurnSummary
+from .run_collaborator import RunCollaborator
+from .src_lines_schemas_runs_trigger_summary import SrcLinesSchemasRunsTriggerSummary
+from .user_ref import UserRef
+from .waiting_machine import WaitingMachine
 
 
 class LineRunSummary(UniversalBaseModel):
-    id: str
-    line_name: str
-    line_version_id: typing.Optional[str] = None
-    status: str
-    trigger: TriggerSummary
-    region: typing.Optional[str] = None
-    run_params: typing.Optional[typing.Dict[str, typing.Any]] = None
-    stages: typing.Optional[typing.List[LineRunStageSummary]] = None
     artifact_count: typing.Optional[int] = None
     artifacts: typing.Optional[typing.List[ArtifactSummary]] = None
-    error_message: typing.Optional[str] = None
-    failure: typing.Optional[LineRunFailure] = None
-    started_at: typing.Optional[dt.datetime] = None
     completed_at: typing.Optional[dt.datetime] = None
+    compute_cost_cents: typing.Optional[int] = None
+    cost_rated_at: typing.Optional[dt.datetime] = None
     created_at: dt.datetime
+    error_message: typing.Optional[str] = None
+    factory_id: typing.Optional[str] = None
+    factory_name: typing.Optional[str] = None
+    failure: typing.Optional[LineRunFailure] = None
+    id: str
+    inference_cost_cents: typing.Optional[int] = None
+    line_name: str
+    line_version_id: typing.Optional[str] = None
+    manager_turns: typing.Optional[typing.List[ManagerTurnSummary]] = None
+    name: str
+    open_question: typing.Optional[LineRunOpenQuestion] = None
+    owners: typing.Optional[typing.List[RunCollaborator]] = None
+    region: typing.Optional[str] = None
+    run_as: typing.Optional[UserRef] = None
+    run_params: typing.Optional[typing.Dict[str, typing.Any]] = None
+    stages: typing.Optional[typing.List[LineRunStageSummary]] = None
+    started_at: typing.Optional[dt.datetime] = None
+    status: str
+    stop: typing.Optional[LineRunStop] = None
+    total_cost_cents: typing.Optional[int] = None
+    trigger: SrcLinesSchemasRunsTriggerSummary
+    triggered_by_actor: typing.Optional[LineRunActor] = None
+    waiting_for_answer: typing.Optional[bool] = None
+    waiting_machine: typing.Optional[WaitingMachine] = None
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)

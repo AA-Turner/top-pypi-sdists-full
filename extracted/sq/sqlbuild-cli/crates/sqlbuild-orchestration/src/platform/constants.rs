@@ -1,0 +1,94 @@
+//! Bounds shared by the platform event reader and webhook dispatcher.
+
+/// Operator-owned delivery endpoint; never inherited by project workers or printed in logs.
+pub const PLATFORM_WEBHOOK_VARIABLE: &str = "SQLBUILD_PLATFORM_WEBHOOK_URL";
+
+pub(crate) const PLATFORM_EVENT_PAGE_SIZE: i64 = 100;
+
+/// A run-failure event names at most this many failed nodes and reports the full count beside them.
+pub(crate) const RUN_FAILURE_NODE_LIMIT: i64 = 20;
+
+/// Replica heartbeats older than this are pruned; a day's date-scoped invocation is complete by then.
+pub(crate) const HEARTBEAT_RETENTION_DAYS: i64 = 2;
+
+/// Platform alerts older than this are pruned; a condition still present then is recorded again.
+pub(crate) const PLATFORM_ALERT_RETENTION_DAYS: i64 = 30;
+
+/// Location work past its expiry, and instances unseen for this long, are pruned.
+pub(crate) const LOCATION_RETENTION_DAYS: i64 = 7;
+
+/// Sensor evaluations older than this are pruned, except each sensor's latest attempt.
+pub(crate) const SENSOR_EVALUATION_RETENTION_DAYS: i64 = 7;
+
+/// Bounded retention deletions per transaction.
+pub(crate) const HEARTBEAT_PAGE: usize = 1000;
+
+/// A plan document larger than this is refused by the server and replaced by an error on the location.
+pub const PLAN_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
+/// The most diff text a plan may store apart from its document, as JSON.
+pub const PLAN_DIFF_BYTES: usize = 56 * 1024 * 1024;
+/// Plan diffs stored per insert statement.
+pub(crate) const PLAN_DIFF_INSERT_ROWS: usize = 200;
+
+/// The plan document's field holding how long each planning step took.
+pub(crate) const PLAN_TIMINGS_KEY: &str = "timings";
+
+/// How long a location may hold a plan before another instance may claim it.
+pub(crate) const PLAN_LEASE_SECONDS: i64 = 300;
+/// How long a location holds other work; a sensor's holds twice its function's timeout, leaving half to report.
+pub(crate) const WORK_LEASE_SECONDS: i64 = 60;
+
+/// A plan nobody claims or finishes by then is reported as expired.
+pub(crate) const PLAN_EXPIRY_SECONDS: i64 = 600;
+
+/// Unfinished plans one target accepts across everyone; each person may have one.
+pub(crate) const PLAN_QUEUE_LIMIT: i64 = 4;
+
+/// The most health observations a read keeps, newest first.
+pub(crate) const RECENT_HEALTH_LIMIT: usize = 100;
+
+/// A location instance unseen for longer than this cannot take a plan; locations report every 30 seconds.
+pub(crate) const LOCATION_SILENCE_SECONDS: i64 = 90;
+
+/// A SQLite WAL reset waits this long for readers while holding the write lock, then retries later.
+pub(crate) const CHECKPOINT_READER_WAIT_MS: u64 = 200;
+/// How many rule findings a location's health report lists; the count covers the rest.
+pub const MAX_REPORTED_RULE_FINDINGS: usize = 50;
+/// The longest code, message or path of a reported rule finding, in characters.
+pub const MAX_RULE_FINDING_CHARS: usize = 500;
+/// The most rows one page of a plan section returns.
+pub const PLAN_ROWS_LIMIT: usize = 1000;
+
+/// A platform observation's time is rounded down to this window; a heartbeat is one fact per window.
+pub(crate) const OBSERVATION_WINDOW_SECONDS: i64 = 30;
+/// The newest `trigger_skipped` events the live problems read; each trigger counts once.
+pub(crate) const SKIPPED_TRIGGER_EVENTS: i64 = 200;
+
+/// How long a republish request waits for a location to take it and publish.
+pub(crate) const REPUBLISH_EXPIRY_SECONDS: i64 = 900;
+/// A republish claim covers a full compile and publication.
+pub(crate) const REPUBLISH_LEASE_SECONDS: i64 = 900;
+/// The longest a republish request or read holds its response open with `wait`.
+pub const MAX_REPUBLISH_WAIT_SECONDS: u64 = 60;
+/// How often a waiting request reads the republish's result again.
+pub(crate) const REPUBLISH_POLL_MILLISECONDS: u64 = 250;
+/// The longest publish error the server keeps.
+pub(crate) const MAX_PUBLISH_ERROR_CHARS: usize = 4000;
+
+/// How far back the newest sink delivery reports are read for failing sinks.
+pub(crate) const SINK_REPORT_WINDOW_DAYS: i64 = 7;
+
+/// At most this many newest sink delivery reports are read for failing sinks.
+pub(crate) const SINK_REPORT_LIMIT: i64 = 1000;
+
+/// What a failing sink's attention names the sink providers whose teardown failed.
+pub(crate) const SINK_PROVIDERS: &str = "sink providers";
+
+/// The request a location asks its interpreter for its sinks' delivery totals with.
+pub const SINK_DELIVERIES_REQUEST: &str = "sink_deliveries";
+
+/// The kind a location's sink delivery health report is stored under.
+pub(crate) const LOCATION_SINK_KIND: &str = "sink_deliveries";
+
+/// A running run-history sync with no progress report for this long has stalled.
+pub const SYNC_STALL_SECONDS: i64 = 600;

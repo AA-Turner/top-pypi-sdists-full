@@ -1,6 +1,6 @@
 [project]
 name = "judgeval"
-version = "1.10.1"
+version = "1.10.2"
 authors = [
     { name = "Andrew Li", email = "andrew@judgmentlabs.ai" },
     { name = "Alex Shan", email = "alex@judgmentlabs.ai" },
@@ -27,6 +27,7 @@ dependencies = [
     "dotenv>=0.9.9",
     "pathspec>=1.0.4",
     "packaging>=25.0",
+    "typing-extensions>=4.5.0",
 ]
 
 [project.urls]

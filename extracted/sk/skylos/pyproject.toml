@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "skylos"
-version = "5.8.0"
+version = "5.9.0"
 requires-python = ">=3.11"
 description = "Python dead code, security and secrets scanner with a pull-request gate; narrower checks for TypeScript, Java and more."
 authors = [{name = "Aaron Oh", email = "aaronoh2015@gmail.com"}]
@@ -109,20 +109,20 @@ Source = "https://github.com/duriantaco/skylos"
 
 [project.optional-dependencies]
 llm = ["litellm>=1.84.0,<1.107.0", "aiohttp>=3.14.0", "filelock>=4.2.1"]
-lint = ["ruff>=0.15.0"]
 test = ["pytest>=9.0.2", "packaging>=24.2"]
 verdict = ["cryptography>=42"]
 # Dart parsing; this grammar ships no wheels, so installing it compiles C.
 dart = ["tree-sitter-dart-orchard>=0.3.2,<0.6"]
+postgres = ["pglast>=8.8,<9"]
 all = [
     "filelock>=4.2.1",
     "pytest>=9.0.2",
     "packaging>=24.2",
     "litellm>=1.84.0,<1.107.0",
     "aiohttp>=3.14.0",
-    "ruff>=0.15.0",
     "cryptography>=42",
     "tree-sitter-dart-orchard>=0.3.2,<0.6",
+    "pglast>=8.8,<9",
 ]
 
 [project.scripts]

@@ -1,0 +1,419 @@
+"""API schemas for sessions (what clients see)."""
+
+from datetime import datetime
+from enum import StrEnum
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
+
+from muxtower.runtimes.models import AgentState, Option, PendingQuestion
+from muxtower.sessions.images import is_video, shown_images, shown_media
+from muxtower.sessions.ports import SessionSource
+from muxtower.shared.models import SharedFile
+
+
+class StateSource(StrEnum):
+    HOOK = "hook"  # structured event from the agent
+    SCREEN = "screen"  # a screen rule matched
+    DEFAULT = "default"  # nothing matched; the runtime's default state
+    REMOTE = "remote"  # reported by the agent's own controller protocol (Remote Control)
+
+
+class NotifyLevel(StrEnum):
+    """Which push notifications a session sends, as the owner set it."""
+
+    ALL = "all"  # when it needs the owner, and when it finishes a turn
+    NEEDS = "needs"  # when it needs the owner: a prompt, or a finished turn whose summary asks for them
+    OFF = "off"  # none
+
+
+class PendingAction(BaseModel):
+    """What the agent is waiting for. tool_name/detail come from hooks, else the screen; options from the screen."""
+
+    state: AgentState
+    tool_name: str | None = None
+    detail: str | None = None
+    options: list[Option] = Field(default_factory=list)
+    recommended: str | None = Field(default=None, description="option key approve picks when none is given")
+    questions: list[PendingQuestion] = Field(
+        default_factory=list,
+        description="a multiple-choice prompt's questions, when known: answer them all at once with `answers`",
+    )
+    kind: str | None = Field(
+        default=None,
+        description="peer_message: a message from another agent session, held for the owner (`detail` is "
+        "the message, `sender` who sent it); approve with its Deliver or Deny option, there is no default",
+    )
+    sender: str | None = Field(default=None, description="peer_message: who sent it, as the dialog says")
+
+
+class Placement(BaseModel):
+    """Where the owner says a session runs, over what its source reports; empty fields are not placed."""
+
+    machine: str | None = Field(default=None, max_length=80, description="a machine, as the lists name it")
+    folder: str | None = Field(default=None, max_length=500, description="a folder: a path, ~ for home")
+
+
+class DetectedFolder(BaseModel):
+    folder: str | None = Field(description="the folder its log names, to place it there; null when none")
+
+
+class TurnSummary(BaseModel):
+    """A short account of the latest turn, written by the agent's platform (Remote Control) or by us."""
+
+    status: str | None = Field(default=None, description="e.g. completed, working, blocked")
+    detail: str | None = Field(default=None, description="one line: where the work stands")
+    recent: str | None = Field(default=None, description="one or two sentences: what just happened")
+    needs: str | None = Field(default=None, description="what the agent needs from the owner, if anything")
+    noteworthy: bool = False
+
+
+class SessionRole(StrEnum):
+    CONCIERGE = "concierge"  # the owner's assistant: talk to it, it talks to the others
+
+
+class Capabilities(BaseModel):
+    """What a client may offer for this session (sources differ)."""
+
+    screen: bool = Field(description="a terminal screen can be shown (GET /screen)")
+    conversation: bool = Field(description="structured conversation items exist (GET /conversation)")
+    keys: list[str] = Field(description="tmux key names input accepts; empty = any")
+    resize: bool
+    terminate: bool = Field(description="it can be stopped (DELETE); for an archived one: deleted from the archive")
+    rename: bool
+    archive: bool = Field(default=False, description="it can be archived: ended, and kept to read (POST /archive)")
+    archive_ends: bool = Field(
+        default=True,
+        description="archiving ends it; false: it runs where muxtower cannot end it (Claude's desktop app), and "
+        "archiving it only hides it here (`sessions/endable.py`)",
+    )
+    place: bool = Field(
+        default=False, description="where it runs can be set by the owner or detected from its log (/placement)"
+    )
+    images: bool = Field(default=False, description="a message to it may carry images (SendInput.images)")
+    resume: bool = Field(
+        default=False,
+        description="an archived session that can be started again with its conversation (POST /resume); when it "
+        "cannot, `Session.resume_blocked` says why",
+    )
+    continue_terminal: bool = Field(
+        default=False,
+        description="a Remote Control session only (the Claude app's, claude.ai's) that can be continued in a "
+        "muxtower terminal on its machine (POST /continue); when not now, `Session.continue_blocked` says why",
+    )
+
+
+class ResumeBlock(BaseModel):
+    """Why an archived session cannot be started again (`recovery/service.py`)."""
+
+    code: Literal["transcript", "offline", "folder", "not_ours", "runtime"] = Field(
+        description="transcript: its conversation is gone; offline: its machine is; folder: its folder is gone "
+        "(another may be given: POST /resume with cwd); not_ours: muxtower never ran it (Claude's desktop app, "
+        "Remote Control only); runtime: its agent cannot be resumed here"
+    )
+    reason: str = Field(description="said to the owner as it is")
+
+
+class GitPlace(BaseModel):
+    """Where a session's folder sits in git, read on the machine it runs on."""
+
+    repo: str = Field(description="the repository's main folder, which its worktrees share")
+    worktree: str = Field(description="the top folder of the worktree the session is in (`repo` for the main one)")
+    branch: str | None = Field(default=None, description="null: detached")
+    remote: str | None = Field(default=None, description="its origin as owner/repo")
+
+
+class AlsoWriting(BaseModel):
+    """Another session of this machine that wrote in the same git worktree lately (`writes/`)."""
+
+    worktree: str
+    session_id: str
+    name: str
+    files: list[str] = Field(description="written by both, relative to the worktree")
+
+
+class Session(BaseModel):
+    id: str
+    name: str
+    runtime: str
+    cwd: str
+    source: SessionSource
+    machine: str | None = Field(default=None, description="where it runs, as the owner named it")
+    origin: str | None = Field(default=None, description="where it was started: cli, desktop_app, android…")
+    tmux_socket: str | None = Field(default=None, description='tmux server: "default" or a -L socket name')
+    tmux_session: str | None = None
+    tmux_pane: str | None = Field(default=None, description="pane id, e.g. %12, for attaching to the exact pane")
+    capabilities: Capabilities
+    alt_screen: bool = Field(
+        default=False,
+        description="draws full screen (alternate screen): tmux keeps no scrollback, see the conversation",
+    )
+    terminal_attached: bool = Field(
+        default=False,
+        description="a terminal is attached to its tmux session, so someone may be watching it at its own size",
+    )
+    in_background: bool = Field(
+        default=False,
+        description="its agent moved the conversation to a background process of its own (Claude Code's ← on "
+        "an empty prompt): it runs on there, its Remote Control session and transcript with it; its terminal "
+        "shows Claude Code's agents view, where Enter opens it again",
+    )
+    suggestion: str | None = Field(
+        default=None,
+        description="the prompt its agent suggests in its empty input line after a turn (Claude Code's faint "
+        "one): sent as it is with POST …/suggestion; only while it waits at its prompt",
+    )
+    role: SessionRole | None = None
+    remote_id: str | None = Field(
+        default=None,
+        description="the controller session of this agent (Claude Code's Remote Control session, a Codex thread "
+        "of the shared app-server), when it has one; listed once, under this id",
+    )
+    summary: TurnSummary | None = None
+    reply_summary: str | None = Field(
+        default=None, description="a few lines condensing last_message, once the hub has made them (long replies)"
+    )
+    unread: bool = Field(
+        default=False, description="finished a turn (or has news) since the owner last looked, or marked unread"
+    )
+    finished_at: datetime | None = Field(default=None, description="when it last finished a turn")
+    output_at: datetime | None = Field(
+        default=None,
+        description="when the agent last said or did something (a reply, a tool call, the end of a turn), where "
+        "its source tells; unread is about output after the owner last looked, not about other events "
+        "(updated_at moves with those too: a reconnect, a restart)",
+    )
+    hidden: bool = Field(default=False, description="the owner hid it: kept out of the lists and done notifications")
+    pinned: bool = Field(default=False, description="the owner pinned it: listed above the others")
+    notify: NotifyLevel = Field(default=NotifyLevel.ALL, description="which push notifications it sends")
+    auto_read: bool = Field(
+        default=False,
+        description="its finished turns never make it unread: marked read as each ends (what needs the owner "
+        "still shows)",
+    )
+    placement: Placement | None = Field(
+        default=None, description="where the owner placed it; `machine` and `cwd` already follow it"
+    )
+    archived_at: datetime | None = Field(
+        default=None, description="when the owner archived it: it no longer runs, its conversation stays readable"
+    )
+    node: str | None = Field(
+        default=None, description="the node (another daemon joined to this one) it is reached through"
+    )
+    resume_blocked: ResumeBlock | None = Field(
+        default=None, description="an archived session that cannot be started again: why (`capabilities.resume`)"
+    )
+    continue_blocked: str | None = Field(
+        default=None,
+        description="why it cannot be continued in a terminal now (`capabilities.continue_terminal`); its "
+        "transcript is checked only when asked (GET /continue)",
+    )
+    fork_of: str | None = Field(
+        default=None, description="the session it was forked from, as listed here (a side chat's too)"
+    )
+    side_chat: bool = Field(
+        default=False, description="something asked on the side of `fork_of` (Claude desktop's side chat)"
+    )
+    interrupted_at: datetime | None = Field(
+        default=None, description="its machine restarted under it: kept to be resumed or removed (`/v1/recovery`)"
+    )
+    team_role: str | None = Field(default=None, description="what it is for in its team (free text; `teams/`)")
+    team_note: str | None = Field(default=None, description="one more line about its team role")
+    project: str | None = Field(
+        default=None,
+        description="its project, as its team record keeps it (`my_team` says the same): set by an agent or the "
+        "owner, else worked out once from git when it was first seen (`project_auto`); null until then",
+    )
+    agent_name: str | None = Field(
+        default=None, description="the name its agent gives it (Claude Code's title), offered when renaming"
+    )
+    project_auto: bool = Field(default=False, description="`project` was worked out by muxtower, not set")
+    permission_mode: str | None = Field(default=None, description="the permission mode it was started in, if one")
+    project_anchor: str | None = Field(
+        default=None,
+        description="where its project sits in its device's folder tree: the main folder of the repository most "
+        "of the project's sessions there run in, else their folder (`sessions/anchors.py`); null: at the top",
+    )
+    project_source: Literal["set", "git remote", "git root", "folder"] | None = Field(
+        default=None,
+        description="where `project` came from: set by an agent or the owner, or worked out from its git remote, "
+        "its repository's folder, or (outside git) its folder; the lists place it by its folder in that last case",
+    )
+    also_writing: list[AlsoWriting] = Field(
+        default_factory=list,
+        description="other running sessions here that wrote files in the same worktree within the last minutes "
+        "(file-editing tools only, not Bash): a hint, nothing is held back",
+    )
+    working_dir: str | None = Field(
+        default=None,
+        description="where the agent works now, when that is inside `cwd` and not it (where it started, which "
+        "is where it is listed)",
+    )
+    git: GitPlace | None = Field(default=None, description="its folder's repository; null outside one, or elsewhere")
+    on_host: bool = Field(default=False, description="its agent runs on the daemon that lists it")
+    offline: bool = Field(
+        default=False, description="its node is not connected: the last known view, read only until it is back"
+    )
+    account: str | None = Field(
+        default=None, description='the account its agent runs as, as far as known (an email, or "API key")'
+    )
+    state: AgentState
+    state_source: StateSource
+    matched_rule: str | None
+    needs_attention: bool
+    pending: PendingAction | None
+    last_message: str | None
+    auto_approve: bool
+    can_auto_approve: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class CreateSession(BaseModel):
+    runtime: str
+    cwd: str | None = Field(
+        default=None, description="its folder; none: the machine's default ([sessions] default_cwd)"
+    )
+    name: str | None = None
+    args: list[str] = Field(default_factory=list, description="extra arguments for the agent binary")
+    prompt: str | None = Field(
+        default=None, max_length=100_000,
+        description="its first message, given after every option (`--`): any length, lines and characters",
+    )  # fmt: skip
+    headless: bool = Field(
+        default=False, description="run it without a terminal, where the runtime can (`RuntimeInfo.headless`)"
+    )
+    node: str | None = Field(default=None, description="start it on this node instead of here (GET /v1/nodes)")
+    permission_mode: str | None = Field(
+        default=None,
+        description='one of its runtime\'s `permission_modes`, or "agent" (its own settings); null: the configured '
+        "default (`launch.<runtime>_mode`)",
+    )
+
+
+class HideSession(BaseModel):
+    hidden: bool = True
+
+
+class PinSession(BaseModel):
+    pinned: bool = True
+
+
+class SessionNotify(BaseModel):
+    level: NotifyLevel
+
+
+class AutoRead(BaseModel):
+    auto_read: bool = Field(description="mark its finished turns read as they end")
+
+
+class MarkRead(BaseModel):
+    read: bool = Field(default=True, description="false marks it unread, to come back to")
+
+
+class UpdateSession(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    auto_approve: bool | None = None
+
+
+class ConversationItemKind(StrEnum):
+    PROMPT = "prompt"  # what the owner (or another controller) sent
+    REPLY = "reply"  # the agent's prose
+    TOOL = "tool"  # a tool call, with a one-line detail
+    APPROVAL = "approval"  # a permission prompt and how it ended
+    QUESTION = "question"  # a question to the owner and how it ended
+    RESULT = "result"  # the end of a turn
+    NEXT_STEP = "next_step"  # the agent's closing recap, its question and replies to pick (Claude desktop)
+    SHARED = "shared"  # a file the agent shared with the owner (`share_file`): `shared`, its caption as `text`
+
+
+class ItemStatus(StrEnum):
+    RUNNING = "running"  # tool
+    DONE = "done"  # tool, result
+    ERROR = "error"  # tool, result
+    PENDING = "pending"  # approval, question, next_step; prompt: sent, not taken in yet (held: Deliver)
+    ALLOWED = "allowed"  # approval
+    DENIED = "denied"  # approval
+    ANSWERED = "answered"  # question; next_step: the owner wrote since
+    DISMISSED = "dismissed"  # question
+    CANCELLED = "cancelled"  # approval, question: withdrawn by the agent
+
+
+class NextStepAction(BaseModel):
+    label: str
+    message: str = Field(description="sent as the owner's message when picked")
+
+
+class MediaKind(StrEnum):
+    IMAGE = "image"
+    VIDEO = "video"
+
+
+class MediaSource(StrEnum):
+    FILE = "file"  # a file the conversation names: GET /v1/sessions/{id}/media?path=
+    INLINE = "inline"  # an image inside a tool's result (no file): GET /v1/sessions/{id}/items/{seq}/media/{index}
+
+
+class MediaRef(BaseModel):
+    """An image or a video an item shows. The bytes are never in the conversation: each is fetched on its own."""
+
+    source: MediaSource
+    kind: MediaKind = Field(
+        description="file: by its name (what it is, the content decides when served); inline: as the content says"
+    )
+    path: str | None = Field(
+        default=None,
+        description="file: as the conversation wrote it (absolute, ~/…, or relative to the session's folder); "
+        "sent back as is",
+    )
+    index: int | None = Field(default=None, description="inline: its place among the item's inline images, from 0")
+    media_type: str | None = Field(default=None, description="inline: as the content says, e.g. image/png")
+
+
+class ConversationItem(BaseModel):
+    """One normalized entry of a session's conversation. `seq` orders items; an item can be sent again
+    with the same `seq` when its status changes (a tool finishing, a prompt being answered)."""
+
+    seq: int
+    at: datetime | None = None
+    kind: ConversationItemKind
+    text: str | None = None
+    tool_name: str | None = None
+    description: str | None = Field(
+        default=None, description="a tool call's own one-line account of itself, when the agent gave one"
+    )
+    status: ItemStatus | None = None
+    ask: str | None = Field(default=None, description="next_step: the question its actions answer")
+    actions: list[NextStepAction] = Field(
+        default_factory=list, description="next_step: replies to pick, each sent as the owner's message"
+    )
+    images: list[str] = Field(
+        default_factory=list,
+        description="absolute paths of the images it shows, for GET /v1/sessions/{id}/image (older apps; `media` "
+        "has them all)",
+    )
+    media: list[MediaRef] = Field(
+        default_factory=list,
+        description="the images and videos it shows: files it names (never a tool's input) and images inside a "
+        "tool's result",
+    )
+    shared: SharedFile | None = Field(
+        default=None, description="shared: the file, for GET /v1/sessions/{id}/shared/{file_id}"
+    )
+
+    @model_validator(mode="after")
+    def _images(self) -> "ConversationItem":
+        if not self.images:
+            self.images = shown_images(self.kind, self.tool_name, self.text)
+        if not self.media:
+            self.media = [
+                MediaRef(source=MediaSource.FILE, kind=MediaKind.VIDEO if is_video(p) else MediaKind.IMAGE, path=p)
+                for p in shown_media(self.kind, self.tool_name, self.text)
+            ]
+        return self
+
+
+class Conversation(BaseModel):
+    session_id: str
+    items: list[ConversationItem]
+    latest_seq: int

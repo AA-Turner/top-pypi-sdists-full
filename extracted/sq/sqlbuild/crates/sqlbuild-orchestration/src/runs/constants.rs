@@ -67,6 +67,8 @@ pub(crate) const MEMBER_RESUME_HELD_EVENT: &str = "run_member_resume_held";
 pub(crate) const RETRYING_EVENT: &str = "run_retrying";
 /// On a queued automatic retry whose nodes a person's rerun took over.
 pub(crate) const RETRY_NARROWED_EVENT: &str = "run_retry_narrowed";
+/// On a run someone asked to cancel, naming who and why.
+pub(crate) const CANCEL_REQUESTED_EVENT: &str = "run_cancel_requested";
 /// The scheduler's launch fact, which names the container a worker started in, if any.
 pub(crate) const RUN_LAUNCHED_EVENT: &str = "run_launched";
 /// A run's report of what its lifecycle event sinks delivered.
@@ -87,8 +89,14 @@ pub(crate) const SELECTION_PAGE_MAX: u32 = 10_000;
 /// The key prefix of an audit a selection picks, singular or attached.
 pub(crate) const AUDIT_KEY_PREFIX: &str = "audit:";
 
+/// The key prefix of a published loader, which runs as the source it fills rather than as a run node.
+pub(crate) const LOADER_KEY_PREFIX: &str = "loader:";
+
 /// A followed run's repeated output reads are audited at most once per person, run and kind in this window, on each server.
 pub(crate) const REPEATED_READ_AUDIT: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// The code a node fails with when its worker stopped or vanished while building it, after the worker's own execution codes `R001` to `R012`.
+pub(crate) const WORKER_LOST_ERROR_CODE: &str = "R013";
 
 /// The code a node fails with when its provider is missing secrets.
 pub(crate) const MISSING_SECRET_ERROR_CODE: &str = "D012";
@@ -109,3 +117,7 @@ pub(crate) const SKIPPED_RUN_NODE_STATUS: &str = "skipped";
 pub(crate) const NOT_RUN_STATUS: &str = "not_run";
 /// The kind of a run node row that records an attached check.
 pub(crate) const CHECK_KIND: &str = "check";
+/// The most changes a worker sends in one batch; the server refuses a larger one.
+pub(crate) const MAX_RUN_CHANGE_BATCH: usize = 500;
+/// Runs one statement looks up by ID: a full page of runs, well inside every store's bound-parameter limit.
+pub(crate) const RUNS_PER_STATEMENT: usize = 1_000;

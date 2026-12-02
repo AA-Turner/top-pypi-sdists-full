@@ -1,0 +1,581 @@
+"""
+Purpose: CLI surface for the user's Gmail mailbox — send, list (inbox/sent), read, reply, and search from the terminal
+LLM-Note:
+  Dependencies: imports from [os, sys, json, pathlib, typer, dotenv, rich.console, rich.panel, rich.table, ...useful_tools.gmail.Gmail] | imported by [cli/main.py via handle_gmail_*()] | hits the Gmail API through the Gmail tool
+  Data flow: _gmail() loads GOOGLE_* from the global default or explicit --env-file → Gmail() instance | inbox/search/sent and drafts → numbered Rich table (full IDs when piped) → immutable account-bound IDs under global gmail-listings/; rows require --listing | draft edits parse and replace Gmail's raw MIME message | Drive attachment reads reuse GDrive without writing local files
+  State/Effects: writes Gmail inbox/draft numbering caches under ~/.co | draft commands create/update Gmail drafts, but only draft send can deliver and it always asks for confirmation | read changes mailbox state only with --mark-read | Gmail refreshes expired tokens via oo-api and saves the selected credential record
+  Integration: exposes inbox/read/reply/send/sent/search plus draft list/create/attach/remove/replace/preview/send handlers for cli/main.py | presentation mirrors outlook_commands.py | Gmail/Drive API logic lives in useful_tools | requires prior 'co auth google'
+  Errors: guarded failures exit 1 with a next command; provider and transport errors are sanitized by google_errors | send/reply connection failures point to sent-mail inspection because delivery may have completed
+"""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import typer
+from rich.console import Console
+from rich.panel import Panel
+from rich.table import Table
+from .google_errors import google_errors
+from .mail_window import window_listing
+from .command_tips import print_tip
+from .gmail_listings import save_listing, resolve_reference, ListingError
+
+from ...provider_credentials import resolve_provider_credentials
+
+console = Console()
+
+from ...environment import global_config_dir
+
+INBOX_CACHE = global_config_dir() / "gmail_last_inbox.json"
+DRAFT_CACHE = global_config_dir() / "gmail_last_drafts.json"
+
+
+def _gmail(require_draft_write: bool = False):
+    """Load the selected global or explicit GOOGLE_* record and return a Gmail instance. Exits 1 with a hint if not connected."""
+    from ...environment import load_environment
+    load_environment()
+    from ...provider_credentials import resolve_provider_credentials
+    record = resolve_provider_credentials("google")
+    auth_tip = record.auth_command
+
+    if not (record.get("ACCESS_TOKEN") or record.get("REFRESH_TOKEN")):
+        console.print("\n❌ [bold red]Google account not connected[/bold red]")
+        console.print("\n[cyan]Connect Gmail first:[/cyan]")
+        print(f"Next: {auth_tip}")
+        raise typer.Exit(1)
+
+    # Gmail() itself requires both scopes — check them here so a partially
+    # authorized token gets the hint instead of a raw ValueError traceback.
+    from ...useful_tools.google_scopes import granted_scopes
+    scopes = granted_scopes()
+    if scopes and not scopes.intersection({"gmail.readonly", "gmail.modify", "https://mail.google.com/"}):
+        console.print("\n❌ [bold red]Gmail permission missing[/bold red]")
+        console.print("\n[cyan]Reconnect Google to grant it:[/cyan]")
+        print(f"Next: {auth_tip}")
+        raise typer.Exit(1)
+
+    if require_draft_write and scopes and not any(
+        scope in scopes for scope in ("gmail.modify", "gmail.compose", "https://mail.google.com/")
+    ):
+        console.print("\n❌ [bold red]Gmail draft permission missing[/bold red]")
+        console.print("\n[cyan]Reconnect Google to grant it:[/cyan]")
+        print(f"Next: {auth_tip}")
+        raise typer.Exit(1)
+
+    from ...useful_tools.gmail import Gmail
+    # A person invoking the CLI explicitly names every path. Agent tool
+    # instances keep Gmail's project-only default instead.
+    return Gmail(allow_external_attachments=True)
+
+
+def _when(date: str) -> str:
+    """Render a Gmail RFC 2822 Date header as 'Jul 26 14:30' in local time.
+
+    Messages without a Date header arrive here as 'Unknown', and spam carries
+    outright malformed ones; parsedate_to_datetime() raises ValueError on both,
+    which would take down the whole listing. Show the raw value instead.
+    """
+    from email.utils import parsedate_to_datetime
+
+    try:
+        parsed = parsedate_to_datetime(date)
+    except ValueError:
+        return date
+    return parsed.astimezone().strftime("%b %d %H:%M")
+
+
+def _print_page_status(gmail, attribute: str, count: int) -> None:
+    page = getattr(gmail, attribute, None)
+    if isinstance(page, dict):
+        more = 'yes' if page.get('nextPageToken') else 'no'
+        print(f'Page: {count} items; more available: {more}. Use --json for continuation context.')
+
+
+def _print_listing(gmail, emails: list, title: str):
+    """Render emails as a numbered table (or plain ID-bearing text when piped) and freeze an account-bound listing for read/reply."""
+    token = save_listing(INBOX_CACHE.parent / "gmail-listings", gmail.get_account_email(),
+                         "messages", [email["id"] for email in emails])
+    _print_page_status(gmail, "_last_message_page", len(emails))
+    print(f"Listing: {token} (expires in 15 minutes; use --listing {token} with a row number)")
+    if not emails:
+        return
+    next_id = emails[0]["id"]
+
+    if not console.is_terminal:
+        # Scripts and agents get the untruncated format with full message ids —
+        # and the same next-step tip: piped callers are exactly the AI audience
+        # the tip exists for.
+        console.print(gmail._format_dicts(emails), markup=False, highlight=False, soft_wrap=True)
+        print_tip(f"Read one with: co gmail read {next_id}")
+        return
+
+    table = Table(title=title, show_header=True, header_style="bold cyan")
+    table.add_column("#", justify="right")
+    table.add_column("From", max_width=28, no_wrap=True)
+    table.add_column("Subject", overflow="ellipsis", no_wrap=True)
+    table.add_column("Received")
+
+    for i, email in enumerate(emails, 1):
+        unread_mark = "[bold green]●[/bold green] " if email["unread"] else ""
+        table.add_row(str(i), email["from"], f"{unread_mark}{email['subject']}", _when(email["date"]))
+
+    console.print()
+    console.print(table)
+    print_tip(f"Read one with: co gmail read {next_id}")
+
+
+@google_errors("co gmail inbox")
+def handle_gmail_inbox(last: int = 10, unread: bool = False,
+                      since: str = None, until: str = None, json_output: bool = False):
+    """List recent Gmail inbox emails as a numbered table, and remember the numbering for 'read'."""
+    gmail = _gmail()
+    if since:
+        try:
+            emails = window_listing(gmail, since, until, last)
+        except ValueError as error:
+            console.print(f"[red]{error}[/red]")
+            raise typer.Exit(2) from None
+    else:
+        emails = gmail.list_inbox(last=last, unread=unread)
+    if not emails:
+        _print_listing(gmail, [], "Gmail")
+        scope = "unread " if unread else ""
+        console.print(f"\n[cyan]Gmail inbox:[/cyan] no {scope}emails\n")
+        print_tip("Search mail: co gmail search <query>")
+        return
+    _print_listing(gmail, emails, f"📬 Gmail — {resolve_provider_credentials('google').get('EMAIL') or ''}")
+
+
+def _resolve_email_id(gmail, email_id: str, listing: str | None = None) -> str:
+    number = email_id.removeprefix('#')
+    if not (number.isascii() and number.isdigit() and len(number) < 5):
+        return email_id
+    return resolve_reference(INBOX_CACHE.parent / "gmail-listings", email_id,
+                             gmail.get_account_email(), "messages", listing)
+
+
+@google_errors("co gmail inbox")
+def handle_gmail_read(email_id: str, mark_read: bool = False, *, listing: str | None = None):
+    """Show one Gmail message; mark it read only with explicit opt-in."""
+    gmail = _gmail()
+    resolved = _resolve_email_id(gmail, email_id, listing)
+    if not resolved:
+        console.print(f"\nNo email #{email_id} in your last listing.", markup=False)
+        print_tip("Refresh the listing: co gmail inbox")
+        raise typer.Exit(1)
+
+    body = gmail.get_email_body(resolved)
+    header, _, content = body.partition("\n--- Email Body ---\n")
+    console.print()
+    console.print(Panel.fit(header.replace("From:", "[cyan]From:[/cyan]")
+                            .replace("To:", "[cyan]To:[/cyan]", 1)
+                            .replace("Subject:", "[cyan]Subject:[/cyan]")
+                            .replace("Date:", "[cyan]Date:[/cyan]"),
+                            title=f"✉️  Email {email_id}", border_style="cyan"))
+    console.print()
+    console.print(content.strip() or "[dim](empty body)[/dim]", markup=False, highlight=False)
+
+    marked = "Unread state unchanged. "
+    if mark_read:
+        scopes = resolve_provider_credentials("google").scopes
+        if scopes and not scopes.intersection({"gmail.modify", "https://mail.google.com/"}):
+            print_tip("Not marked read: gmail.modify permission missing.\nNext: co auth google")
+            raise typer.Exit(1)
+        gmail.mark_read(resolved)
+        marked = "Marked read. "
+    print_tip(f"\n{marked}Reply with: co gmail reply {resolved} <message>")
+
+
+@google_errors("co gmail sent")
+def handle_gmail_reply(email_id: str, message: str, *, listing: str | None = None):
+    """Reply to an email from the last listing (threaded). A message of '-' reads stdin."""
+    if message == "-":
+        message = sys.stdin.read()
+
+    gmail = _gmail()
+    resolved = _resolve_email_id(gmail, email_id, listing)
+    if not resolved:
+        console.print(f"\nNo email #{email_id} in your last listing.", markup=False)
+        print_tip("Refresh the listing: co gmail inbox")
+        raise typer.Exit(1)
+
+    gmail.reply(resolved, message)
+    console.print(f"\n[green]✓ Replied[/green] to email {email_id}\n")
+    print_tip("Check sent mail: co gmail sent")
+
+
+def _check_attachments(attachments: list):
+    """Precheck paths before base64-encoding megabytes. Exits 1 on bad input.
+
+    Mirrors the Outlook precheck deliberately, including doing it here rather
+    than in the tool: a missing file should cost a message, not a traceback
+    after the encode. The limit differs because the services do -- Gmail takes
+    25MB where Graph stops at 3MB -- so borrowing Outlook's number would refuse
+    mail Gmail would have accepted.
+    """
+    from ...useful_tools.gmail import GMAIL_ATTACHMENT_LIMIT
+
+    paths = [Path(p).expanduser() for p in attachments]
+    for given, path in zip(attachments, paths):
+        if not path.is_file():
+            console.print(f"\n❌ [bold red]Attachment not found:[/bold red] {given}\n")
+            print_tip("Check attachment syntax: co gmail send --help")
+            raise typer.Exit(1)
+    if sum(p.stat().st_size for p in paths) > GMAIL_ATTACHMENT_LIMIT:
+        console.print("\n❌ [bold red]Attachments exceed Gmail's 25MB send limit.[/bold red]\n")
+        print_tip("Prepare a Drive link instead: co gmail draft create <to> <subject> <message>")
+        raise typer.Exit(1)
+
+
+@google_errors("co gmail sent")
+def handle_gmail_send(to: str, subject: str, message: str, cc: str = None,
+                      bcc: str = None, attachments: list = None):
+    """Send an email from the connected Gmail account. A message of '-' reads the body from stdin."""
+    if message == "-":
+        message = sys.stdin.read()
+
+    if attachments:
+        _check_attachments(attachments)
+
+    gmail = _gmail()
+    gmail.send(to, subject, message, cc=cc, bcc=bcc, attachments=attachments)
+
+    console.print(f"\n[green]✓ Sent[/green] to [cyan]{to}[/cyan]")
+    console.print(f"  From: {resolve_provider_credentials('google').get('EMAIL') or ''}")
+    print_tip("Check sent mail: co gmail sent")
+
+
+@google_errors("co gmail sent")
+def handle_gmail_sent(last: int = 10):
+    """List recently sent Gmail emails."""
+    gmail = _gmail()
+    emails = gmail.list_search("in:sent", max_results=last)
+    _print_listing(gmail, emails, "Gmail sent")
+    if not emails:
+        print_tip("No sent mail returned. Next: co gmail inbox")
+
+
+@google_errors("co gmail inbox")
+def handle_gmail_search(query: str, last: int = 10):
+    """Search Gmail and list matches with the same numbering contract as the inbox."""
+    gmail = _gmail()
+    emails = gmail.list_search(query, max_results=last)
+    if not emails:
+        _print_listing(gmail, [], "Gmail")
+        console.print(f"\n[cyan]Search:[/cyan] no emails matching [bold]{query}[/bold]\n")
+        print_tip("Show recent mail: co gmail inbox")
+        return
+    _print_listing(gmail, emails, f"🔎 Gmail — {query}")
+
+
+# === Draft attachment workflow ===
+
+def _resolve_draft_id(gmail, draft_id: str, listing: str | None = None) -> str:
+    number = draft_id.removeprefix('#')
+    if not (number.isascii() and number.isdigit() and len(number) < 5):
+        return draft_id
+    return resolve_reference(DRAFT_CACHE.parent / "gmail-listings", draft_id,
+                             gmail.get_account_email(), "drafts", listing)
+
+
+def _draft_call(action, retry_command: str):
+    """Run one draft API operation and turn provider failures into fix-it output."""
+    from googleapiclient.errors import HttpError
+
+    try:
+        return action()
+    except HttpError as exc:
+        status = getattr(exc.resp, "status", None)
+        if status in (401, 403):
+            cause = "Google rejected the Gmail/Drive permission."
+            retry_command = "co auth google"
+        elif status == 404:
+            cause = "Gmail draft or Drive file was not found."
+            retry_command = "co gmail draft list"
+        else:
+            suffix = f" (HTTP {status})" if status else ""
+            cause = f"Google could not complete the draft request{suffix}."
+        console.print(f"\n❌ {cause}", markup=False, highlight=False)
+        print_tip(f"Retry with: {retry_command}\n")
+        raise typer.Exit(1) from None
+    except (FileNotFoundError, PermissionError, ValueError) as exc:
+        from ...provider_credentials import ProviderCredentialError
+        if isinstance(exc, ProviderCredentialError):
+            raise
+        # These messages are generated locally by the bounded attachment and
+        # OAuth checks. Provider response bodies (which can carry secrets) are
+        # never printed.
+        console.print(f"\n❌ {exc}", markup=False, highlight=False)
+        print_tip(f"Retry with: {retry_command}\n")
+        raise typer.Exit(1) from None
+
+
+def _print_draft_list(gmail, drafts: list) -> None:
+    _print_page_status(gmail, "_last_draft_page", len(drafts))
+    token = save_listing(DRAFT_CACHE.parent / "gmail-listings", gmail.get_account_email(),
+                         "drafts", [draft["id"] for draft in drafts])
+    print(f"Listing: {token} (expires in 15 minutes; use --listing {token} with a row number)")
+    if not drafts:
+        return
+    next_id = drafts[0]["id"]
+    if not console.is_terminal:
+        for i, draft in enumerate(drafts, 1):
+            print(
+                f"{i}.\t{draft['to']}\t{draft['subject']}\t"
+                f"{draft['attachments']}\t{draft['id']}"
+            )
+        print_tip(f"Preview one with: co gmail draft preview {next_id}")
+        return
+
+    table = Table(title=f"📝 Gmail drafts — {resolve_provider_credentials('google').get('EMAIL') or ''}")
+    table.add_column("#", justify="right")
+    table.add_column("To", max_width=30, no_wrap=True)
+    table.add_column("Subject", overflow="ellipsis", no_wrap=True)
+    table.add_column("Files", justify="right")
+    for i, draft in enumerate(drafts, 1):
+        table.add_row(str(i), draft["to"] or "-", draft["subject"] or "(no subject)",
+                      str(draft["attachments"]))
+    console.print()
+    console.print(table)
+    print_tip(f"Preview one with: co gmail draft preview {next_id}")
+
+
+def _print_draft_preview(draft: dict, tip: bool = True) -> None:
+    console.print()
+    console.print(f"Draft: {draft['id']}", markup=False, highlight=False)
+    console.print(f"To: {draft['to'] or '-'}", markup=False, highlight=False)
+    if draft.get("cc"):
+        console.print(f"Cc: {draft['cc']}", markup=False, highlight=False)
+    if draft.get("bcc"):
+        console.print(f"Bcc: {draft['bcc']}", markup=False, highlight=False)
+    console.print(f"Subject: {draft['subject'] or '(no subject)'}", markup=False, highlight=False)
+    console.print("\n--- Body ---", markup=False)
+    console.print(draft["body"] or "(empty body)", markup=False, highlight=False)
+    console.print("\n--- Attachments ---", markup=False)
+    items = draft.get("items", draft["attachments"])
+    if items:
+        for i, item in enumerate(items, 1):
+            console.print(
+                f"{i}. {item['name']} ({item['type']}, {item['size']} bytes)",
+                markup=False,
+                highlight=False,
+            )
+            if item.get("source"):
+                console.print(f"   Source: {item['source']}", markup=False)
+            for key in ("drive_file_id", "link", "export_type", "sharing"):
+                if item.get(key):
+                    console.print(f"   {key}: {item[key]}", markup=False)
+        console.print(f"Total file bytes: {draft['attachment_size']}", markup=False)
+    else:
+        console.print("(none)", markup=False)
+    if tip:
+        print_tip(f"\nReview before sending: [bold]co gmail draft review {draft['id']}[/bold]\n")
+
+
+def _draft_id_or_exit(gmail, draft_id: str, listing: str | None = None) -> str:
+    resolved = _resolve_draft_id(gmail, draft_id, listing)
+    if not resolved:
+        console.print(f"\n❌ [bold red]No draft #{draft_id} in your last listing.[/bold red]")
+        print_tip("List drafts: [bold]co gmail draft list[/bold]\n")
+        raise typer.Exit(1)
+    return resolved
+
+
+@google_errors("co gmail draft list")
+def handle_gmail_draft_list(last: int = 20):
+    gmail = _gmail()
+    drafts = _draft_call(lambda: gmail.list_drafts(last=last), "co gmail draft list")
+    if not drafts:
+        _print_draft_list(gmail, [])
+        console.print("\nGmail drafts: none")
+        print_tip("Create one with: [bold]co gmail draft create <to> <subject> <message>[/bold]\n")
+        return
+    _print_draft_list(gmail, drafts)
+
+
+@google_errors("co gmail draft list")
+def handle_gmail_draft_create(to: str, subject: str, message: str, cc: str = None,
+                              bcc: str = None):
+    if message == "-":
+        message = sys.stdin.read()
+    gmail = _gmail(require_draft_write=True)
+    draft = _draft_call(
+        lambda: gmail.create_draft(to, subject, message, cc=cc, bcc=bcc),
+        "co gmail draft create <to> <subject> <message>",
+    )
+    console.print(f"\n[green]✓ Draft created[/green] {draft['id']}")
+    print_tip(f"Attach a local file: [bold]co gmail draft attach {draft['id']} <path>[/bold]\n")
+
+
+def _matching_drive(gmail):
+    from .gdrive_commands import _gdrive
+    drive = _gdrive()
+    if drive.get_account_email().casefold() != gmail.get_account_email().casefold():
+        from ...provider_credentials import ProviderCredentialError
+        raise ProviderCredentialError("account_changed", "Drive and Gmail accounts differ; reconnect the selected Google account.", "co auth google")
+    return drive
+
+
+def _drive_source(item: dict) -> dict:
+    return {"source":"drive_attachment", "drive_file_id":item["id"],
+            **{key:item[key] for key in ("link", "export_type", "original_type") if item.get(key)}}
+
+
+@google_errors("co gmail draft list")
+def handle_gmail_draft_attach(draft_id: str, source: str, drive: bool = False,
+                              link: bool = False, *, listing: str | None = None, drive_listing: str | None = None):
+    if link and not drive:
+        console.print("\n❌ [bold red]--link requires --drive.[/bold red]")
+        print_tip(f"Retry with: [bold]co gmail draft attach {draft_id} <Drive file # or id> --drive --link[/bold]\n")
+        raise typer.Exit(1)
+
+    gmail = _gmail(require_draft_write=True)
+    resolved = _draft_id_or_exit(gmail, draft_id, listing)
+    if drive:
+        from .gdrive_commands import _resolve_file_id
+
+        drive_client = _matching_drive(gmail)
+        file_id = _resolve_file_id(source, drive_client, drive_listing)
+        if not file_id:
+            console.print(f"\n❌ [bold red]No Drive file #{source} in your last listing.[/bold red]")
+            print_tip("List Drive files: [bold]co gdrive[/bold]\n")
+            raise typer.Exit(1)
+        if link:
+            item = _draft_call(lambda: drive_client.get_info(file_id), "co gdrive")
+            if not item["link"]:
+                console.print("\n❌ [bold red]Drive returned no web link for this file.[/bold red]")
+                print_tip(f"Attach its bytes: [bold]co gmail draft attach {draft_id} {source} --drive[/bold]\n")
+                raise typer.Exit(1)
+            updated = _draft_call(
+                lambda: gmail._add_managed_draft_link(resolved, item),
+                f"co gmail draft attach {draft_id} {source} --drive --link",
+            )
+        else:
+            budget = gmail._draft_attachment_budget(resolved)
+            item = _draft_call(
+                lambda: drive_client._read_file(file_id, max_bytes=budget),
+                f"co gmail draft attach {draft_id} {source} --drive",
+            )
+            updated = _draft_call(
+                lambda: gmail._add_draft_attachment(
+                    resolved, item["name"], item["type"], item["data"], source=_drive_source(item)
+                ),
+                f"co gmail draft attach {draft_id} {source} --drive",
+            )
+    else:
+        updated = _draft_call(
+            lambda: gmail.add_draft_attachment(resolved, source),
+            f"co gmail draft attach {draft_id} <path that exists>",
+        )
+
+    action = "Drive link added" if link else "Attachment staged"
+    console.print(f"\n[green]✓ {action}[/green]")
+    print_tip(f"Preview it: [bold]co gmail draft preview {updated['id']}[/bold]\n")
+
+
+@google_errors("co gmail draft list")
+def handle_gmail_draft_remove(draft_id: str, attachment: int, *, listing: str | None = None):
+    gmail = _gmail(require_draft_write=True)
+    resolved = _draft_id_or_exit(gmail, draft_id, listing)
+    updated = _draft_call(
+        lambda: gmail.remove_draft_attachment(resolved, attachment),
+        f"co gmail draft preview {resolved}",
+    )
+    console.print(f"\n[green]✓ Attachment removed[/green]")
+    print_tip(f"Preview it: [bold]co gmail draft preview {updated['id']}[/bold]\n")
+
+
+@google_errors("co gmail draft list")
+def handle_gmail_draft_replace(draft_id: str, attachment: int, source: str,
+                               drive: bool = False, link: bool = False, *, listing: str | None = None, drive_listing: str | None = None):
+    if link and not drive:
+        console.print("Error: --link requires --drive.")
+        print_tip("Next: co gmail draft replace --help")
+        raise typer.Exit(1)
+    gmail = _gmail(require_draft_write=True)
+    resolved = _draft_id_or_exit(gmail, draft_id, listing)
+    if drive:
+        from .gdrive_commands import _resolve_file_id
+
+        drive_client = _matching_drive(gmail)
+        file_id = _resolve_file_id(source, drive_client, drive_listing)
+        if not file_id:
+            console.print(f"\n❌ [bold red]No Drive file #{source} in your last listing.[/bold red]")
+            print_tip("List Drive files: [bold]co gdrive[/bold]\n")
+            raise typer.Exit(1)
+        budget = gmail._draft_attachment_budget(resolved, replacing=attachment) if not link else 0
+        item = _draft_call(
+            lambda: drive_client.get_info(file_id) if link else drive_client._read_file(file_id, max_bytes=budget),
+            f"co gdrive info {file_id}",
+        )
+        updated = _draft_call(
+            lambda: gmail._replace_draft_link(resolved, attachment, item) if link else gmail._replace_draft_attachment(
+                resolved, attachment, item["name"], item["type"], item["data"], source=_drive_source(item)
+            ),
+            f"co gmail draft review {resolved}",
+        )
+    else:
+        updated = _draft_call(
+            lambda: gmail.replace_draft_attachment(resolved, attachment, source),
+            f"co gmail draft replace {draft_id} {attachment} <path that exists>",
+        )
+    console.print("\n[green]✓ Attachment replaced[/green]")
+    print_tip(f"Preview it: [bold]co gmail draft preview {updated['id']}[/bold]\n")
+
+
+@google_errors("co gmail draft list")
+def handle_gmail_draft_preview(draft_id: str, *, listing: str | None = None):
+    gmail = _gmail()
+    resolved = _draft_id_or_exit(gmail, draft_id, listing)
+    draft = _draft_call(lambda: gmail.get_draft(resolved), "co gmail draft list")
+    _print_draft_preview(draft)
+
+
+def _print_review(review, *, tip: bool = True) -> None:
+    manifest = review.manifest
+    _print_draft_preview(manifest, tip=False)
+    print(f"Account: {manifest['account']}\nFrom: {manifest['from']}")
+    print(f"Body SHA-256: {manifest['body_sha256']}")
+    print(f"MIME bytes: {manifest['mime_size']} / {manifest['mime_limit']}; encoded bytes: {manifest['encoded_size']}")
+    print(f"Attachment limit: {manifest['attachment_limit']} bytes")
+    for warning in manifest['warnings']:
+        print(f'Warning: {warning}')
+    print(f'Review token: {review.token}')
+    if tip:
+        import shlex
+        print_tip(f'Next: co gmail draft send {shlex.quote(manifest["id"])} --confirm {review.token}')
+
+
+@google_errors("co gmail draft list")
+def handle_gmail_draft_review(draft_id: str, *, listing: str | None = None):
+    from .gmail_draft_review import prepare_review
+    gmail = _gmail()
+    resolved = _draft_id_or_exit(gmail, draft_id, listing)
+    _print_review(prepare_review(gmail, resolved))
+
+
+@google_errors("co gmail sent")
+def handle_gmail_draft_send(draft_id: str, *, listing: str | None = None, confirm: str | None = None):
+    from .gmail_draft_review import prepare_review, send_reviewed, DraftReviewError
+    gmail = _gmail()
+    resolved = _draft_id_or_exit(gmail, draft_id, listing)
+    if confirm is None:
+        review = prepare_review(gmail, resolved)
+        _print_review(review, tip=False)
+        if not console.is_terminal or not sys.stdin.isatty():
+            raise DraftReviewError('confirmation_required', 'Not sent. Non-interactive send requires a reviewed --confirm token.',
+                                   f'co gmail draft review {resolved}')
+        try:
+            confirmed = typer.confirm("\nSend exactly this reviewed Gmail message?", default=False)
+        except (typer.Abort, KeyboardInterrupt, EOFError):
+            confirmed = False
+        if not confirmed:
+            console.print("\n[yellow]Not sent; the Gmail draft was kept.[/yellow]")
+            print_tip(f"Review again: co gmail draft review {resolved}")
+            raise typer.Exit(1)
+        confirm = review.token
+    sent = send_reviewed(gmail, resolved, confirm)
+    console.print(f"\n[green]✓ Sent[/green] Gmail message {sent.get('id', '')}")
+    print_tip("List sent mail: [bold]co gmail sent[/bold]\n")

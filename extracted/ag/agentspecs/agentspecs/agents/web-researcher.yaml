@@ -31,7 +31,7 @@ memory: ephemeral
 mcp_servers:
   - tavily:0.0.1
 
-# What it starts without (the user, 26 November 2026): web search, the tavily
+# What it starts without: web search, the tavily
 # server, a process that reads TAVILY_API_KEY. It is started whenever the key
 # is there; without it, or on an engine whose sandbox holds no secret (Kagent),
 # the agent starts without search and says so.
@@ -68,7 +68,7 @@ suggestions:
     summary: "AI agent news"
   - text: Find trending open-source Python projects on GitHub
     summary: "Trending Python projects"
-  - text: Research best practices for building RAG applications
+  - text: Research best practices for building RAG agents
     summary: "RAG best practices"
   - text: Compare popular JavaScript frameworks in 2024
     summary: "JavaScript frameworks 2024"
@@ -99,7 +99,6 @@ system_prompt_codemode_addons: null
 welcome_notebook: null
 welcome_document: null
 
-trigger: null
 
 policy:
   shield:

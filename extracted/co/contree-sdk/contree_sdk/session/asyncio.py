@@ -229,6 +229,21 @@ class ContreeAsyncSession(AsyncExecutor):  # noqa: PLR0904 - public extension co
         self.resources_limits = limits
         await self._save_configuration()
 
+    async def use_image(self, image_uuid: str, *, title: str | None = None) -> HistoryEntry:
+        """Select a resolved image and retain session defaults and pending files.
+
+        Returns:
+            The new child of the previously selected history entry.
+
+        Raises:
+            ValueError: The image UUID is empty.
+
+        """
+        if not image_uuid:
+            raise ValueError("use_image requires a resolved image UUID")
+        await self.ensure_ready()
+        return await self._save_configuration(image_uuid=image_uuid, title=title)
+
     async def set_cwd(self, cwd: str | None) -> None:
         await self.ensure_ready()
         self.cwd = cwd
@@ -317,6 +332,7 @@ class ContreeAsyncSession(AsyncExecutor):  # noqa: PLR0904 - public extension co
         disposable: bool = False,
         truncate_output_at: int | None = None,
         preserve_env: bool = False,
+        preserve_cwd: bool = False,
         hostname: str | None = None,
         uid: int | None = None,
         gid: int | None = None,
@@ -339,6 +355,7 @@ class ContreeAsyncSession(AsyncExecutor):  # noqa: PLR0904 - public extension co
             disposable=disposable,
             truncate_output_at=truncate_output_at,
             preserve_env=preserve_env,
+            preserve_cwd=preserve_cwd,
             hostname=hostname,
             uid=uid,
             gid=gid,
@@ -638,6 +655,7 @@ class ContreeAsyncSession(AsyncExecutor):  # noqa: PLR0904 - public extension co
         disposable: bool = False,
         truncate_output_at: int | None = None,
         preserve_env: bool = False,
+        preserve_cwd: bool = False,
         hostname: str | None = None,
         uid: int | None = None,
         gid: int | None = None,
@@ -661,6 +679,7 @@ class ContreeAsyncSession(AsyncExecutor):  # noqa: PLR0904 - public extension co
             disposable=disposable,
             truncate_output_at=truncate_output_at,
             preserve_env=preserve_env,
+            preserve_cwd=preserve_cwd,
             hostname=hostname,
             uid=uid,
             gid=gid,
@@ -958,14 +977,15 @@ class ContreeAsyncSession(AsyncExecutor):  # noqa: PLR0904 - public extension co
         """
         timeout = request.timeout_seconds
         return await self.client.spawn_instance(
-            request.title,
-            image_uuid,
+            command=request.title,
+            image=image_uuid,
             disposable=request.disposable,
             shell=request.shell is not None,
             args=list(request.args),
             env=dict(request.env) if request.env is not None else ...,
             cwd=request.cwd if request.cwd is not None else ...,
             preserve_env=request.preserve_env,
+            preserve_cwd=request.preserve_cwd,
             hostname=request.hostname if request.hostname is not None else ...,
             uid=request.uid if request.uid is not None else ...,
             gid=request.gid if request.gid is not None else ...,
@@ -1093,11 +1113,14 @@ class ContreeAsyncSession(AsyncExecutor):  # noqa: PLR0904 - public extension co
         await self.store.append(self.session_id, node)
         return await self.get_operation(record.uuid)
 
-    async def _save_configuration(self) -> None:
+    async def _save_configuration(self, *, image_uuid: str | None = None, title: str | None = None) -> HistoryEntry:
+        branch = self._active_branch
+        version = self._position_version
         node = entry_node(
             parent_id=self.tip_id,
-            image_uuid=self.image_uuid,
-            kind="config",
+            image_uuid=self.image_uuid if image_uuid is None else image_uuid,
+            kind="config" if image_uuid is None else "use",
+            title=title or "",
             created_at=time.time(),
             cwd=self.cwd,
             env=self.env,
@@ -1106,6 +1129,10 @@ class ContreeAsyncSession(AsyncExecutor):  # noqa: PLR0904 - public extension co
             network_policy_uuids=self.network_policy_uuids,
         )
         await self.store.append(self.session_id, node)
-        self._branches[self._active_branch] = node.id
-        self._position_version += 1
-        await self.refresh_from_entry(entry_from_node(self.session_id, node))
+        entry = entry_from_node(self.session_id, node)
+        if self._branches.get(branch) == node.parent_id:
+            self._branches[branch] = node.id
+        if self.tip_id == node.parent_id and self._position_version == version:
+            self._position_version += 1
+            await self.refresh_from_entry(entry)
+        return entry

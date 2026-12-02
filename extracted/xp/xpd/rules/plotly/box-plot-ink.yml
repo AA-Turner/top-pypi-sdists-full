@@ -1,0 +1,23 @@
+id: box-plot-ink
+language: python
+severity: info
+message: Tufte's quartile plot reduces box outlines when only a five-number summary is needed. If that suits this figure, compute the minimum, quartiles, median and maximum and draw an offset middle half with a median gap using go.Scatter with mode='lines'. Default box whiskers end at sample values within the 1.5 IQR fences, which can differ from the minimum and maximum, so retain the box when its outlier, notch or hover information matters. Choose on statistical and aesthetic grounds. No automatic fix is offered.
+rule:
+  kind: call
+  all:
+    - any:
+        - all:
+            - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(box)$' } }, { has: { field: object, matches: { px: { ALIAS: { pattern: $PX } } } } }] }
+            - not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^(color|facet_row|facet_col|facet_col_wrap|animation_frame|animation_group)$' } } } }
+        - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(Box)$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+    - any:
+        - all:
+            - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^(x)$' } } }
+            - not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^(y)$' } } } }
+        - all:
+            - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^(y)$' } } }
+            - not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^(x)$' } } } }
+    - not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^(points|boxpoints|notched|notchwidth|notchspan|boxmean|mean|sd|sizemode|quartilemethod|q1|median|q3|lowerfence|upperfence|fillcolor|line|line_.*|marker|marker_.*|whiskerwidth|width|jitter|pointpos|boxmode|orientation)$' } } } }
+    - not: { has: { field: arguments, has: { kind: dictionary_splat } } }
+    - not: { has: { field: arguments, has: { kind: list_splat } } }
+metadata: { style: house }

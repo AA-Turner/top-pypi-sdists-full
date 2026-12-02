@@ -5,22 +5,26 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import UniversalBaseModel
+from .agent_turn_ref import AgentTurnRef
 
 
 class JobRunStepTimelineEntry(UniversalBaseModel):
-    name: str
     action: str
-    status: str
-    task_name: str
-    sandbox_name: typing.Optional[str] = None
     agent_session_id: typing.Optional[str] = None
-    started_at: typing.Optional[dt.datetime] = None
+    agent_session_name: typing.Optional[str] = None
     completed_at: typing.Optional[dt.datetime] = None
-    error_message: typing.Optional[str] = None
+    compute_command_id: typing.Optional[str] = None
     error_code: typing.Optional[str] = None
     error_details: typing.Optional[typing.Dict[str, typing.Any]] = None
-    failure_class: typing.Optional[str] = None
+    error_message: typing.Optional[str] = None
     exit_code: typing.Optional[int] = None
-    compute_command_id: typing.Optional[str] = None
+    failure_class: typing.Optional[str] = None
+    name: str
+    sandbox_name: typing.Optional[str] = None
+    started_at: typing.Optional[dt.datetime] = None
+    status: str
+    task_name: str
+    trace_ref: typing.Optional[AgentTurnRef] = None
+    transcript_summary: typing.Optional[typing.Dict[str, typing.Any]] = None
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)

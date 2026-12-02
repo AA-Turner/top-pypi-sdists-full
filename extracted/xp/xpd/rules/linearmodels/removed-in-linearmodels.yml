@@ -1,0 +1,29 @@
+id: removed-in-linearmodels
+language: python
+severity: error
+message: linearmodels.utility was removed in linearmodels 4.18, and the import raises ModuleNotFoundError. MissingValueWarning and the other warnings are in linearmodels.shared.exceptions, AttrDict is in linearmodels.shared.utility, WaldTestStatistic and InvalidTestStatistic are in linearmodels.shared.hypotheses, and has_constant is in linearmodels.shared.linalg.
+rule:
+  any:
+    - kind: import_from_statement
+      has: { field: module_name, regex: '^linearmodels\.utility$' }
+    - kind: import_statement
+      regex: '^import\s+linearmodels\.utility\b'
+  not: { matches: expected-to-raise }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(PanelOLS|PooledOLS|RandomEffects|BetweenOLS|FirstDifferenceOLS|FamaMacBeth|IVLIML|IVGMMCUE|IVJIVE|AbsorbingLS|IV3SLS|IVSystemGMM|TradedFactorModel|LinearFactorModel|LinearFactorModelGMM)$' }, { all: [{ regex: '(^|\.)(OLS|IV2SLS|IVGMM|SUR)$' }, { matches: from-linearmodels }] }] }
+metadata: { since: "4.18" }
+---
+id: removed-in-linearmodels
+language: python
+severity: error
+message: test_linear_constraint was removed in linearmodels 4.15 and raises AttributeError. It was renamed wald_test, which takes the same restriction and value.
+rule:
+  kind: attribute
+  pattern: $R.test_linear_constraint
+  not: { matches: expected-to-raise }
+constraints:
+  R: { matches: { lm-result: { CLASS: { matches: lm-class } } } }
+utils:
+  lm-class: { any: [{ regex: '(^|\.)(IVLIML)$' }, { all: [{ regex: '(^|\.)(OLS|IV2SLS|IVGMM)$' }, { matches: from-linearmodels }] }] }
+fix: $R.wald_test
+metadata: { fix: unsafe, since: "4.15" }

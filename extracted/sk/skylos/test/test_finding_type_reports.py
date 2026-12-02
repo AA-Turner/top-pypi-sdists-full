@@ -107,7 +107,9 @@ def test_grouping_keeps_complete_counts_types_severity_and_result(
     if expanded:
         for message in ("ADVICE-FIRST", "ADVICE-SECOND", "ADVICE-THIRD"):
             assert message in output
-        assert output.count("SKY-C303") == 3 + int(renderer is render_results)
+        # Not counting the rule page link.
+        links = output.count("/rules/SKY-C303")
+        assert output.count("SKY-C303") - links == 3 + int(renderer is render_results)
         for location in ("a.py:5", "a.py:7", "b.py:9"):
             assert location in output
     else:
@@ -115,7 +117,10 @@ def test_grouping_keeps_complete_counts_types_severity_and_result(
         assert "ADVICE-FIRST" not in output
         assert "a.py (2)" in output and "b.py (1)" in output
         assert "--expand-advice" in output and "--format json" in output
-        assert "Count" in output and "Top files" in output
+        details_heading = "Details" if renderer is render_results else "Top files"
+        assert any(
+            "Count" in line and details_heading in line for line in output.splitlines()
+        )
     assert max(map(len, output.splitlines())) <= width
     assert json.dumps(result, sort_keys=True) == original
 

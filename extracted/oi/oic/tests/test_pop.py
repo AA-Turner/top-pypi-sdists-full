@@ -1,13 +1,8 @@
 import json
 
-from oic.extension.pop import PoPAS
-from oic.extension.pop import PoPCallBack
-from oic.extension.pop import PoPClient
-from oic.extension.pop import PoPRS
-from oic.oauth2 import AccessTokenRequest
-from oic.oauth2 import AccessTokenResponse
-from oic.utils.keyio import KeyBundle
-from oic.utils.keyio import KeyJar
+from oic.extension.pop import PoPAS, PoPCallBack, PoPClient, PoPRS
+from oic.oauth2 import AccessTokenRequest, AccessTokenResponse
+from oic.utils.keyio import KeyBundle, KeyJar
 
 __author__ = "roland"
 
@@ -71,9 +66,7 @@ def test_flow():
     finger_print = pas.store_key(json.loads(atreq["key"]))
     access_token = pas.create_access_token(finger_print)
     # The AS constructs the access token response
-    atrsp = AccessTokenResponse(
-        access_token=access_token, token_type="bearer", state="state"
-    )
+    atrsp = AccessTokenResponse(access_token=access_token, token_type="bearer", state="state")
 
     # The client receives the response and connects the key to the access token
     cli.handle_access_token_response(atrsp)
@@ -106,9 +99,7 @@ def test_flow():
     rs.store_key(access_token, tir)
 
     # The RS verifies the correctness of the POP token
-    res = rs.eval_signed_http_request(
-        pop_token, access_token, "POST", url, headers, body
-    )
+    res = rs.eval_signed_http_request(pop_token, access_token, "POST", url, headers, body)
 
     # YEY :-)
     assert res

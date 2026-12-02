@@ -345,14 +345,14 @@ async fn serialized_event_path_preserves_http_payload_and_headers() {
     server.verify().await;
 }
 
-#[cfg(all(feature = "pyo3_event_zstd", not(feature = "with_zstd")))]
+#[cfg(any(feature = "pyo3_event_zstd", feature = "with_zstd"))]
+#[cfg(not(feature = "custom_network_provider"))]
 #[tokio::test]
 async fn event_compression_zstd_repeated_adapter_calls_preserve_payload_and_update_retry_header() {
     use crate::log_event_payload::SerializedLogEventRequest;
     use serde_json::json;
-    use std::sync::Mutex;
     use wiremock::{
-        Mock, MockServer, Request, ResponseTemplate,
+        Mock, MockServer, ResponseTemplate,
         matchers::{method, path},
     };
 
@@ -365,37 +365,10 @@ async fn event_compression_zstd_repeated_adapter_calls_preserve_payload_and_upda
         "statsigMetadata": {"flushType": "scheduled_max_time"},
     }))
     .unwrap();
-    let expected_payload = payload.clone();
-    let observed_requests = Arc::new(Mutex::new(Vec::new()));
-    let response_observations = observed_requests.clone();
 
     Mock::given(method("POST"))
         .and(path("/v1/log_event"))
-        .respond_with(move |request: &Request| {
-            assert_eq!(request.headers.get("statsig-event-count").unwrap(), "2");
-            assert_eq!(request.headers.get("content-encoding").unwrap(), "zstd");
-            assert_eq!(
-                request.headers.get("content-type").unwrap(),
-                "application/json"
-            );
-
-            let decoded =
-                zstd::bulk::decompress(request.body.as_slice(), expected_payload.len()).unwrap();
-            assert_eq!(decoded, expected_payload);
-            response_observations.lock().unwrap().push((
-                request
-                    .headers
-                    .get("statsig-retry-count")
-                    .unwrap()
-                    .to_str()
-                    .unwrap()
-                    .to_string(),
-                request.body.clone(),
-            ));
-
-            ResponseTemplate::new(200).set_body_json(json!({"success": true}))
-        })
-        .expect(2)
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"success": true})))
         .mount(&server)
         .await;
 
@@ -421,9 +394,15 @@ async fn event_compression_zstd_repeated_adapter_calls_preserve_payload_and_upda
         );
     }
 
-    let observed_requests = observed_requests.lock().unwrap();
-    assert_eq!(observed_requests.len(), 2);
-    assert_eq!(observed_requests[0].0, "0");
-    assert_eq!(observed_requests[1].0, "1");
-    assert_eq!(observed_requests[0].1, observed_requests[1].1);
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 2);
+    for (request, retry) in requests.iter().zip(["0", "1"]) {
+        assert_eq!(request.headers["statsig-retry-count"], retry);
+        assert_eq!(request.headers["statsig-event-count"], "2");
+        assert_eq!(request.headers["content-encoding"], "zstd");
+        assert_eq!(request.headers["content-type"], "application/json");
+    }
+    assert_eq!(requests[0].body, requests[1].body);
+    let decoded = zstd::bulk::decompress(&requests[0].body, payload.len()).unwrap();
+    assert_eq!(decoded, payload);
 }

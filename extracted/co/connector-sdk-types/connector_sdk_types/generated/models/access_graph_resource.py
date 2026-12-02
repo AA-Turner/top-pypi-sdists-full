@@ -68,7 +68,7 @@ class AccessGraphResource(BaseModel):
         populate_by_name=True,
         validate_assignment=True,
         protected_namespaces=(),
-        json_schema_extra={"x-unique-hash": ["id", "resource_type"]},
+        json_schema_extra={"x-unique-hash": ["id"]},
     )
 
     def to_str(self) -> str:
@@ -124,9 +124,9 @@ class AccessGraphResource(BaseModel):
         return _obj
 
     def __hash__(self):
-        return hash((self.id, self.resource_type))
+        return hash((self.id,))
 
     def __eq__(self, other):
         if not isinstance(other, AccessGraphResource):
             return False
-        return (self.id, self.resource_type) == (other.id, other.resource_type)
+        return (self.id,) == (other.id,)

@@ -4,20 +4,22 @@ from http.cookies import SimpleCookie
 import pytest
 
 from oic.exception import ImproperlyConfigured
-from oic.utils.http_util import CookieDealer
-from oic.utils.http_util import InvalidCookieSign
-from oic.utils.http_util import Response
-from oic.utils.http_util import cookie_parts
-from oic.utils.http_util import cookie_signature
-from oic.utils.http_util import getpath
-from oic.utils.http_util import geturl
-from oic.utils.http_util import parse_cookie
-from oic.utils.http_util import verify_cookie_signature
+from oic.utils.http_util import (
+    CookieDealer,
+    InvalidCookieSign,
+    Response,
+    cookie_parts,
+    cookie_signature,
+    getpath,
+    geturl,
+    parse_cookie,
+    verify_cookie_signature,
+)
 
 __author__ = "roland"
 
 
-class TestResponse(object):
+class TestResponse:
     def test_response(self):
         response_header = ("X-Test", "foobar")
         message = "foo bar"
@@ -40,9 +42,7 @@ class TestResponse(object):
             assert response_header in headers
 
         resp = Response(message=message, headers=[response_header], template=template)
-        assert resp({}, start_response) == [
-            '&lt;script&gt;alert("hi");&lt;/script&gt;'.encode("utf8")
-        ]
+        assert resp({}, start_response) == [b'&lt;script&gt;alert("hi");&lt;/script&gt;']
 
 
 @pytest.fixture
@@ -54,7 +54,7 @@ def cookie_dealer():
     return CookieDealer(DummyServer())
 
 
-class TestCookieDealer(object):
+class TestCookieDealer:
     def test_create_cookie_value(self, cookie_dealer):
         cookie_value = "Something to pass along"
         cookie_typ = "sso"
@@ -115,9 +115,9 @@ class TestCookieDealer(object):
         kaka = cookie_dealer.delete_cookie(cookie_name)
         cookie_expiration = kaka[1].split(";")[1].split("=")[1]
 
-        now = datetime.datetime.utcnow()  #
-        cookie_timestamp = datetime.datetime.strptime(
-            cookie_expiration, "%a, %d-%b-%Y %H:%M:%S GMT"
+        now = datetime.datetime.now(datetime.timezone.utc)
+        cookie_timestamp = datetime.datetime.strptime(cookie_expiration, "%a, %d-%b-%Y %H:%M:%S GMT").astimezone(
+            datetime.timezone.utc
         )
         assert cookie_timestamp < now
 
@@ -184,10 +184,7 @@ def test_broken_cookie_signature():
 
 
 def test_parse_cookie():
-    kaka = (
-        "pyoidc=bjmc::1463043535::upm|"
-        "1463043535|18a201305fa15a96ce4048e1fbb03f7715f86499"
-    )
+    kaka = "pyoidc=bjmc::1463043535::upm|1463043535|18a201305fa15a96ce4048e1fbb03f7715f86499"
     seed = ""
     name = "pyoidc"
     result = parse_cookie(name, seed, kaka)
@@ -195,10 +192,7 @@ def test_parse_cookie():
 
 
 def test_parse_manipulated_cookie_payload():
-    kaka = (
-        "pyoidc=bjmc::1463043536::upm|"
-        "1463043535|18a201305fa15a96ce4048e1fbb03f7715f86499"
-    )
+    kaka = "pyoidc=bjmc::1463043536::upm|1463043535|18a201305fa15a96ce4048e1fbb03f7715f86499"
     seed = ""
     name = "pyoidc"
     with pytest.raises(InvalidCookieSign):
@@ -206,10 +200,7 @@ def test_parse_manipulated_cookie_payload():
 
 
 def test_parse_manipulated_cookie_timestamp():
-    kaka = (
-        "pyoidc=bjmc::1463043535::upm|"
-        "1463043537|18a201305fa15a96ce4048e1fbb03f7715f86499"
-    )
+    kaka = "pyoidc=bjmc::1463043535::upm|1463043537|18a201305fa15a96ce4048e1fbb03f7715f86499"
     seed = ""
     name = "pyoidc"
     with pytest.raises(InvalidCookieSign):
@@ -218,10 +209,7 @@ def test_parse_manipulated_cookie_timestamp():
 
 def test_cookie_parts():
     name = "pyoidc"
-    kaka = (
-        "pyoidc=bjmc::1463043535::upm|"
-        "1463043535|18a201305fa15a96ce4048e1fbb03f7715f86499"
-    )
+    kaka = "pyoidc=bjmc::1463043535::upm|1463043535|18a201305fa15a96ce4048e1fbb03f7715f86499"
     result = cookie_parts(name, kaka)
     assert result == [
         "bjmc::1463043535::upm",

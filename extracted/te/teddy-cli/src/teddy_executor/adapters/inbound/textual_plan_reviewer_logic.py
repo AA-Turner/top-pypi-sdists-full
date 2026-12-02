@@ -8,7 +8,9 @@ from teddy_executor.adapters.inbound.textual_plan_reviewer_execution import (
     resolve_action_parameters,
 )
 from teddy_executor.adapters.inbound.textual_plan_reviewer_helpers import (
+    SYSTEM_PROMPT_LEAF_TYPE,
     format_node_label,
+    format_system_prompt_label,
 )
 
 logger = logging.getLogger(__name__)
@@ -18,16 +20,9 @@ if TYPE_CHECKING:
     from teddy_executor.core.domain.models.plan import ActionData
 
 
-ALLOWED_RATIONALE_SECTIONS = [
-    "Summary",
-    "Expectation",
-    "Progress",
-    "Notes",
-]
-
-# Label for the whole-block node shown when a rationale carries none of the
-# allowed section headings.
-RATIONALE_FALLBACK_TITLE = "Raw"
+# Label for content the author left untitled: text before the first heading,
+# and a rationale that carries no heading at all.
+RATIONALE_FALLBACK_TITLE = "Untitled"
 
 # Tree Node Identifiers
 CONTEXT_ROOT = "CONTEXT_ROOT"
@@ -38,48 +33,114 @@ HISTORY_LABEL = "HISTORY_LABEL"
 RATIONALE_ROOT = "RATIONALE_ROOT"
 ACTION_PLAN_ROOT = "ACTION_PLAN_ROOT"
 
+# Every payload that marks a tree node as a navigation section. Derived from the
+# identifiers above, so a new section cannot be introduced without joining the
+# navigation walk.
+SECTION_SENTINELS = frozenset(
+    {
+        CONTEXT_ROOT,
+        SYSTEM_LABEL,
+        SESSION_LABEL,
+        TURN_LABEL,
+        HISTORY_LABEL,
+        RATIONALE_ROOT,
+        ACTION_PLAN_ROOT,
+    }
+)
+
+
+def is_section_payload(data: Any) -> bool:
+    """Report whether a node payload identifies a navigation section.
+
+    File rows carry an unhashable ``ContextItem`` and the agent row carries a
+    dict, so the membership test is gated on ``str`` instead of trusting the
+    payload's type.
+    """
+    return isinstance(data, str) and data in SECTION_SENTINELS
+
 
 # Summary logic moved to textual_plan_reviewer_helpers.py
 
 
-def recognized_rationale_sections(rationale: str) -> list[tuple[str, str]]:
-    """Splits a rationale into its recognized `###` sections.
+_FENCE_PATTERN = re.compile(r"^ {0,3}(?P<fence>`{3,}|~{3,})")
+_HEADING_PREFIX = "### "
 
-    Only a `### ` heading whose title is in ``ALLOWED_RATIONALE_SECTIONS`` opens
-    a section. Any other chunk, including a numeric `1. Section` marker, merges
-    into the preceding section as body text; text before the first recognized
-    heading is dropped. A rationale with no recognized heading yields an empty
-    list, which the caller turns into a single ``Raw`` block.
+
+def _trim_blank_lines(lines: list[str]) -> str:
+    """Joins ``lines`` with the blank lines around them removed, not inside."""
+    start = 0
+    end = len(lines)
+    while start < end and not lines[start].strip():
+        start += 1
+    while end > start and not lines[end - 1].strip():
+        end -= 1
+    return "\n".join(lines[start:end])
+
+
+def _opening_fence(line: str) -> str | None:
+    """Returns the fence sequence opening a block on ``line``, or ``None``."""
+    match = _FENCE_PATTERN.match(line)
+    return match.group("fence") if match else None
+
+
+def _closes_fence(line: str, fence: str) -> bool:
+    """Returns whether ``line`` closes a block opened by ``fence``.
+
+    A closer carries the opener's character and at least its length, so a
+    three-backtick line inside a four-backtick block stays content.
     """
-    titles: list[str] = []
-    contents: list[str] = []
-    for chunk in re.split(r"\n(?=### )", "\n" + rationale):
-        chunk = chunk.strip()
-        if not chunk:
+    stripped = line.strip()
+    return len(stripped) >= len(fence) and stripped == fence[0] * len(stripped)
+
+
+def rationale_sections(rationale: str) -> list[tuple[str, str]]:
+    """Splits a rationale into one section per authored `###` heading.
+
+    Every `### ` heading at the start of a line opens a section whatever its
+    title, so a plan that adds, renames, or reorders a section stays reviewable
+    in the authored order. Fenced blocks are scanned so a `### ` line inside one
+    stays body text: an opening fence of three or more backticks or tildes is
+    closed only by the same character at or above the same length, and an
+    unclosed fence keeps the rest of the rationale in its own section instead of
+    tearing the block in two. Text before the first heading becomes a leading
+    ``RATIONALE_FALLBACK_TITLE`` section, and a rationale with no heading at all
+    becomes a single such section. Only the blank lines around a body are
+    trimmed, so an indented line stays body content and a blank rationale yields
+    no sections.
+    """
+    sections: list[tuple[str, str]] = []
+    title: str | None = None
+    body: list[str] = []
+    fence: str | None = None
+
+    def flush() -> None:
+        nonlocal body
+        content = _trim_blank_lines(body)
+        if title is not None:
+            sections.append((title, content))
+        elif content:
+            sections.append((RATIONALE_FALLBACK_TITLE, content))
+        body = []
+
+    for line in rationale.splitlines():
+        if fence is not None:
+            if _closes_fence(line, fence):
+                fence = None
+            body.append(line)
             continue
-        lines = chunk.split("\n")
-        title = re.sub(r"^###\s*", "", lines[0]).strip()
-        if title in ALLOWED_RATIONALE_SECTIONS:
-            titles.append(title)
-            contents.append("\n".join(lines[1:]).strip())
-        elif contents:
-            contents[-1] += "\n\n" + chunk
-    return list(zip(titles, contents))
+        opening = _opening_fence(line)
+        if opening is not None:
+            fence = opening
+            body.append(line)
+            continue
+        if line.startswith(_HEADING_PREFIX):
+            flush()
+            title = line.removeprefix(_HEADING_PREFIX).strip()
+            continue
+        body.append(line)
 
-
-def rationale_entries(rationale: str) -> list[tuple[str, str]]:
-    """Returns the rationale tree entries, falling back to one raw block.
-
-    A rationale written before the section contract carries none of the
-    recognized headings, so it yields no sections. Render it as a single
-    ``Raw`` entry instead of losing it, so stored plans and resumed sessions
-    stay reviewable. A blank rationale yields no entry at all.
-    """
-    sections = recognized_rationale_sections(rationale)
-    if sections:
-        return sections
-    raw = rationale.strip()
-    return [(RATIONALE_FALLBACK_TITLE, raw)] if raw else []
+    flush()
+    return sections
 
 
 def on_tree_node_highlighted(app: "ReviewerApp", event: Any) -> None:
@@ -116,22 +177,37 @@ def _update_detail_view(app: ReviewerApp, data: Any):
         _update_action_detail(app, switcher, pane, data)
 
 
+def is_persona_leaf(data: Any) -> bool:
+    """Whether a payload is the persona leaf beneath the System row."""
+    return isinstance(data, dict) and data.get("type") == SYSTEM_PROMPT_LEAF_TYPE
+
+
+def is_system_node(data: Any) -> bool:
+    """Whether a payload is the System row or the persona leaf beneath it."""
+    return data == SYSTEM_LABEL or is_persona_leaf(data)
+
+
+def is_system_row(data: Any) -> bool:
+    """Whether a payload is the System row itself, not the persona leaf below it."""
+    return data == SYSTEM_LABEL
+
+
 def _is_context_data(data: Any) -> bool:
     """Check if data belongs to the context section."""
     from teddy_executor.core.domain.models.project_context import ContextItem
 
     return (
-        data in (CONTEXT_ROOT, SYSTEM_LABEL, SESSION_LABEL, TURN_LABEL, HISTORY_LABEL)
+        data in (CONTEXT_ROOT, SESSION_LABEL, TURN_LABEL, HISTORY_LABEL)
+        or is_system_node(data)
         or isinstance(data, ContextItem)
-        or (isinstance(data, dict) and data.get("type") == "SYSTEM_PROMPT")
     )
 
 
 def _rationale_content(data: Any) -> str | None:
     """Returns the rationale Markdown a section node renders, or ``None``.
 
-    The whole-block fallback is itself a section node, so every node that
-    carries rationale content uses the same dict shape.
+    Every section node carries the same dict shape, including the ``Untitled``
+    entry that holds preamble text or a heading-less rationale.
     """
     if isinstance(data, dict) and data.get("type") == "RATIONALE_SECTION":
         return str(data["content"])
@@ -221,6 +297,13 @@ async def edit_action_logic(app: ReviewerApp, node: Any, action: ActionData) -> 
     from teddy_executor.adapters.inbound.textual_plan_reviewer_editor import (
         handle_edit_action,
     )
+    from teddy_executor.adapters.inbound.textual_plan_reviewer_previews import (
+        open_context_node,
+    )
+
+    if _is_context_data(node.data):
+        await open_context_node(app, node)
+        return
 
     await handle_edit_action(app, node, action, _update_detail_view)
 
@@ -238,6 +321,42 @@ def refresh_node_logic(app: ReviewerApp, node: Any) -> None:
     elif isinstance(node.data, ContextItem):
         session_root = app.project_context.session_root if app.project_context else None
         node.label = format_context_item_label(node.data, session_root)
+    elif is_persona_leaf(node.data):
+        node.label = format_system_prompt_label(
+            node.data.get("agent", "Unknown"), node.data.get("tokens", 0)
+        )
+
+
+def _find_persona_leaf(tree: Any) -> Any:
+    """Return the persona leaf node, or ``None`` when the tree holds none."""
+    stack = [tree.root]
+    while stack:
+        node = stack.pop()
+        if is_persona_leaf(node.data):
+            return node
+        stack.extend(reversed(node.children))
+    return None
+
+
+def refresh_system_node(app: ReviewerApp) -> None:
+    """Repaint the persona leaf from the current project context.
+
+    A persona switch mutates ``project_context`` in place, so the leaf's own
+    payload is synced first: the detail pane renders from that same dict, so a
+    stale agent there would contradict the label directly above it.
+    """
+    from teddy_executor.adapters.inbound.textual_plan_reviewer_widgets import (
+        ActionTree,
+    )
+
+    if app.project_context is None:
+        return
+    node = _find_persona_leaf(app.query_one(ActionTree))
+    if node is None:
+        return
+    node.data["agent"] = app.project_context.agent_name
+    node.data["tokens"] = app.project_context.system_prompt_tokens
+    refresh_node_logic(app, node)
 
 
 def on_mount_logic(app: Any) -> None:
@@ -279,9 +398,10 @@ def check_action_logic(app: ReviewerApp, action_name: str) -> bool:
         return False
 
     if isinstance(node.data, ContextItem):
-        # Context items only support toggling (space) and universal navigation
+        # Context items toggle with (space) and open their file with (e).
         return action_name in (
             "toggle_selection",
+            "edit_details",
             "focus_right",
             "focus_left",
             "jump_next",
@@ -289,10 +409,16 @@ def check_action_logic(app: ReviewerApp, action_name: str) -> bool:
             "cancel",
         )
 
+    if node.data in (SESSION_LABEL, TURN_LABEL, HISTORY_LABEL) or is_system_node(
+        node.data
+    ):
+        # A scope header opens its own manifest, the System row opens the persona
+        # picker, and the leaf beneath it opens its session prompt file; none of
+        # them accepts another action.
+        return action_name == "edit_details"
+
     if not isinstance(node.data, ActionData):
         return False
-
-    data = cast(ActionData, node.data)
 
     data = cast(ActionData, node.data)
     results = {

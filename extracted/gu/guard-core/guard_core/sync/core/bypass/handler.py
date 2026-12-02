@@ -1,0 +1,107 @@
+from collections.abc import Callable
+from logging import Logger
+
+from guard_core.protocols.response_protocol import GuardResponse
+from guard_core.sync._utils.block_events import fire_block_hook
+from guard_core.sync._utils.request_logging import redact_endpoint_for_display
+from guard_core.sync.core.bypass.context import BypassContext
+from guard_core.sync.core.events.event_types import EVENT_SECURITY_BYPASS
+from guard_core.sync.decorators.base import RouteConfig
+from guard_core.sync.protocols.request_protocol import SyncGuardRequest
+from guard_core.sync.utils import UNKNOWN_CLIENT_IDENTITY, extract_client_ip
+
+UNRESOLVABLE_CLIENT_ADDRESS_CHECK_NAME = "client_address_unresolved"
+
+_no_client_address_warned = False
+
+
+def _warn_no_client_address(logger: Logger, *, rejected: bool) -> None:
+    global _no_client_address_warned
+    if _no_client_address_warned:
+        return
+    _no_client_address_warned = True
+    outcome = (
+        "the request is rejected with 403 (fail_secure=True)"
+        if rejected
+        else 'the pipeline runs with identity "unknown" (fail_secure=False)'
+    )
+    logger.warning(
+        "no client address on the connection; if the app is served over a "
+        'Unix socket add "unix" to trusted_proxies; %s. This warning is '
+        "logged once.",
+        outcome,
+    )
+
+
+class BypassHandler:
+    def __init__(self, context: BypassContext) -> None:
+        self.context = context
+
+    def handle_passthrough(
+        self,
+        request: SyncGuardRequest,
+        call_next: Callable[[SyncGuardRequest], GuardResponse],
+    ) -> GuardResponse | None:
+        if self.context.validator.is_path_excluded(request):
+            request.state.guard_exclusion_scoped = True
+            return None
+
+        if not request.client_host:
+            client_ip = extract_client_ip(request, self.context.config)
+            request.state.client_ip = client_ip
+            if client_ip == UNKNOWN_CLIENT_IDENTITY:
+                _warn_no_client_address(
+                    self.context.logger, rejected=self.context.config.fail_secure
+                )
+                if self.context.config.fail_secure:
+                    response = self.context.response_factory.create_error_response(
+                        403, "Client address could not be determined"
+                    )
+                    fire_block_hook(
+                        self.context.config.on_block,
+                        request,
+                        UNRESOLVABLE_CLIENT_ADDRESS_CHECK_NAME,
+                        "Client address could not be determined",
+                        "",
+                        False,
+                        response.status_code,
+                        self.context.config.log_sensitive_params,
+                        self.context.config.log_sensitive_body_fields,
+                        self.context.config.log_sensitive_headers,
+                    )
+                    return response
+
+        return None
+
+    def handle_security_bypass(
+        self,
+        request: SyncGuardRequest,
+        call_next: Callable[[SyncGuardRequest], GuardResponse] | None = None,
+        route_config: RouteConfig | None = None,
+    ) -> GuardResponse | None:
+        if not route_config or not self.context.route_resolver.should_bypass_check(
+            "all", route_config
+        ):
+            return None
+
+        self.context.event_bus.send_middleware_event(
+            event_type=EVENT_SECURITY_BYPASS,
+            request=request,
+            action_taken="all_checks_bypassed",
+            reason="Route configured to bypass all security checks",
+            bypassed_checks=list(route_config.bypassed_checks),
+            endpoint=redact_endpoint_for_display(
+                str(request.url_path),
+                self.context.config.log_sensitive_params,
+                self.context.config.log_sensitive_body_fields,
+                self.context.config.log_sensitive_headers,
+            ),
+        )
+
+        if not self.context.config.passive_mode:
+            if call_next:
+                response = call_next(request)
+                return self.context.response_factory.apply_modifier(response)
+            return None
+
+        return None

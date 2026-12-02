@@ -30,6 +30,7 @@ class CloseMixin:
         ``deadline``, so they cannot spend the reserve `_close_within` keeps
         for the drain and the terminal write (`_close_reserve`)."""
         from ...delivery.transport.deadlines import deadline_scope
+        from ...fluent.config_args import settle_run_config
 
         if finalize_ceiling is None:
             finalize_ceiling = deadline
@@ -42,6 +43,9 @@ class CloseMixin:
             self._settle_open_snapshot(
                 time.monotonic() + 0.5 * max(0.0, finalize_ceiling - time.monotonic())
             )
+            # The kept config file and the config inputs' links (`config_file=`, `config_inputs=`): queued
+            # ahead of the close, or what is unsent is recorded, not left hanging.
+            settle_run_config(self, time.monotonic() + 0.25 * max(0.0, finalize_ceiling - time.monotonic()))
             # Plan (f): rows held by `log(commit=False)` go out first, so the
             # drain below delivers them before the close. Never raises. Inside
             # the deadline: under sync writes this is a request, and outside it

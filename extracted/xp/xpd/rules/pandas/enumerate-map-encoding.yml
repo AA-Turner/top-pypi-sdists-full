@@ -1,0 +1,21 @@
+id: enumerate-map-encoding
+language: python
+severity: warning
+message: This builds a dict of codes and looks every value up in it. Write pd.factorize($S)[0], which numbers the values in the same order.
+rule:
+  any:
+    - pattern: "$S.map({$V: $I for $I, $V in enumerate($S.unique())})"
+    - pattern: "$S.replace({$V: $I for $I, $V in enumerate($S.unique())})"
+    - pattern: "$S.map(dict(zip($S.unique(), range($N))))"
+    - pattern: "$S.map(dict(zip($S.unique(), range($N), strict=$_STRICT)))"
+fix: pd.factorize($S)[0]
+metadata: { fix: unsafe }
+---
+id: enumerate-map-encoding
+language: python
+severity: warning
+message: This builds a dict of codes and looks every value up in it. Write pd.factorize($S, sort=True)[0], which numbers the values in sorted order.
+rule:
+  pattern: "$S.map({$V: $I for $I, $V in enumerate(sorted($S.unique()))})"
+fix: pd.factorize($S, sort=True)[0]
+metadata: { fix: unsafe }

@@ -110,9 +110,11 @@ from .host_wrappers.recurrences import validate_gdn_recurrence_launch_args
 from .launch_caches import (
     DYNAMIC_TENSORMAP_WORKSPACE_CACHE_LIMIT as _TCGEN05_DYNAMIC_TENSORMAP_WORKSPACE_CACHE_LIMIT,
 )
+from .launch_caches import FASTPATH_ATTRIBUTE as _FASTPATH_ATTRIBUTE
 from .launch_caches import (
     GROUPED_STATIC_METADATA_CACHE_LIMIT as _TCGEN05_GROUPED_STATIC_METADATA_CACHE_LIMIT,
 )
+from .launch_caches import LAST_LAUNCH_CACHE_ATTRIBUTE as _LAST_LAUNCH_CACHE_ATTRIBUTE
 from .launch_caches import LAUNCH_ARG_CACHE_LIMIT as _CUTE_LAUNCH_ARG_CACHE_LIMIT
 from .launch_caches import (
     MMA_DAG_FIXUP_WORKSPACE_CACHE_LIMIT as _MMA_DAG_FIXUP_WORKSPACE_CACHE_LIMIT,
@@ -139,6 +141,7 @@ from .launch_descriptor import (
 )
 from .launch_descriptor import bake_tensor_shapes as _cute_bake_tensor_shapes_guard
 from .launch_descriptor import cluster_shape as _cute_cluster_shape
+from .launch_descriptor import cooperative as _cute_cooperative
 from .launch_descriptor import cute_launch_descriptor
 from .launch_descriptor import min_blocks_per_mp as _cute_min_blocks_per_mp
 from .launch_descriptor import preferred_smem_carveout as _cute_preferred_smem_carveout
@@ -439,9 +442,28 @@ def _create_cute_wrapper(
             "cute", "SM100 recurrence must own the complete device root"
         )
     launch_suffix = f", block={block!r}"
+    # Every CTA must be able to reach a spinning grid barrier. Only the
+    # driver can admit the complete grid under concurrent stream workloads.
+    if _cute_cooperative(cute_kernel):
+        launch_suffix += ", cooperative=True"
+
     cluster_shape = _cute_cluster_shape(cute_kernel, wrapper_plans)
     if cluster_shape is not None:
         launch_suffix += f", cluster={list(cluster_shape)!r}"
+    fallback_cluster_shape = getattr(
+        cast("Any", cute_kernel), "_helion_cute_fallback_cluster_shape", None
+    )
+    if fallback_cluster_shape is not None:
+        # A preferred cluster with a fallback (cudaLaunchAttributePreferredClusterDimension):
+        # the GPU forms the preferred cluster where it fits and the fallback one
+        # elsewhere; the kernel holds one body per shape, whose shared memory
+        # the two branches share:
+        #     .launch(grid=..., cluster=[2, 2, 1], fallback_cluster=[2, 1, 1], smem_merge_branch_allocs=True)
+        assert cluster_shape is not None
+        launch_suffix += (
+            f", fallback_cluster={list(fallback_cluster_shape)!r}"
+            ", smem_merge_branch_allocs=True"
+        )
     preferred_smem_carveout = _cute_preferred_smem_carveout(cute_kernel, wrapper_plans)
     if preferred_smem_carveout is not None:
         launch_suffix += f", preferred_smem_carveout={preferred_smem_carveout}"
@@ -584,6 +606,9 @@ def _get_compiled_cute_launcher(
     compile_options: str | None = None,
     arch_args: tuple[object, ...] | None = None,
 ) -> object:
+    cluster_shape = getattr(
+        cast("Any", cute_kernel), "_helion_cute_cluster_shape", None
+    )
     # Always ensure ``--enable-tvm-ffi`` is present on the generic launcher
     # path: the generated wrapper signature (``cute.Pointer`` + scalars) is
     # TVM-FFI compatible and the FFI bridge bypasses CUTLASS-DSL's per-arg
@@ -593,9 +618,6 @@ def _get_compiled_cute_launcher(
     # ``compile_options``.  The division option is merged the same way
     # (``merge_default_compile_options``): ``div.full.f32`` unless the
     # kernel's launch chose the IEEE division.
-    cluster_shape = getattr(
-        cast("Any", cute_kernel), "_helion_cute_cluster_shape", None
-    )
     cache_key, compile_options, num_sm = _cute_compiled_launcher_discriminator(
         schema_key,
         block,
@@ -613,6 +635,29 @@ def _get_compiled_cute_launcher(
     cached = cache.get(cache_key)
     if cached is not None:
         return cached
+
+    check_residency = getattr(
+        cast("Any", cute_kernel), "_helion_cute_check_residency", False
+    )
+    if check_residency and (
+        not _cute_cooperative(cute_kernel)
+        or getattr(cast("Any", cute_kernel), "_helion_cute_wrapper_plans", ())
+        or cluster_shape
+        or _cute_use_pdl(cute_kernel)
+    ):
+        raise exc.InvalidConfig(
+            "The cooperative residency check needs a single nonclustered "
+            "cooperative kernel with the generic CUDA launcher"
+        )
+
+    expected_grid_x = None
+    if check_residency:
+        from .cooperative_residency import stride_from_schema
+
+        expected_grid_x = stride_from_schema(
+            schema_key,
+            getattr(cast("Any", cute_kernel), "_helion_cute_grid_stride", None),
+        )
 
     if arch_args is not None:
         _ensure_cute_dsl_arch_env(arch_args)
@@ -647,6 +692,7 @@ def _get_compiled_cute_launcher(
             getattr(cast("Any", cute_kernel), "_helion_cute_sass_checks", ())
         ),
         kernel_name=getattr(cast("Any", cute_kernel), "__name__", "cute_kernel"),
+        expected_grid_x=expected_grid_x,
     )
     cache[cache_key] = launcher
     return launcher
@@ -786,14 +832,32 @@ def _cute_staged_plan_operands(
     return cute_launch_descriptor(cute_kernel).staged_operands
 
 
+def _aligned_copy(tensor: torch.Tensor) -> torch.Tensor:
+    """``tensor`` in a fresh allocation (at least 16-byte aligned) with its
+    strides, which the kernel may have been compiled for (a non-dense view's
+    row stride, a broadcast's zero strides): a broadcast dimension is copied
+    once and expanded again."""
+    once = tensor[
+        tuple(
+            slice(0, 1) if stride == 0 and size > 1 else slice(None)
+            for size, stride in zip(tensor.size(), tensor.stride(), strict=True)
+        )
+    ]
+    copy = torch.empty_strided(
+        once.size(), once.stride(), dtype=tensor.dtype, device=tensor.device
+    )
+    copy.copy_(once)
+    return copy.expand(tensor.size())
+
+
 def _cute_stage_under_aligned_operands(
     cute_kernel: object, args: tuple[object, ...]
 ) -> tuple[tuple[object, ...], list[tuple[torch.Tensor, torch.Tensor]]] | None:
     """Replace under-aligned staged operands by 16-byte-aligned copies.
 
-    Returns the launch arguments with each such operand cloned (a fresh
-    allocation is at least 16-byte aligned) and the (destination, copy) pairs
-    to write back after the launch, or None when every operand is aligned.
+    Returns the launch arguments with each such operand replaced by
+    ``_aligned_copy`` and the (destination, copy) pairs to write back after
+    the launch, or None when every operand is aligned.
     """
     staged: list[object] | None = None
     copy_backs: list[tuple[torch.Tensor, torch.Tensor]] = []
@@ -807,16 +871,7 @@ def _cute_stage_under_aligned_operands(
             continue
         if staged is None:
             staged = list(args)
-        if index in descriptor.staged_strided_copies:
-            copy = torch.empty_strided(
-                tensor.size(),
-                tensor.stride(),
-                dtype=tensor.dtype,
-                device=tensor.device,
-            )
-            copy.copy_(tensor)
-        else:
-            copy = tensor.clone()
+        copy = _aligned_copy(tensor)
         staged[index] = copy
         if is_output:
             copy_backs.append((tensor, copy))
@@ -3423,7 +3478,7 @@ def _cute_maybe_build_fastpath(
     issued and the state stays unset; the next eager launch that misses the
     last-launch cache (same-pointer calls keep hitting it) builds it.
     """
-    if getattr(cast("Any", cute_kernel), "_helion_cute_fastpath", None) is not None:
+    if getattr(cast("Any", cute_kernel), _FASTPATH_ATTRIBUTE, None) is not None:
         return
     if torch.cuda.is_current_stream_capturing():
         return
@@ -3437,9 +3492,7 @@ def _cute_maybe_build_fastpath(
         compiled,
         signature=signature,
     )
-    cast("Any", cute_kernel)._helion_cute_fastpath = (
-        state if state is not None else False
-    )
+    setattr(cute_kernel, _FASTPATH_ATTRIBUTE, state if state is not None else False)
 
 
 def _cute_build_fast_relaunch(
@@ -3454,6 +3507,11 @@ def _cute_build_fast_relaunch(
     signature: ArgSignature | None = None,
 ) -> _CuteFastRelaunch | None:
     if not isinstance(compiled, _CompiledCuteLauncher):
+        return None
+    if compiled._proven_grids is not None:
+        # The packed executor may use a separately JIT-loaded C-API twin
+        # (capi_function). Its CUfunction is not the one we probed. Keep
+        # the original executable, including in warm CUDA graph capture.
         return None
     if cast("Any", compiled)._compiled is None:
         return None
@@ -3689,7 +3747,7 @@ def _cute_last_launch_cache_entry(
     block: tuple[int, int, int],
     compile_options: str | None,
 ) -> _CuteLastLaunchCacheEntry | None:
-    entry = getattr(cast("Any", cute_kernel), "_helion_cute_last_launch_cache", None)
+    entry = getattr(cast("Any", cute_kernel), _LAST_LAUNCH_CACHE_ATTRIBUTE, None)
     if not isinstance(entry, _CuteLastLaunchCacheEntry):
         return None
     if not entry.arg_guard.matches(cute_kernel, args, grid):
@@ -3731,11 +3789,15 @@ def _set_cute_last_launch_cache_entry(
         args,
         getattr(cast("Any", cute_kernel), "_helion_cute_cluster_shape", None),
     )[0]
-    cast("Any", cute_kernel)._helion_cute_last_launch_cache = _CuteLastLaunchCacheEntry(
-        arg_guard=arg_guard,
-        compiled_discriminator=compiled_discriminator,
-        launch=launch,
-        compiled=compiled,
+    setattr(
+        cute_kernel,
+        _LAST_LAUNCH_CACHE_ATTRIBUTE,
+        _CuteLastLaunchCacheEntry(
+            arg_guard=arg_guard,
+            compiled_discriminator=compiled_discriminator,
+            launch=launch,
+            compiled=compiled,
+        ),
     )
 
 
@@ -3761,7 +3823,7 @@ def _default_cute_launcher_untracked(
 ) -> object:
     # The relaunch of a kernel launched before, compared as the host code
     # spells the launch (every tensor and scalar argument still guarded).
-    fastpath = getattr(cute_kernel, "_helion_cute_fastpath", None)
+    fastpath = getattr(cute_kernel, _FASTPATH_ATTRIBUTE, None)
     if fastpath.__class__ is _CuteFastRelaunch:
         hit, result = fastpath.try_launch_raw(args, grid, kwargs)
         if hit:
@@ -3784,7 +3846,7 @@ def _cute_record_raw_launch(
     when this call's normalized grid, block and options are the fastpath's:
     a concurrent first launch with another grid must not leave its spelling
     on a fastpath pinned to a different one."""
-    fastpath = getattr(cast("Any", cute_kernel), "_helion_cute_fastpath", None)
+    fastpath = getattr(cast("Any", cute_kernel), _FASTPATH_ATTRIBUTE, None)
     if (
         fastpath.__class__ is _CuteFastRelaunch
         and fastpath.raw_grid is None
@@ -3834,7 +3896,7 @@ def _default_cute_launcher_normalized(
     # DSL's per-call marshalling entirely (fresh output allocations change
     # tensor pointers on every call in real workloads, so pointer-keyed
     # caching alone still pays the full marshalling cost each time).
-    fastpath = getattr(cast("Any", cute_kernel), "_helion_cute_fastpath", None)
+    fastpath = getattr(cast("Any", cute_kernel), _FASTPATH_ATTRIBUTE, None)
     if isinstance(fastpath, _CuteFastRelaunch):
         hit, result = fastpath.try_launch(
             args_tuple, grid_xyz, block_xyz, cute_compile_options

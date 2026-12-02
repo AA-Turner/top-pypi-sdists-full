@@ -4,17 +4,48 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import UniversalBaseModel
+from .job_output_spec import JobOutputSpec
+from .job_param_spec import JobParamSpec
+from .line_stage_effort import LineStageEffort
+from .line_stage_fanout import LineStageFanout
+from .line_stage_harness import LineStageHarness
+from .line_stage_model_provider import LineStageModelProvider
+from .line_stage_skills import LineStageSkills
+from .mcp_entry import McpEntry
 
 
 class LineStage(UniversalBaseModel):
     """
-    A node in the line graph that runs one job per visit.
+    A node in the line graph that runs one Agent or one Job per visit.
     """
 
-    id: str
-    job: str
-    job_version_id: typing.Optional[str] = None
+    agent: typing.Optional[str] = None
+    concurrency: typing.Optional[int] = None
     description: typing.Optional[str] = None
-    max_attempts: typing.Optional[int] = None
+    effort: typing.Optional[LineStageEffort] = None
+    fanout: typing.Optional[LineStageFanout] = None
+    harness: typing.Optional[LineStageHarness] = None
+    id: str
+    job: typing.Optional[str] = None
+    job_version_id: typing.Optional[str] = None
+    machine: typing.Optional[str] = None
+    max_attempts: typing.Optional[int] = pydantic.Field(default=None)
+    """
+    Plain attempts the Line Manager gives a failing stage before it diagnoses and recovers. Defaults to 3.
+    """
+
+    max_fanout: typing.Optional[int] = None
+    mcp: typing.Optional[typing.List[McpEntry]] = None
+    model: typing.Optional[str] = None
+    model_provider: typing.Optional[LineStageModelProvider] = None
+    outputs: typing.Optional[typing.Dict[str, typing.Optional[JobOutputSpec]]] = None
+    params: typing.Optional[typing.Dict[str, typing.Optional[JobParamSpec]]] = None
+    prompt: typing.Optional[str] = None
+    sandbox_name: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    Agent stages only. Shared sandbox name containing {{line_run_id}}; defaults to <agent-name>-{{line_run_id}}.
+    """
+
+    skills: typing.Optional[LineStageSkills] = None
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)

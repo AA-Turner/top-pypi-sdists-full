@@ -150,7 +150,7 @@ class UploadQueueMixin:
             )
             if waiting is not None:
                 return waiting
-        op = self._base_op("upload", run_ref)
+        op = self._base_op("upload", run_ref, anchor_run=get_anchor_run(upload))
         if not blocking:
             op["blocking"] = False
         if lane:
@@ -349,4 +349,4 @@ def _find_names_without_upload(folder: Path) -> set[str]:
         if isinstance(op, dict) and "upload" not in op:
             names.add(name)
     return names
-from probe.sdk.delivery.journal.append import _refuse_after_removal  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.append import _refuse_after_removal, get_anchor_run  # noqa: E402 -- pieces need each other; the front door loads this one first

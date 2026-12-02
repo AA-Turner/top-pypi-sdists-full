@@ -2,16 +2,13 @@ import base64
 import json
 import logging
 import uuid
-from typing import Optional
-from urllib.parse import parse_qs
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode
 
 import requests
 from defusedxml import ElementTree as ET
 
 from oic.utils.authn.user import UserAuthnMethod
-from oic.utils.http_util import SeeOther
-from oic.utils.http_util import Unauthorized
+from oic.utils.http_util import SeeOther, Unauthorized
 
 logger = logging.getLogger(__name__)
 
@@ -41,11 +38,8 @@ class CasAuthnMethod(UserAuthnMethod):
     # The name for the CAS cookie, containing query parameters and nonce.
     CONST_CAS_COOKIE = "cascookie"
 
-    def __init__(
-        self, srv, cas_server, service_url, return_to, extra_validation=None, timeout=5
-    ):
-        """
-        Construct the class.
+    def __init__(self, srv, cas_server, service_url, return_to, extra_validation=None, timeout=5):
+        """Construct the class.
 
         :param srv: Usually none, but otherwise the oic server.
         :param cas_server: Base URL to the cas server.
@@ -63,8 +57,7 @@ class CasAuthnMethod(UserAuthnMethod):
         self.timeout = timeout
 
     def create_redirect(self, query):
-        """
-        Perform the redirect to the CAS server.
+        """Perform the redirect to the CAS server.
 
         :rtype : Response
         :param query: All query parameters to be added to the return_to URL
@@ -73,7 +66,7 @@ class CasAuthnMethod(UserAuthnMethod):
         """
         try:
             req = parse_qs(query)
-            acr: Optional[str] = req["acr_values"][0]
+            acr: str | None = req["acr_values"][0]
         except KeyError:
             acr = None
 
@@ -96,8 +89,7 @@ class CasAuthnMethod(UserAuthnMethod):
         return SeeOther(cas_url, headers=[cookie])
 
     def handle_callback(self, ticket, service_url):
-        """
-        Handle the callback from the CAS server.
+        """Handle the callback from the CAS server.
 
         :rtype : String
         :param ticket: Onetime CAS ticket to be validated.
@@ -127,8 +119,7 @@ class CasAuthnMethod(UserAuthnMethod):
         return self.create_redirect(query)
 
     def get_service_url(self, nonce, acr):
-        """
-        Create the service url for the CAS server.
+        """Create the service url for the CAS server.
 
         :rtype : String
         :param nonce: The nonce to be added to the service url.
@@ -136,19 +127,10 @@ class CasAuthnMethod(UserAuthnMethod):
         """
         if acr is None:
             acr = ""
-        return (
-            self.service_url
-            + "?"
-            + self.CONST_NONCE
-            + "="
-            + nonce
-            + "&acr_values="
-            + acr
-        )
+        return self.service_url + "?" + self.CONST_NONCE + "=" + nonce + "&acr_values=" + acr
 
     def verify(self, request, cookie, **kwargs):
-        """
-        Verify if the authentication was successful.
+        """Verify if the authentication was successful.
 
         :rtype : Response
         :param request: Contains the request parameters.
@@ -158,7 +140,7 @@ class CasAuthnMethod(UserAuthnMethod):
         return_to url. Otherwise a unauthorized response.
         :raise: ValueError
         """
-        logger.debug("verify(%s)" % request)
+        logger.debug("verify(%s)", request)
         if isinstance(request, str):
             _dict = parse_qs(request)
         elif isinstance(request, dict):
@@ -177,9 +159,7 @@ class CasAuthnMethod(UserAuthnMethod):
                 acr = _dict["acr_values"][0]
             except KeyError:
                 pass
-            uid = self.handle_callback(
-                _dict[self.CONST_TICKET], self.get_service_url(nonce, acr)
-            )
+            uid = self.handle_callback(_dict[self.CONST_TICKET], self.get_service_url(nonce, acr))
             if uid is None or uid == "":
                 logger.info("Someone tried to login, but was denied by CAS!")
                 return Unauthorized("You are not authorized!")
@@ -193,7 +173,5 @@ class CasAuthnMethod(UserAuthnMethod):
             return SeeOther(return_to, headers=[cookie])
         except Exception:
             # FIXME: This should catch specific exception thrown from methods in the block
-            logger.critical(
-                "Metod verify in user_cas.py had a fatal exception.", exc_info=True
-            )
+            logger.critical("Metod verify in user_cas.py had a fatal exception.", exc_info=True)
             return Unauthorized("You are not authorized!")

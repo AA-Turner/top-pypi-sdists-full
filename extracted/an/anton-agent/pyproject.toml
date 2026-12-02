@@ -1,0 +1,124 @@
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[project]
+name = "anton-agent"
+dynamic = ["version"]
+description = "Autonomous coding copilot"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+authors = [
+    { name = "MindsDB Inc", email = "admin@mindsdb.com" },
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Operating System :: OS Independent",
+]
+dependencies = [
+    "anthropic>=1.0",
+    # >=3.0 also keeps the async API-key supplier contract that arrived in 2.21
+    # (ENG-2116 depends on it).
+    "openai>=3.0",
+    # Declared, not inherited: it arrived transitively via anthropic/openai.
+    # Same range those SDKs require, so the client we hand them matches theirs.
+    # Also what the providers catch transport errors by type against when a
+    # stream dies mid-response (`provider.STREAM_DROP_ERRORS`).
+    "httpx2>=2.7,<3",
+    # Floor for GHSA-8bx3-mgpq-m8m9 (IDNA 2003 vs IDNA 2009 host-name encoding
+    # mismatch in TLSStream/connect_tcp() lets a hijacked connection to an
+    # internationalized domain present a certificate that validates against
+    # the IDNA-2003 encoding while the client meant the IDNA-2009 one).
+    # Transitive via anthropic/openai/httpx2, none of which pin it
+    # themselves, so it floats to whatever the resolver picks without this.
+    "anyio>=4.14.2",
+    "pydantic>=2.0",
+    # Floor for GHSA-c8vh-cgw2-cfmc (NestedSecretsSettingsSource followed
+    # symlinked directories inside secrets_dir out to their target and
+    # skipped them in the secrets_dir_max_size accounting, an out-of-tree
+    # read + size-cap bypass on secrets_nested_subdir=True). We don't use
+    # that source (no secrets_dir/secrets_nested_subdir anywhere in this
+    # repo), but the fix costs nothing.
+    "pydantic-settings>=2.14.2",
+    # Declared, not inherited: it arrives transitively via pydantic-settings.
+    # `workspace.vault_key` calls dotenv_values directly so a vault file is
+    # parsed exactly the way pydantic-settings parsed it — the two disagreeing
+    # is what let a quoted key take the "not ours" branch. Same floor those
+    # settings require, so the parser matches the one resolving the settings.
+    "python-dotenv>=0.21",
+    "typer>=0.12.4",
+    # Declared, not inherited: it arrives transitively via typer. Pinned
+    # directly to force the fix for CVE-2026-7246
+    # (SNYK-PYTHON-CLICK-16347201, shell=True command injection in
+    # click.edit()'s filename handling) since typer doesn't pin click itself.
+    "click>=8.3.3",
+    "rich>=13.0,<15",
+    "prompt-toolkit>=3.0",
+    "packaging>=21.0",
+    "pyyaml>=6.0",
+    "dill==0.3.8",
+    "truststore>=0.10.4",
+    # Reads .xlsx artifacts for the structural lint
+    "openpyxl>=3.1,<4",
+    # MCP client (anton/core/mcp/) — v2 renamed FastMCP to MCPServer and
+    # replaced the old in-memory test helper; pin the major version.
+    "mcp>=2,<3",
+    "structlog==26.1.0",
+]
+
+[project.optional-dependencies]
+clipboard = [
+    "Pillow>=12.3.0",
+]
+
+[dependency-groups]
+scratchpad = [
+    "beautifulsoup4==4.15.0",
+    "boto3==1.43.117",
+    "lxml==6.1.3",
+    "pdfplumber==0.11.10",
+    "pillow==13.0.0",
+    "pypdf==6.21.4",
+    # Declared, not inherited: the reading-files skill renders scanned pages with
+    # it directly, and it would otherwise arrive only through pdfplumber.
+    "pypdfium2==5.14.0",
+    "python-docx==1.2.0",
+    "requests==2.34.2",
+    "soupsieve==4.0.1; python_full_version >= '3.11.5'",
+]
+dev = [
+    "cryptography>=46",
+    "pytest>=9.0.0",
+    "pytest-asyncio>=0.24",
+    "pytest-xdist>=3.6",
+    "uvicorn>=0.40",
+]
+
+[project.urls]
+Homepage = "https://github.com/mindsdb/anton"
+Repository = "https://github.com/mindsdb/anton"
+Issues = "https://github.com/mindsdb/anton/issues"
+
+[project.scripts]
+anton = "anton.cli:app"
+
+[tool.hatch.version]
+source = "vcs"
+fallback-version = "2.0.0-dev"
+
+[tool.uv]
+exclude-newer = "2026-11-05T00:00:00Z"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+pythonpath = ["."]
+markers = [
+    "stub_only: test requires stub server (skipped when --live is passed)",
+    "slow: test spawns a real scratchpad venv/subprocess (seconds)",
+]
+
+ [tool.hatch.build.targets.wheel]
+    packages = ["anton", "anton_state"]

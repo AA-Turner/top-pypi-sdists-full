@@ -15,6 +15,7 @@ import typing
 import warnings
 from functools import cached_property
 from math import ceil
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, TypeVar, Union
 from urllib.parse import urlparse
 
@@ -273,7 +274,13 @@ from chalk.features.resolver import Resolver
 from chalk.features.tag import DeploymentId
 from chalk.importer import CHALK_IMPORT_FLAG
 from chalk.metric_utils import validated_metric, validated_metric_tags
-from chalk.ml.model_file_transfer import FileInfo, LocalSourceConfig, ModelFileUploader, SourceConfig
+from chalk.ml.model_file_transfer import (
+    FileInfo,
+    LocalSourceConfig,
+    ModelFileUploader,
+    SourceConfig,
+    get_local_file_path,
+)
 from chalk.ml.model_handler import CHALK_HANDLER_ARTIFACT_PATH, is_model_handler
 from chalk.ml.utils import (
     CHALK_CHECKPOINT_DIR_ENV_VAR,
@@ -1123,12 +1130,8 @@ def _model_artifact_spec_from_proto(artifact: Any) -> ModelArtifactSpec:
 
 
 def _get_local_file_info(filename: str, file_path: str) -> FileInfo:
-    parsed_path = urlparse(file_path)
-    if parsed_path.scheme == "file":
-        local_path = parsed_path.path
-    elif parsed_path.scheme == "":
-        local_path = file_path
-    else:
+    local_path = get_local_file_path(file_path)
+    if local_path is None:
         raise ValueError(f"Training run checkpoints only support local files. Got: {file_path}")
 
     with open(local_path, "rb") as file:
@@ -1170,7 +1173,9 @@ def _write_checkpoint_to_volume(artifact_path: str, file_paths: Mapping[str, str
     local_checkpoint_dir = os.path.join(checkpoint_dir, artifact_path)
     os.makedirs(local_checkpoint_dir, exist_ok=True)
     for filename, file_path in file_paths.items():
-        shutil.copy2(file_path, os.path.join(local_checkpoint_dir, filename))
+        destination = os.path.join(local_checkpoint_dir, filename)
+        os.makedirs(os.path.dirname(destination), exist_ok=True)
+        shutil.copy2(file_path, destination)
     latest_path = os.path.join(checkpoint_dir, "latest")
     latest_value = f"{artifact_path}/{model_file_name}" if model_file_name else artifact_path
     tmp = latest_path + ".tmp"
@@ -4515,102 +4520,111 @@ class ChalkGRPCClient:
     def _checkpoint_training_run(
         self,
         training_run_id: str,
-        model: Any,
+        model: Any = None,
         additional_files: Optional[List[str]] = None,
         metadata: Optional[Dict[str, Any]] = None,
-        path: Optional[str] = None,
+        path: str | os.PathLike[str] | None = None,
     ) -> RegisterModelArtifactResponse:
-        with ModelSerializer.from_model(model) as model_serializer:
-            try:
-                dir_allowlist: List[str] = []
-                model_tmp_path, model_encoding = model_serializer.serialize()
-                dir_allowlist.append(model_tmp_path)
+        model_file_uploader = ModelFileUploader(LocalSourceConfig())
+        source_dir = None
+        directory_files: dict[str, str] = {}
+        if model is None:
+            if not path:
+                raise ValueError("checkpoint() requires a model or a local checkpoint directory.")
+            source_dir = Path(path).resolve()
+            directory_files, _ = model_file_uploader.prepare_file_mapping([], additional_files, source_dir=source_dir)
 
-                model_file_uploader = ModelFileUploader(LocalSourceConfig())
-                all_files_to_process, model_file_names = model_file_uploader.prepare_file_mapping(
-                    [model_tmp_path], additional_files
+        model_serializer = ModelSerializer.from_model(model) if model is not None else None
+
+        def save_checkpoint(
+            file_paths: dict[str, str],
+            model_file_names: list[str],
+            dir_allowlist: list[str],
+            model_artifact: _model_artifact_pb2.ModelArtifactSpec,
+            volume_path: str,
+        ) -> RegisterModelArtifactResponse:
+            for filename, file_path in file_paths.items():
+                file_info = ModelSerializer.fileinfo_to_protobuf(_get_local_file_info(filename, file_path))
+                if filename in model_file_names:
+                    model_artifact.model_files.append(file_info)
+                else:
+                    model_artifact.additional_files.append(file_info)
+
+            artifact_spec = struct_pb2.Struct()
+            artifact_spec.update(json_format.MessageToDict(model_artifact, preserving_proto_field_name=True))
+
+            proto_metadata = {}
+            if metadata:
+                for k, v in metadata.items():
+                    proto_metadata[k] = _python_value_to_proto(v)
+
+            resp: CheckpointTrainingRunResponse = self._stub_refresher.call_training_run_stub(
+                lambda x: x.CheckpointTrainingRun(
+                    CheckpointTrainingRunRequest(
+                        training_run_id=training_run_id,
+                        file_names=list(file_paths.keys()),
+                        artifact_spec=artifact_spec,
+                        metadata=proto_metadata,
+                    )
+                )
+            )
+
+            model_file_uploader.upload_files(
+                file_paths=file_paths,
+                model_file_names=model_file_names,
+                presigned_urls=resp.upload_urls,
+                dir_allowlist=dir_allowlist,
+            )
+
+            if not volume_path:
+                # A unique directory keeps each snapshot free of files from earlier checkpoints.
+                volume_path = f"env_{self._stub_refresher.environment_id}/artifacts/{resp.model_artifact_id}"
+            _write_checkpoint_to_volume(volume_path, file_paths, model_file_names[0] if model_file_names else "")
+
+            return RegisterModelArtifactResponse(
+                artifact_id=resp.model_artifact_id,
+                path=volume_path,
+                spec=model_artifact,
+                metadata=metadata or {},
+                created_by="",
+                created_at=dt.datetime.now(tz=dt.timezone.utc),
+            )
+
+        try:
+            if source_dir is not None:
+                return save_checkpoint(
+                    directory_files, [], [str(source_dir)], _model_artifact_pb2.ModelArtifactSpec(), ""
                 )
 
+            assert model_serializer is not None
+            with model_serializer:
+                model_tmp_path, model_encoding = model_serializer.serialize()
+                file_paths, model_file_names = model_file_uploader.prepare_file_mapping(
+                    [model_tmp_path], additional_files
+                )
                 input_schema, output_schema = model_serializer.infer_input_output_schemas()
-                input_model_schema = model_serializer.convert_schema(input_schema)
-                output_model_schema = model_serializer.convert_schema(output_schema)
-                dependencies = model_serializer.get_dependencies()
-
                 model_artifact = _model_artifact_pb2.ModelArtifactSpec(
-                    model_files=[
-                        model_serializer.fileinfo_to_protobuf(_get_local_file_info(filename, file_path))
-                        for filename, file_path in all_files_to_process.items()
-                        if filename in model_file_names
-                    ],
-                    additional_files=[
-                        model_serializer.fileinfo_to_protobuf(_get_local_file_info(filename, file_path))
-                        for filename, file_path in all_files_to_process.items()
-                        if filename not in model_file_names
-                    ],
                     model_type=model_serializer.model_type,
                     model_class=model_serializer.model_class,
                     model_encoding=model_encoding,
                     model_signature=_model_artifact_pb2.ModelSignature(
-                        inputs=input_model_schema,
-                        outputs=output_model_schema,
+                        inputs=model_serializer.convert_schema(input_schema),
+                        outputs=model_serializer.convert_schema(output_schema),
                     ),
-                    input_features=[],
-                    output_features=[],
-                    python_dependencies=dependencies,
+                    python_dependencies=model_serializer.get_dependencies(),
                 )
-
-                artifact_spec = struct_pb2.Struct()
-                artifact_spec.update(json_format.MessageToDict(model_artifact, preserving_proto_field_name=True))
-
-                proto_metadata = {}
-                if metadata:
-                    for k, v in metadata.items():
-                        proto_metadata[k] = _python_value_to_proto(v)
-
-                resp: CheckpointTrainingRunResponse = self._stub_refresher.call_training_run_stub(
-                    lambda x: x.CheckpointTrainingRun(
-                        CheckpointTrainingRunRequest(
-                            training_run_id=training_run_id,
-                            file_names=list(all_files_to_process.keys()),
-                            artifact_spec=artifact_spec,
-                            metadata=proto_metadata,
-                        )
-                    )
+                return save_checkpoint(
+                    file_paths,
+                    model_file_names,
+                    [model_tmp_path],
+                    model_artifact,
+                    os.fspath(path) if path else training_run_id,
                 )
-
-                model_file_uploader.upload_files(
-                    file_paths=all_files_to_process,
-                    model_file_names=model_file_names,
-                    presigned_urls=resp.upload_urls,
-                    dir_allowlist=dir_allowlist,
-                )
-
-                volume_path = (
-                    path
-                    if path
-                    else (
-                        training_run_id
-                        if training_run_id
-                        else f"env_{self._stub_refresher.environment_id}/artifacts/{resp.model_artifact_id}"
-                    )
-                )
-                _write_checkpoint_to_volume(
-                    volume_path, all_files_to_process, model_file_names[0] if model_file_names else ""
-                )
-
-                return RegisterModelArtifactResponse(
-                    artifact_id=resp.model_artifact_id,
-                    path=volume_path,
-                    spec=model_artifact,
-                    metadata=metadata or {},
-                    created_by="",
-                    created_at=dt.datetime.now(tz=dt.timezone.utc),
-                )
-            except grpc.RpcError as e:
-                raise RuntimeError(f"Could not checkpoint training run. {e.details()}")
-            except Exception as e:
-                raise RuntimeError(f"Could not checkpoint training run. {e}")
-        raise RuntimeError("Error creating model serializer context to checkpoint training run.")
+        except grpc.RpcError as e:
+            raise RuntimeError(f"Could not checkpoint training run. {e.details()}")
+        except Exception as e:
+            raise RuntimeError(f"Could not checkpoint training run. {e}")
+        raise RuntimeError("Model serializer exited without completing the training checkpoint.")
 
     def promote_model_artifact(
         self,
@@ -5236,6 +5250,8 @@ class ChalkGRPCClient:
         num_shards: int | None = None,
         plan_only: bool = False,
         store_online_summaries: bool | None = None,
+        branch: str | None = None,
+        overlay_branch_tiles: bool | None = None,
     ) -> AggregateBackfillResponse:
         """Trigger one or more aggregate backfill jobs.
 
@@ -5285,6 +5301,19 @@ class ChalkGRPCClient:
             Publish compact online aggregate summaries. Requires a server that supports
             online summaries and complete input or existing tile coverage for the summary
             window and horizon.
+        branch : str, optional
+            Plan and run the backfill with this branch's latest deployment: its resolvers,
+            aggregation definitions and engine image. Unless `overlay_branch_tiles=True`,
+            the branch's tiles are written to the environment's primary stores, overwriting
+            the tiles that production queries read. The client's own branch is never used
+            implicitly. The branch server must be running; see `await_branch_server_start`.
+            Branch backfills do not support `num_shards`.
+        overlay_branch_tiles : bool, optional
+            With `branch`, write the branch's tiles as an overlay instead of overwriting the
+            primary's. Offline tiles and online summaries are written under the branch, and
+            only that branch's queries read them, over the primary's tiles wherever the
+            branch has backfilled. Nothing is written to the online store. Requires
+            `store_offline=True` or `store_online_summaries=True`.
 
         Returns
         -------
@@ -5298,6 +5327,15 @@ class ChalkGRPCClient:
             raise ValueError("When `store_offline=True`, both `lower_bound` and `upper_bound` must be specified.")
         if num_shards is not None and num_shards <= 1:
             raise ValueError("`num_shards` must be > 1 when provided; omit it to run the backfill as a single job.")
+        if branch is not None and num_shards is not None:
+            raise ValueError("`num_shards` is not supported with `branch`.")
+        if overlay_branch_tiles:
+            if not branch:
+                raise ValueError("`overlay_branch_tiles=True` requires `branch`.")
+            if not store_offline and not store_online_summaries:
+                raise ValueError(
+                    "`overlay_branch_tiles=True` requires `store_offline=True` or `store_online_summaries=True`."
+                )
 
         request = CreateAggregateBackfillV2Request(
             features=features,
@@ -5318,6 +5356,10 @@ class ChalkGRPCClient:
             request.resource_group = resource_group
         if num_shards is not None:
             request.num_shards = num_shards
+        if branch is not None:
+            request.branch = branch
+        if overlay_branch_tiles is not None:
+            request.overlay_branch_tiles = overlay_branch_tiles
         # The server rejects allow_empty_tiles without an offline target, and this argument
         # defaults to True, so every default call would fail validation if it were sent
         # verbatim. The flag has no effect off the offline path anyway.
@@ -5345,6 +5387,13 @@ class ChalkGRPCClient:
             raise ChalkCustomException(
                 "This Chalk server does not support online aggregate summaries. "
                 + "Upgrade your Chalk server to use `store_online_summaries`."
+            )
+        # The legacy path plans and runs on the active deployment only, so it would
+        # silently backfill with the wrong code.
+        if branch is not None:
+            raise ChalkCustomException(
+                "This Chalk server does not support branch aggregate backfills. "
+                + "Upgrade your Chalk server to use `branch`."
             )
         warnings.warn(
             "This Chalk server does not support server-side aggregate backfill planning. "

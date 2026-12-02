@@ -1,1 +1,0 @@
-"""Wiki /operations resource package."""

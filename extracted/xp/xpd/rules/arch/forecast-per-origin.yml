@@ -1,0 +1,23 @@
+id: forecast-per-origin
+language: python
+severity: warning
+message: This calls forecast once for each value of $I. One call with start set to the first origin returns a row for every origin with the same values. On arch 9.0.0, 200 origins took 0.106 seconds in a loop and 0.0005 seconds in one call.
+rule:
+  kind: call
+  all:
+    - has: { field: function, kind: attribute, has: { field: attribute, regex: '^forecast$' } }
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^start$' } }, { has: { field: value, kind: identifier, pattern: $I } }] } }
+    - not: { has: { field: function, has: { field: object, any: [{ pattern: $I }, { has: { stopBy: end, kind: identifier, pattern: $I } }] } } }
+    - not: { has: { field: arguments, has: { not: { kind: keyword_argument, has: { field: name, regex: '^start$' } }, any: [{ pattern: $I }, { has: { stopBy: end, kind: identifier, pattern: $I } }] } } }
+    - inside:
+        stopBy: end
+        any:
+          - kind: for_statement
+            all:
+              - has: { field: left, pattern: $I }
+              - has: { field: right, kind: call, has: { field: function, regex: '^range$' } }
+              - not: { has: { stopBy: end, kind: call, has: { field: function, kind: attribute, has: { field: attribute, regex: '^(fit|fix)$' } } } }
+          - any: [{ kind: list_comprehension }, { kind: dictionary_comprehension }, { kind: generator_expression }, { kind: set_comprehension }]
+            all:
+              - has: { kind: for_in_clause, all: [{ has: { field: left, pattern: $I } }, { has: { field: right, kind: call, has: { field: function, regex: '^range$' } } }] }
+              - not: { has: { stopBy: end, kind: call, has: { field: function, kind: attribute, has: { field: attribute, regex: '^(fit|fix)$' } } } }

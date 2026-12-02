@@ -1,9 +1,11 @@
 """Target facts: the device model behind the CuTe planners' budget probes (analysis).
 
 The facts about the compile target are answered by probes:
-``helion._compat.target_device_capability`` (also bound by name in
-``helion.runtime.kernel`` and ``helion._compiler.compile_environment``;
-``patch_target_facts`` patches all three), ``helion.runtime.get_num_sm``,
+``helion._compat.target_device_capability`` (read through its module by the
+CuTe search surface, and also bound by name in ``helion.runtime.kernel`` and
+``helion._compiler.compile_environment``; ``patch_target_facts`` patches all
+three), ``helion.runtime.get_num_sm`` and
+the direct configuration probe ``helion.autotuner.config_spec.device_num_sm``,
 ``cute.tcgen05.search_plan._cuda_num_sms_or_zero`` (the wave-quantization
 gate's raw SM count), the per-CTA SMEM probes of this module
 (:func:`per_cta_smem_capacity_bytes` and the two budgets derived from it),
@@ -25,13 +27,24 @@ consolidated.
 from __future__ import annotations
 
 import dataclasses
+from typing import TYPE_CHECKING
 
 import torch
 
+from ... import exc
 from ..._hardware import HardwareInfo
 from .tcgen05_constants import SM100_SMEM_PER_BLOCK_OPTIN_BYTES
 from .tcgen05_constants import TCGEN05_AB_STAGES_THREE_MIN_DEVICE_SMEM_OPTIN
 from .tcgen05_constants import TCGEN05_AB_STAGES_THREE_RESERVED_SMEM_BYTES
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+
+def validate_grid_yz(counts: Iterable[int | None]) -> None:
+    """Reject a known physical Y or Z dimension CUDA cannot launch."""
+    if any(count is not None and count > 65_535 for count in counts):
+        raise exc.InvalidConfig("CUDA grid dimensions Y and Z cannot exceed 65535")
 
 
 def per_cta_smem_capacity_bytes(device: torch.device) -> int:
@@ -80,8 +93,8 @@ class TargetFacts:
     matmul_num_sm: int | None = None
     smem_capacity_bytes: int | None = None
     smem_budget_bytes: int | None = None
-    # ``thread_budget.shared_memory_budget_bytes`` (the current
-    # device's opt-in SMEM, read by the strided/grouped reductions).
+    # ``thread_budget.shared_memory_budget_bytes`` (the device's
+    # opt-in SMEM, read by the strided/grouped reductions).
     reduction_smem_budget_bytes: int | None = None
     hardware_name: str | None = None
     runtime_version: str = "13.0"
@@ -129,7 +142,7 @@ class TargetFacts:
             smem_capacity_bytes=per_cta_smem_capacity_bytes(device),
             smem_budget_bytes=per_cta_smem_budget_bytes(device),
             reduction_smem_budget_bytes=(
-                thread_budget.shared_memory_budget_bytes()
+                thread_budget.shared_memory_budget_bytes(device)
                 if device.type == "cuda"
                 else None
             ),
@@ -152,6 +165,22 @@ SM8X_STATIC_SMEM_LIMIT_BYTES = 48 * 1024
 # CPU bind, an offline ``CUTE_DSL_ARCH`` compile).
 DEFAULT_MAX_SMEM_PER_BLOCK = SM100_SMEM_PER_BLOCK_OPTIN_BYTES
 SM12X_MAX_SMEM_PER_BLOCK = 101376
+
+
+def widest_packet_bytes(capability: tuple[int, int] | None) -> int:
+    """The bytes of the widest packet one vector load or store moves on a
+    device of ``capability``: 32 from sm_100 on, 16 before (or when the
+    capability is unknown)."""
+    return 32 if capability is not None and capability >= (10, 0) else 16
+
+
+# The dtypes whose elements a component packet stores
+# (``emitters.lane_packets.CuteComponentGroup``).  Like the width limit
+# above, the lowering's proof (``memory_ops._cute_component_store_ctx``) and
+# the seeds that plant its thread layout
+# (``CutePointwiseVecHeuristic._component_packet_seeds``) read it here, so
+# the two cannot drift apart.
+COMPONENT_PACKET_DTYPES = (torch.float16, torch.bfloat16, torch.float32)
 
 
 def static_smem_limit(capability: tuple[int, int] | None) -> int | None:

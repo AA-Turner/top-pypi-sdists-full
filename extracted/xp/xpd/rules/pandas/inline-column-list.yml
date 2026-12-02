@@ -1,0 +1,20 @@
+id: inline-column-list
+language: python
+severity: info
+message: This list of names is written inside the expression. Give the list a name first, such as output_columns, and pass the name.
+rule:
+  kind: list
+  all:
+    - has: { kind: string, nthChild: { position: 3, ofRule: { kind: string } } }
+    - not: { has: { not: { any: [{ kind: string }, { kind: comment }, { regex: '^[\[\],]$' }] } } }
+    - any:
+        - inside: { kind: subscript, has: { field: value, not: { kind: list } } }
+        - inside:
+            kind: argument_list
+            inside: { kind: call, has: { field: function, regex: '\.(groupby|sort_values|set_index|select|drop_duplicates)$' } }
+        - inside:
+            kind: keyword_argument
+            has: { field: name, regex: '^(by|subset|on|left_on|right_on|columns|id_vars|value_vars|usecols)$' }
+            inside:
+              kind: argument_list
+              inside: { kind: call, has: { field: function, kind: attribute, not: { regex: '\.DataFrame$' } } }

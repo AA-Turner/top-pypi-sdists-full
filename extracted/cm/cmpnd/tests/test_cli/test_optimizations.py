@@ -1,0 +1,902 @@
+"""Tests for cmpnd.cli.commands.optimizations."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+from unittest import mock
+
+import httpx
+import pytest
+
+import cmpnd
+from cmpnd import _http
+from cmpnd.cli.api_client import ApiClient, CliError
+from cmpnd.cli.commands import optimizations, top
+from cmpnd.cli.commands.optimizations import (
+    handle_cancel,
+    handle_candidates,
+    handle_compare,
+    handle_compare_failed_examples,
+    handle_compiled_program,
+    handle_continue,
+    handle_dataset_analysis,
+    handle_delete,
+    handle_failing_examples,
+    handle_iterations,
+    handle_list,
+    handle_pause,
+    handle_resume,
+    handle_show,
+)
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="cmpnd")
+    sub = parser.add_subparsers(dest="resource")
+    optimizations.register(sub)
+    return parser
+
+
+class TestOptimizationsCompiledProgram:
+    def test_calls_correct_endpoint(self, mock_client):
+        mock_client.get.return_value = {"run_id": "op_1", "program_name": "RAG", "compiled_program": {}}
+        args = argparse.Namespace(id="op_1")
+        result = handle_compiled_program(mock_client, args)
+        mock_client.get.assert_called_once_with("/api/v1/optimizations/op_1/compiled-program")
+        assert result["program_name"] == "RAG"
+
+
+class TestOptimizationsList:
+    def test_minimal_list(self, mock_client):
+        mock_client.post.return_value = {"optimization_runs": []}
+        args = argparse.Namespace(
+            status=None, program_name=None, optimizer_type=None, min_score=None, limit=50, offset=0
+        )
+        handle_list(mock_client, args)
+        body = mock_client.post.call_args[1]["json"]
+        assert body == {"page": 1, "per_page": 50}
+
+    def test_with_filters(self, mock_client):
+        mock_client.post.return_value = {"optimization_runs": []}
+        args = argparse.Namespace(
+            status="completed", program_name="RAG", optimizer_type="GEPA", min_score=0.8, limit=50, offset=0
+        )
+        handle_list(mock_client, args)
+        body = mock_client.post.call_args[1]["json"]
+        assert body["status"] == "completed"
+        assert body["min_score"] == 0.8
+
+    def test_queued_lists_the_waiting_runs(self, mock_client):
+        # A queued run has no run record yet, so the run search cannot find it. The
+        # queued status reads the org's waiting runs from their own route.
+        mock_client.get.return_value = {"optimizations": [{"optimization_id": "op_1", "position": 1}]}
+        args = argparse.Namespace(
+            status="queued", program_name=None, optimizer_type=None, min_score=None, limit=50, offset=0
+        )
+        result = handle_list(mock_client, args)
+        mock_client.get.assert_called_once_with("/api/v1/optimizations/queued")
+        mock_client.post.assert_not_called()
+        assert result["optimizations"][0]["optimization_id"] == "op_1"
+
+    def test_queued_refuses_filters_it_cannot_apply(self, mock_client):
+        args = argparse.Namespace(
+            status="queued", program_name="RAG", optimizer_type=None, min_score=None, limit=50, offset=0
+        )
+        with pytest.raises(CliError, match="--status queued"):
+            handle_list(mock_client, args)
+        mock_client.get.assert_not_called()
+
+    def test_deprecated_search_verb_dispatches_and_is_marked(self, mock_client):
+        # The warning is the dispatcher's job (see test_main.py); the wiring is this one's.
+        parser = _build_parser()
+        args = parser.parse_args(["optimizations", "search"])
+        assert args.func is handle_list
+        assert args._deprecated_as == ("search", "list")
+        mock_client.post.return_value = {"optimization_runs": []}
+        args.func(mock_client, args)
+
+    def test_deprecated_paging_still_works_and_warns(self, mock_client, capsys):
+        parser = _build_parser()
+        args = parser.parse_args(["optimizations", "list", "--page", "2", "--per-page", "5"])
+        mock_client.post.return_value = {"optimization_runs": []}
+        handle_list(mock_client, args)
+        assert mock_client.post.call_args[1]["json"] == {"page": 2, "per_page": 5}
+        assert "deprecated" in capsys.readouterr().err
+
+    def test_non_multiple_offset_errors(self, mock_client):
+        parser = _build_parser()
+        args = parser.parse_args(["optimizations", "list", "--limit", "10", "--offset", "5"])
+        with pytest.raises(CliError):
+            handle_list(mock_client, args)
+
+
+class TestOptimizationsShow:
+    def test_calls_correct_endpoint(self, mock_client):
+        mock_client.get.return_value = {"optimization_run_id": "abc"}
+        args = argparse.Namespace(id="abc")
+        handle_show(mock_client, args)
+        mock_client.get.assert_called_once_with("/api/v1/optimizations/abc")
+
+    def test_text_prints_the_priced_floor_and_the_breakdown(self, mock_client, capsys):
+        mock_client.get.return_value = {
+            "run_id": "op_abc",
+            "status": "completed",
+            "program_name": "trend-finder",
+            "derived_total_cost": {
+                "amount": None,
+                "resolved_amount": "289.740000001",
+                "availability": "no_evidence",
+                "coverage": {"canonical_calls": 400, "unpriced_calls": 12, "traces_without_calls": 1},
+            },
+            "cost_attribution": [
+                {
+                    "execution_role": "reflection",
+                    "binding": None,
+                    "model": "claude-opus-5-5",
+                    "cost": {"amount": "4.82", "availability": "available", "coverage": {"canonical_calls": 5}},
+                },
+                {
+                    "execution_role": "rollout",
+                    "binding": "judge",
+                    "model": "typesafe/jev-latest",
+                    "cost": {
+                        "amount": None,
+                        "resolved_amount": "0.00005",
+                        "availability": "no_evidence",
+                        "coverage": {"canonical_calls": 26303, "unpriced_calls": 5},
+                    },
+                },
+            ],
+        }
+        args = _build_parser().parse_args(["optimizations", "show", "op_abc", "--text"])
+        assert handle_show(mock_client, args) is None
+        out = capsys.readouterr().out
+        assert "op_abc  completed  trend-finder" in out
+        assert "Cost: at least $289.74 (12 calls unpriced, 1 trace made no model call)" in out
+        assert re.search(r"Reflection · claude-opus-5-5\s+5 calls\s+\$4\.82", out)
+        assert re.search(r"Rollout · judge · typesafe/jev-latest\s+26,303 calls, 5 unpriced\s+at least <\$0\.0001", out)
+
+    @pytest.mark.parametrize(
+        ("cost", "shown"),
+        [
+            ({"amount": "8.95", "availability": "available"}, "Cost: $8.95"),
+            ({"amount": "0", "availability": "available"}, "Cost: $0.0000"),
+            ({"amount": None, "availability": "no_evidence", "coverage": {"unpriced_calls": 3}}, "Cost: Not priced"),
+            ({"amount": None, "resolved_amount": "1", "availability": "pending"}, "Cost: Not priced"),
+            (None, "Cost: Not priced"),
+        ],
+    )
+    def test_text_prints_full_and_unpriced_costs(self, mock_client, capsys, cost, shown):
+        mock_client.get.return_value = {"run_id": "op_abc", "status": "completed", "derived_total_cost": cost}
+        handle_show(mock_client, _build_parser().parse_args(["optimizations", "show", "op_abc", "--text"]))
+        out = capsys.readouterr().out
+        assert shown in out
+        assert "ROLE" not in out
+
+
+class TestOptimizationsIterations:
+    def test_calls_correct_endpoint(self, mock_client):
+        mock_client.get.return_value = {"iterations": []}
+        args = _build_parser().parse_args(["optimizations", "iterations", "abc"])
+        handle_iterations(mock_client, args)
+        mock_client.get.assert_called_once_with("/api/v1/optimizations/abc/iterations", params=None)
+
+    def test_full_asks_for_each_proposals_texts(self, mock_client):
+        """`--full` returns what each iteration proposed and what it started from,
+        rejected proposals included, which the candidates route never holds."""
+        mock_client.get.return_value = {"iterations": []}
+        args = _build_parser().parse_args(["optimizations", "iterations", "abc", "--full"])
+        handle_iterations(mock_client, args)
+        mock_client.get.assert_called_once_with(
+            "/api/v1/optimizations/abc/iterations", params={"include": "instructions"}
+        )
+
+
+class TestOptimizationsCandidates:
+    def test_calls_correct_endpoint(self, mock_client):
+        mock_client.get.return_value = {"candidates": []}
+        args = _build_parser().parse_args(["optimizations", "candidates", "abc"])
+        handle_candidates(mock_client, args)
+        mock_client.get.assert_called_once_with("/api/v1/optimizations/abc/candidates", params=None)
+
+    def test_full_asks_for_the_instruction_text(self, mock_client):
+        """`--full` is the only way to see what an optimization actually wrote.
+
+        The route omits the program text unless asked, because the blobs dwarf
+        the metrics beside them — so a missing `include` is not a smaller
+        response, it is a different question answered."""
+        mock_client.get.return_value = {"candidates": []}
+        args = _build_parser().parse_args(["optimizations", "candidates", "abc", "--full"])
+        handle_candidates(mock_client, args)
+        mock_client.get.assert_called_once_with(
+            "/api/v1/optimizations/abc/candidates", params={"include": "instructions"}
+        )
+
+
+class TestOptimizationsFailingExamples:
+    def test_default_uses_min_failures(self, mock_client):
+        mock_client.get.return_value = {"families": [], "total": 0}
+        args = argparse.Namespace(program="RAG", min_failures=2, all_models=False)
+        handle_failing_examples(mock_client, args)
+        mock_client.get.assert_called_once_with(
+            "/api/v1/optimizations/failing-examples",
+            params={"program": "RAG", "min_failures": 2},
+        )
+
+    def test_custom_min_failures(self, mock_client):
+        mock_client.get.return_value = {"families": []}
+        args = argparse.Namespace(program="RAG", min_failures=3, all_models=False)
+        handle_failing_examples(mock_client, args)
+        assert mock_client.get.call_args[1]["params"]["min_failures"] == 3
+
+    def test_all_flag_overrides_min_failures(self, mock_client):
+        mock_client.get.return_value = {"families": []}
+        args = argparse.Namespace(program="RAG", min_failures=2, all_models=True)
+        handle_failing_examples(mock_client, args)
+        params = mock_client.get.call_args[1]["params"]
+        assert params == {"program": "RAG", "all": "true"}
+        assert "min_failures" not in params
+
+
+class TestOptimizationsDatasetAnalysis:
+    def test_calls_correct_endpoint(self, mock_client):
+        mock_client.get.return_value = {"total_examples": 0}
+        args = argparse.Namespace(id="op_abc")
+        handle_dataset_analysis(mock_client, args)
+        mock_client.get.assert_called_once_with("/api/v1/optimizations/op_abc/dataset-analysis")
+
+
+class TestOptimizationsCancel:
+    def test_posts_to_the_cancel_route(self, mock_client):
+        mock_client.post.return_value = {"optimization_id": "op_abc", "status": "cancelled"}
+        args = argparse.Namespace(id="op_abc")
+        result = handle_cancel(mock_client, args)
+        mock_client.post.assert_called_once_with("/api/v1/optimizations/op_abc/cancel")
+        assert result == {"optimization_id": "op_abc", "status": "cancelled"}
+
+    def test_parses_from_the_command_line(self):
+        args = _build_parser().parse_args(["optimizations", "cancel", "op_abc"])
+        assert args.func is handle_cancel
+        assert args.id == "op_abc"
+
+
+class TestOptimizationsPauseAndResume:
+    @pytest.mark.parametrize(("verb", "handler"), [("pause", handle_pause), ("resume", handle_resume)])
+    def test_posts_to_the_runs_route(self, mock_client, verb, handler):
+        mock_client.post.return_value = {"optimization_id": "op_abc", "status": "pausing"}
+        result = handler(mock_client, argparse.Namespace(id="op_abc"))
+        mock_client.post.assert_called_once_with(f"/api/v1/optimizations/op_abc/{verb}")
+        assert result == {"optimization_id": "op_abc", "status": "pausing"}
+
+    @pytest.mark.parametrize(("verb", "handler"), [("pause", handle_pause), ("resume", handle_resume)])
+    def test_parses_from_the_command_line(self, verb, handler):
+        args = _build_parser().parse_args(["optimizations", verb, "op_abc"])
+        assert args.func is handler
+        assert args.id == "op_abc"
+
+    @pytest.mark.parametrize("status", ["pausing", "paused"])
+    def test_a_pausing_or_paused_run_is_open(self, status):
+        assert status in optimizations._OPEN_STATUSES
+
+
+_STARTED = {
+    "optimization_id": "op_child",
+    "status": "queued",
+    "deployment_id": "d_candidate",
+    "optimizer": "gepa",
+    "continued_from_run_id": "op_abc",
+    "continued_from_candidate_id": "ca_U0IdawjhyJbz",
+    "candidate_score": 1.0,
+    "candidate_instructions": {"self": "Answer with the word `correct`.\nThen stop."},
+}
+
+
+class _Result:
+    """Stand-in for the DeployedProgram that optimization.wait_for_continuation() returns."""
+
+    deployment_id = "d_best"
+    score = 1.0
+
+
+def _client_with_account(mock_client):
+    mock_client._endpoint = "http://localhost:3000"
+    mock_client._api_key = "ct_test_key"
+    return mock_client
+
+
+class TestOptimizationsContinue:
+    """`continue` runs an optimization as `cmpnd optimize` does: it waits, and prints the same result."""
+
+    def _run(self, mock_client, argv, started=_STARTED):
+        args = _build_parser().parse_args(["optimizations", "continue", "op_abc", *argv])
+        assert args.func is handle_continue
+        with (
+            mock.patch("cmpnd.optimization.start_continuation", autospec=True, return_value=started) as m_start,
+            mock.patch("cmpnd.optimization.wait_for_continuation", autospec=True, return_value=_Result()) as m_wait,
+        ):
+            returned = handle_continue(_client_with_account(mock_client), args)
+        return returned, m_start, m_wait
+
+    def test_it_waits_and_prints_the_best_program_as_optimize_does(self, mock_client, capsys):
+        returned, m_start, m_wait = self._run(
+            mock_client, ["--candidate", "ca_U0IdawjhyJbz", "--max-metric-calls", "30"]
+        )
+        assert returned is None
+        assert m_start.call_args.args == ("op_abc",)
+        kwargs = m_start.call_args.kwargs
+        assert (kwargs["candidate"], kwargs["max_metric_calls"], kwargs["auto"]) == ("ca_U0IdawjhyJbz", 30, None)
+        assert (kwargs["cfg"].api_key, kwargs["cfg"].endpoint) == ("ct_test_key", "http://localhost:3000")
+        assert m_wait.call_args.args == (_STARTED,)
+        out, err = capsys.readouterr()
+        assert out == "d_best\n"
+        assert "continuing op_abc from ca_U0IdawjhyJbz (score 1.000): Answer with the word `correct`." in err
+        assert "optimizing with gepa" in err
+        assert "best score: 1.0" in err
+
+    def test_json_prints_optimizes_summary_and_the_lineage(self, mock_client, capsys):
+        self._run(mock_client, ["--auto", "light", "--json"])
+        assert json.loads(capsys.readouterr().out) == {
+            "best_deployment_id": "d_best",
+            "best_score": 1.0,
+            "optimization_id": "op_child",
+            "continued_from_run_id": "op_abc",
+            "continued_from_candidate_id": "ca_U0IdawjhyJbz",
+        }
+
+    def test_a_sweep_names_its_model_and_looks_up_its_credential(self, mock_client, capsys):
+        """`--model` makes the continuation a sweep, and `--provider` is looked up as `optimize` looks it up."""
+        bedrock = cmpnd.credentials._mint("bedrock", ("converse",), "https://bedrock-runtime.us-east-1.amazonaws.com")
+        swept = {**_STARTED, "model": "bedrock/us.amazon.nova-micro-v1:0", "credential_name": "bedrock"}
+        with mock.patch("cmpnd.credentials._get", autospec=True, return_value=bedrock) as m_get:
+            _, m_start, _ = self._run(
+                mock_client,
+                [
+                    "--model",
+                    "bedrock/us.amazon.nova-micro-v1:0",
+                    "--provider",
+                    "bedrock",
+                    "--auto",
+                    "light",
+                    "--json",
+                ],
+                started=swept,
+            )
+        name, connect, _ = m_get.call_args.args
+        assert name == "bedrock"
+        transport = connect()
+        assert (transport._api_key, transport._endpoint) == ("ct_test_key", "http://localhost:3000")
+        kwargs = m_start.call_args.kwargs
+        assert (kwargs["model"], kwargs["credential_name"]) == ("bedrock/us.amazon.nova-micro-v1:0", "bedrock")
+        out, err = capsys.readouterr()
+        assert "on bedrock/us.amazon.nova-micro-v1:0 with the provider bedrock" in err
+        summary = json.loads(out)
+        assert (summary["model"], summary["credential_name"]) == ("bedrock/us.amazon.nova-micro-v1:0", "bedrock")
+
+    def test_a_new_reflection_model_names_itself_and_looks_up_its_provider(self, mock_client, capsys):
+        """`--reflection-provider` is looked up as `--provider` is, apart from the student's."""
+        anthropic = cmpnd.credentials._mint("anthropic", ("chat_completions",), "https://api.anthropic.com")
+        reflecting = {
+            **_STARTED,
+            "reflection_model": "anthropic/claude-opus-4",
+            "reflection_credential_name": "anthropic",
+        }
+        with mock.patch("cmpnd.credentials._get", autospec=True, return_value=anthropic) as m_get:
+            _, m_start, _ = self._run(
+                mock_client,
+                [
+                    "--reflection-model",
+                    "anthropic/claude-opus-4",
+                    "--reflection-provider",
+                    "anthropic",
+                    "--auto",
+                    "light",
+                    "--json",
+                ],
+                started=reflecting,
+            )
+        assert m_get.call_args.args[0] == "anthropic"
+        kwargs = m_start.call_args.kwargs
+        assert (kwargs["reflection_model"], kwargs["reflection_credential_name"]) == (
+            "anthropic/claude-opus-4",
+            "anthropic",
+        )
+        assert (kwargs["model"], kwargs["credential_name"]) == (None, None)
+        out, err = capsys.readouterr()
+        assert "reflecting with anthropic/claude-opus-4 on the provider anthropic" in err
+        summary = json.loads(out)
+        assert (summary["reflection_model"], summary["reflection_credential_name"]) == (
+            "anthropic/claude-opus-4",
+            "anthropic",
+        )
+
+    def test_an_unknown_reflection_provider_is_refused_before_the_continuation(self, mock_client):
+        args = _build_parser().parse_args(
+            ["optimizations", "continue", "op_abc", "--reflection-provider", "anthropc", "--auto", "light"]
+        )
+        missing = cmpnd.credentials.ProviderNotFound("anthropc", ["anthropic"], "anthropic")
+        with (
+            mock.patch("cmpnd.credentials._get", autospec=True, side_effect=missing),
+            mock.patch("cmpnd.optimization.start_continuation", autospec=True) as m_start,
+            pytest.raises(CliError, match="--reflection-provider anthropc"),
+        ):
+            handle_continue(_client_with_account(mock_client), args)
+        m_start.assert_not_called()
+
+    def test_a_continuation_with_no_model_sends_none(self, mock_client, capsys):
+        _, m_start, _ = self._run(mock_client, ["--auto", "light"])
+        kwargs = m_start.call_args.kwargs
+        assert (kwargs["model"], kwargs["credential_name"]) == (None, None)
+        assert (kwargs["reflection_model"], kwargs["reflection_credential_name"]) == (None, None)
+        assert "reflecting with" not in capsys.readouterr().err
+
+    def test_an_unknown_credential_is_refused_before_the_continuation(self, mock_client):
+        args = _build_parser().parse_args(
+            ["optimizations", "continue", "op_abc", "--provider", "bedrok", "--auto", "light"]
+        )
+        missing = cmpnd.credentials.ProviderNotFound("bedrok", ["bedrock"], "bedrock")
+        with (
+            mock.patch("cmpnd.credentials._get", autospec=True, side_effect=missing),
+            mock.patch("cmpnd.optimization.start_continuation", autospec=True) as m_start,
+            pytest.raises(CliError, match="--provider bedrok"),
+        ):
+            handle_continue(_client_with_account(mock_client), args)
+        m_start.assert_not_called()
+
+    def test_async_returns_the_queued_run_without_waiting(self, mock_client):
+        returned, m_start, m_wait = self._run(mock_client, ["--auto", "light", "--async"])
+        assert returned == _STARTED
+        assert m_start.call_args.kwargs["candidate"] is None
+        m_wait.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "argv",
+        [[], ["--auto", "light", "--max-metric-calls", "5"]],
+        ids=["no budget", "two budgets"],
+    )
+    def test_a_budget_is_refused_as_optimize_refuses_it(self, mock_client, argv):
+        """The SDK checks the budget, so `continue` words its refusal as `optimize` does.
+
+        A continuation takes no config, so the refusal leaves out optimize's config clause.
+        """
+        args = _build_parser().parse_args(["optimizations", "continue", "op_abc", *argv])
+        with pytest.raises(CliError, match="budget") as refused:
+            handle_continue(_client_with_account(mock_client), args)
+        message = str(refused.value)
+        assert "max_metric_calls" in message and "auto" in message
+        assert "config" not in message and "max_full_evals" not in message
+        mock_client.post.assert_not_called()
+
+    def test_an_unknown_auto_size_is_refused_at_parse_time(self):
+        with pytest.raises(SystemExit):
+            _build_parser().parse_args(["optimizations", "continue", "op_abc", "--auto", "enormous"])
+
+    def test_label_sends_the_runs_labels_on_the_wire(self, monkeypatch):
+        """`--label` folds as on `cmpnd run`, and the continue body carries the map."""
+        seen: list[httpx.Request] = []
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return httpx.Response(201, json=_STARTED)
+
+        real = _http.new_client
+        monkeypatch.setattr(_http, "new_client", lambda **kw: real(transport=httpx.MockTransport(answer), **kw))
+        args = _build_parser().parse_args(
+            [
+                "optimizations",
+                "continue",
+                "op_abc",
+                "--auto",
+                "light",
+                "--async",
+                "--label",
+                "experiment=sweep",
+                "--label",
+                "teams=search",
+                "--label",
+                "teams=support",
+            ]
+        )
+        client = ApiClient("ct_test_key", "http://serve.test")
+        assert handle_continue(client, args) == _STARTED
+        (request,) = seen
+        assert (request.method, request.url.path) == ("POST", "/api/v1/optimizations/op_abc/continue")
+        assert json.loads(request.content) == {
+            "auto": "light",
+            "labels": {"experiment": "sweep", "teams": ["search", "support"]},
+        }
+
+    def test_without_label_the_body_names_no_labels(self, mock_client):
+        _, m_start, _ = self._run(mock_client, ["--auto", "light"])
+        assert m_start.call_args.kwargs["labels"] is None
+
+    @pytest.mark.parametrize(
+        ("argv", "message"),
+        [
+            (["--label", "cmpnd.optimization.phase=metric"], "--label: label key 'cmpnd.optimization.phase' is in"),
+            (["--label", "m=" + "v" * 300], "--label: label 'm' holds a value of 300 bytes, past the 256-byte cap"),
+        ],
+    )
+    def test_a_label_past_a_rule_is_refused_before_the_continuation(self, mock_client, argv, message):
+        args = _build_parser().parse_args(["optimizations", "continue", "op_abc", "--auto", "light", *argv])
+        with (
+            mock.patch("cmpnd.optimization.start_continuation", autospec=True) as m_start,
+            pytest.raises(CliError, match=re.escape(message)),
+        ):
+            handle_continue(_client_with_account(mock_client), args)
+        m_start.assert_not_called()
+
+
+class TestOptimizationsDelete:
+    def test_calls_correct_endpoint(self, mock_client):
+        mock_client.delete.return_value = None
+        args = argparse.Namespace(id="op_abc")
+        result = handle_delete(mock_client, args)
+        mock_client.delete.assert_called_once_with("/api/v1/optimizations/op_abc")
+        assert result == {"deleted": "op_abc"}
+
+
+class TestOptimizationsCompare:
+    def test_sends_the_comparability_key(self, mock_client):
+        mock_client.get.return_value = {"run_count": 3}
+        parser = _build_parser()
+        args = parser.parse_args(
+            [
+                "optimizations",
+                "compare",
+                "--component-signature-hash",
+                "c0ffee",
+                "--valset-identity-hash",
+                "va15e7",
+            ]
+        )
+        assert args.func is handle_compare
+        args.func(mock_client, args)
+        mock_client.get.assert_called_once_with(
+            "/api/v1/optimizations/compare",
+            params={"component_signature_hash": "c0ffee", "valset_identity_hash": "va15e7"},
+        )
+
+    def test_metric_hash_is_optional(self, mock_client):
+        mock_client.get.return_value = {"run_count": 1}
+        parser = _build_parser()
+        args = parser.parse_args(
+            [
+                "optimizations",
+                "compare",
+                "--component-signature-hash",
+                "c0ffee",
+                "--valset-identity-hash",
+                "va15e7",
+                "--metric-hash",
+                "m3tr1c",
+            ]
+        )
+        args.func(mock_client, args)
+        assert mock_client.get.call_args[1]["params"]["metric_hash"] == "m3tr1c"
+
+    def test_missing_key_half_is_refused_before_the_request(self, mock_client):
+        parser = _build_parser()
+        args = parser.parse_args(["optimizations", "compare", "--component-signature-hash", "c0ffee"])
+        with pytest.raises(CliError):
+            args.func(mock_client, args)
+        mock_client.get.assert_not_called()
+
+
+class TestOptimizationsCompareFailedExamples:
+    def test_uses_the_nested_route(self, mock_client):
+        mock_client.get.return_value = {"examples": [], "total": 0}
+        parser = _build_parser()
+        args = parser.parse_args(
+            [
+                "optimizations",
+                "compare",
+                "failed-examples",
+                "--component-signature-hash",
+                "c0ffee",
+                "--valset-identity-hash",
+                "va15e7",
+            ]
+        )
+        assert args.func is handle_compare_failed_examples
+        args.func(mock_client, args)
+        mock_client.get.assert_called_once_with(
+            "/api/v1/optimizations/compare/failed-examples",
+            params={
+                "component_signature_hash": "c0ffee",
+                "valset_identity_hash": "va15e7",
+                "min_failures": 2,
+            },
+        )
+
+    def test_custom_min_failures(self, mock_client):
+        mock_client.get.return_value = {"examples": []}
+        parser = _build_parser()
+        args = parser.parse_args(
+            [
+                "optimizations",
+                "compare",
+                "failed-examples",
+                "--component-signature-hash",
+                "c0ffee",
+                "--valset-identity-hash",
+                "va15e7",
+                "--min-failures",
+                "4",
+            ]
+        )
+        args.func(mock_client, args)
+        assert mock_client.get.call_args[1]["params"]["min_failures"] == 4
+
+    def test_no_flat_spelling_beside_failing_examples(self):
+        """`failed-examples` stays nested under `compare`.
+
+        Flat, it would sit one letter from `optimizations failing-examples` —
+        a different concept (a program's datapoints failing across every one of
+        its optimizations) that no user would tell apart by name.
+        """
+        parser = _build_parser()
+        with pytest.raises(SystemExit):
+            parser.parse_args(["optimizations", "failed-examples"])
+
+
+# An open GEPA run 28 minutes in, with a budget of 30 metric calls, as serve answers it
+# once the heartbeat reports its iterations and candidates.
+_OPEN_RUN = {
+    "run_id": "op_OpenBBBBBBBB",
+    "status": "running",
+    "program_name": "headline-ranker",
+    "optimizer_type": "gepa",
+    "model_name": "openai/deepseek-4.1-flash",
+    "reflection_model_name": "openai/deepseek-4.1-flash",
+    "start_time": "2026-11-04T11:26:02Z",
+    "total_metric_calls": 18,
+    "current_metric_calls": 18,
+    "max_metric_calls": 30,
+    "total_candidates": 2,
+    "candidates_accepted": 1,
+    "candidates_rejected": 1,
+    "best_score": 0.557,
+}
+_SETTLED_RUN = {
+    "run_id": "op_SettledAAAAA",
+    "status": "completed",
+    "program_name": "headline-ranker",
+    "optimizer_type": "gepa",
+    "start_time": "2026-11-03T09:00:00Z",
+    "total_metric_calls": 33,
+    "max_metric_calls": 30,
+    "total_candidates": 3,
+    "best_score": 0.567,
+}
+
+
+def _text(argv: list[str]) -> argparse.Namespace:
+    return _build_parser().parse_args(["optimizations", *argv])
+
+
+class TestOptimizationsListText:
+    def test_json_stays_the_default(self, mock_client):
+        mock_client.post.return_value = {"optimization_runs": [_OPEN_RUN]}
+        result = handle_list(mock_client, _text(["list"]))
+        assert result == {"optimization_runs": [_OPEN_RUN]}
+
+    def test_a_row_shows_its_status_and_an_open_runs_live_progress(self, mock_client, capsys):
+        mock_client.post.return_value = {"optimization_runs": [_OPEN_RUN, _SETTLED_RUN], "total": 2}
+        assert handle_list(mock_client, _text(["list", "--text"])) is None
+        lines = capsys.readouterr().out.splitlines()
+        header, open_row, settled_row = lines[0], lines[1], lines[2]
+        for column in ("RUN", "STATUS", "PROGRAM", "METRIC CALLS", "ACCEPTED/REJECTED", "BEST"):
+            assert column in header, header
+        assert "op_OpenBBBBBBBB" in open_row and "running" in open_row
+        assert "18/30" in open_row and "1/1" in open_row and "0.557" in open_row
+        assert "op_SettledAAAAA" in settled_row and "completed" in settled_row
+        assert "33/30" in settled_row and "0.567" in settled_row
+
+    def test_a_counter_the_run_never_reported_reads_as_a_dash(self, mock_client, capsys):
+        run = {k: v for k, v in _OPEN_RUN.items() if k not in ("candidates_accepted", "candidates_rejected")}
+        mock_client.post.return_value = {"optimization_runs": [run]}
+        handle_list(mock_client, _text(["list", "--text"]))
+        row = capsys.readouterr().out.splitlines()[1]
+        assert " - " in row and "0/0" not in row, row
+
+    def test_a_best_score_the_run_has_not_recorded_reads_as_a_dash(self, mock_client, capsys):
+        unrecorded = {**_OPEN_RUN, "best_score": 0, "best_score_recorded": False}
+        measured_zero = {**_SETTLED_RUN, "best_score": 0, "best_score_recorded": True}
+        mock_client.post.return_value = {"optimization_runs": [unrecorded, measured_zero]}
+        handle_list(mock_client, _text(["list", "--text"]))
+        lines = capsys.readouterr().out.splitlines()
+        header, open_row, settled_row = lines[0], lines[1], lines[2]
+        best = header.index("BEST")
+        assert open_row[best:].split()[0] == "-", open_row
+        assert settled_row[best:].split()[0] == "0.000", settled_row
+
+    def test_an_older_serve_without_the_flag_keeps_showing_its_score(self, mock_client, capsys):
+        older = {k: v for k, v in _OPEN_RUN.items() if k != "best_score_recorded"}
+        mock_client.post.return_value = {"optimization_runs": [{**older, "best_score": 0}]}
+        handle_list(mock_client, _text(["list", "--text"]))
+        header, row = capsys.readouterr().out.splitlines()[:2]
+        assert row[header.index("BEST") :].split()[0] == "0.000", row
+
+    def test_a_run_past_its_budget_says_why(self, mock_client, capsys):
+        """The budget stops the search between iterations, so a settled run can count more
+        metric calls than its budget. The table says so under the rows."""
+        mock_client.post.return_value = {"optimization_runs": [_OPEN_RUN, _SETTLED_RUN], "total": 2}
+        handle_list(mock_client, _text(["list", "--text"]))
+        out = capsys.readouterr().out
+        assert "finishes the iteration in flight" in out, out
+
+    def test_runs_within_their_budget_print_no_budget_note(self, mock_client, capsys):
+        mock_client.post.return_value = {"optimization_runs": [_OPEN_RUN], "total": 1}
+        handle_list(mock_client, _text(["list", "--text"]))
+        assert "iteration in flight" not in capsys.readouterr().out
+
+    def test_the_budget_flag_says_the_count_can_pass_it(self, capsys):
+        """`--max-metric-calls` counts the same metric calls the run reports, and its help
+        says the iteration in flight can take the count past it. `cmpnd optimize`
+        and `optimizations continue` share the text."""
+        assert "iteration in flight" in top.MAX_METRIC_CALLS_HELP
+        with pytest.raises(SystemExit):
+            _build_parser().parse_args(["optimizations", "continue", "-h"])
+        assert "iteration in flight" in " ".join(capsys.readouterr().out.split())
+
+    def test_queued_runs_render_in_line_order(self, mock_client, capsys):
+        mock_client.get.return_value = {
+            "optimizations": [
+                {"optimization_id": "op_1", "status": "queued", "optimizer": "gepa", "position": 1},
+            ]
+        }
+        handle_list(mock_client, _text(["list", "--status", "queued", "--text"]))
+        out = capsys.readouterr().out
+        assert "op_1" in out and "queued" in out and "gepa" in out
+
+
+class TestOptimizationsIterationsText:
+    _ITERATIONS = {
+        "iterations": [
+            # A point from a producer that reported only the score.
+            {"idx": 1, "label": "Iter 1", "score": "0.560", "parent_minibatch_score": 0.56, "eval_trace_ids": []},
+            {
+                "idx": 2,
+                "label": "Iter 2 · candidate 1",
+                "score": "0.604",
+                "candidate_idx": "1",
+                "parent_candidate_idx": 1,
+                "parent_minibatch_score": 0.6036,
+                "proposal_minibatch_score": 0.3895,
+                "accepted": False,
+                "batch_size": "3",
+                "duration": "6m 52s",
+                "duration_ms": 412000,
+                "eval_trace_ids": [],
+            },
+            {
+                "idx": 3,
+                "label": "Iter 3 · candidate 0",
+                "score": "0.389",
+                "candidate_idx": "0",
+                "parent_candidate_idx": 0,
+                "parent_minibatch_score": 0.389,
+                "proposal_minibatch_score": 0.7,
+                "accepted": True,
+                "result_candidate_idx": 2,
+                "validation_score": 0.567,
+                "batch_size": "3",
+                "duration": "5m 1s",
+                "duration_ms": 301000,
+                "eval_trace_ids": [],
+            },
+        ],
+        "total": 3,
+    }
+
+    def test_json_stays_the_default(self, mock_client):
+        mock_client.get.return_value = self._ITERATIONS
+        assert handle_iterations(mock_client, _text(["iterations", "op_1"])) == self._ITERATIONS
+
+    def test_each_iteration_says_what_it_did(self, mock_client, capsys):
+        mock_client.get.return_value = self._ITERATIONS
+        assert handle_iterations(mock_client, _text(["iterations", "op_1", "--text"])) is None
+        lines = capsys.readouterr().out.splitlines()
+        header = lines[0]
+        for column in ("ITER", "PARENT", "BATCH", "PARENT SCORE", "PROPOSAL SCORE", "VERDICT", "CANDIDATE", "DURATION"):
+            assert column in header, header
+        rejected, accepted = lines[2], lines[3]
+        assert "0.604" in rejected and "0.390" in rejected and "rejected" in rejected and "6m 52s" in rejected
+        assert "accepted" in accepted and "0.700" in accepted and "5m 1s" in accepted
+        # The accepted proposal became candidate 2, with its validation score.
+        assert "2 (0.567)" in accepted, accepted
+
+    def test_each_iteration_says_why_and_a_merge_names_both_parents(self, mock_client, capsys):
+        payload = json.loads(json.dumps(self._ITERATIONS))
+        payload["iterations"][1]["rejection_reason"] = "New subsample score 1.17 is not better than old score 1.81"
+        payload["iterations"][2].update(parent_indices=[1, 2], merge=True)
+        mock_client.get.return_value = payload
+        handle_iterations(mock_client, _text(["iterations", "op_1", "--text"]))
+        lines = capsys.readouterr().out.splitlines()
+        merge = lines[3]
+        assert merge.split()[1] == "1+2", merge
+        assert "merge" in merge, merge
+        assert "iteration 2: New subsample score 1.17 is not better than old score 1.81" in lines, lines
+
+    def test_full_prints_each_proposals_first_line(self, mock_client, capsys):
+        payload = json.loads(json.dumps(self._ITERATIONS))
+        payload["iterations"][1]["parent_instructions"] = {"predict": "Spot trends."}
+        payload["iterations"][1]["proposed_instructions"] = {"predict": "Spot rising trends.\nThen rank them."}
+        payload["iterations"][0]["parent_instructions"] = None
+        payload["iterations"][0]["proposed_instructions"] = None
+        mock_client.get.return_value = payload
+        handle_iterations(mock_client, _text(["iterations", "op_1", "--full", "--text"]))
+        out = capsys.readouterr().out
+        assert "Spot rising trends." in out
+        assert "Then rank them." not in out, "text mode prints a first line; JSON carries the whole text"
+
+    def test_full_json_carries_the_whole_texts(self, mock_client):
+        payload = {"iterations": [{"idx": 1, "proposed_instructions": {"predict": "a\nb"}}]}
+        mock_client.get.return_value = payload
+        assert handle_iterations(mock_client, _text(["iterations", "op_1", "--full"])) == payload
+
+    def test_what_serve_does_not_record_is_never_shown_as_zero(self, mock_client, capsys):
+        mock_client.get.return_value = self._ITERATIONS
+        handle_iterations(mock_client, _text(["iterations", "op_1", "--text"]))
+        out = capsys.readouterr().out
+        thin = out.splitlines()[1]
+        assert "0µs" not in thin and " 0 " not in thin.replace("0.560", ""), thin
+        assert "not recorded" in out
+
+
+class TestOptimizationsCandidatesText:
+    _CANDIDATES = {
+        "candidates": [
+            {
+                "candidate_id": "ca_seedAAAAAAAA",
+                "candidate_idx": 0,
+                "idx": 0,
+                "parent_candidate_id": "",
+                "aggregate_score": 0.463,
+                "generation": "0",
+                "mutation_type": "seed",
+                "is_pareto_member": False,
+            },
+            {
+                "candidate_id": "ca_nextAAAAAAAA",
+                "candidate_idx": 1,
+                "idx": 1,
+                "parent_candidate_id": "ca_seedAAAAAAAA",
+                "parent_candidate_idx": 0,
+                "aggregate_score": 0.557,
+                "accepted": True,
+                "generation": "1",
+                "mutation_type": "reflective",
+                "is_pareto_member": True,
+            },
+        ],
+        "total": 2,
+        "run_status": "running",
+        "candidates_accepted": 1,
+        "candidates_rejected": 1,
+    }
+
+    def test_json_stays_the_default(self, mock_client):
+        mock_client.get.return_value = self._CANDIDATES
+        assert handle_candidates(mock_client, _text(["candidates", "op_1"])) == self._CANDIDATES
+
+    def test_an_open_run_says_its_verdict_counts_and_lists_its_candidates(self, mock_client, capsys):
+        mock_client.get.return_value = self._CANDIDATES
+        assert handle_candidates(mock_client, _text(["candidates", "op_1", "--text"])) is None
+        lines = capsys.readouterr().out.splitlines()
+        assert "running" in lines[0] and "1 accepted" in lines[0] and "1 rejected" in lines[0], lines[0]
+        table = "\n".join(lines)
+        seed = next(line for line in lines if "ca_seedAAAAAAAA" in line)
+        child = next(line for line in lines if "ca_nextAAAAAAAA" in line)
+        assert "seed" in seed and "rejected" not in seed, seed
+        assert "0.557" in child and "accepted" in child, child
+        assert "open" in table, "an open run's list says it grows"
+
+    def test_full_prints_each_candidates_first_instruction_line(self, mock_client, capsys):
+        payload = json.loads(json.dumps(self._CANDIDATES))
+        payload["candidates"][1]["instructions"] = {"predict": "Spot rising trends.\nThen rank them."}
+        mock_client.get.return_value = payload
+        handle_candidates(mock_client, _text(["candidates", "op_1", "--full", "--text"]))
+        assert "Spot rising trends." in capsys.readouterr().out

@@ -1,12 +1,10 @@
-"""RunReadsMixin, Client's methods: read, update, fork and delete one run: trials, sandbox base
-state, bundle and reproduce (twins: app/runs, app/runs/trials)."""
+"""RunReadsMixin, Client's methods: read, update, fork and delete one run: sandbox base state,
+bundle and reproduce (twin: app/runs)."""
 
 from __future__ import annotations
-from .....models import TrialPatch
 from .... import agent_session
 
 from .... import errors
-from ....delivery.transport.transport import Page
 from ....values.run_type import to_run_type
 
 
@@ -86,52 +84,6 @@ class RunReadsMixin:
             raise ValueError(f"at most {MAX_FAILURE_IDS} runs per call, got {len(run_ids)}")
         data = self.transport.get("/v1/runs/failures", params={"ids": ",".join(run_ids)})
         return list((data or {}).get("failures") or [])
-
-    # -- trials (read) ------------------------------------------------------
-    def list_run_trials(
-        self,
-        run_ref: str,
-        *,
-        cursor: str | None = None,
-        limit: int | None = None,
-    ) -> Page:
-        """One cursor-aware page of authored Trials belonging to a Run."""
-        params = {
-            key: value
-            for key, value in {"cursor": cursor, "limit": limit}.items()
-            if value is not None
-        }
-        return self.transport.get_page(f"/v1/runs/{run_ref}/trials", params=params or None)
-
-    def get_trial(self, trial_id: str) -> dict:
-        """Read one rollout-backed Trial by its rollout span id."""
-        return self.transport.get(f"/v1/trials/{trial_id}")
-
-    # -- trials (write) -----------------------------------------------------
-    def update_trial(
-        self,
-        trial_id: str,
-        *,
-        name: str | None = None,
-        description: str | None = None,
-    ) -> dict:
-        """Field-replace PATCH on the AUTHORED half of a Trial.
-
-        Only what a person writes: title and description. Lifecycle, result and
-        timing stay the producer's, and a span retry keeps rewriting them --
-        which is exactly why the two halves are separate rows and why this cannot
-        reach the other one.
-
-        Notes are NOT here because a Trial HAS none -- the one research entity
-        without a notes document. A rollout ran once and is immutable, so
-        `description` is the whole of its prose; there is no `--trial` flag on
-        `probe notes push` either.
-        """
-        model = TrialPatch(name=name, description=description)
-        body = model.model_dump(mode="json", exclude_none=True)
-        if not body:
-            raise ValueError("update_trial needs at least one of name/description")
-        return self.transport.patch(f"/v1/trials/{trial_id}", body)
 
     def claim_sandbox_base_state(self, run_id: str, ref: str, owner_key: str) -> dict:
         """Atomically elect one begin-state capturer for a run-local ref.
@@ -215,17 +167,23 @@ class RunReadsMixin:
         self._warn_if_notes_dropped(notes, row, "runs")
         return row
 
-    def run_bundle(self, run_id: str, *, source_read_contract: str | None = None) -> dict:
+    def run_bundle(
+        self, run_id: str, *, source_read_contract: str | None = None, include: str | None = None
+    ) -> dict:
         """GET /v1/runs/{id}/bundle. A SOURCE-BACKED run (a W&B mirror, say)
         answers 422 `unsupported_source_query` unless the caller names the
         coverage read contract: its metric catalog carries the provider's
         coverage receipts, which an older client would render as exact. Pass
         ``source_read_contract=SOURCE_READ_CONTRACT`` where the caller reads
-        those receipts (or ignores the catalog); the default sends nothing."""
-        params = (
-            {"source_read_contract": source_read_contract} if source_read_contract else None
-        )
-        return self.transport.get(f"/v1/runs/{run_id}/bundle", params=params)
+        those receipts (or ignores the catalog); the default sends nothing. ``include="metrics"``
+        reads only the run, its metric catalog, chart settings and key metrics (an older server
+        ignores it and sends the whole bundle)."""
+        params = {
+            key: value
+            for key, value in (("source_read_contract", source_read_contract), ("include", include))
+            if value
+        }
+        return self.transport.get(f"/v1/runs/{run_id}/bundle", params=params or None)
 
     def run_chart_opening(self, run_id: str, *, candidate_keys: list[str] | None = None) -> dict | None:
         """Read the bounded native catalog for a run's first chart. Returns None for unsupported runs.

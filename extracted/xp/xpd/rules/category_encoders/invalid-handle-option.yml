@@ -1,0 +1,319 @@
+id: invalid-handle-option
+language: python
+severity: error
+message: $C takes "error", "return_nan" or "value" here. $KW raises ValueError at fit since category_encoders 2.10, and before that it was taken in silence and did not act as the default. Use "value", the default.
+rule:
+  kind: call
+  pattern: $C($$$ARGS)
+  all:
+    - has: { field: function, regex: '(^|\.)(CatBoostEncoder|CountTargetEncoder|GLMMEncoder|JamesSteinEncoder|LeaveOneOutEncoder|MEstimateEncoder|QuantileEncoder|SummaryEncoder|WOEEncoder)$' }
+    - not: { any: [{ inside: { kind: with_statement, stopBy: end, regex: '^with [^\n]*(assertRaises|pytest\.raises)' } }, { inside: { kind: try_statement, stopBy: end, has: { kind: except_clause } } }] }
+    - has:
+        field: arguments
+        has:
+          kind: keyword_argument
+          pattern: $KW
+          all:
+            - has: { field: name, regex: '^handle_(unknown|missing)$' }
+            - has: { field: value, kind: string, not: { regex: '^[a-zA-Z]*["'']+(error|return_nan|value)["'']+$|\{' } }
+rewriters:
+  - id: bad-unknown
+    rule: { kind: keyword_argument, all: [{ has: { field: name, regex: ^handle_unknown$ } }, { has: { field: value, kind: string, not: { regex: '^[a-zA-Z]*["'']+(error|return_nan|value)["'']+$|\{' } } }] }
+    fix: 'handle_unknown="value", '
+  - id: bad-missing
+    rule: { kind: keyword_argument, all: [{ has: { field: name, regex: ^handle_missing$ } }, { has: { field: value, kind: string, not: { regex: '^[a-zA-Z]*["'']+(error|return_nan|value)["'']+$|\{' } } }] }
+    fix: 'handle_missing="value", '
+  - id: keep
+    rule: { pattern: $ARG, not: { any: [{ kind: comment }, { kind: line_continuation }] } }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [bad-unknown, bad-missing, keep], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: $C($REST)
+metadata: { fix: unsafe }
+
+---
+id: invalid-handle-option
+language: python
+severity: error
+message: $C of category_encoders takes "error", "return_nan" or "value" here. $KW raises ValueError at fit since 2.10, and before that it was taken in silence and did not act as the default. Use "value", the default.
+rule:
+  kind: call
+  pattern: $C($$$ARGS)
+  all:
+    - has: { field: function, regex: '(^|\.)(OrdinalEncoder|TargetEncoder)$' }
+    - not: { any: [{ inside: { kind: with_statement, stopBy: end, regex: '^with [^\n]*(assertRaises|pytest\.raises)' } }, { inside: { kind: try_statement, stopBy: end, has: { kind: except_clause } } }] }
+    - has:
+        field: arguments
+        has:
+          kind: keyword_argument
+          pattern: $KW
+          all:
+            - has: { field: name, regex: '^handle_(unknown|missing)$' }
+            - has: { field: value, kind: string, not: { regex: '^[a-zA-Z]*["'']+(error|return_nan|value)["'']+$|\{' } }
+    - matches: from-category-encoders
+rewriters:
+  - id: bad-unknown
+    rule: { kind: keyword_argument, all: [{ has: { field: name, regex: ^handle_unknown$ } }, { has: { field: value, kind: string, not: { regex: '^[a-zA-Z]*["'']+(error|return_nan|value)["'']+$|\{' } } }] }
+    fix: 'handle_unknown="value", '
+  - id: bad-missing
+    rule: { kind: keyword_argument, all: [{ has: { field: name, regex: ^handle_missing$ } }, { has: { field: value, kind: string, not: { regex: '^[a-zA-Z]*["'']+(error|return_nan|value)["'']+$|\{' } } }] }
+    fix: 'handle_missing="value", '
+  - id: keep
+    rule: { pattern: $ARG, not: { any: [{ kind: comment }, { kind: line_continuation }] } }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [bad-unknown, bad-missing, keep], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: $C($REST)
+metadata: { fix: unsafe }
+utils:
+  from-category-encoders:
+    any:
+      - has: { field: function, kind: attribute, regex: '^category_encoders\.' }
+      - all:
+          - has: { field: function, kind: attribute, has: { field: object, pattern: $MOD } }
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: aliased_import, all: [{ has: { field: name, regex: '^category_encoders(\.|$)' } }, { has: { field: alias, pattern: $MOD } }] } }
+      - all:
+          - has: { field: function, kind: identifier, pattern: $CLS }
+          - inside:
+              kind: module
+              stopBy: end
+              has:
+                stopBy: end
+                kind: import_from_statement
+                all:
+                  - has: { field: module_name, regex: '^category_encoders(\.|$)' }
+                  - any: [{ has: { kind: dotted_name, pattern: $CLS } }, { has: { kind: wildcard_import } }]
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: import_from_statement, all: [{ not: { has: { field: module_name, regex: '^category_encoders(\.|$)' } } }, { has: { kind: dotted_name, pattern: $CLS } }] } } }
+---
+id: invalid-handle-option
+language: python
+severity: error
+message: $C takes "error", "return_nan", "value" or "indicator" here. $KW raises ValueError at fit since category_encoders 2.10, and before that it was taken in silence and did not act as the default. Use "value", the default.
+rule:
+  kind: call
+  pattern: $C($$$ARGS)
+  all:
+    - has: { field: function, regex: '(^|\.)(BackwardDifferenceEncoder|BaseNEncoder|BinaryEncoder|GrayEncoder|HelmertEncoder|PolynomialEncoder|SumEncoder)$' }
+    - not: { any: [{ inside: { kind: with_statement, stopBy: end, regex: '^with [^\n]*(assertRaises|pytest\.raises)' } }, { inside: { kind: try_statement, stopBy: end, has: { kind: except_clause } } }] }
+    - has:
+        field: arguments
+        has:
+          kind: keyword_argument
+          pattern: $KW
+          all:
+            - has: { field: name, regex: '^handle_(unknown|missing)$' }
+            - has: { field: value, kind: string, not: { regex: '^[a-zA-Z]*["'']+(error|return_nan|value|indicator)["'']+$|\{' } }
+rewriters:
+  - id: bad-unknown
+    rule: { kind: keyword_argument, all: [{ has: { field: name, regex: ^handle_unknown$ } }, { has: { field: value, kind: string, not: { regex: '^[a-zA-Z]*["'']+(error|return_nan|value|indicator)["'']+$|\{' } } }] }
+    fix: 'handle_unknown="value", '
+  - id: bad-missing
+    rule: { kind: keyword_argument, all: [{ has: { field: name, regex: ^handle_missing$ } }, { has: { field: value, kind: string, not: { regex: '^[a-zA-Z]*["'']+(error|return_nan|value|indicator)["'']+$|\{' } } }] }
+    fix: 'handle_missing="value", '
+  - id: keep
+    rule: { pattern: $ARG, not: { any: [{ kind: comment }, { kind: line_continuation }] } }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [bad-unknown, bad-missing, keep], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: $C($REST)
+metadata: { fix: unsafe }
+
+---
+id: invalid-handle-option
+language: python
+severity: error
+message: $C of category_encoders takes "error", "return_nan", "value" or "indicator" for handle_unknown. $KW raises ValueError at fit since 2.10, and before that it coded an unseen category as NaN in silence. Use "value", the default, which codes it as zeros, as "ignore" does in scikit-learn.
+rule:
+  kind: call
+  pattern: $C($$$ARGS)
+  all:
+    - has: { field: function, regex: '(^|\.)(OneHotEncoder|MultiHotEncoder)$' }
+    - not: { any: [{ inside: { kind: with_statement, stopBy: end, regex: '^with [^\n]*(assertRaises|pytest\.raises)' } }, { inside: { kind: try_statement, stopBy: end, has: { kind: except_clause } } }] }
+    - has:
+        field: arguments
+        has:
+          kind: keyword_argument
+          pattern: $KW
+          all:
+            - has: { field: name, regex: '^handle_unknown$' }
+            - has: { field: value, kind: string, not: { regex: '^[a-zA-Z]*["'']+(error|return_nan|value|indicator)["'']+$|\{' } }
+    - any:
+        - has: { field: function, regex: '(^|\.)MultiHotEncoder$' }
+        - matches: from-category-encoders
+rewriters:
+  - id: bad-unknown
+    rule: { kind: keyword_argument, all: [{ has: { field: name, regex: ^handle_unknown$ } }, { has: { field: value, kind: string, not: { regex: '^[a-zA-Z]*["'']+(error|return_nan|value|indicator)["'']+$|\{' } } }] }
+    fix: 'handle_unknown="value", '
+  - id: bad-missing
+    rule: { kind: keyword_argument, all: [{ has: { field: name, regex: ^handle_missing$ } }, { has: { field: value, kind: string, not: { regex: '^[a-zA-Z]*["'']+(error|return_nan|value|indicator|ignore)["'']+$|\{' } } }] }
+    fix: 'handle_missing="value", '
+  - id: keep
+    rule: { pattern: $ARG, not: { any: [{ kind: comment }, { kind: line_continuation }] } }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [bad-unknown, bad-missing, keep], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: $C($REST)
+metadata: { fix: unsafe }
+utils:
+  from-category-encoders:
+    any:
+      - has: { field: function, kind: attribute, regex: '^category_encoders\.' }
+      - all:
+          - has: { field: function, kind: attribute, has: { field: object, pattern: $MOD } }
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: aliased_import, all: [{ has: { field: name, regex: '^category_encoders(\.|$)' } }, { has: { field: alias, pattern: $MOD } }] } }
+      - all:
+          - has: { field: function, kind: identifier, pattern: $CLS }
+          - inside:
+              kind: module
+              stopBy: end
+              has:
+                stopBy: end
+                kind: import_from_statement
+                all:
+                  - has: { field: module_name, regex: '^category_encoders(\.|$)' }
+                  - any: [{ has: { kind: dotted_name, pattern: $CLS } }, { has: { kind: wildcard_import } }]
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: import_from_statement, all: [{ not: { has: { field: module_name, regex: '^category_encoders(\.|$)' } } }, { has: { kind: dotted_name, pattern: $CLS } }] } } }
+---
+id: invalid-handle-option
+language: python
+severity: error
+message: $C of category_encoders takes "error", "return_nan", "value", "indicator" or "ignore" for handle_missing, and $KW raises ValueError at fit since 2.10. Use "value", the default, which gives a missing value seen at fit a column of its own.
+rule:
+  kind: call
+  pattern: $C($$$ARGS)
+  all:
+    - has: { field: function, regex: '(^|\.)(OneHotEncoder|MultiHotEncoder)$' }
+    - not: { any: [{ inside: { kind: with_statement, stopBy: end, regex: '^with [^\n]*(assertRaises|pytest\.raises)' } }, { inside: { kind: try_statement, stopBy: end, has: { kind: except_clause } } }] }
+    - has:
+        field: arguments
+        has:
+          kind: keyword_argument
+          pattern: $KW
+          all:
+            - has: { field: name, regex: '^handle_missing$' }
+            - has: { field: value, kind: string, not: { regex: '^[a-zA-Z]*["'']+(error|return_nan|value|indicator|ignore)["'']+$|\{' } }
+    - any:
+        - has: { field: function, regex: '(^|\.)MultiHotEncoder$' }
+        - matches: from-category-encoders
+rewriters:
+  - id: bad-unknown
+    rule: { kind: keyword_argument, all: [{ has: { field: name, regex: ^handle_unknown$ } }, { has: { field: value, kind: string, not: { regex: '^[a-zA-Z]*["'']+(error|return_nan|value|indicator)["'']+$|\{' } } }] }
+    fix: 'handle_unknown="value", '
+  - id: bad-missing
+    rule: { kind: keyword_argument, all: [{ has: { field: name, regex: ^handle_missing$ } }, { has: { field: value, kind: string, not: { regex: '^[a-zA-Z]*["'']+(error|return_nan|value|indicator|ignore)["'']+$|\{' } } }] }
+    fix: 'handle_missing="value", '
+  - id: keep
+    rule: { pattern: $ARG, not: { any: [{ kind: comment }, { kind: line_continuation }] } }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [bad-unknown, bad-missing, keep], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: $C($REST)
+metadata: { fix: unsafe }
+utils:
+  from-category-encoders:
+    any:
+      - has: { field: function, kind: attribute, regex: '^category_encoders\.' }
+      - all:
+          - has: { field: function, kind: attribute, has: { field: object, pattern: $MOD } }
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: aliased_import, all: [{ has: { field: name, regex: '^category_encoders(\.|$)' } }, { has: { field: alias, pattern: $MOD } }] } }
+      - all:
+          - has: { field: function, kind: identifier, pattern: $CLS }
+          - inside:
+              kind: module
+              stopBy: end
+              has:
+                stopBy: end
+                kind: import_from_statement
+                all:
+                  - has: { field: module_name, regex: '^category_encoders(\.|$)' }
+                  - any: [{ has: { kind: dotted_name, pattern: $CLS } }, { has: { kind: wildcard_import } }]
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: import_from_statement, all: [{ not: { has: { field: module_name, regex: '^category_encoders(\.|$)' } } }, { has: { kind: dotted_name, pattern: $CLS } }] } } }
+---
+id: invalid-handle-option
+language: python
+severity: error
+message: RankHotEncoder takes "error", "return_nan" or "value" for handle_unknown, and "ignore" as well for handle_missing, so $KW raises ValueError at fit. Use "value", the default.
+rule:
+  kind: call
+  pattern: $C($$$ARGS)
+  all:
+    - has: { field: function, regex: '(^|\.)RankHotEncoder$' }
+    - not: { any: [{ inside: { kind: with_statement, stopBy: end, regex: '^with [^\n]*(assertRaises|pytest\.raises)' } }, { inside: { kind: try_statement, stopBy: end, has: { kind: except_clause } } }] }
+    - has:
+        field: arguments
+        has:
+          kind: keyword_argument
+          pattern: $KW
+          any:
+            - all:
+                - has: { field: name, regex: '^handle_unknown$' }
+                - has: { field: value, kind: string, not: { regex: '^[a-zA-Z]*["'']+(error|return_nan|value)["'']+$|\{' } }
+            - all:
+                - has: { field: name, regex: '^handle_missing$' }
+                - has: { field: value, kind: string, not: { regex: '^[a-zA-Z]*["'']+(error|return_nan|value|ignore)["'']+$|\{' } }
+rewriters:
+  - id: bad-unknown
+    rule: { kind: keyword_argument, all: [{ has: { field: name, regex: ^handle_unknown$ } }, { has: { field: value, kind: string, not: { regex: '^[a-zA-Z]*["'']+(error|return_nan|value)["'']+$|\{' } } }] }
+    fix: 'handle_unknown="value", '
+  - id: bad-missing
+    rule: { kind: keyword_argument, all: [{ has: { field: name, regex: ^handle_missing$ } }, { has: { field: value, kind: string, not: { regex: '^[a-zA-Z]*["'']+(error|return_nan|value|ignore)["'']+$|\{' } } }] }
+    fix: 'handle_missing="value", '
+  - id: keep
+    rule: { pattern: $ARG, not: { any: [{ kind: comment }, { kind: line_continuation }] } }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [bad-unknown, bad-missing, keep], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: $C($REST)
+metadata: { fix: unsafe }
+
+---
+id: invalid-handle-option
+language: python
+severity: error
+message: HashingEncoder has no $K, and the keyword raises TypeError when the encoder is built. Drop it. A hash needs no list of known categories, so an unseen category is coded like any other.
+rule:
+  kind: call
+  pattern: $C($$$ARGS)
+  all:
+    - has: { field: function, regex: '(^|\.)HashingEncoder$' }
+    - not: { any: [{ inside: { kind: with_statement, stopBy: end, regex: '^with [^\n]*(assertRaises|pytest\.raises)' } }, { inside: { kind: try_statement, stopBy: end, has: { kind: except_clause } } }] }
+    - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, pattern: $K, regex: '^handle_(unknown|missing)$' } } }
+rewriters:
+  - id: drop
+    rule: { kind: keyword_argument, has: { field: name, regex: ^handle_(unknown|missing)$ } }
+    fix: ""
+  - id: keep
+    rule:
+      pattern: $ARG
+      not:
+        any:
+          - kind: comment
+          - kind: line_continuation
+          - kind: keyword_argument
+            has: { field: name, regex: ^handle_(unknown|missing)$ }
+    fix: "$ARG, "
+transform:
+  KEPT:
+    rewrite: { source: $$$ARGS, rewriters: [drop, keep], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: $C($REST)
+metadata: { fix: unsafe }

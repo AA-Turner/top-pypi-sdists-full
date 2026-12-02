@@ -1,0 +1,24 @@
+defaultCategory: models
+workflows: [time-series]
+categoryPrefixes:
+  statsmodels.api.PCA: features
+  statsmodels.api.add_constant: features
+  statsmodels.api.MICEData: features
+  statsmodels.api.impute_ros: features
+  statsmodels.api.tsa.add_trend: features
+  statsmodels.api.tsa.lagmat: features
+  statsmodels.api.tsa.lagmat2ds: features
+  statsmodels.api.tsa.detrend: features
+  statsmodels.api.tsa.seasonal_decompose: features
+  statsmodels.datasets: data
+  statsmodels.distributions: statistics
+  statsmodels.graphics: visualization
+  statsmodels.iolib: workflow
+  statsmodels.stats: statistics
+  statsmodels.tools: numerics
+  statsmodels.tsa.stattools: statistics
+  statsmodels.tsa.seasonal.MSTL: features
+  statsmodels.tsa.vector_ar.irf: statistics
+
+aliases: {}
+packages: []

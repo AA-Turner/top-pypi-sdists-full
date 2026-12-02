@@ -1,0 +1,62 @@
+id: minimize-ignored-keyword
+language: python
+severity: error
+message: minimize does not read $K. It stores the value on the algorithm and stops by the default termination, so a run given n_gen=7 went on for 1,000 generations. Pass the stopping rule as termination, as in termination=("n_gen", 7).
+rule:
+  kind: keyword_argument
+  regex: '^(n_gen|n_eval|n_evals|n_iter|n_max_gen|max_gen|generations)\s*='
+  all:
+    - has: { field: name, pattern: $K }
+    - has: { field: value, pattern: $V }
+    - inside:
+        kind: argument_list
+        all:
+          - inside: { matches: pymoo-minimize }
+          - not: { has: { kind: keyword_argument, has: { field: name, regex: '^termination$' } } }
+          - not: { has: { nthChild: { position: 3, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, not: { kind: keyword_argument } } }
+          - not: { has: { kind: dictionary_splat } }
+    - not: { follows: { stopBy: end, kind: keyword_argument, regex: '^(n_gen|n_eval|n_evals|n_iter|n_max_gen|max_gen|generations)\s*=' } }
+    - not: { precedes: { stopBy: end, kind: keyword_argument, regex: '^(n_gen|n_eval|n_evals|n_iter|n_max_gen|max_gen|generations)\s*=' } }
+transform:
+  T: { replace: { source: $K, replace: '^(n_max_gen|max_gen|generations)$', by: 'n_gen' } }
+fix: termination=("$T", $V)
+metadata: { fix: unsafe }
+---
+id: minimize-ignored-keyword
+language: python
+severity: error
+message: minimize does not read $K. It stores the value on the algorithm and stops by the default termination, so a run given n_gen=7 went on for 1,000 generations. Pass the stopping rule as termination, such as termination=("n_gen", 7).
+rule:
+  kind: keyword_argument
+  regex: '^(n_gen|n_eval|n_evals|n_iter|n_max_gen|max_gen|generations)\s*='
+  all:
+    - has: { field: name, pattern: $K }
+    - inside: { kind: argument_list, inside: { matches: pymoo-minimize } }
+    - any:
+        - inside:
+            kind: argument_list
+            any:
+              - has: { kind: keyword_argument, has: { field: name, regex: '^termination$' } }
+              - has: { nthChild: { position: 3, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, not: { kind: keyword_argument } }
+              - has: { kind: dictionary_splat }
+        - follows: { stopBy: end, kind: keyword_argument, regex: '^(n_gen|n_eval|n_evals|n_iter|n_max_gen|max_gen|generations)\s*=' }
+        - precedes: { stopBy: end, kind: keyword_argument, regex: '^(n_gen|n_eval|n_evals|n_iter|n_max_gen|max_gen|generations)\s*=' }
+---
+id: minimize-ignored-keyword
+language: python
+severity: error
+message: minimize does not read $K, and its seed is named seed. Two runs with $K=1 returned different fronts, where two runs with seed=1 returned the same front. Write seed.
+rule:
+  kind: identifier
+  pattern: $K
+  regex: '^(random_state|random_seed)$'
+  inside:
+    kind: keyword_argument
+    field: name
+    inside:
+      kind: argument_list
+      all:
+        - not: { has: { kind: keyword_argument, has: { field: name, regex: '^seed$' } } }
+        - inside: { matches: pymoo-minimize }
+fix: seed
+metadata: { fix: unsafe }

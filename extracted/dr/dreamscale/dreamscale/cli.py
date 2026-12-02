@@ -1126,17 +1126,12 @@ def stop(
     _run(run_stop, session_id=session_id, stop_all=all)
 
 
-_CAMERA_OPTION = typer.Option(
-    None,
-    "--camera",
-    help="key=slot (base, left_wrist, right_wrist), repeated in the order your robot sends "
-    "cameras.",
-)
 _GRIPPER_RANGE_OPTION = typer.Option(
     None,
     "--gripper-range",
-    help="Verne V0.5 custom robot: closed:open per arm in your gripper's units (repeat left "
-    "then right for two arms).",
+    help="A custom robot: closed:open per arm in your gripper's units (repeat left then right "
+    "for two arms).",
+    hidden=True,
 )
 # The create options `given` carries that aren't its robot's: each base reads them itself.
 # Every other option a base's create gets is a robot flag (deploy_bases.create_flags).
@@ -1155,9 +1150,9 @@ def _flag(name: str) -> str:
     return "--" + name.replace("_", "-")
 
 
-def _one_of(names: list[str]) -> str:
-    """Names for help text: "A, B or C"."""
-    return ", ".join(names[:-1]) + (" or " if len(names) > 1 else "") + names[-1]
+def _one_of(names: list[str], conjunction: str = "or") -> str:
+    """Names for help text: "A, B or C" (or "A, B and C")."""
+    return ", ".join(names[:-1]) + (f" {conjunction} " if len(names) > 1 else "") + names[-1]
 
 
 def _base_labels(predicate=lambda base: True) -> str:
@@ -1191,6 +1186,53 @@ _RTC_HELP = (
 )
 
 
+def _declared_by(flag: str, text) -> str:
+    """What each listed deployment base whose create fields declare ``flag`` takes, for help
+    text: ``text(field)`` of the field it writes, the bases taking the same named together ("A:
+    x; B and C: y"). An unlisted base is never named."""
+    from dreamscale import deploy_bases
+    from dreamscale.deploy_bases import create_flags
+
+    labels: dict[str, list[str]] = {}
+    for base in deploy_bases.bases():
+        if not base.listed_as:
+            continue
+        for field in create_flags.fields(base) or ():
+            if field.flag is not None and field.flag.name == flag:
+                labels.setdefault(text(field), []).append(base.label)
+    return "; ".join(f"{_one_of(names, 'and')}: {said}" for said, names in labels.items())
+
+
+# What each camera parser (deploy_bases.create_flags.PARSERS) takes, as --camera's help says it:
+# {<item key>} is that item's choices.
+_CAMERA_FORMS = {
+    "camera_key_slot": "key=slot ({slot})",
+    "camera_key_feature": "key=feature, the checkpoint camera it fills",
+    "camera_key_role": "key=role ({role})",
+    "camera_key_view_crop": "key=view or key=view:top,left,height,width ({view})",
+}
+
+
+def _camera_form(field) -> str:
+    return _CAMERA_FORMS[field.flag.parse].format(
+        **{item.key: ", ".join(item.choices) for item in field.items})
+
+
+def _joint_unit_form(field) -> str:
+    units = _one_of(list(field.choices)) if field.choices else "e.g. rad or deg"
+    return f"the unit your robot's joint positions are in ({units})"
+
+
+_CAMERA_OPTION = typer.Option(
+    None, "--camera", help=f"Repeat for each camera. {_declared_by('--camera', _camera_form)}."
+)
+_ARM_OPTION = typer.Option(
+    None, "--arm",
+    help=_declared_by("--arm", lambda _: "repeat side:joints for each arm, left before right")
+    + ". For bases with an arm selector, use right or both (default both).",
+)
+
+
 @deployments_app.command("create", help=_CREATE_HELP)
 @endpoints_app.command("create", help=_CREATE_HELP)
 def deployments_create(
@@ -1206,8 +1248,9 @@ def deployments_create(
     preset: str | None = typer.Option(
         None,
         "--preset",
-        help="bimanual_yam, so101, arx5, bimanual_xarm7 or blank (default: detected from the "
-        "repo).",
+        help="π0.5: bimanual_yam, so101, arx5 or custom; FLUX 3 Action: bimanual_xarm7; ABC-VLA, "
+        "Xiaomi-Robotics-1 and Long-WAM: bimanual_yam or custom; GR00T N1.7: bimanual_yam, "
+        "so101 or custom; MolmoAct2: so101, bimanual_yam, droid or custom.",
     ),
     camera: list[str] | None = _CAMERA_OPTION,
     image_size: str | None = typer.Option(
@@ -1218,14 +1261,14 @@ def deployments_create(
     ),
     state_dim: int | None = typer.Option(None, "--state-dim", help="State dimension.", hidden=True),
     chunk: int | None = typer.Option(
-        None, "--chunk", help="Actions executed per chunk (1-50).", hidden=True
+        None, "--chunk", help="Actions executed per chunk (1-64).", hidden=True
     ),
     hz: float | None = typer.Option(None, "--hz", help="Control rate in Hz the weights expect."),
     dataset: str | None = typer.Option(
         None,
         "--dataset",
-        help="Dataset whose normalization stats to use, e.g. libero_spatial (see "
-        "`deployments inspect`).",
+        help="Dataset whose normalization stats to use (e.g. libero_spatial), or the "
+        "checkpoint's embodiment tag, depending on the base (see `deployments inspect`).",
         hidden=True,
     ),
     context: int | None = typer.Option(
@@ -1254,20 +1297,20 @@ def deployments_create(
         "to the state), or none."
     ),
     rtc: str | None = typer.Option(
-        None, "--rtc", help="π0.5: off, test-time or trained; Hy-VLA: off or trained; "
-        "Praxis-1: off (default: detected)."
+        None, "--rtc", help="π0.5: off, test-time or trained; ABC-VLA, Xiaomi-Robotics-1 and "
+        "MolmoAct2: off or trained; GR00T N1.7, Long-WAM and Praxis-1: off (default: detected)."
     ),
     rtc_prefix: int | None = typer.Option(
-        None, "--rtc-prefix", help="Hy-VLA trained RTC: at most this many planned actions "
-        "pinned per request (default: all the checkpoint was trained on)."
+        None, "--rtc-prefix", help="ABC-VLA, Xiaomi-Robotics-1 and MolmoAct2: with trained RTC, "
+        "at most this many planned actions pinned per request, within what the checkpoint was "
+        "trained on (default: all of them, at most 4 for ABC-VLA)."
     ),
     steps: int | None = typer.Option(
         None, "--steps", help="ABC-VLA: denoising steps (default 10, as upstream).",
     ),
     joint_unit: str | None = typer.Option(
         None, "--joint-unit",
-        help="InternW0-Δ, or an ABC-VLA custom robot: its actions are joint positions in this "
-        "unit (e.g. rad); omitted, they're model-defined.",
+        help=_declared_by("--joint-unit", _joint_unit_form) + ".",
         hidden=True,
     ),
     rtc_max_delay: int | None = typer.Option(
@@ -1300,15 +1343,24 @@ def deployments_create(
     engine: str | None = _engine_option(),
     official: str | None = typer.Option(
         None, "--official", help="Instead of a repo: one of the base's own published "
-        "checkpoints by name (Verne V0.5: base, robotwin, libero; `deployments list` shows "
-        "them)."
+        "checkpoints by name (`deployments list` shows them)."
     ),
-    arm: str | None = typer.Option(
-        None, "--arm", help="Verne V0.5 custom robot: right for one arm (default both)."
-    ),
+    arm: list[str] | None = _ARM_OPTION,
     gripper_range: list[str] | None = _GRIPPER_RANGE_OPTION,
     ee_frame: str | None = typer.Option(
-        None, "--ee-frame", help="Verne V0.5: pose frame id for your robot's end-effector poses."
+        None, "--ee-frame", help="The frame id your robot's end-effector poses are in.",
+    ),
+    gripper_unit: str | None = typer.Option(
+        None, "--gripper-unit",
+        help=_declared_by("--gripper-unit", lambda field: _one_of(list(field.choices))) + ".",
+    ),
+    waist: bool = typer.Option(
+        False, "--waist",
+        help=_declared_by("--waist", lambda _: "the custom robot has a waist") + ".",
+    ),
+    mobile_base: bool = typer.Option(
+        False, "--mobile-base",
+        help=_declared_by("--mobile-base", lambda _: "the custom robot has a mobile base") + ".",
     ),
     asset_id: str | None = typer.Option(
         None,
@@ -1327,6 +1379,7 @@ def deployments_create(
     ),
 ) -> None:
     """Deploy fine-tuned weights (``_CREATE_HELP``: every listed deployment base)."""
+    from dreamscale import deploy_bases
     from dreamscale.checkpoints_cmd import BASE_LABELS, downloaded_base, parse_base
 
     given = {
@@ -1334,11 +1387,11 @@ def deployments_create(
         "chunk": chunk, "dataset": dataset, "context": context, "path": path,
         "horizon": horizon, "executed": executed, "token_length": token_length,
         "no_state_in_prompt": no_state_in_prompt or None, "delta_mask": delta_mask, "rtc": rtc,
-        "rtc_max_delay": rtc_max_delay, "arm": arm,
-        "gripper_range": gripper_range or None, "ee_frame": ee_frame, "asset_id": asset_id,
-        "joint_frame": joint_frame, "tag": tag,
+        "rtc_max_delay": rtc_max_delay, "gripper_range": gripper_range or None,
+        "asset_id": asset_id, "joint_frame": joint_frame, "tag": tag,
+        "arm": arm or None, "ee_frame": ee_frame, "gripper_unit": gripper_unit,
+        "waist": waist or None, "mobile_base": mobile_base or None,
     }
-    from dreamscale import deploy_bases
 
     _note_engine_ignored(engine)
     if official is not None:

@@ -63,6 +63,7 @@ SECRET_HOLDERS = {
     "authed_user": SECRET_KEYS,
     "bot": SECRET_KEYS,
     "incoming_webhook": SECRET_KEYS | {"url"},
+    "credentials": SECRET_KEYS | {"signing_secret", "verification_token"},
 }
 DOWNLOAD_HTTP_METHODS = frozenset({"GET", "HEAD"})
 

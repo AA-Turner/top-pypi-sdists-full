@@ -1,0 +1,235 @@
+from http import HTTPStatus
+from typing import Any
+
+import httpx
+
+from ... import errors
+from ...client import AuthenticatedClient, Client
+from ...models.error import Error
+from ...models.signup_accepted import SignupAccepted
+from ...models.signup_start_request import SignupStartRequest
+from ...types import Response
+
+
+def _get_kwargs(
+    *,
+    body: SignupStartRequest,
+) -> dict[str, Any]:
+    headers: dict[str, Any] = {}
+
+    _kwargs: dict[str, Any] = {
+        "method": "post",
+        "url": "/v1/public/signup",
+    }
+
+    _kwargs["json"] = body.to_dict()
+
+    headers["Content-Type"] = "application/json"
+
+    _kwargs["headers"] = headers
+    return _kwargs
+
+
+def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Response) -> Error | SignupAccepted | None:
+    if response.status_code == 202:
+        response_202 = SignupAccepted.from_dict(response.json())
+
+        return response_202
+
+    if response.status_code == 403:
+        response_403 = Error.from_dict(response.json())
+
+        return response_403
+
+    if response.status_code == 422:
+        response_422 = Error.from_dict(response.json())
+
+        return response_422
+
+    if response.status_code == 429:
+        response_429 = Error.from_dict(response.json())
+
+        return response_429
+
+    if response.status_code == 503:
+        response_503 = Error.from_dict(response.json())
+
+        return response_503
+
+    if client.raise_on_unexpected_status:
+        raise errors.UnexpectedStatus(response.status_code, response.content)
+    else:
+        return None
+
+
+def _build_response(
+    *, client: AuthenticatedClient | Client, response: httpx.Response
+) -> Response[Error | SignupAccepted]:
+    return Response(
+        status_code=HTTPStatus(response.status_code),
+        content=response.content,
+        headers=response.headers,
+        parsed=_parse_response(client=client, response=response),
+    )
+
+
+def sync_detailed(
+    *,
+    client: AuthenticatedClient | Client,
+    body: SignupStartRequest,
+) -> Response[Error | SignupAccepted]:
+    """Start an in-app sign-up by mailing a confirm link.
+
+     docs/576 §9. Unauthenticated (no permission: the person has no account yet), so it is throttled per
+    trusted client (`signup_start`, 10/hour) on top of a per-address mail budget (one mail per 60 s,
+    five per hour).
+
+    ⛔ **No enumeration.** The answer is the same `202` whether or not the address already has an
+    account. A known address with a password is mailed "you already have an account, sign in or reset
+    your password"; any other address is mailed our branded link to `/signup/verify?token=…`, valid for
+    48 hours. No Keycloak user is created until the password is chosen (`completeSignup`).
+
+    A disposable or invalid address is refused with `403 SIGNUP_EMAIL_REFUSED`, the same refusal the
+    Keycloak form path gets at its first sign-in (docs/1174). When the address looks like a mistyped
+    domain ("gamil.com") the refusal also carries `details[0] = {field: email, code:
+    EMAIL_POSSIBLE_TYPO, suggestion}` (EMAILTYPO).
+
+    Args:
+        body (SignupStartRequest):
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Response[Error | SignupAccepted]
+    """
+
+    kwargs = _get_kwargs(
+        body=body,
+    )
+
+    response = client.get_httpx_client().request(
+        **kwargs,
+    )
+
+    return _build_response(client=client, response=response)
+
+
+def sync(
+    *,
+    client: AuthenticatedClient | Client,
+    body: SignupStartRequest,
+) -> Error | SignupAccepted | None:
+    """Start an in-app sign-up by mailing a confirm link.
+
+     docs/576 §9. Unauthenticated (no permission: the person has no account yet), so it is throttled per
+    trusted client (`signup_start`, 10/hour) on top of a per-address mail budget (one mail per 60 s,
+    five per hour).
+
+    ⛔ **No enumeration.** The answer is the same `202` whether or not the address already has an
+    account. A known address with a password is mailed "you already have an account, sign in or reset
+    your password"; any other address is mailed our branded link to `/signup/verify?token=…`, valid for
+    48 hours. No Keycloak user is created until the password is chosen (`completeSignup`).
+
+    A disposable or invalid address is refused with `403 SIGNUP_EMAIL_REFUSED`, the same refusal the
+    Keycloak form path gets at its first sign-in (docs/1174). When the address looks like a mistyped
+    domain ("gamil.com") the refusal also carries `details[0] = {field: email, code:
+    EMAIL_POSSIBLE_TYPO, suggestion}` (EMAILTYPO).
+
+    Args:
+        body (SignupStartRequest):
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Error | SignupAccepted
+    """
+
+    return sync_detailed(
+        client=client,
+        body=body,
+    ).parsed
+
+
+async def asyncio_detailed(
+    *,
+    client: AuthenticatedClient | Client,
+    body: SignupStartRequest,
+) -> Response[Error | SignupAccepted]:
+    """Start an in-app sign-up by mailing a confirm link.
+
+     docs/576 §9. Unauthenticated (no permission: the person has no account yet), so it is throttled per
+    trusted client (`signup_start`, 10/hour) on top of a per-address mail budget (one mail per 60 s,
+    five per hour).
+
+    ⛔ **No enumeration.** The answer is the same `202` whether or not the address already has an
+    account. A known address with a password is mailed "you already have an account, sign in or reset
+    your password"; any other address is mailed our branded link to `/signup/verify?token=…`, valid for
+    48 hours. No Keycloak user is created until the password is chosen (`completeSignup`).
+
+    A disposable or invalid address is refused with `403 SIGNUP_EMAIL_REFUSED`, the same refusal the
+    Keycloak form path gets at its first sign-in (docs/1174). When the address looks like a mistyped
+    domain ("gamil.com") the refusal also carries `details[0] = {field: email, code:
+    EMAIL_POSSIBLE_TYPO, suggestion}` (EMAILTYPO).
+
+    Args:
+        body (SignupStartRequest):
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Response[Error | SignupAccepted]
+    """
+
+    kwargs = _get_kwargs(
+        body=body,
+    )
+
+    response = await client.get_async_httpx_client().request(**kwargs)
+
+    return _build_response(client=client, response=response)
+
+
+async def asyncio(
+    *,
+    client: AuthenticatedClient | Client,
+    body: SignupStartRequest,
+) -> Error | SignupAccepted | None:
+    """Start an in-app sign-up by mailing a confirm link.
+
+     docs/576 §9. Unauthenticated (no permission: the person has no account yet), so it is throttled per
+    trusted client (`signup_start`, 10/hour) on top of a per-address mail budget (one mail per 60 s,
+    five per hour).
+
+    ⛔ **No enumeration.** The answer is the same `202` whether or not the address already has an
+    account. A known address with a password is mailed "you already have an account, sign in or reset
+    your password"; any other address is mailed our branded link to `/signup/verify?token=…`, valid for
+    48 hours. No Keycloak user is created until the password is chosen (`completeSignup`).
+
+    A disposable or invalid address is refused with `403 SIGNUP_EMAIL_REFUSED`, the same refusal the
+    Keycloak form path gets at its first sign-in (docs/1174). When the address looks like a mistyped
+    domain ("gamil.com") the refusal also carries `details[0] = {field: email, code:
+    EMAIL_POSSIBLE_TYPO, suggestion}` (EMAILTYPO).
+
+    Args:
+        body (SignupStartRequest):
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Error | SignupAccepted
+    """
+
+    return (
+        await asyncio_detailed(
+            client=client,
+            body=body,
+        )
+    ).parsed

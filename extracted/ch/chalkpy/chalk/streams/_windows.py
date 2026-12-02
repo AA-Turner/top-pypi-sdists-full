@@ -278,6 +278,11 @@ class MaterializationWindowConfig(TypedDict, total=False):
     `bucket_duration`.
     """
 
+    visibility_feature: str | datetime
+    """Timestamp feature on the aggregate source, given as a fully qualified name or feature attribute.
+    Each window counts a row from this instant. Include `_.<column> <= _.chalk_now` in the expression.
+    """
+
     bucket_duration: Duration
     """The duration of each bucket in the window, using a
     `chalk.Duration` string, e.g. `"1m"`, `"1h"`, `"1d"`.

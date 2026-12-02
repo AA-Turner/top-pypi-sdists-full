@@ -1,10 +1,16 @@
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any
 
 from typing_extensions import deprecated
 
 # The public name in application_sdk.constants is a deprecated alias.
 from application_sdk.constants import _LOCK_METADATA_KEY as LOCK_METADATA_KEY
 from application_sdk.observability.logger_adaptor import get_logger
+
+__all__ = [
+    "needs_lock",
+]
+
 
 logger = get_logger(__name__)
 
@@ -14,7 +20,7 @@ logger = get_logger(__name__)
     "interceptor nor the lock activities, so a decorated task runs with no "
     "concurrency limit. Remove the decorator; it will be removed in v4.0.0."
 )
-def needs_lock(max_locks: int = 5, lock_name: Optional[str] = None):
+def needs_lock(max_locks: int = 5, lock_name: str | None = None):
     """Deprecated and has no effect: ``create_worker`` registers no lock interceptor — removed in v4.0.0.
 
     .. deprecated:: 3.57.0

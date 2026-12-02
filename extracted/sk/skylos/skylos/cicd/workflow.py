@@ -88,7 +88,11 @@ def _installed_skylos_version() -> str | None:
 
 
 def skylos_requirement(
-    version: str | None = None, *, dart: bool = True, llm: bool = False
+    version: str | None = None,
+    *,
+    dart: bool = True,
+    llm: bool = False,
+    postgres: bool = False,
 ) -> str:
     """The shell-quoted pip requirement generated CI configs install.
 
@@ -101,6 +105,8 @@ def skylos_requirement(
         extras.append("dart")
     if llm:
         extras.append("llm")
+    if postgres:
+        extras.append("postgres")
     package = "skylos"
     if extras:
         package = f"skylos[{','.join(extras)}]"
@@ -109,31 +115,34 @@ def skylos_requirement(
     return shlex.quote(package)
 
 
-def has_dart_files(path: str | Path) -> bool:
-    """Whether a scan of ``path`` would read Dart files.
-
-    Uses the scanner's file discovery, so .gitignore and the default excluded
-    folders (build output, node_modules, virtualenvs, ...) apply.
-    """
+def scan_parser_extensions(path: str | Path) -> set[str]:
+    """Find optional parser languages using the scanner's normal file discovery."""
     from skylos.constants import parse_exclude_folders
     from skylos.core.file_discovery import discover_source_files
 
-    return bool(
-        discover_source_files(
-            path,
-            [".dart"],
-            exclude_folders=sorted(parse_exclude_folders(use_defaults=True)),
-        )
+    files = discover_source_files(
+        path,
+        [".dart", ".sql"],
+        exclude_folders=sorted(parse_exclude_folders(use_defaults=True)),
     )
+    return {file.suffix.lower() for file in files}
+
+
+def has_dart_files(path: str | Path) -> bool:
+    return ".dart" in scan_parser_extensions(path)
 
 
 def _skylos_install_command(
-    version: str | None = None, *, dart: bool = True, llm: bool = False
+    version: str | None = None,
+    *,
+    dart: bool = True,
+    llm: bool = False,
+    postgres: bool = False,
 ) -> str:
     # -I keeps a pull request's own files (e.g. a top-level pip/ directory)
-    # off sys.path while pip runs after checkout. [dart] keeps Dart files
-    # scanned; hosted runners have the C compiler its parser builds with.
-    return f"python -I -m pip install {skylos_requirement(version, dart=dart, llm=llm)}"
+    # off sys.path while pip runs after checkout.
+    requirement = skylos_requirement(version, dart=dart, llm=llm, postgres=postgres)
+    return f"python -I -m pip install {requirement}"
 
 
 def _shell_path(path: str | Path | None) -> str:
@@ -518,6 +527,7 @@ def _build_summary_job(
     use_defend: bool,
     done_job: bool,
     risk_review_job: bool,
+    advisory_gate: bool,
 ) -> str:
     saved = f"$RUNNER_TEMP/{SUMMARY_DIR}"
     review_args = [f'--input "{saved}/skylos-results.json"']
@@ -537,6 +547,12 @@ def _build_summary_job(
         ]
     if risk_review_job:
         review_args.append(f'--risk-review "{saved}/risk-review.json"')
+    gate_result = "${{ needs.skylos.result }}"
+    if advisory_gate:
+        gate_result = """>-
+            ${{ needs.skylos.result == 'success' && (needs.skylos.outputs.policy_result || 'unavailable') ||
+            needs.skylos.result == 'failure' && (needs.skylos.outputs.policy_result == 'incomplete' && 'incomplete' || 'job-failed') ||
+            needs.skylos.result }}"""
     review_command = f"skylos cicd review {scan_target} " + " ".join(review_args)
     return f"""
   summary:
@@ -580,7 +596,7 @@ def _build_summary_job(
           {review_command}
         env:
           GH_TOKEN: ${{{{ github.token }}}}
-          SKYLOS_GATE_RESULT: ${{{{ needs.skylos.result }}}}
+          SKYLOS_GATE_RESULT: {gate_result}
 """
 
 
@@ -652,11 +668,14 @@ def _build_pr_upload_jobs(
     analysis_flags: str,
     project_root: str,
     use_dart: bool = True,
+    use_postgres: bool = False,
 ) -> str:
     root_arg = ""
     if project_root:
         root_arg = f" --project-root {shlex.quote(project_root)}"
-    scan_install = _skylos_install_command(skylos_version, dart=use_dart)
+    scan_install = _skylos_install_command(
+        skylos_version, dart=use_dart, postgres=use_postgres
+    )
     plain_install = _skylos_install_command(skylos_version, dart=False)
     return f"""
   pr-policy:
@@ -790,6 +809,7 @@ def generate_workflow(
     use_risk_review: bool = False,
     use_pr_upload: bool = True,
     use_dart: bool = True,
+    use_postgres: bool = False,
 ) -> str:
     """
     Generate the GitHub Actions workflow YAML for Skylos scans.
@@ -804,7 +824,8 @@ def generate_workflow(
     scans the pull request head as data, and only the jobs that never check
     out pull request files get id-token: write. With use_dart, the jobs that
     scan install the skylos[dart] extra, which builds the Dart parser with a
-    C compiler; leave it off for repositories without Dart files.
+    C compiler; leave it off for repositories without Dart files. SQL scan
+    jobs use the postgres extra when use_postgres is enabled.
 
     Calls: skylos/cicd/workflow.py _build_trigger_block;
         skylos/cicd/workflow.py _skylos_install_command;
@@ -850,9 +871,11 @@ def generate_workflow(
         merge_queue=merge_queue,
         pr_upload=pr_upload_jobs,
     )
-    install_command = _skylos_install_command(skylos_version, dart=use_dart)
+    install_command = _skylos_install_command(
+        skylos_version, dart=use_dart, postgres=use_postgres
+    )
     gate_install_command = _skylos_install_command(
-        skylos_version, dart=use_dart, llm=use_llm
+        skylos_version, dart=use_dart, llm=use_llm, postgres=use_postgres
     )
     scan_target = _shell_path(scan_path)
     analysis_flags = " ".join(
@@ -1006,8 +1029,16 @@ def generate_workflow(
         else ""
     )
     gate_advisory_flag = " --advisory" if advisory_gate else ""
+    policy_outputs = ""
+    policy_step_id = ""
+    policy_output_env = []
+    if advisory_gate:
+        policy_outputs = "\n    outputs:\n      policy_result: ${{ steps.policy.outputs.policy_result }}"
+        policy_step_id = "\n        id: policy"
+        policy_output_env = ['          export SKYLOS_GATE_OUTPUT="$GITHUB_OUTPUT"']
     gate_run = "\n".join(
         [
+            *policy_output_env,
             *base_select,
             '          if [ -n "$pr_base_ref" ]; then',
             f'            skylos cicd gate {scan_target} --input skylos-results.json --diff-base "$pr_base_ref" --summary{gate_advisory_flag}',
@@ -1050,7 +1081,7 @@ permissions:
   contents: read
 
 jobs:
-  skylos:{gate_condition}
+  skylos:{gate_condition}{policy_outputs}
     name: {GATE_JOB_NAME}
     runs-on: ubuntu-latest
     timeout-minutes: 15{skylos_environment}
@@ -1075,7 +1106,7 @@ jobs:
         run: |
 {analysis_run}{merge_group_step_env}
 {llm_step}{defend_step}
-{answers_save_step}      - name: Quality Gate
+{answers_save_step}      - name: Quality Gate{policy_step_id}
         if: always()
         run: |
 {gate_run}{merge_group_step_env}
@@ -1120,9 +1151,12 @@ jobs:
             needs.append("risk-review")
         workflow += _build_summary_job(
             python_version=python_version,
-            install_command=_skylos_install_command(skylos_version, dart=False),
+            install_command=_skylos_install_command(
+                skylos_version, dart=False, postgres=use_postgres
+            ),
             scan_target=scan_target,
             needs=needs,
+            advisory_gate=advisory_gate,
             use_llm=use_llm,
             use_defend=use_defend,
             done_job=done_job,
@@ -1147,6 +1181,7 @@ jobs:
             analysis_flags=analysis_flags + upgrade_flag,
             project_root=project_root,
             use_dart=use_dart,
+            use_postgres=use_postgres,
         )
 
     if use_claude_security:

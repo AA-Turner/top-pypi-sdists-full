@@ -1,0 +1,5 @@
+# See: https://unref.readthedocs.io/en/latest/configuration/
+# As with ruff, the paths are relative to the current directory, which is the root of the repository.
+
+# The test cases are small projects that are unused on purpose.
+exclude = ["tests/cases"]

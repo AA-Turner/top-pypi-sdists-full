@@ -15,7 +15,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from ..run.run import Run
 from probe.sdk.artifact.record_formats.lines import _LINE_SUFFIXES, preview_sample
 from probe.sdk.catalog.hosting import MANIFEST_SECONDS, host
-from probe.sdk.catalog.identity import Prepared, registration_body, run_file_spec, to_display_path
+from probe.sdk.catalog.identity import Prepared, get_dataset_display_meta, registration_body, run_file_spec, to_display_path
 from probe.sdk.catalog.catalog import _send
 from probe.sdk.catalog.refs import DatasetRef, check_name, composition_parts, is_moving_ref
 from probe.sdk.catalog.server import (
@@ -106,6 +106,7 @@ def log_dataset(
     composition: Mapping[Any, Any] | None = None,
     preview: bool = True,
     description: str | None = None,
+    display_name: str | None = None,
     wait: float = REGISTER_WAIT_SECONDS,
 ) -> DatasetRef:
     """`Run.log_dataset`; see the module docstring. Never raises."""
@@ -115,7 +116,7 @@ def log_dataset(
         _log_dataset(
             run, out, path_or_uri, name, register=register, publish=publish, upload=upload, sources=sources,
             note=note, stats=stats, hash_mode=hash, composition=composition, preview=preview,
-            description=description, wait=wait, what=what,
+            description=description, display_name=display_name, wait=wait, what=what,
         )
     except Exception as exc:  # noqa: BLE001 - never into the job
         _warn_failure(exc, what)
@@ -139,11 +140,13 @@ def _log_dataset(
     composition: Mapping[Any, Any] | None,
     preview: bool,
     description: str | None,
+    display_name: str | None,
     wait: float,
     what: str,
 ) -> None:
     client = run._client
     check_name(name)
+    label = display_name if display_name is not None else name
     parts = composition_parts(composition) if composition else None
     # A registration naming a moving ref is never queued: a replay would resolve it later (D17).
     sources = list(sources or ())
@@ -163,7 +166,7 @@ def _log_dataset(
         inputs.charge_run_hash(run.id, before - budget[0])
     out.content_hash, out.identity = prepared.content_hash, prepared.identity
     common = dict(note=note, stats=stats, sources=sources, publish=publish, description=description,
-                  composition=parts)
+                  composition=parts, display_name=display_name)
     if upload:
         host(client, name, prepared, say=lambda line: _say(f"probe: {what}: {line}"))
         # The run produced this version: the server records it as the step.
@@ -174,7 +177,7 @@ def _log_dataset(
         return
     queued = prepared.manifest is not None and not _ship_manifest(client, prepared)
     if not register:
-        row = _record_run_file(run, name, prepared)
+        row = _record_run_file(run, name, prepared, display_name=label)
         if row and row.get("id"):
             out.artifact_id = str(row["id"])
             out.ref = f"artifact:{row['id']}"
@@ -182,7 +185,9 @@ def _log_dataset(
                 upload_preview(_run_sender(run), prepared, out.artifact_id)
         out._done.set()
         return
-    body = registration_body(name, run_file=run_file_spec(run.id, name, prepared), **common)
+    body = registration_body(
+        name, run_file=run_file_spec(run.id, name, prepared, display_name=label), **common
+    )
     if queued:
         if not queue:
             out.pending = False
@@ -239,7 +244,7 @@ def _queue_registration(client: "Client", body: dict, out: DatasetRef, *, what: 
     )
 
 
-def _record_run_file(run: "Run", name: str, prepared: Prepared) -> dict | None:
+def _record_run_file(run: "Run", name: str, prepared: Prepared, *, display_name: str) -> dict | None:
     """`register=False`: the run's dataset file alone, as a reference row (the manifest names its files)."""
     from ..artifact.kinds import ArtifactKind
 
@@ -250,7 +255,7 @@ def _record_run_file(run: "Run", name: str, prepared: Prepared) -> dict | None:
         "content_hash": prepared.content_hash,
         "size_bytes": prepared.size_bytes,
         "is_reference": True,
-        "meta": dict(prepared.meta),
+        "meta": get_dataset_display_meta(prepared, display_name),
     }
     return _send(run._client, f"/v1/runs/{run.id}/artifacts", body, what=f"log_dataset({name!r}, register=False)")
 

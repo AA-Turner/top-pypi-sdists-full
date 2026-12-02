@@ -1,0 +1,6 @@
+id: cell-marker
+language: python
+rule:
+  kind: comment
+  regex: '^#\s*(%%|<codecell>|In\[[0-9 ]*\]:?)'
+  inside: { kind: module }

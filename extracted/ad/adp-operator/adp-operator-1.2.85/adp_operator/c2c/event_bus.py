@@ -1,0 +1,253 @@
+from __future__ import annotations
+
+import logging
+import queue
+import threading
+import time
+import uuid
+from typing import Callable
+
+from adp_operator.c2c.peer_registry import PeerRegistry
+from adp_operator.c2c.protocol import read_json_response, send_json
+from adp_operator.c2c.state import RuntimeState
+
+
+EVENT_TTL_SECONDS = 60
+NODE_STARTUP_GRACE = 10
+LIVENESS_EVENTS = {"node_suspect"}
+
+
+class EventTracker:
+    def __init__(self) -> None:
+        self._seen: dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def seen_or_add(self, event_id: str, expires_at: float) -> bool:
+        now = time.time()
+        with self._lock:
+            self._seen = {
+                key: expiry for key, expiry in self._seen.items() if expiry > now
+            }
+            if event_id in self._seen:
+                return True
+            self._seen[event_id] = expires_at
+            return False
+
+
+class EventBus:
+    def __init__(
+        self,
+        node_id: str,
+        registry: PeerRegistry,
+        identity_state: RuntimeState | None = None,
+    ) -> None:
+        self.node_id = node_id
+        self.registry = registry
+        self.identity_state = identity_state
+        self.tracker = EventTracker()
+        self.listeners: list[Callable[[dict], None]] = []
+        self.queue: queue.Queue[dict | None] = queue.Queue()
+        self._stop_lock = threading.Lock()
+        self._stopped = False
+        self.worker = threading.Thread(
+            target=self._run,
+            name=f"c2c-{node_id}-events",
+            daemon=True,
+        )
+        self.worker.start()
+
+    def add_listener(self, listener: Callable[[dict], None]) -> None:
+        self.listeners.append(listener)
+
+    def remove_listener(self, listener: Callable[[dict], None]) -> None:
+        if listener in self.listeners:
+            self.listeners.remove(listener)
+
+    def publish(
+        self,
+        event: dict,
+        target_instance_ids: list[str] | None = None,
+        relay: bool = True,
+    ) -> None:
+        if not isinstance(event, dict):
+            raise TypeError("事件必须是对象")
+        event_type = event.get("type")
+        if not isinstance(event_type, str) or not event_type:
+            raise ValueError("事件 type 必须是非空字符串")
+        now = time.time()
+        if self.identity_state is None:
+            node_id = self.node_id
+            instance_id = None
+        else:
+            node_id, instance_id = self.identity_state.identity()
+        event = dict(event)
+        event.setdefault("node_id", node_id)
+        operator_class = (
+            self.identity_state.operator_class
+            if self.identity_state is not None
+            else None
+        )
+        if operator_class is not None:
+            event.setdefault("operator_name", operator_class.__name__)
+            if operator_class.__bases__:
+                event.setdefault("operator_base", operator_class.__bases__[0].__name__)
+        if instance_id is not None:
+            event.setdefault("instance_id", instance_id)
+        envelope = {
+            "type": "event",
+            "event_id": uuid.uuid4().hex,
+            "node_id": node_id,
+            "sender_node_id": node_id,
+            "created_at": now,
+            "expires_at": now + EVENT_TTL_SECONDS,
+            "event": event,
+        }
+        if (
+            event_type in {"node_online", "node_offline"}
+            and isinstance(event.get("instance_id"), str)
+            and isinstance(event.get("generation"), int)
+        ):
+            envelope["dedupe_key"] = ":".join((
+                event_type,
+                event["instance_id"],
+                str(event["generation"]),
+            ))
+        if target_instance_ids is not None:
+            if not all(
+                isinstance(target, str) and target
+                for target in target_instance_ids
+            ):
+                raise ValueError("事件目标 instance_id 必须是非空字符串")
+            envelope["target_instance_ids"] = sorted(set(target_instance_ids))
+        if event.get("scope") == "local_network":
+            if target_instance_ids is None:
+                raise ValueError("本地控制事件必须提供明确的 target_instance_ids")
+            relay = False
+        if not relay:
+            envelope["relay"] = False
+        self.tracker.seen_or_add(envelope["event_id"], envelope["expires_at"])
+        dedupe_key = envelope.get("dedupe_key")
+        if isinstance(dedupe_key, str):
+            self.tracker.seen_or_add(dedupe_key, envelope["expires_at"])
+        self.queue.put(envelope)
+
+    def receive(self, envelope: dict) -> str:
+        event_id = envelope.get("event_id")
+        expires_at = envelope.get("expires_at")
+        if not isinstance(event_id, str) or not isinstance(expires_at, (int, float)):
+            raise ValueError("event_id 和 expires_at 无效")
+        event = envelope.get("event")
+        if not isinstance(event, dict):
+            raise TypeError("event 必须是对象")
+        event_type = event.get("type")
+        if not isinstance(event_type, str) or not event_type:
+            raise ValueError("event.type 必须是非空字符串")
+        if event.get("scope") == "local_network" and (
+            not isinstance(envelope.get("target_instance_ids"), list)
+            or envelope.get("relay") is not False
+        ):
+            # 滚动更新期间可能仍收到旧节点生成的无边界本地事件。接收端
+            # 必须就地丢弃并正常 ACK，不能抛错断链后引发目录和观察关系抖动。
+            return "ignored"
+        if expires_at <= time.time():
+            return "expired"
+        if self.tracker.seen_or_add(event_id, expires_at):
+            return "duplicate"
+        dedupe_key = envelope.get("dedupe_key")
+        if isinstance(dedupe_key, str) and self.tracker.seen_or_add(
+            dedupe_key, expires_at
+        ):
+            return "duplicate"
+        received = dict(envelope)
+        if received.get("relay") is False:
+            received["_received"] = True
+        self.queue.put(received)
+        return "accepted"
+
+    def stop(self) -> None:
+        with self._stop_lock:
+            if self._stopped:
+                return
+            self._stopped = True
+            self.queue.put(None)
+        if self.worker is not threading.current_thread():
+            self.worker.join()
+
+    def _run(self) -> None:
+        while True:
+            envelope = self.queue.get()
+            try:
+                if envelope is None:
+                    return
+                for listener in tuple(self.listeners):
+                    try:
+                        listener(envelope)
+                    except Exception:
+                        logging.exception("[事件] 监听器处理失败")
+                self._forward(envelope)
+            except Exception:
+                logging.exception("[事件] 处理失败")
+            finally:
+                self.queue.task_done()
+
+    def _forward(self, envelope: dict) -> None:
+        node_id = self.identity_state.identity()[0] if self.identity_state else self.node_id
+        sender_node_id = envelope.get("sender_node_id")
+        if envelope.get("relay") is False and envelope.get("_received") is True:
+            return
+        forwarded = {**envelope, "sender_node_id": node_id}
+        event = envelope.get("event") or {}
+        local_only = event.get("scope") == "local_network"
+        liveness_event = event.get("type") in LIVENESS_EVENTS
+        target_instance_ids = envelope.get("target_instance_ids")
+        targets = (
+            set(target_instance_ids)
+            if isinstance(target_instance_ids, list)
+            else None
+        )
+        ready_before = time.time() - NODE_STARTUP_GRACE
+        for peer_id, peer in self.registry.event_peers().items():
+            if peer_id in (node_id, sender_node_id):
+                continue
+            if targets is not None and peer.get("instance_id") not in targets:
+                continue
+            if local_only and (peer.get("reverse") or peer.get("bridge_gateway")):
+                # 存活观察只属于当前物理网段，绝不穿过 Bridge 反向隧道。
+                continue
+            if (
+                liveness_event
+                and isinstance(peer.get("started_at"), (int, float))
+                and peer["started_at"] > ready_before
+            ):
+                # 新节点完成上线广播后仍可能正在初始化，不发送检测事件。
+                continue
+            try:
+                with self.registry.open_event_connection(
+                    peer_id, timeout=2
+                ) as connection:
+                    connection.settimeout(2)
+                    send_json(connection, forwarded)
+                    response = read_json_response(connection, limit=4096)
+                if response.get("type") != "event_ack":
+                    raise ValueError("事件确认无效")
+            except (ConnectionError, OSError, TimeoutError) as error:
+                # 直连实体节点是否下线只能由观察者共识决定。EventBus 的
+                # 单次请求失败只足以淘汰间接/虚拟链路，不能越权删除父层节点。
+                removable_route = bool(
+                    peer.get("via")
+                    or peer.get("reverse")
+                    or peer.get("bridge_gateway")
+                    or peer.get("scope") in {"virtual_node", "remote_service"}
+                )
+                removed = (
+                    self.registry.discard_if_unchanged(peer_id, peer)
+                    if removable_route else False
+                )
+                logging.warning(
+                    "[事件] 发送到 %s 失败%s: %s",
+                    peer_id,
+                    "，已移除失效节点" if removed else "",
+                    error,
+                )
+            except Exception as error:
+                logging.warning("[事件] 发送到 %s 失败: %s", peer_id, error)

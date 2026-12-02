@@ -3,8 +3,7 @@
 
 """Page UIs: a deck and a sheet an agent builds in the conversation with frontend tools.
 
-The user, 18 November 2026: "add to the marketer the frontend tools to create slides; add to the
-accountant the frontend tools to create spreadsheets". A page UI (``ui/page-deck.yaml``,
+The Marketer builds slides and the Accountant spreadsheets. A page UI (``ui/page-deck.yaml``,
 ``ui/page-sheet.yaml``) is the plugin that hands the chat's agent the frontend tool set of its own
 id (``frontend-tools/<id>.yaml``), bound to what it keeps in the page for the conversation, and
 draws the calls. An agent names the two together, and so does its public demo.
@@ -52,7 +51,7 @@ PAGE_UIS = {
             "sheetInsertChart",
         ],
     ),
-    # The Functional Analyst's canvas and diagrams (the user, 19 November 2026): the tools of
+    # The Functional Analyst's canvas and diagrams: the tools of
     # @datalayer/reactor-excalidraw and @datalayer/reactor-mermaid, run in the page.
     "page-excalidraw": (
         "functional-analyst",
@@ -86,7 +85,12 @@ PAGE_UIS = {
     "page-react-flow": (
         "functional-analyst",
         "functional-analyst-anonymous-shared",
-        ["reactFlowListShapes", "reactFlowInsertShape", "reactFlowLinkShapes", "reactFlowMoveShape"],
+        [
+            "reactFlowListShapes",
+            "reactFlowInsertShape",
+            "reactFlowLinkShapes",
+            "reactFlowMoveShape",
+        ],
     ),
 }
 
@@ -100,7 +104,7 @@ def test_a_page_ui_is_a_ui_and_a_frontend_tool_set_of_one_id():
     assert sorted(i for i in ui.UI_CATALOGUE if ui.hands_frontend_tools(i)) == sorted(
         [*PAGE_UIS, "notices", "side-panels"]
         + ["page-document", "public-library", "spaces"]
-        # The Belgian Federal Assistant's organizations, company picker and services (29 November 2026).
+        # The Belgian Federal Assistant's organizations, company picker and services.
         + ["belgian-federal"]
     )
     # A UI that draws a backend tool's card hands no tool; an id that is no id reads no file.
@@ -113,10 +117,14 @@ def test_a_page_ui_is_a_ui_and_a_frontend_tool_set_of_one_id():
 def test_a_page_ui_goes_in_the_conversation_and_hands_its_tools_with_the_chats_extras(ui_id):
     spec = ui.UI_CATALOGUE[ui_id]
     assert spec.plugin == f"@datalayer/agent-plugin-{ui_id}"
-    # In the conversation by default; in a side panel where an agent places it (18 November 2026).
+    # In the conversation by default; in a side panel where an agent places it.
     assert [p.value for p in spec.placements] == ["message", "right", "left"]
     assert spec.header is None
-    assert sorted(spec.contributions.points) == ["agent.chat.extras", "reactor.ui.renderer", "reactor.ui.toolBinding"]
+    assert sorted(spec.contributions.points) == [
+        "agent.chat.extras",
+        "reactor.ui.renderer",
+        "reactor.ui.toolBinding",
+    ]
 
 
 @pytest.mark.parametrize("ui_id", sorted(PAGE_UIS))
@@ -126,7 +134,17 @@ def test_a_page_tool_set_names_its_tools_and_nothing_else(ui_id):
     assert tools["toolset"] == PAGE_UIS[ui_id][2]
     assert "page" in tools["tags"] and "frontend" in tools["tags"]
     # The handlers are the page's: a set carries no code, no address and no schema of its own.
-    assert set(tools) == {"id", "version", "name", "description", "tags", "enabled", "toolset", "icon", "emoji"}
+    assert set(tools) == {
+        "id",
+        "version",
+        "name",
+        "description",
+        "tags",
+        "enabled",
+        "toolset",
+        "icon",
+        "emoji",
+    }
 
 
 @pytest.mark.parametrize("ui_id", sorted(PAGE_UIS))
@@ -157,17 +175,22 @@ def test_the_agent_names_the_set_and_the_ui_together_and_is_told_when_to_use_the
 def test_only_the_agents_that_name_a_page_ui_name_its_set():
     for path in sorted((ROOT / "agents").glob("*.yaml")):
         agent = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if agent.get("extends"):
+            # Its sets are those of the agent it extends: its UI plugins are said over them.
+            continue
         sets = {str(each).split(":")[0] for each in agent.get("frontend_tools") or []}
         plugins = {each["plugin"] for each in agent.get("ui") or [] if isinstance(each, dict)}
         for ui_id in PAGE_UIS:
-            assert (ui_id in sets) == (ui_id in plugins), f"{path.stem}: {ui_id} is named on one side only"
+            assert (ui_id in sets) == (ui_id in plugins), (
+                f"{path.stem}: {ui_id} is named on one side only"
+            )
 
 
 @pytest.mark.parametrize("ui_id", sorted(PAGE_UIS))
 def test_the_public_demo_has_it_and_builds_from_its_example_only(ui_id):
     agent_id, demo_id, tools = PAGE_UIS[ui_id]
-    demo = raw("apps", demo_id)
-    assert demo["agent"].split(":")[0] == agent_id
+    demo = raw("agents", demo_id)
+    assert demo["extends"].split(":")[0] == agent_id
     expected = {"plugin": ui_id, "placement": "right"}
     if ui_id in ("page-deck", "page-excalidraw", "page-mermaid", "page-react-flow"):
         expected["tab"] = {
@@ -177,7 +200,7 @@ def test_the_public_demo_has_it_and_builds_from_its_example_only(ui_id):
             "page-react-flow": "React Flow",
         }[ui_id]
     assert expected in demo["ui"]
-    said = " ".join(demo["instructions"].split())
+    said = " ".join(demo["system_prompt_append"].split())
     for tool in tools:
         if tool != "deckSetTitle":
             assert tool in said, f"{demo_id} does not name {tool}"
@@ -191,7 +214,10 @@ def test_the_public_demo_has_it_and_builds_from_its_example_only(ui_id):
 
 
 def test_the_accountant_reads_before_it_writes_over_the_persons_cells():
-    for spec in (raw("agents", "accountant")["system_prompt"], raw("apps", "accountant-anonymous-shared")["instructions"]):
+    for spec in (
+        raw("agents", "accountant")["system_prompt"],
+        raw("agents", "accountant-anonymous-shared")["system_prompt_append"],
+    ):
         said = " ".join(spec.split())
         assert "sheetReadRange before" in said
         assert "=SUM(" in said
@@ -200,7 +226,7 @@ def test_the_accountant_reads_before_it_writes_over_the_persons_cells():
 def test_the_marketer_lays_a_deck_out_in_one_or_two_calls():
     # One call a slide took a run a slide, and a message takes ten runs of page tools at most.
     agent = " ".join(raw("agents", "marketer")["system_prompt"].split())
-    demo = " ".join(raw("apps", "marketer-anonymous-shared")["instructions"].split())
+    demo = " ".join(raw("agents", "marketer-anonymous-shared")["system_prompt_append"].split())
     assert "in one or two deckAddSlides calls" in agent
     assert "in one deckAddSlides call" in demo
     for said in (agent, demo):
@@ -232,17 +258,17 @@ def test_the_analysts_suggestions_name_the_surface_and_the_deliverable():
 #: Every agent and demo that builds a sheet, with the title bar's tool it sets beside it.
 SHEET_BUILDERS = {
     ("agents", "accountant"): "setBooksHeader",
-    ("apps", "accountant-anonymous-shared"): "setBooksHeader",
+    ("agents", "accountant-anonymous-shared"): "setBooksHeader",
     ("agents", "data-analyst"): "notebookSetHeader",
-    ("apps", "data-analyst-anonymous-shared"): "notebookSetHeader",
+    ("agents", "data-analyst-anonymous-shared"): "notebookSetHeader",
     ("agents", "steward-aws"): "setAwsHeader",
-    ("apps", "aws-steward-anonymous-shared"): "setAwsHeader",
+    ("agents", "aws-steward-anonymous-shared"): "setAwsHeader",
 }
 
 
 def test_every_sheet_builder_is_listed():
     found = set()
-    for folder in ("agents", "apps"):
+    for folder in ("agents",):
         for path in sorted((ROOT / folder).glob("*.yaml")):
             spec = yaml.safe_load(path.read_text(encoding="utf-8"))
             plugins = {each["plugin"] for each in spec.get("ui") or [] if isinstance(each, dict)}
@@ -253,15 +279,17 @@ def test_every_sheet_builder_is_listed():
 
 @pytest.mark.parametrize("where", sorted(SHEET_BUILDERS), ids=lambda where: where[1])
 def test_a_sheet_is_built_a_step_a_response(where):
-    # The user, 19 November 2026: on the anonymous shared runtime the Accountant's demo made one page call
-    # a response (the sheet, a range, a format, the panel, the header) and one sheet took more
-    # rounds than a message has. A step's calls go together in one response; edits stay single.
+    # A step's calls go together in one response, so that one sheet takes fewer rounds than a
+    # message has; edits stay single.
     folder, name = where
     spec = raw(folder, name)
-    said = " ".join((spec.get("system_prompt") or spec["instructions"]).split())
+    said = " ".join((spec.get("system_prompt") or spec["system_prompt_append"]).split())
     header = SHEET_BUILDERS[where]
     assert "Build the sheet in as few responses as you can" in said, name
     assert "making all the calls of a step together in one response" in said, name
     assert "sheetCreate and sheetWriteRange in one response" in said, name
-    assert f"then sheetFormatRange, sidePanelOpen if the panel is closed, and {header} in the next" in said, name
+    assert (
+        f"then sheetFormatRange, sidePanelOpen if the panel is closed, and {header} in the next"
+        in said
+    ), name
     assert "Keep single calls for later edits" in said, name

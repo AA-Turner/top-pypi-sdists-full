@@ -5,7 +5,7 @@ from typing import Any
 
 
 #: Keys by which a view row NAMES another entity: its own id, an edge's two
-#: ends, and the run a file or trial belongs to. A row naming a project,
+#: ends, and the run a file belongs to. A row naming a project,
 #: experiment or run the caller's session created is that session's work (or
 #: attached to it) and leaves the view.
 _SESSION_WORK_REF_KEYS = ("id", "source_id", "target_id", "run_id")

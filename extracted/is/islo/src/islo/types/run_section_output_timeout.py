@@ -2,4 +2,4 @@
 
 import typing
 
-RunSectionOutputTimeout = typing.Union[str, int]
+RunSectionOutputTimeout = typing.Union[int, str]

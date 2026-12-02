@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: repo-standards
-Version: 8.22.2
+Version: 8.23.0
 Summary: Deterministic pull-request sizing and reviewed repository policy
 Keywords: architecture,github-actions,lint,openapi,repository
 Author: sarj-ai
@@ -18,10 +18,10 @@ Requires-Dist: pyyaml>=6.0.4,<7
 Requires-Dist: pydantic>=2.14.4,<3
 Requires-Dist: typer>=0.29.3,<1
 Requires-Python: >=3.14, <3.16
-Project-URL: Homepage, https://engineering.sarj.ai/projects/repo-standards/
+Project-URL: Homepage, https://sarj.ai/engineering/projects/repo-standards/
 Project-URL: Repository, https://github.com/sarj-ai/repo-standards
 Project-URL: Issues, https://github.com/sarj-ai/repo-standards/issues
-Project-URL: Documentation, https://engineering.sarj.ai/projects/repo-standards/
+Project-URL: Documentation, https://sarj.ai/engineering/projects/repo-standards/
 Description-Content-Type: text/markdown
 
 # repo-standards
@@ -80,5 +80,5 @@ publication or GitHub Release from the same verified source revision.
 ## GitHub Action
 
 ```yaml
-- uses: sarj-ai/repo-standards@7fe36ad4df02581cd1c4602cea98a1b153d2bf0e # v8.22.2
+- uses: sarj-ai/repo-standards@f8517917b28b76f6a68412a960a0763298300301 # v8.23.0
 ```

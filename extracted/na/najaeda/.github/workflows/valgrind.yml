@@ -1,0 +1,152 @@
+name: valgrind
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+env:
+  # Customize the CMake build type here (Release, Debug, RelWithDebInfo, etc.)
+  BUILD_TYPE: Debug
+
+jobs:
+  build:
+    # The CMake configure and build commands are platform agnostic and should work equally
+    # well on Windows or Mac.  You can convert this to a matrix build if you need
+    # cross-platform coverage.
+    # See: https://docs.github.com/en/free-pro-team@latest/actions/learn-github-actions/managing-complex-workflows#using-a-build-matrix
+    runs-on: ubuntu-22.04
+
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+        submodules: true
+    - name: Install boost & capnproto & valgrind
+      # install dependencies
+      run: |
+            sudo apt-get update
+            sudo apt-get -yq install libboost-dev libfl-dev capnproto libcapnp-dev valgrind libtbb-dev iverilog
+
+    - name: Configure CMake
+      # Configure CMake in a 'build' subdirectory. `CMAKE_BUILD_TYPE` is only required if you are using a single-configuration generator such as make.
+      # See https://cmake.org/cmake/help/latest/variable/CMAKE_BUILD_TYPE.html?highlight=cmake_build_type
+      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DLONG_TESTS=ON
+
+    - name: Build
+      # Build your program with the given configuration
+      run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --parallel $(nproc)
+
+    - name: TestNajaCore
+      working-directory: ${{github.workspace}}/build/test/core
+      run: valgrind --error-exitcode=1 --show-leak-kinds=all --leak-check=full --errors-for-leak-kinds=all ./najaCoreTests
+
+    - name: TestSNLKernel
+      working-directory: ${{github.workspace}}/build/test/nl/snl/kernel
+      run: valgrind --error-exitcode=1 --show-leak-kinds=all --leak-check=full --errors-for-leak-kinds=all ./snlTests
+
+    - name: TestDecoratorsTest
+      working-directory: ${{github.workspace}}/build/test/nl/snl/decorators
+      run: valgrind --error-exitcode=1 --show-leak-kinds=all --leak-check=full --errors-for-leak-kinds=all ./snlDecoratorsTests
+
+    - name: TestSNLKernelWithPyLoader
+      working-directory: ${{github.workspace}}/build/test/nl/snl/kernel
+      env:
+        PYTHONPATH: ${{env.PYTHONPATH}}:${{github.workspace}}/build/src/nl/python/naja_wrapping
+        PYTHONMALLOC: malloc
+      run: valgrind --error-exitcode=1 --show-leak-kinds=definite --leak-check=full --errors-for-leak-kinds=definite ./snlTestsWithPyLoader
+
+    - name: TestTGraph
+      working-directory: ${{github.workspace}}/build/test/tgraph
+      run: valgrind --error-exitcode=1 --show-leak-kinds=all --leak-check=full --errors-for-leak-kinds=all ./tgraphTests
+
+    - name: TestSNLDump
+      working-directory: ${{github.workspace}}/build/test/nl/snl/serialization/capnp
+      # The full audit matrix and combined artifact fixture remain in normal CTest.
+      run: >-
+        valgrind --error-exitcode=1 --show-leak-kinds=all --leak-check=full --errors-for-leak-kinds=all
+        ./snlCapnPTests
+        --gtest_filter='*-CanonicalFamilies/SNLCapnPPrimitiveAuditTest.*:SNLCapnPPrimitiveIdentityTest.AllFamiliesArtifacts'
+
+    - name: TestSNLDumpPrimitiveAudit
+      working-directory: ${{github.workspace}}/build/test/nl/snl/serialization/capnp
+      shell: bash
+      run: |
+        # Each family at width 1, including reset/initialization variants, both
+        # parameter modes, and wide shift counts/vector addresses. Keep selected
+        # width-65 cases for multiword boundaries without the full wide matrix.
+        cases=(
+          assign fa mux1 latch1 'dff*1' multiply1 add1 subtract1 '*divmod1'
+          and1 nand1 or1 nor1 xor1 xnor1 buf1 not1
+          'shift1c*m*' 'vector_update1a*s*' 'vector_select1a*s*'
+          table1 'memory1r*' rom1 masked1
+          mux65 dff65 shift65c80m2 vector_update65a80s1 vector_select65a80s1
+        )
+        filters=()
+        for primitive in "${cases[@]}"; do
+          filters+=("CanonicalFamilies/SNLCapnPPrimitiveAuditTest.*RoundTrip/${primitive}")
+        done
+        # One wide RAM case retains full memory-port allocation/reload coverage.
+        filters+=("CanonicalFamilies/SNLCapnPPrimitiveAuditTest.InheritedRoundTrip/memory65r0")
+        printf -v filter '%s:' "${filters[@]}"
+        valgrind --error-exitcode=1 --show-leak-kinds=all --leak-check=full --errors-for-leak-kinds=all \
+          ./snlCapnPTests --gtest_filter="${filter%:}"
+
+    - name: TestSNLNetlists
+      working-directory: ${{github.workspace}}/build/test/nl/netlists
+      run: valgrind --error-exitcode=1 --show-leak-kinds=all --leak-check=full --errors-for-leak-kinds=all ./snlNetlistTests
+
+    - name: TestSNLVRLConstructor
+      working-directory: ${{github.workspace}}/build/test/nl/formats/verilog/frontend
+      env:
+        PYTHONPATH: ${{env.PYTHONPATH}}:${{github.workspace}}/build/src/nl/python/nl_wrapping
+        PYTHONMALLOC: malloc
+      run: valgrind --error-exitcode=1 --show-leak-kinds=definite --leak-check=full --errors-for-leak-kinds=definite ./snlVRLConstructorTests
+
+    - name: TestLiberty
+      working-directory: ${{github.workspace}}/build/test/nl/formats/liberty
+      run: valgrind --error-exitcode=1 --show-leak-kinds=all --leak-check=full --errors-for-leak-kinds=all ./snl_liberty_tests
+
+    - name: TestSNLVRLDumper
+      working-directory: ${{github.workspace}}/build/test/nl/formats/verilog/backend
+      run: valgrind --error-exitcode=1 --show-leak-kinds=all --leak-check=full --errors-for-leak-kinds=all ./snlVRLDumperTests
+
+    - name: TestSNLPyLoader
+      working-directory: ${{github.workspace}}/build/test/nl/python/pyloader
+      env:
+        PYTHONPATH: ${{env.PYTHONPATH}}:${{github.workspace}}/build/src/nl/python/naja_wrapping
+        PYTHONMALLOC: malloc
+      run: valgrind --error-exitcode=1 --show-leak-kinds=definite --leak-check=full --errors-for-leak-kinds=definite ./snlPyLoaderTests --gtest_filter=-"*testFaultyPythonScript*"
+
+    - name: TestSNLVisualsTest
+      working-directory: ${{github.workspace}}/build/test/nl/visual
+      run: valgrind --error-exitcode=1 ./snl_visual_tests
+      #run: valgrind --error-exitcode=1 --show-leak-kinds=all --leak-check=full --errors-for-leak-kinds=all ./snl_visual_tests
+
+    - name: TestDNL
+      working-directory: ${{github.workspace}}/build/test/dnl
+      run: valgrind --error-exitcode=1 ./dnlTests
+      #run: valgrind --error-exitcode=1 --show-leak-kinds=all --leak-check=full --errors-for-leak-kinds=all ./dnlTests
+
+    - name: TestDLE
+      working-directory: ${{github.workspace}}/build/test/logic_opt
+      run: valgrind --error-exitcode=1 ./loadlessLogicRemoverTests
+      #run: valgrind --error-exitcode=1 --show-leak-kinds=all --leak-check=full --errors-for-leak-kinds=all ./loadlessLogicRemoverTests
+
+    - name: TestConstantPropagation
+      working-directory: ${{github.workspace}}/build/test/logic_opt
+      run: valgrind --error-exitcode=1 --show-leak-kinds=all --leak-check=full --errors-for-leak-kinds=all ./constantPropagationTests
+
+    #- name: TestReductionOpt
+    #  working-directory: ${{github.workspace}}/build/test/logic_opt
+    #  env:
+    #    PYTHONPATH: ${{env.PYTHONPATH}}:${{github.workspace}}/build/src/snl/python/nl_wrapping
+    #    PYTHONMALLOC: malloc
+    #  run: valgrind --error-exitcode=1 --show-leak-kinds=all --leak-check=full --errors-for-leak-kinds=all ./reductionOptTests
+    #  #run: valgrind --error-exitcode=1 ./reductionOptTests
+
+    - name: TestBNE
+      working-directory: ${{github.workspace}}/build/test/bne
+      run: valgrind --error-exitcode=1 ./bneTests
+      #run: valgrind --error-exitcode=1 --show-leak-kinds=all --leak-check=full --errors-for-leak-kinds=all ./bneTests

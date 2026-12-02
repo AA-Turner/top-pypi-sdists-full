@@ -27,13 +27,12 @@ from pygls.io_ import run_async, run_websocket
 from pygls.protocol import JsonRPCProtocol, default_converter
 
 if typing.TYPE_CHECKING:
-    from typing import Any
-    from typing import Callable
-    from typing import List
-    from typing import Optional
-    from typing import Type
+    from collections.abc import Callable
+    from typing import Any, TypeVar
 
     from cattrs import Converter
+
+    F = TypeVar("F", bound=Callable)
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +42,7 @@ class JsonRPCClient:
 
     def __init__(
         self,
-        protocol_cls: Type[JsonRPCProtocol] = JsonRPCProtocol,
+        protocol_cls: type[JsonRPCProtocol] = JsonRPCProtocol,
         converter_factory: Callable[[], Converter] = default_converter,
     ):
         # Strictly speaking, `JsonRPCProtocol` wants a `JsonRPCServer`, not a
@@ -51,9 +50,9 @@ class JsonRPCClient:
         # is that this client will mostly be used in testing contexts.
         self.protocol = protocol_cls(self, converter_factory())  # type: ignore
 
-        self._server: Optional[asyncio.subprocess.Process] = None
+        self._server: asyncio.subprocess.Process | None = None
         self._stop_event = Event()
-        self._async_tasks: List[asyncio.Task[Any]] = []
+        self._async_tasks: list[asyncio.Task[Any]] = []
 
     @property
     def stopped(self) -> bool:
@@ -63,8 +62,8 @@ class JsonRPCClient:
     def feature(
         self,
         feature_name: str,
-        options: Optional[Any] = None,
-    ):
+        options: Any | None = None,
+    ) -> Callable[[F], F]:
         """Decorator used to register LSP features.
 
         Example
@@ -176,7 +175,7 @@ class JsonRPCClient:
         logger.debug(reason)
 
         # Cancel any pending requests
-        for id_, fut in self.protocol._request_futures.items():
+        for id_, fut in list(self.protocol._request_futures.items()):
             if not fut.done():
                 fut.set_exception(RuntimeError(reason))
                 logger.debug("Cancelled pending request '%s': %s", id_, reason)
@@ -192,7 +191,7 @@ class JsonRPCClient:
         """Called when the server process exits."""
 
     def _report_server_error(
-        self, error: Exception, source: type[PyglsError] | type[JsonRpcException]
+        self, error: Exception, source: type[PyglsError | JsonRpcException]
     ):
         try:
             self.report_server_error(error, source)
@@ -200,7 +199,7 @@ class JsonRPCClient:
             logger.exception("Unable to report error")
 
     def report_server_error(
-        self, error: Exception, source: type[PyglsError] | type[JsonRpcException]
+        self, error: Exception, source: type[PyglsError | JsonRpcException]
     ):
         """Called when the server does something unexpected e.g. respond with malformed
         JSON."""

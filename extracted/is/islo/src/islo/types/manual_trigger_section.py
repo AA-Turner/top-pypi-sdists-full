@@ -7,4 +7,7 @@ from ..core.pydantic_utilities import UniversalBaseModel
 
 
 class ManualTriggerSection(UniversalBaseModel):
+    id: typing.Optional[str] = None
+    origin_param: typing.Optional[str] = None
+
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)

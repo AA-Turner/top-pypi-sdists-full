@@ -7,22 +7,28 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import UniversalBaseModel, update_forward_refs
+from .line_response_triggers_item import LineResponseTriggersItem
 from .line_version_response import LineVersionResponse
 from .resolved_stage import ResolvedStage
+from .user_ref import UserRef
 
 
 class LineResponse(UniversalBaseModel):
-    id: str
-    name: str
-    description: typing.Optional[str] = None
-    status: str
     category: typing.Optional[str] = None
-    stage_count: typing.Optional[int] = None
-    trigger_type: typing.Optional[str] = None
-    latest_version_number: typing.Optional[int] = None
-    resolved_stages: typing.Optional[typing.List[ResolvedStage]] = None
     created_at: dt.datetime
+    description: typing.Optional[str] = None
+    factory_id: typing.Optional[str] = None
+    factory_name: typing.Optional[str] = None
+    id: str
     latest_version: typing.Optional[LineVersionResponse] = None
+    latest_version_number: typing.Optional[int] = None
+    name: str
+    resolved_stages: typing.Optional[typing.List[ResolvedStage]] = None
+    run_as: typing.Optional[UserRef] = None
+    stage_count: typing.Optional[int] = None
+    status: str
+    trigger_type: typing.Optional[str] = None
+    triggers: typing.Optional[typing.List[LineResponseTriggersItem]] = None
 
     model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)
 

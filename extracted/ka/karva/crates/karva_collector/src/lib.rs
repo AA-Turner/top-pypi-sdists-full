@@ -1,0 +1,950 @@
+//! Fast, syntax-only collection of Python test and fixture definitions.
+
+use std::collections::HashSet;
+
+use camino::{Utf8Path, Utf8PathBuf};
+use fs_err as fs;
+use ruff_python_ast::visitor::{Visitor, walk_expr};
+use ruff_python_ast::{Expr, Parameter, PythonVersion, Stmt, StmtFunctionDef};
+use ruff_python_parser::{Mode, ParseOptions, parse_unchecked};
+use ruff_text_size::{Ranged, TextRange, TextSize};
+use thiserror::Error;
+
+use karva_python_semantic::ModulePath;
+use karva_python_semantic::{DecoratorBindings, is_fixture_function_with_bindings};
+
+mod imports;
+mod models;
+mod parametrize;
+
+pub use imports::project_import_paths;
+pub use models::{CollectedDoctest, CollectedModule, CollectedPackage, DoctestTarget, ModuleType};
+pub use parametrize::count_parametrize_cases_with_bindings;
+
+/// Detects measurement references before releasing scheduling-only syntax.
+fn uses_benchmark(body: &[Stmt]) -> bool {
+    let mut visitor = BenchmarkVisitor(false);
+    visitor.visit_body(body);
+    visitor.0
+}
+
+/// Finds fixture parameters, references, and benchmark marker attributes.
+struct BenchmarkVisitor(bool);
+
+impl<'a> Visitor<'a> for BenchmarkVisitor {
+    fn visit_expr(&mut self, expression: &'a Expr) {
+        self.0 |= match expression {
+            Expr::Name(name) => name.id == "benchmark",
+            Expr::Attribute(attribute) => attribute.attr.id == "benchmark",
+            _ => false,
+        };
+        if !self.0 {
+            walk_expr(self, expression);
+        }
+    }
+
+    fn visit_parameter(&mut self, parameter: &'a Parameter) {
+        self.0 |= parameter.name.id == "benchmark";
+    }
+}
+
+#[derive(Debug, Error)]
+/// Failure to load source required for syntax collection.
+pub enum CollectionError {
+    /// Python source could not be read from disk.
+    #[error("failed to read Python source file `{path}`: {source}")]
+    ReadSource {
+        /// Source path that could not be read.
+        path: Utf8PathBuf,
+
+        /// Underlying filesystem error.
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+/// Settings that control how test files are collected and parsed.
+pub struct CollectionSettings<'a> {
+    /// The Python version to use when parsing source files.
+    pub python_version: PythonVersion,
+
+    /// The prefix used to identify test functions (e.g., `"test_"`).
+    pub test_function_prefix: &'a str,
+
+    /// Whether to respect `.gitignore` and similar ignore files during file discovery.
+    pub respect_ignore_files: bool,
+
+    /// Whether to collect fixture function definitions in addition to test functions.
+    pub collect_fixtures: bool,
+
+    /// Whether to collect docstrings containing doctest examples.
+    pub collect_doctests: bool,
+}
+
+/// Collects tests and fixtures from a Python file.
+///
+/// If `function_names` is empty, all matching tests are collected. Otherwise, only tests whose
+/// function name or doctest selector appears in the list are collected.
+/// Fixtures are always collected regardless of the filter.
+pub fn collect_file(
+    path: &Utf8PathBuf,
+    cwd: &Utf8Path,
+    settings: &CollectionSettings,
+    function_names: &[String],
+) -> Result<Option<CollectedModule>, CollectionError> {
+    if ModulePath::new(path, cwd).is_none() {
+        return Ok(None);
+    }
+
+    let source_text = fs::read_to_string(path).map_err(|source| CollectionError::ReadSource {
+        path: path.clone(),
+        source,
+    })?;
+
+    Ok(collect_source(
+        path,
+        cwd,
+        source_text,
+        settings,
+        function_names,
+    ))
+}
+
+/// Collects only metadata needed by controller-side test scheduling.
+///
+/// Source text, the module tree, and test function bodies are discarded before
+/// returning. Test signatures, decorators, names, and source ranges are retained.
+/// Requested fixture definitions remain complete.
+pub fn collect_file_for_scheduling(
+    path: &Utf8PathBuf,
+    cwd: &Utf8Path,
+    settings: &CollectionSettings,
+    function_names: &[String],
+) -> Result<Option<CollectedModule>, CollectionError> {
+    if ModulePath::new(path, cwd).is_none() {
+        return Ok(None);
+    }
+
+    let source_text = fs::read_to_string(path).map_err(|source| CollectionError::ReadSource {
+        path: path.clone(),
+        source,
+    })?;
+
+    Ok(collect_source_for_scheduling(
+        path,
+        cwd,
+        &source_text,
+        settings,
+        function_names,
+    ))
+}
+
+fn collect_source_for_scheduling(
+    path: &Utf8PathBuf,
+    cwd: &Utf8Path,
+    source_text: &str,
+    settings: &CollectionSettings,
+    function_names: &[String],
+) -> Option<CollectedModule> {
+    let module_path = ModulePath::new(path, cwd)?;
+    let module_type: ModuleType = path.into();
+    let parse_options =
+        ParseOptions::from(Mode::Module).with_target_version(settings.python_version);
+    let parsed = parse_unchecked(source_text, parse_options).try_into_module()?;
+    let function_names: HashSet<&str> = function_names.iter().map(String::as_str).collect();
+    let module_body = parsed.into_suite();
+    let doctests = if settings.collect_doctests && module_type == ModuleType::Test {
+        collect_doctests(&module_body, source_text)
+    } else {
+        Vec::new()
+    };
+    let mut collected_module =
+        CollectedModule::new(module_path, module_type, &module_body, String::new());
+
+    for doctest in doctests {
+        if function_names.is_empty() || function_names.contains(doctest.name.as_str()) {
+            collected_module.add_doctest(doctest);
+        }
+    }
+
+    let mut bindings = DecoratorBindings::default();
+    for statement in module_body {
+        let selection = select_function(&statement, settings, &function_names, &mut bindings);
+        if let (Some(selection), Stmt::FunctionDef(mut function)) = (selection, statement) {
+            if matches!(selection, CollectedFunction::Test(_)) {
+                function.body = Vec::new();
+            }
+            selection.add_to(&mut collected_module, function);
+        }
+    }
+
+    Some(collected_module)
+}
+
+/// Collects tests and fixtures from supplied Python source.
+///
+/// This is the source-first collection boundary used for unsaved editor buffers.
+/// Ruff's error recovery preserves any functions it can parse from incomplete source.
+/// Returns `None` when `path` lies outside `cwd` or cannot produce a module syntax tree.
+pub fn collect_source(
+    path: &Utf8PathBuf,
+    cwd: &Utf8Path,
+    source_text: String,
+    settings: &CollectionSettings,
+    function_names: &[String],
+) -> Option<CollectedModule> {
+    let module_path = ModulePath::new(path, cwd)?;
+    collect_source_with_module_path(module_path, source_text, settings, function_names)
+}
+
+/// Collects Python source whose import name is known independently of its path.
+///
+/// Framework modules may be installed outside the project root, so their dotted
+/// name cannot be derived from the project-relative path.
+pub fn collect_source_with_module_name(
+    path: &Utf8PathBuf,
+    module_name: &str,
+    source_text: String,
+    settings: &CollectionSettings,
+    function_names: &[String],
+) -> Option<CollectedModule> {
+    collect_source_with_module_path(
+        ModulePath::new_with_name(path.clone(), module_name.to_owned()),
+        source_text,
+        settings,
+        function_names,
+    )
+}
+
+fn collect_source_with_module_path(
+    module_path: ModulePath,
+    source_text: String,
+    settings: &CollectionSettings,
+    function_names: &[String],
+) -> Option<CollectedModule> {
+    let module_type: ModuleType = module_path.path().into();
+
+    let parse_options =
+        ParseOptions::from(Mode::Module).with_target_version(settings.python_version);
+
+    let parsed = parse_unchecked(&source_text, parse_options).try_into_module()?;
+
+    let function_names: HashSet<&str> = function_names.iter().map(String::as_str).collect();
+    let module_body = parsed.into_suite();
+    let mut collected_module =
+        CollectedModule::new(module_path, module_type, &module_body, source_text);
+
+    if settings.collect_doctests && module_type == ModuleType::Test {
+        for doctest in collect_doctests(&module_body, &collected_module.source_text) {
+            if function_names.is_empty() || function_names.contains(doctest.name.as_str()) {
+                collected_module.add_doctest(doctest);
+            }
+        }
+    }
+
+    let mut bindings = DecoratorBindings::default();
+    for statement in &module_body {
+        if let (Some(selection), Stmt::FunctionDef(function)) = (
+            select_function(statement, settings, &function_names, &mut bindings),
+            statement,
+        ) {
+            selection.add_to(&mut collected_module, function.clone());
+        }
+    }
+    collected_module.module_body = module_body.into_boxed_slice();
+    Some(collected_module)
+}
+
+enum CollectedFunction {
+    Fixture,
+    Test(Option<usize>),
+}
+
+impl CollectedFunction {
+    fn add_to(self, module: &mut CollectedModule, function: StmtFunctionDef) {
+        match self {
+            Self::Fixture => module.add_fixture_function_def(function),
+            Self::Test(count) => module.add_test_function_def(function, count),
+        }
+    }
+}
+
+fn select_function(
+    statement: &Stmt,
+    settings: &CollectionSettings,
+    function_names: &HashSet<&str>,
+    bindings: &mut DecoratorBindings,
+) -> Option<CollectedFunction> {
+    let selected = if let Stmt::FunctionDef(function) = statement {
+        if settings.collect_fixtures && is_fixture_function_with_bindings(function, bindings) {
+            Some(CollectedFunction::Fixture)
+        } else if is_test_function_to_collect(
+            &function.name,
+            function_names,
+            settings.test_function_prefix,
+        ) {
+            Some(CollectedFunction::Test(
+                count_parametrize_cases_with_bindings(function, bindings),
+            ))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    bindings.update(statement);
+    selected
+}
+
+fn collect_doctests(module_body: &[Stmt], source_text: &str) -> Vec<CollectedDoctest> {
+    let mut doctests = Vec::new();
+    collect_body_doctest(
+        module_body,
+        DoctestTarget::Module,
+        source_text,
+        &mut doctests,
+    );
+
+    for statement in module_body {
+        collect_object_doctests(statement, "", source_text, &mut doctests);
+    }
+
+    doctests
+}
+
+fn collect_object_doctests(
+    statement: &Stmt,
+    parent: &str,
+    source_text: &str,
+    doctests: &mut Vec<CollectedDoctest>,
+) {
+    let (name, body, recurse) = match statement {
+        Stmt::FunctionDef(function) => (function.name.as_str(), function.body.as_slice(), false),
+        Stmt::ClassDef(class) => (class.name.as_str(), class.body.as_slice(), true),
+        _ => return,
+    };
+    let object_name = if parent.is_empty() {
+        name.to_string()
+    } else {
+        format!("{parent}.{name}")
+    };
+    remove_redefined_doctests(doctests, &object_name);
+    collect_body_doctest(
+        body,
+        DoctestTarget::Object(object_name.clone()),
+        source_text,
+        doctests,
+    );
+
+    if recurse {
+        for statement in body {
+            collect_object_doctests(statement, &object_name, source_text, doctests);
+        }
+    }
+}
+
+fn remove_redefined_doctests(doctests: &mut Vec<CollectedDoctest>, object_name: &str) {
+    doctests.retain(|doctest| match &doctest.target {
+        DoctestTarget::Module => true,
+        DoctestTarget::Object(existing) => {
+            existing != object_name
+                && !existing
+                    .strip_prefix(object_name)
+                    .is_some_and(|suffix| suffix.starts_with('.'))
+        }
+    });
+}
+
+fn collect_body_doctest(
+    body: &[Stmt],
+    target: DoctestTarget,
+    source_text: &str,
+    doctests: &mut Vec<CollectedDoctest>,
+) {
+    let Some(Stmt::Expr(docstring)) = body.first() else {
+        return;
+    };
+    let Expr::StringLiteral(value) = docstring.value.as_ref() else {
+        return;
+    };
+    if !value.value.to_str().lines().any(is_doctest_prompt) {
+        return;
+    }
+
+    let range = prompt_range(source_text, value.range()).unwrap_or_else(|| value.range());
+    let name = match &target {
+        DoctestTarget::Module => "doctest:@module".to_string(),
+        DoctestTarget::Object(object_name) => format!("doctest:{object_name}"),
+    };
+    doctests.push(CollectedDoctest {
+        target,
+        name,
+        range,
+    });
+}
+
+fn is_doctest_prompt(line: &str) -> bool {
+    let Some(rest) = line.trim_start().strip_prefix(">>>") else {
+        return false;
+    };
+    let source = rest.trim_start();
+    rest.starts_with(char::is_whitespace) && !source.is_empty() && !source.starts_with('#')
+}
+
+fn prompt_range(source_text: &str, range: TextRange) -> Option<TextRange> {
+    let source = source_text.get(usize::from(range.start())..usize::from(range.end()))?;
+    let mut line_offset = 0;
+    let mut prompt_offset = None;
+    for line in source.split_inclusive('\n') {
+        if is_doctest_prompt(line)
+            && let Some(prompt) = line.find(">>>")
+        {
+            prompt_offset = Some(line_offset + prompt);
+            break;
+        }
+        line_offset += line.len();
+    }
+    let offset = prompt_offset?;
+    let offset = TextSize::try_from(offset).ok()?;
+    Some(TextRange::at(range.start() + offset, TextSize::new(3)))
+}
+
+/// Returns `true` if a function should be collected as a test.
+///
+/// When `explicit_names` is empty, any function whose name starts with
+/// `prefix` is considered a test. When `explicit_names` is provided,
+/// only functions whose name appears in the list are collected.
+fn is_test_function_to_collect(name: &str, explicit_names: &HashSet<&str>, prefix: &str) -> bool {
+    if explicit_names.is_empty() {
+        name.starts_with(prefix)
+    } else {
+        explicit_names.contains(name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use indoc::indoc;
+
+    use camino::Utf8PathBuf;
+    use ruff_python_ast::PythonVersion;
+
+    use super::*;
+
+    fn settings() -> CollectionSettings<'static> {
+        CollectionSettings {
+            python_version: PythonVersion::PY312,
+            test_function_prefix: "test_",
+            respect_ignore_files: true,
+            collect_fixtures: false,
+            collect_doctests: false,
+        }
+    }
+
+    #[test]
+    fn collect_file_reports_read_errors() {
+        let temp_dir = tempfile::tempdir().expect("create temp dir");
+        let cwd = Utf8Path::from_path(temp_dir.path()).expect("temp dir should be UTF-8");
+        let path = cwd.join("test_unreadable.py");
+        std::fs::create_dir(&path).expect("create directory at Python file path");
+
+        let error = collect_file(&path, cwd, &settings(), &[]).expect_err("read should fail");
+
+        assert!(matches!(
+            error,
+            CollectionError::ReadSource { path: error_path, .. } if error_path == path
+        ));
+    }
+
+    #[test]
+    fn collect_file_collects_prefixed_tests() {
+        let (_temp_dir, root, path) = python_file(
+            "test_sample.py",
+            indoc! {r"
+                def helper(): pass
+                def test_first(): pass
+                def test_second(): pass
+            "},
+        );
+
+        let module = collect_file(&path, &root, &settings(), &[])
+            .expect("collect file")
+            .expect("module should collect");
+
+        assert_eq!(
+            function_names(&module.test_function_defs),
+            ["test_first", "test_second"]
+        );
+        assert_eq!(module.fixture_function_defs.as_slice(), []);
+    }
+
+    #[test]
+    fn collect_file_collects_explicit_function_names() {
+        let (_temp_dir, root, path) = python_file(
+            "test_sample.py",
+            indoc! {r"
+                def helper(): pass
+                def test_first(): pass
+                def test_second(): pass
+            "},
+        );
+
+        let module = collect_file(&path, &root, &settings(), &["helper".to_string()])
+            .expect("collect file")
+            .expect("module should collect");
+
+        assert_eq!(function_names(&module.test_function_defs), ["helper"]);
+    }
+
+    #[test]
+    fn explicit_selection_preserves_source_order_and_ignores_duplicates() {
+        let (_temp_dir, root, path) = python_file(
+            "test_sample.py",
+            indoc! {r"
+                def helper(): pass
+                def test_excluded(): pass
+                def test_last(): pass
+            "},
+        );
+        let names = [
+            "test_last".to_string(),
+            "helper".to_string(),
+            "helper".to_string(),
+        ];
+        let module = collect_file(&path, &root, &settings(), &names)
+            .expect("collect file")
+            .expect("module should collect");
+        let scheduled = collect_file_for_scheduling(&path, &root, &settings(), &names)
+            .expect("collect scheduling metadata")
+            .expect("module should collect");
+
+        assert_eq!(
+            function_names(&module.test_function_defs),
+            ["helper", "test_last"]
+        );
+        assert_eq!(
+            function_names(&scheduled.test_function_defs),
+            ["helper", "test_last"]
+        );
+    }
+
+    #[test]
+    fn scheduling_collection_preserves_metadata_and_doctests_without_test_bodies() {
+        let (_temp_dir, root, path) = python_file(
+            "test_sample.py",
+            r#"
+import karva
+
+@fixture
+def db():
+    return 1
+
+@karva.tags.parametrize("a", [1, 2])
+@karva.tags.parametrize("b", [3, 4, 5])
+async def test_metadata(a: int, b: int) -> None:
+    """
+    >>> 1 + 1
+    2
+    """
+    assert a + b > 0
+"#,
+        );
+        let settings = CollectionSettings {
+            collect_fixtures: true,
+            collect_doctests: true,
+            ..settings()
+        };
+        let full = collect_file(&path, &root, &settings, &[])
+            .expect("collect full source")
+            .expect("module should collect");
+        let scheduled = collect_file_for_scheduling(&path, &root, &settings, &[])
+            .expect("collect scheduling metadata")
+            .expect("module should collect");
+        let full_test = &full.test_function_defs[0];
+        let scheduled_test = &scheduled.test_function_defs[0];
+
+        assert_eq!(scheduled_test.body.as_slice(), []);
+        assert_ne!(full_test.body.as_slice(), []);
+        assert_eq!(scheduled_test.name, full_test.name);
+        assert_eq!(scheduled_test.range, full_test.range);
+        assert_eq!(scheduled_test.is_async, full_test.is_async);
+        assert_eq!(scheduled_test.parameters, full_test.parameters);
+        assert_eq!(scheduled_test.returns, full_test.returns);
+        assert_eq!(scheduled_test.decorator_list, full_test.decorator_list);
+        assert_eq!(scheduled.count_parametrize_cases(scheduled_test), Some(6));
+        assert_eq!(full.count_parametrize_cases(full_test), Some(6));
+        assert_eq!(scheduled.doctests.len(), 1);
+        assert_eq!(scheduled.doctests[0].name, "doctest:test_metadata");
+        assert_eq!(scheduled.doctests[0].range, full.doctests[0].range);
+        assert_eq!(scheduled.fixture_function_defs, full.fixture_function_defs);
+    }
+
+    #[test]
+    fn collect_file_collects_fixtures_when_enabled() {
+        let (_temp_dir, root, path) = python_file(
+            "test_sample.py",
+            indoc! {r"
+                from karva import fixture
+                @fixture
+                def db(): pass
+                def test_uses_db(): pass
+            "},
+        );
+        let settings = CollectionSettings {
+            collect_fixtures: true,
+            ..settings()
+        };
+
+        let module = collect_file(&path, &root, &settings, &[])
+            .expect("collect file")
+            .expect("module should collect");
+
+        assert_eq!(function_names(&module.fixture_function_defs), ["db"]);
+        assert_eq!(function_names(&module.test_function_defs), ["test_uses_db"]);
+    }
+
+    #[test]
+    fn collect_file_collects_module_function_class_and_method_doctests() {
+        let (_temp_dir, root, path) = python_file(
+            "sample.py",
+            r#"
+"""Module docs.
+
+>>> 1 + 1
+2
+"""
+def function():
+    """Function docs.
+
+    >>> 2 + 2
+    4
+    """
+class Thing:
+    """Class docs.
+
+    >>> 3 + 3
+    6
+    """
+    def method(self):
+        """Method docs.
+
+        >>> 4 + 4
+        8
+        """
+def ordinary():
+    """Documentation without an example."""
+"#,
+        );
+        let settings = CollectionSettings {
+            collect_doctests: true,
+            ..settings()
+        };
+
+        let module = collect_file(&path, &root, &settings, &[])
+            .expect("collect file")
+            .expect("module should collect");
+
+        let names: Vec<_> = module
+            .doctests
+            .iter()
+            .map(|doctest| doctest.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "doctest:@module",
+                "doctest:function",
+                "doctest:Thing",
+                "doctest:Thing.method"
+            ]
+        );
+    }
+
+    #[test]
+    fn collect_file_ignores_doctests_when_disabled() {
+        let (_temp_dir, root, path) = python_file(
+            "sample.py",
+            r#"
+"""
+>>> 1 + 1
+2
+"""
+"#,
+        );
+
+        let module = collect_file(&path, &root, &settings(), &[])
+            .expect("collect file")
+            .expect("module should collect");
+
+        assert!(module.doctests.is_empty());
+    }
+
+    #[test]
+    fn collect_file_filters_doctests_by_selector() {
+        let (_temp_dir, root, path) = python_file(
+            "sample.py",
+            r#"
+"""
+>>> 1 + 1
+2
+"""
+class Thing:
+    """
+    >>> 2 + 2
+    4
+    """
+"#,
+        );
+        let settings = CollectionSettings {
+            collect_doctests: true,
+            ..settings()
+        };
+
+        let module = collect_file(&path, &root, &settings, &["doctest:Thing".to_string()])
+            .expect("collect file")
+            .expect("module should collect");
+
+        assert_eq!(module.doctests.len(), 1);
+        assert_eq!(
+            module.doctests[0].target,
+            DoctestTarget::Object("Thing".to_string())
+        );
+    }
+
+    #[test]
+    fn doctest_prompt_requires_executable_source() {
+        assert!(is_doctest_prompt(">>> value"));
+        assert!(is_doctest_prompt("    >>>\tvalue"));
+        assert!(!is_doctest_prompt(">>>"));
+        assert!(!is_doctest_prompt(">>>   "));
+        assert!(!is_doctest_prompt(">>> # comment"));
+        assert!(!is_doctest_prompt(">>>value"));
+
+        let source = indoc! {r#"
+            """Mention >>> inline.
+            >>> value
+            """"#};
+        let range = TextRange::new(
+            TextSize::default(),
+            TextSize::try_from(source.len()).expect("source length should fit"),
+        );
+        let prompt = prompt_range(source, range).expect("find executable prompt");
+        assert_eq!(
+            usize::from(prompt.start()),
+            source.find("\n>>>").expect("find prompt line") + 1
+        );
+    }
+
+    #[test]
+    fn collect_file_uses_the_final_object_binding() {
+        let (_temp_dir, root, path) = python_file(
+            "sample.py",
+            r#"
+def documented():
+    """
+    >>> 1
+    1
+    """
+
+def documented():
+    """
+    >>> 2
+    2
+    """
+
+class Thing:
+    def stale(self):
+        """
+        >>> 3
+        3
+        """
+
+class Thing:
+    """
+    >>> 4
+    4
+    """
+"#,
+        );
+        let settings = CollectionSettings {
+            collect_doctests: true,
+            ..settings()
+        };
+
+        let module = collect_file(&path, &root, &settings, &[])
+            .expect("collect file")
+            .expect("module should collect");
+
+        let names: Vec<_> = module
+            .doctests
+            .iter()
+            .map(|doctest| doctest.name.as_str())
+            .collect();
+        assert_eq!(names, ["doctest:documented", "doctest:Thing"]);
+    }
+
+    #[test]
+    fn collect_file_skips_paths_outside_cwd() {
+        let (_temp_dir, _root, path) = python_file("test_sample.py", "def test_sample(): pass\n");
+        let outside_dir = tempfile::tempdir().expect("create outside temp dir");
+        let cwd = Utf8PathBuf::from_path_buf(outside_dir.path().to_path_buf())
+            .expect("outside temp path should be UTF-8");
+
+        let module = collect_file(&path, &cwd, &settings(), &[]).expect("collect file");
+
+        assert!(module.is_none());
+    }
+
+    #[test]
+    fn collect_file_skips_unreadable_paths_outside_cwd() {
+        let temp_dir = tempfile::tempdir().expect("create temp dir");
+        let root = Utf8PathBuf::from_path_buf(temp_dir.path().to_path_buf())
+            .expect("temp path should be UTF-8");
+        let outside_dir = tempfile::tempdir().expect("create outside temp dir");
+        let cwd = Utf8PathBuf::from_path_buf(outside_dir.path().to_path_buf())
+            .expect("outside temp path should be UTF-8");
+
+        let module =
+            collect_file(&root.join("missing.py"), &cwd, &settings(), &[]).expect("collect file");
+
+        assert!(module.is_none());
+    }
+
+    #[test]
+    fn collect_source_uses_unsaved_text() {
+        let (_temp_dir, root, path) = python_file("test_sample.py", "def helper(): pass\n");
+        let source_text = "def test_unsaved(): pass\n".to_string();
+
+        let module = collect_source(&path, &root, source_text.clone(), &settings(), &[])
+            .expect("module should collect");
+
+        assert_eq!(function_names(&module.test_function_defs), ["test_unsaved"]);
+        let range = module.test_function_defs[0].range;
+        assert_eq!(
+            module
+                .source_text
+                .get(usize::from(range.start())..usize::from(range.end())),
+            Some("def test_unsaved(): pass")
+        );
+        assert_eq!(module.source_text, source_text);
+    }
+
+    #[test]
+    fn collect_source_recovers_from_syntax_errors() {
+        let (_temp_dir, root, path) = python_file("test_sample.py", "");
+        let source_text = indoc! {r"
+            broken =
+            def test_after_error(): pass
+        "}
+        .to_string();
+
+        let module = collect_source(&path, &root, source_text, &settings(), &[])
+            .expect("module should collect");
+
+        assert_eq!(
+            function_names(&module.test_function_defs),
+            ["test_after_error"]
+        );
+    }
+
+    #[test]
+    fn collect_source_respects_configured_prefix() {
+        let (_temp_dir, root, path) = python_file("test_sample.py", "");
+        let source_text = indoc! {r"
+            def test_default(): pass
+            def spec_custom(): pass
+        "}
+        .to_string();
+        let settings = CollectionSettings {
+            test_function_prefix: "spec_",
+            ..settings()
+        };
+
+        let module = collect_source(&path, &root, source_text, &settings, &[])
+            .expect("module should collect");
+
+        assert_eq!(function_names(&module.test_function_defs), ["spec_custom"]);
+    }
+
+    #[test]
+    fn collect_source_collects_fixtures() {
+        let (_temp_dir, root, path) = python_file("test_sample.py", "");
+        let source_text = indoc! {r"
+            from karva import fixture
+            @fixture
+            def database(): pass
+        "}
+        .to_string();
+        let settings = CollectionSettings {
+            collect_fixtures: true,
+            ..settings()
+        };
+
+        let module = collect_source(&path, &root, source_text, &settings, &[])
+            .expect("module should collect");
+
+        assert_eq!(function_names(&module.fixture_function_defs), ["database"]);
+    }
+
+    #[test]
+    fn collect_source_resolves_fixture_aliases_and_shadowing() {
+        let (_temp_dir, root, path) = python_file("test_sample.py", "");
+        let source_text = indoc! {r"
+            from karva import fixture as resource
+
+            @resource
+            def first(): pass
+
+            resource = custom
+
+            @resource
+            def second(): pass
+
+            @other.fixture
+            def third(): pass
+        "};
+        let settings = CollectionSettings {
+            collect_fixtures: true,
+            ..settings()
+        };
+        let module = collect_source(&path, &root, source_text.to_owned(), &settings, &[])
+            .expect("module should collect");
+
+        assert_eq!(function_names(&module.fixture_function_defs), ["first"]);
+    }
+
+    #[test]
+    fn collect_source_skips_paths_outside_cwd() {
+        let (_temp_dir, _root, path) = python_file("test_sample.py", "");
+        let outside_dir = tempfile::tempdir().expect("create outside temp dir");
+        let cwd = Utf8PathBuf::from_path_buf(outside_dir.path().to_path_buf())
+            .expect("outside temp path should be UTF-8");
+
+        let module = collect_source(
+            &path,
+            &cwd,
+            "def test_sample(): pass\n".to_string(),
+            &settings(),
+            &[],
+        );
+
+        assert!(module.is_none());
+    }
+
+    fn python_file(name: &str, source: &str) -> (tempfile::TempDir, Utf8PathBuf, Utf8PathBuf) {
+        let temp_dir = tempfile::tempdir().expect("create temp dir");
+        let root = Utf8PathBuf::from_path_buf(temp_dir.path().to_path_buf())
+            .expect("temp path should be UTF-8");
+        let path = root.join(name);
+        std::fs::write(&path, source).expect("write Python file");
+
+        (temp_dir, root, path)
+    }
+
+    fn function_names(functions: &[ruff_python_ast::StmtFunctionDef]) -> Vec<&str> {
+        functions
+            .iter()
+            .map(|function| function.name.as_str())
+            .collect()
+    }
+}

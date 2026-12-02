@@ -134,6 +134,9 @@ def _write_epoch_of(op: dict) -> int | None:
 #: Key a takeover barrier (`Client._hold_status_writes`) stamps on a status op it set
 #: aside in `failed/`: `{pid, host, until, last_error, blocking}`.
 TAKEOVER_HOLD_KEY = "takeover_hold"
+#: How the `last_error` of a status op that barrier retired starts (the reopen succeeded and the
+#: relaunch owns the verdict): never re-sent by itself (`auto_retries`).
+RETIRED_BY_TAKEOVER = "retired by a takeover"
 
 
 def _attempts(op: dict) -> int:

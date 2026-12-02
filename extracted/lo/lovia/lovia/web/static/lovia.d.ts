@@ -1,0 +1,191 @@
+// lovia.d.ts — types for `window.lovia`, the chat page's public extension API
+// (web-server.md, "Extension scripts"). In an extension script:
+//
+//   // @ts-check
+//   /// <reference path="<site-packages>/lovia/web/static/lovia.d.ts" />
+//
+// `python -c "import lovia.web, pathlib; print(pathlib.Path(lovia.web.__file__).parent / 'static/lovia.d.ts')"`
+// prints the path. tsc checks the implementation (js/lovia.js) against these
+// declarations, so they cannot drift apart. No top-level import or export:
+// this is a global declaration file.
+
+interface LoviaState {
+  /** The chat on screen; null for a new chat not saved yet. */
+  readonly sessionId: string | null;
+  /** The agent new messages go to. */
+  readonly agent: string | null;
+  readonly theme: 'light' | 'dark';
+  /** The UI's language code: 'en', 'zh', or one added via ChatUI.messages. */
+  readonly lang: string;
+  /** A run is streaming into the chat. */
+  readonly busy: boolean;
+  /** The view on screen, as in the URL (`'exec'`, `'exec/perf'`); null on the chat. */
+  readonly view: string | null;
+}
+
+/** `lovia.on` event names and what each listener receives. */
+interface LoviaEvents {
+  /** Another chat is on screen (null: a new one); also when a new chat gets saved. */
+  session: { sessionId: string | null };
+  agent: { agent: string | null };
+  /** A run began streaming into the chat: sent, or reattached after a reload. */
+  'run-start': { sessionId: string | null };
+  /**
+   * The chat stopped streaming it: `done` (answered), `error`, `cancelled`
+   * (stopped by the user), `detached` (the user switched chats, or the
+   * connection dropped — the run may go on server-side), or `waiting` (it
+   * suspended on an approval card; answering the card resumes it).
+   */
+  'run-end': {
+    sessionId: string | null;
+    status: 'done' | 'error' | 'cancelled' | 'detached' | 'waiting';
+    /** The last answered leg's token usage, when the run answered. */
+    usage: Record<string, number> | null;
+  };
+  theme: { theme: 'light' | 'dark' };
+  /** A view opened (`'exec/perf'`), or the chat came back (null). */
+  view: { view: string | null };
+}
+
+/** A page shown in the main area in place of the chat (`lovia.registerView`). */
+interface View {
+  /** The title in the top bar while the view is open. */
+  title?: string;
+  /**
+   * Draw the view into `el`, on each opening and each change of its path.
+   * May be async. A returned function is called before the view closes,
+   * is replaced, or draws again. The view isn't redrawn on a theme switch:
+   * listen for `theme` if it needs to follow.
+   */
+  render(el: HTMLElement, ctx: ViewContext): void | (() => void) | Promise<void | (() => void)>;
+}
+
+interface ViewContext {
+  /** What follows the id in `?view=<id>/<path>`; '' when nothing does. */
+  readonly path: string;
+}
+
+/** A message in the chat on screen, as a message action sees it. */
+interface MessageRef {
+  readonly sessionId: string | null;
+  /**
+   * The user message's id, `"<run_id>:<n>"`, stable across reloads and
+   * rewinds; a reply carries the ref of the user message it answers. null
+   * until the server names the message (when its run finishes), or when the
+   * chat's store keeps no checkpoints.
+   */
+  readonly ref: string | null;
+  readonly role: 'user' | 'assistant';
+  /** The message as Markdown (what copy puts on the clipboard). */
+  readonly text: string;
+}
+
+/** A button in a message's footer, beside copy. */
+interface MessageAction {
+  /** The tooltip and accessible name. */
+  label: string;
+  /** A built-in icon name, SVG markup, or text such as an emoji; the label when absent. */
+  icon?: string;
+  /** Whether `msg` shows the action (default: every message), e.g. `m => m.ref !== null`. */
+  when?(msg: MessageRef): boolean;
+  /** Draw the button pressed (`aria-pressed`), e.g. a rating already given. */
+  pressed?(msg: MessageRef): boolean;
+  /** Called on a click; the button is disabled until it settles. A thrown error is toasted. */
+  run(msg: MessageRef): void | Promise<void>;
+}
+
+/** A slash command of the composer: `/name`, optionally with text after it. */
+interface SlashCommand {
+  /** One line, shown beside the name in the `/` menu. */
+  description: string;
+  /**
+   * What goes after the name — a placeholder such as "New title". With one,
+   * picking the command from the menu leaves `/name ` to finish and send;
+   * without, it runs on the pick — and a message with more after the name
+   * is sent as a message, not run.
+   */
+  argument?: string;
+  /** Whether the command is offered now (default: always). */
+  when?(): boolean;
+  /** `args` is the text after the name, trimmed. A thrown error is toasted. */
+  run(ctx: { readonly args: string; readonly sessionId: string | null }): void | Promise<void>;
+}
+
+interface LoviaApi {
+  /** The lovia version serving the page, for feature checks. */
+  readonly version: string;
+  /**
+   * Settles once the app's start is over: the page is wired up, the first
+   * chat-list request and the chat in the URL have loaded or failed, and the
+   * view in the URL is open. Pending
+   * if the page finds the user signed out. Don't await it at a script's top
+   * level: the page waits for your script before it starts.
+   */
+  readonly ready: Promise<void>;
+  /** A snapshot of the page's state; read it again for the current one. */
+  readonly state: LoviaState;
+  /** Listen for an event; returns a function that stops listening. */
+  on<E extends keyof LoviaEvents>(event: E, fn: (payload: LoviaEvents[E]) => void): () => void;
+
+  // Every register* call, and provideContext, returns a function that undoes
+  // it. Undoing brings back what it replaced under the same key (a built-in
+  // renderer, an earlier view), whatever order the undos come in.
+
+  /** Draw the UI component `kind` that tools return with `ui_result(kind, …)`. */
+  registerRenderer: typeof import('./js/components.js').registerRenderer;
+  /** The renderer registered for `kind`, e.g. to wrap a built-in one. */
+  getRenderer: typeof import('./js/components.js').getRenderer;
+  /** Change how tool `name`'s cards (or, with '*', every other tool's) read. */
+  registerToolView: typeof import('./js/tool-views.js').registerToolView;
+  /** Add a button to messages' footers, or replace the one under `id`. */
+  registerMessageAction(id: string, action: MessageAction): () => void;
+  /** Draw every message's actions again, after the state their `when` or `pressed` read changed. */
+  refreshMessageActions(): void;
+  /**
+   * Add the slash command `/name` (a-z, 0-9 and '-'), or replace the one
+   * under it — a built-in included. A message that starts with it runs the
+   * command in the page and is not sent.
+   */
+  registerCommand(name: string, command: SlashCommand): () => void;
+  /**
+   * Add view `id` (a-z, 0-9 and '-'), or replace the one under it. Plain
+   * links open it: `<a href="?view=id">`. An open view whose id is left with
+   * nothing closes.
+   */
+  registerView(id: string, view: View): () => void;
+  /** Show view `'id'`, or `'id/path'` (its `ctx.path`). The chat stays current underneath. */
+  openView(target: string): void;
+  /** Back to the chat, as it was. */
+  closeView(): void;
+  /**
+   * Add `key` to the client context each run starts with: `fn()` is read when
+   * a message (or a new schedule) is sent, and reaches the server's
+   * `create_app(run_deps=...)` as `trigger.client_context[key]`. Return
+   * JSON-serializable data; undefined leaves the key out. UI state only — the
+   * browser controls it, so it is no proof of who the user is.
+   */
+  provideContext(key: string, fn: () => unknown): () => void;
+
+  /** Send `text` as the user (queued for the next turn while a run streams). */
+  send(text: string): void;
+  /** Put `text` in the composer for the user to edit and send. */
+  setDraft(text: string): void;
+  /** Show a new, empty chat (closing any view). */
+  newChat(): void;
+  /** Show chat `id` (closing any view). */
+  openSession(id: string): Promise<void>;
+  /** A transient notification. */
+  toast(text: string, opts?: { type?: 'info' | 'error' }): void;
+
+  /** `fetch` for an app route: `path` (starting with '/') gets the mount prefix, and a 401 the page's sign-in handling. */
+  fetch(path: string, init?: RequestInit): Promise<Response>;
+  /** The URL of an app path (starting with '/'), mount prefix included: for `<img src>`, `EventSource`, links. */
+  url(path: string): string;
+  /** A UI string in the page's language (`{name}` placeholders from `params`). */
+  t(key: string, params?: Record<string, string | number>): string;
+}
+
+interface Window {
+  /** The chat page's public extension API. */
+  lovia: LoviaApi;
+}

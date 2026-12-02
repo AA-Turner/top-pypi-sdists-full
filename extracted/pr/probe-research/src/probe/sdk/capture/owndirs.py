@@ -7,7 +7,8 @@ Probe keeps files on the machine: the outbox (``PROBE_OUTBOX_DIR``, else
 process without a usable home takes -- ``probe-outbox-<uid>[-XXXX]`` (the
 outbox fallback, plan 1.5), ``probe-home-<uid>[-XXXX]`` (``~``, #2109, and
 capture state when HOME cannot be written) -- plus the hardware collector's
-election lock ``probe-hw-<run>-<host>.lock``.
+election lock ``probe-hw-<run>-<host>.lock`` and the preemption watcher's
+election folder ``probe-preempt-notice-<uid>``.
 
 A run started in a folder that holds one of them -- ``$TMPDIR``
 (``docker run -w /tmp``), a HOME with the default state folder, a project
@@ -55,7 +56,7 @@ def _spellings(path: str) -> set[str]:
 def _tmp_name(name: str) -> bool:
     """A name the SDK takes directly in ``$TMPDIR``."""
     uid = _uid()
-    for stem in (f"probe-outbox-{uid}", f"probe-home-{uid}"):
+    for stem in (f"probe-outbox-{uid}", f"probe-home-{uid}", f"probe-preempt-notice-{uid}"):
         if name == stem or name.startswith(stem + "-"):
             return True
     return name.startswith("probe-hw-") and name.endswith(".lock")

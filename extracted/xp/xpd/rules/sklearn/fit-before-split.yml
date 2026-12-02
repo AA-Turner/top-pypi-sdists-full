@@ -1,0 +1,106 @@
+id: fit-before-split
+language: python
+severity: error
+message: $S learned from the target on every row, and $V is split afterwards, so the test rows chose what the model sees. Split first, fit $S on the training part, and transform both parts.
+rule:
+  any:
+    - pattern: $V[$COLS] = $S.fit_transform($X, $Y)
+    - pattern: $V = $S.fit_transform($X, $Y)
+  inside:
+    kind: expression_statement
+    precedes:
+      stopBy: end
+      has: { stopBy: end, any: [{ pattern: 'train_test_split($$$B, $V, $$$C)' }, { pattern: 'train_test_split($$$B, $V)' }] }
+constraints:
+  V: { kind: identifier, not: { regex: '^(y|Y|target|targets|label|labels)(_|$)' } }
+  S: { not: { regex: '(?i)label|^le$|scal|standard|minmax|norm|imput|pca|svd|poly|vectori|tfidf|preprocess|pipe|column|^TargetEncoder\(' } }
+  Y: { not: { any: [{ kind: none }, { kind: keyword_argument }] } }
+---
+id: fit-before-split
+language: python
+severity: error
+message: $S was fitted on the target of every row, and $V is split afterwards, so each test row carries its own label in its code. Split first, then call fit_transform on the training part and transform on the test part.
+rule:
+  pattern: $V = $S.fit($X, $Y).transform($X)
+  inside:
+    kind: expression_statement
+    precedes:
+      stopBy: end
+      has: { stopBy: end, any: [{ pattern: 'train_test_split($$$B, $V, $$$C)' }, { pattern: 'train_test_split($$$B, $V)' }] }
+constraints:
+  V: { kind: identifier }
+  S: { not: { regex: '(?i)label|^le$|scal|standard|minmax|norm|imput|pca|svd|poly|vectori|tfidf|preprocess|pipe|column' } }
+---
+id: fit-before-split
+language: python
+severity: error
+message: The rows were resampled before the split, so copies and neighbours of the test rows are in the training data. Split first and resample the training part only.
+rule:
+  pattern: $V, $W = $S.fit_resample($$$A)
+  not: { matches: random-under-sampler }
+  inside:
+    kind: expression_statement
+    precedes:
+      stopBy: end
+      has: { stopBy: end, any: [{ pattern: 'train_test_split($$$B, $V, $$$C)' }, { pattern: 'train_test_split($$$B, $V)' }] }
+constraints:
+  V: { kind: identifier }
+utils:
+  random-under-sampler:
+    any:
+      - has: { field: right, has: { field: function, has: { field: object, any: [{ kind: call, regex: '^[\w.]*(RandomUnderSampler|NearMiss|TomekLinks)\(' }, { regex: '^rus$' }] } } }
+      - inside:
+          kind: expression_statement
+          inside:
+            any: [{ kind: block }, { kind: module }]
+            has: { kind: expression_statement, has: { kind: assignment, all: [{ has: { field: left, pattern: $S } }, { has: { field: right, kind: call, regex: '^[\w.]*(RandomUnderSampler|NearMiss|TomekLinks)\(' } }] } }
+---
+id: fit-before-split
+language: python
+severity: error
+message: resample draws copies of rows before the split, so a test row can have its twin in the training part. Split first and resample the training part only.
+rule:
+  all:
+    - kind: call
+    - has: { field: function, regex: '^(resample|(sklearn\.)?utils\.resample)$' }
+    - has: { field: arguments, has: { kind: keyword_argument, regex: '^replace\s*=\s*True$' } }
+    - inside:
+        stopBy: end
+        kind: expression_statement
+        precedes: { stopBy: end, has: { stopBy: end, pattern: train_test_split($$$B) } }
+---
+id: fit-before-split
+language: python
+severity: error
+message: This takes the mean of the target $T per group on every row before the split, so each test row's code holds its own label. Split first and compute the means on the training part.
+rule:
+  pattern: $DF.groupby($$$G)[$T].transform($M)
+  inside:
+    stopBy: end
+    kind: expression_statement
+    all:
+      - precedes: { stopBy: end, has: { stopBy: end, any: [{ pattern: '$Y = $DF[$T]' }, { pattern: '$Y = $DF[$T].values' }, { pattern: 'train_test_split($$$B, $DF[$T], $$$C)' }] } }
+      - precedes: { stopBy: end, has: { stopBy: end, pattern: 'train_test_split($$$S)' } }
+constraints:
+  T: { kind: string }
+  M: { regex: '^.mean.$' }
+---
+id: fit-before-split
+language: python
+severity: error
+message: These columns are picked by their correlation with $T on every row before the split, so the test rows helped choose them. Split first and compute the correlations on the training part, or use SelectKBest inside a Pipeline.
+rule:
+  all:
+    - kind: assignment
+    - has: { field: right, regex: 'nlargest|nsmallest|tail|head|index|>|<' , not: { regex: '\.plot\(' } }
+    - has: { field: right, stopBy: end, pattern: '$DF.corr()[$T]' }
+    - inside:
+        kind: expression_statement
+        all:
+          - precedes: { stopBy: end, has: { stopBy: end, any: [{ pattern: '$Y = $DF[$T]' }, { pattern: '$Y = $DF[$T].values' }, { pattern: 'train_test_split($$$B, $DF[$T], $$$C)' }] } }
+          - precedes: { stopBy: end, has: { stopBy: end, pattern: 'train_test_split($$$S)' } }
+          - precedes:
+              stopBy: end
+              has: { stopBy: end, kind: subscript, all: [{ has: { field: value, pattern: $DF } }, { has: { field: subscript, kind: identifier } }] }
+constraints:
+  T: { kind: string }

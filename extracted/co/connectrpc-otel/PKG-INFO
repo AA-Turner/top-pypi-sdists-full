@@ -1,0 +1,57 @@
+Metadata-Version: 2.4
+Name: connectrpc-otel
+Version: 0.3.0
+Summary: OpenTelemetry instrumentation for Connect RPC
+Keywords: connect-py,connectrpc,middleware,observability,opentelemetry,otel,tracing
+License-Expression: Apache-2.0
+License-File: LICENSE
+Classifier: Development Status :: 4 - Beta
+Classifier: Environment :: Console
+Classifier: Intended Audience :: Developers
+Classifier: Operating System :: OS Independent
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3 :: Only
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
+Classifier: Programming Language :: Python :: Free Threading
+Classifier: Topic :: System :: Networking
+Requires-Dist: opentelemetry-api>=1.39.1
+Requires-Dist: opentelemetry-instrumentation>=0.60b1
+Maintainer: Anuraag Agrawal, Spencer Nelson, Stefan VanBuren, Yasushi Itoh
+Maintainer-email: Anuraag Agrawal <anuraaga@gmail.com>, Spencer Nelson <spencer@firetiger.com>, Stefan VanBuren <stefan@vanburen.xyz>, Yasushi Itoh <i2y.may.roku@gmail.com>
+Requires-Python: >=3.11
+Project-URL: Homepage, https://github.com/connectrpc/connect-py
+Project-URL: Issues, https://github.com/connectrpc/connect-py/issues
+Project-URL: Repository, https://github.com/connectrpc/connect-py
+Description-Content-Type: text/markdown
+
+# connectrpc-otel
+
+OpenTelemetry instrumentation for Connect to generate server and client spans and metrics
+for requests with support for auto-instrumentation.
+
+## Example
+
+```python
+from connectrpc_otel import OpenTelemetryInterceptor
+
+from eliza_connect import ElizaServiceWSGIApplication, ElizaServiceClientSync
+from eliza_pb import SayRequest
+
+from ._service import MyElizaService
+
+app = ElizaServiceWSGIApplication(
+    MyElizaService(), interceptors=[OpenTelemetryInterceptor()]
+)
+
+
+def make_request():
+    client = ElizaServiceClientSync(
+        "http://localhost:8080", interceptors=[OpenTelemetryInterceptor(client=True)]
+    )
+    resp = client.say(SayRequest(sentence="Hello!"))
+    print(resp)
+```

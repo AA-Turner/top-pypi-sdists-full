@@ -32,10 +32,16 @@ from .paginator import (
     ListAccessGrantsPaginator,
     ListAccessProfilesPaginator,
     ListAlertsPaginator,
+    ListAnomaliesPaginator,
     ListDomainAccessGrantsForOrganizationPaginator,
     ListDomainsPaginator,
+    ListExperimentRunsPaginator,
+    ListExperimentsPaginator,
     ListIntegrationsPaginator,
+    ListLookupsPaginator,
+    ListObservationsPaginator,
     ListOmniDashboardsPaginator,
+    ListOmniSlosPaginator,
     ListSpacesForOrganizationPaginator,
     ListSpacesPaginator,
     ListTelemetryFieldsPaginator,
@@ -44,6 +50,10 @@ from .paginator import (
     SearchPrincipalsPaginator,
 )
 from .type_defs import (
+    BatchGetOmniSloReportInputTypeDef,
+    BatchGetOmniSloReportOutputTypeDef,
+    CompleteExperimentRunInputTypeDef,
+    CompleteExperimentRunOutputTypeDef,
     CreateAccessGrantInputTypeDef,
     CreateAccessGrantOutputTypeDef,
     CreateAccessProfileInputTypeDef,
@@ -56,12 +66,20 @@ from .type_defs import (
     CreateDomainForOrganizationOutputTypeDef,
     CreateDomainInputTypeDef,
     CreateDomainOutputTypeDef,
+    CreateExperimentInputTypeDef,
+    CreateExperimentOutputTypeDef,
     CreateIntegrationInputTypeDef,
     CreateIntegrationOutputTypeDef,
+    CreateLookupRequestTypeDef,
+    CreateLookupResponseTypeDef,
     CreateOmniDashboardInputTypeDef,
     CreateOmniDashboardOutputTypeDef,
+    CreateOmniSloInputTypeDef,
+    CreateOmniSloOutputTypeDef,
     CreateOneTimeDeepLinkCodeInputTypeDef,
     CreateOneTimeDeepLinkCodeOutputTypeDef,
+    CreateProvisioningRolesForOrganizationInputTypeDef,
+    CreateProvisioningRolesForOrganizationOutputTypeDef,
     CreateSpaceInputTypeDef,
     CreateSpaceOutputTypeDef,
     CreateViewRequestTypeDef,
@@ -72,8 +90,12 @@ from .type_defs import (
     DeleteDomainAccessGrantForOrganizationInputTypeDef,
     DeleteDomainForOrganizationInputTypeDef,
     DeleteDomainInputTypeDef,
+    DeleteExperimentInputTypeDef,
+    DeleteExperimentRunInputTypeDef,
     DeleteIntegrationInputTypeDef,
+    DeleteLookupRequestTypeDef,
     DeleteOmniDashboardInputTypeDef,
+    DeleteOmniSloInputTypeDef,
     DeleteSpaceInputTypeDef,
     DeleteViewRequestTypeDef,
     GetAccessGrantInputTypeDef,
@@ -90,11 +112,21 @@ from .type_defs import (
     GetDomainForOrganizationOutputTypeDef,
     GetDomainInputTypeDef,
     GetDomainOutputTypeDef,
+    GetExperimentInputTypeDef,
+    GetExperimentOutputTypeDef,
+    GetExperimentRunInputTypeDef,
+    GetExperimentRunOutputTypeDef,
     GetIntegrationInputTypeDef,
     GetIntegrationOutputTypeDef,
     GetIntelligenceConfigurationOutputTypeDef,
+    GetLookupDataRequestTypeDef,
+    GetLookupDataResponseTypeDef,
+    GetLookupRequestTypeDef,
+    GetLookupResponseTypeDef,
     GetOmniDashboardInputTypeDef,
     GetOmniDashboardOutputTypeDef,
+    GetOmniSloInputTypeDef,
+    GetOmniSloOutputTypeDef,
     GetSpaceCredentialsForOrganizationInputTypeDef,
     GetSpaceCredentialsForOrganizationOutputTypeDef,
     GetSpaceDataAccessInputTypeDef,
@@ -111,14 +143,26 @@ from .type_defs import (
     ListAccessProfilesOutputTypeDef,
     ListAlertsInputTypeDef,
     ListAlertsOutputTypeDef,
+    ListAnomaliesInputTypeDef,
+    ListAnomaliesOutputTypeDef,
     ListDomainAccessGrantsForOrganizationInputTypeDef,
     ListDomainAccessGrantsForOrganizationOutputTypeDef,
     ListDomainsInputTypeDef,
     ListDomainsOutputTypeDef,
+    ListExperimentRunsInputTypeDef,
+    ListExperimentRunsOutputTypeDef,
+    ListExperimentsInputTypeDef,
+    ListExperimentsOutputTypeDef,
     ListIntegrationsInputTypeDef,
     ListIntegrationsOutputTypeDef,
+    ListLookupsRequestTypeDef,
+    ListLookupsResponseTypeDef,
+    ListObservationsInputTypeDef,
+    ListObservationsOutputTypeDef,
     ListOmniDashboardsInputTypeDef,
     ListOmniDashboardsOutputTypeDef,
+    ListOmniSlosInputTypeDef,
+    ListOmniSlosOutputTypeDef,
     ListSpacesForOrganizationInputTypeDef,
     ListSpacesForOrganizationOutputTypeDef,
     ListSpacesInputTypeDef,
@@ -129,16 +173,23 @@ from .type_defs import (
     ListTelemetryQuerySessionsResponseTypeDef,
     ListViewsRequestTypeDef,
     ListViewsResponseTypeDef,
+    PutExperimentRunResultsInputTypeDef,
+    PutExperimentRunResultsOutputTypeDef,
     PutIntelligenceConfigurationInputTypeDef,
     PutIntelligenceConfigurationOutputTypeDef,
     SearchPrincipalsInputTypeDef,
     SearchPrincipalsOutputTypeDef,
+    StartExperimentRunInputTypeDef,
+    StartExperimentRunOutputTypeDef,
     StartTelemetryQueryRequestTypeDef,
     StartTelemetryQueryResponseTypeDef,
     StartTelemetryQuerySessionRequestTypeDef,
     StartTelemetryQuerySessionResponseTypeDef,
+    StopExperimentRunInputTypeDef,
+    StopExperimentRunOutputTypeDef,
     StopTelemetryQueryRequestTypeDef,
     StopTelemetryQuerySessionRequestTypeDef,
+    SubmitFeedbackInputTypeDef,
     UpdateAccessProfileInputTypeDef,
     UpdateAccessProfileOutputTypeDef,
     UpdateAlertInputTypeDef,
@@ -146,10 +197,15 @@ from .type_defs import (
     UpdateDomainForOrganizationOutputTypeDef,
     UpdateDomainInputTypeDef,
     UpdateDomainOutputTypeDef,
+    UpdateExperimentInputTypeDef,
+    UpdateExperimentOutputTypeDef,
     UpdateIntegrationInputTypeDef,
     UpdateIntegrationOutputTypeDef,
+    UpdateLookupRequestTypeDef,
+    UpdateLookupResponseTypeDef,
     UpdateOmniDashboardInputTypeDef,
     UpdateOmniDashboardOutputTypeDef,
+    UpdateOmniSloInputTypeDef,
     UpdateSpaceInputTypeDef,
     UpdateSpaceOutputTypeDef,
     UpdateViewRequestTypeDef,
@@ -212,6 +268,28 @@ class CloudWatchOmniClient(BaseClient):
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#generate_presigned_url)
         """
 
+    def batch_get_omni_slo_report(
+        self, **kwargs: Unpack[BatchGetOmniSloReportInputTypeDef]
+    ) -> BatchGetOmniSloReportOutputTypeDef:
+        """
+        Returns the current measurements of up to 50 SLOs in one space: state,
+        attainment, error budget consumed, burn rate over one recent window, and the
+        estimated time the budget runs out.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/batch_get_omni_slo_report.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#batch_get_omni_slo_report)
+        """
+
+    def complete_experiment_run(
+        self, **kwargs: Unpack[CompleteExperimentRunInputTypeDef]
+    ) -> CompleteExperimentRunOutputTypeDef:
+        """
+        Completes a run that is reported from the caller's code.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/complete_experiment_run.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#complete_experiment_run)
+        """
+
     def create_access_grant(
         self, **kwargs: Unpack[CreateAccessGrantInputTypeDef]
     ) -> CreateAccessGrantOutputTypeDef:
@@ -272,6 +350,16 @@ class CloudWatchOmniClient(BaseClient):
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#create_domain_for_organization)
         """
 
+    def create_experiment(
+        self, **kwargs: Unpack[CreateExperimentInputTypeDef]
+    ) -> CreateExperimentOutputTypeDef:
+        """
+        Creates an experiment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/create_experiment.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#create_experiment)
+        """
+
     def create_integration(
         self, **kwargs: Unpack[CreateIntegrationInputTypeDef]
     ) -> CreateIntegrationOutputTypeDef:
@@ -280,6 +368,16 @@ class CloudWatchOmniClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/create_integration.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#create_integration)
+        """
+
+    def create_lookup(
+        self, **kwargs: Unpack[CreateLookupRequestTypeDef]
+    ) -> CreateLookupResponseTypeDef:
+        """
+        Creates a lookup table from CSV content.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/create_lookup.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#create_lookup)
         """
 
     def create_omni_dashboard(
@@ -292,6 +390,16 @@ class CloudWatchOmniClient(BaseClient):
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#create_omni_dashboard)
         """
 
+    def create_omni_slo(
+        self, **kwargs: Unpack[CreateOmniSloInputTypeDef]
+    ) -> CreateOmniSloOutputTypeDef:
+        """
+        Creates a service level objective (SLO) within a space.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/create_omni_slo.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#create_omni_slo)
+        """
+
     def create_one_time_deep_link_code(
         self, **kwargs: Unpack[CreateOneTimeDeepLinkCodeInputTypeDef]
     ) -> CreateOneTimeDeepLinkCodeOutputTypeDef:
@@ -300,6 +408,18 @@ class CloudWatchOmniClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/create_one_time_deep_link_code.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#create_one_time_deep_link_code)
+        """
+
+    def create_provisioning_roles_for_organization(
+        self, **kwargs: Unpack[CreateProvisioningRolesForOrganizationInputTypeDef]
+    ) -> CreateProvisioningRolesForOrganizationOutputTypeDef:
+        """
+        Creates the IAM roles that an organization member account needs before a space
+        can be set up in it: the provisioning role, the space data access role, and the
+        dataset integration role.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/create_provisioning_roles_for_organization.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#create_provisioning_roles_for_organization)
         """
 
     def create_space(self, **kwargs: Unpack[CreateSpaceInputTypeDef]) -> CreateSpaceOutputTypeDef:
@@ -374,12 +494,38 @@ class CloudWatchOmniClient(BaseClient):
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#delete_domain_for_organization)
         """
 
+    def delete_experiment(self, **kwargs: Unpack[DeleteExperimentInputTypeDef]) -> dict[str, Any]:
+        """
+        Deletes an experiment and its runs.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/delete_experiment.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#delete_experiment)
+        """
+
+    def delete_experiment_run(
+        self, **kwargs: Unpack[DeleteExperimentRunInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes a run that has ended.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/delete_experiment_run.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#delete_experiment_run)
+        """
+
     def delete_integration(self, **kwargs: Unpack[DeleteIntegrationInputTypeDef]) -> dict[str, Any]:
         """
         Deletes an integration.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/delete_integration.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#delete_integration)
+        """
+
+    def delete_lookup(self, **kwargs: Unpack[DeleteLookupRequestTypeDef]) -> dict[str, Any]:
+        """
+        Deletes the specified lookup table.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/delete_lookup.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#delete_lookup)
         """
 
     def delete_omni_dashboard(
@@ -390,6 +536,14 @@ class CloudWatchOmniClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/delete_omni_dashboard.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#delete_omni_dashboard)
+        """
+
+    def delete_omni_slo(self, **kwargs: Unpack[DeleteOmniSloInputTypeDef]) -> dict[str, Any]:
+        """
+        Deletes an SLO by its identifier and stops its evaluation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/delete_omni_slo.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#delete_omni_slo)
         """
 
     def delete_space(self, **kwargs: Unpack[DeleteSpaceInputTypeDef]) -> dict[str, Any]:
@@ -474,6 +628,26 @@ class CloudWatchOmniClient(BaseClient):
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#get_domain_for_organization)
         """
 
+    def get_experiment(
+        self, **kwargs: Unpack[GetExperimentInputTypeDef]
+    ) -> GetExperimentOutputTypeDef:
+        """
+        Retrieves the details of an experiment by ID.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/get_experiment.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#get_experiment)
+        """
+
+    def get_experiment_run(
+        self, **kwargs: Unpack[GetExperimentRunInputTypeDef]
+    ) -> GetExperimentRunOutputTypeDef:
+        """
+        Retrieves the details of a run.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/get_experiment_run.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#get_experiment_run)
+        """
+
     def get_integration(
         self, **kwargs: Unpack[GetIntegrationInputTypeDef]
     ) -> GetIntegrationOutputTypeDef:
@@ -487,10 +661,29 @@ class CloudWatchOmniClient(BaseClient):
 
     def get_intelligence_configuration(self) -> GetIntelligenceConfigurationOutputTypeDef:
         """
-        Retrieves the intelligence configuration for the calling account.
+        Retrieves the intelligence configuration for the calling account in the current
+        Region.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/get_intelligence_configuration.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#get_intelligence_configuration)
+        """
+
+    def get_lookup(self, **kwargs: Unpack[GetLookupRequestTypeDef]) -> GetLookupResponseTypeDef:
+        """
+        Returns the metadata of the specified lookup table.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/get_lookup.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#get_lookup)
+        """
+
+    def get_lookup_data(
+        self, **kwargs: Unpack[GetLookupDataRequestTypeDef]
+    ) -> GetLookupDataResponseTypeDef:
+        """
+        Returns the content of the specified lookup table as CSV.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/get_lookup_data.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#get_lookup_data)
         """
 
     def get_omni_dashboard(
@@ -501,6 +694,15 @@ class CloudWatchOmniClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/get_omni_dashboard.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#get_omni_dashboard)
+        """
+
+    def get_omni_slo(self, **kwargs: Unpack[GetOmniSloInputTypeDef]) -> GetOmniSloOutputTypeDef:
+        """
+        Retrieves a single service level objective (SLO) by its identifier, including
+        its definition and its current state.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/get_omni_slo.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#get_omni_slo)
         """
 
     def get_space(self, **kwargs: Unpack[GetSpaceInputTypeDef]) -> GetSpaceOutputTypeDef:
@@ -580,6 +782,17 @@ class CloudWatchOmniClient(BaseClient):
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#list_alerts)
         """
 
+    def list_anomalies(
+        self, **kwargs: Unpack[ListAnomaliesInputTypeDef]
+    ) -> ListAnomaliesOutputTypeDef:
+        """
+        This operation is part of Observations, which is in preview release for Amazon
+        CloudWatch Omni and is subject to change.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/list_anomalies.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#list_anomalies)
+        """
+
     def list_domain_access_grants_for_organization(
         self, **kwargs: Unpack[ListDomainAccessGrantsForOrganizationInputTypeDef]
     ) -> ListDomainAccessGrantsForOrganizationOutputTypeDef:
@@ -600,6 +813,26 @@ class CloudWatchOmniClient(BaseClient):
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#list_domains)
         """
 
+    def list_experiment_runs(
+        self, **kwargs: Unpack[ListExperimentRunsInputTypeDef]
+    ) -> ListExperimentRunsOutputTypeDef:
+        """
+        Lists the runs of an experiment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/list_experiment_runs.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#list_experiment_runs)
+        """
+
+    def list_experiments(
+        self, **kwargs: Unpack[ListExperimentsInputTypeDef]
+    ) -> ListExperimentsOutputTypeDef:
+        """
+        Lists the experiments in the caller's account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/list_experiments.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#list_experiments)
+        """
+
     def list_integrations(
         self, **kwargs: Unpack[ListIntegrationsInputTypeDef]
     ) -> ListIntegrationsOutputTypeDef:
@@ -611,6 +844,27 @@ class CloudWatchOmniClient(BaseClient):
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#list_integrations)
         """
 
+    def list_lookups(
+        self, **kwargs: Unpack[ListLookupsRequestTypeDef]
+    ) -> ListLookupsResponseTypeDef:
+        """
+        Lists the lookup tables in the caller's account and Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/list_lookups.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#list_lookups)
+        """
+
+    def list_observations(
+        self, **kwargs: Unpack[ListObservationsInputTypeDef]
+    ) -> ListObservationsOutputTypeDef:
+        """
+        This operation is part of Observations, which is in preview release for Amazon
+        CloudWatch Omni and is subject to change.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/list_observations.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#list_observations)
+        """
+
     def list_omni_dashboards(
         self, **kwargs: Unpack[ListOmniDashboardsInputTypeDef]
     ) -> ListOmniDashboardsOutputTypeDef:
@@ -619,6 +873,17 @@ class CloudWatchOmniClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/list_omni_dashboards.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#list_omni_dashboards)
+        """
+
+    def list_omni_slos(
+        self, **kwargs: Unpack[ListOmniSlosInputTypeDef]
+    ) -> ListOmniSlosOutputTypeDef:
+        """
+        Lists the SLOs in a space, with their current state, optionally filtered and
+        sorted, with pagination.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/list_omni_slos.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#list_omni_slos)
         """
 
     def list_spaces(self, **kwargs: Unpack[ListSpacesInputTypeDef]) -> ListSpacesOutputTypeDef:
@@ -667,11 +932,22 @@ class CloudWatchOmniClient(BaseClient):
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#list_views)
         """
 
+    def put_experiment_run_results(
+        self, **kwargs: Unpack[PutExperimentRunResultsInputTypeDef]
+    ) -> PutExperimentRunResultsOutputTypeDef:
+        """
+        Reports a batch of scored cases for a run.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/put_experiment_run_results.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#put_experiment_run_results)
+        """
+
     def put_intelligence_configuration(
         self, **kwargs: Unpack[PutIntelligenceConfigurationInputTypeDef]
     ) -> PutIntelligenceConfigurationOutputTypeDef:
         """
-        Creates or updates the intelligence configuration for the calling account.
+        Creates or updates the intelligence configuration for the calling account in
+        the current Region.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/put_intelligence_configuration.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#put_intelligence_configuration)
@@ -685,6 +961,16 @@ class CloudWatchOmniClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/search_principals.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#search_principals)
+        """
+
+    def start_experiment_run(
+        self, **kwargs: Unpack[StartExperimentRunInputTypeDef]
+    ) -> StartExperimentRunOutputTypeDef:
+        """
+        Starts a hosted run of an experiment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/start_experiment_run.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#start_experiment_run)
         """
 
     def start_telemetry_query(
@@ -707,6 +993,16 @@ class CloudWatchOmniClient(BaseClient):
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#start_telemetry_query_session)
         """
 
+    def stop_experiment_run(
+        self, **kwargs: Unpack[StopExperimentRunInputTypeDef]
+    ) -> StopExperimentRunOutputTypeDef:
+        """
+        Stops a run.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/stop_experiment_run.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#stop_experiment_run)
+        """
+
     def stop_telemetry_query(
         self, **kwargs: Unpack[StopTelemetryQueryRequestTypeDef]
     ) -> dict[str, Any]:
@@ -725,6 +1021,15 @@ class CloudWatchOmniClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/stop_telemetry_query_session.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#stop_telemetry_query_session)
+        """
+
+    def submit_feedback(self, **kwargs: Unpack[SubmitFeedbackInputTypeDef]) -> dict[str, Any]:
+        """
+        This operation is in preview release for Amazon CloudWatch Omni and is subject
+        to change.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/submit_feedback.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#submit_feedback)
         """
 
     def update_access_profile(
@@ -765,6 +1070,16 @@ class CloudWatchOmniClient(BaseClient):
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#update_domain_for_organization)
         """
 
+    def update_experiment(
+        self, **kwargs: Unpack[UpdateExperimentInputTypeDef]
+    ) -> UpdateExperimentOutputTypeDef:
+        """
+        Updates an experiment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/update_experiment.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#update_experiment)
+        """
+
     def update_integration(
         self, **kwargs: Unpack[UpdateIntegrationInputTypeDef]
     ) -> UpdateIntegrationOutputTypeDef:
@@ -775,6 +1090,16 @@ class CloudWatchOmniClient(BaseClient):
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#update_integration)
         """
 
+    def update_lookup(
+        self, **kwargs: Unpack[UpdateLookupRequestTypeDef]
+    ) -> UpdateLookupResponseTypeDef:
+        """
+        Replaces a lookup table's content, its description, or both.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/update_lookup.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#update_lookup)
+        """
+
     def update_omni_dashboard(
         self, **kwargs: Unpack[UpdateOmniDashboardInputTypeDef]
     ) -> UpdateOmniDashboardOutputTypeDef:
@@ -783,6 +1108,14 @@ class CloudWatchOmniClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/update_omni_dashboard.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#update_omni_dashboard)
+        """
+
+    def update_omni_slo(self, **kwargs: Unpack[UpdateOmniSloInputTypeDef]) -> dict[str, Any]:
+        """
+        Updates an existing SLO.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/update_omni_slo.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#update_omni_slo)
         """
 
     def update_space(self, **kwargs: Unpack[UpdateSpaceInputTypeDef]) -> UpdateSpaceOutputTypeDef:
@@ -858,6 +1191,17 @@ class CloudWatchOmniClient(BaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_anomalies"]
+    ) -> ListAnomaliesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/get_paginator.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_domain_access_grants_for_organization"]
     ) -> ListDomainAccessGrantsForOrganizationPaginator:
         """
@@ -880,6 +1224,28 @@ class CloudWatchOmniClient(BaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_experiment_runs"]
+    ) -> ListExperimentRunsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/get_paginator.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_experiments"]
+    ) -> ListExperimentsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/get_paginator.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_integrations"]
     ) -> ListIntegrationsPaginator:
         """
@@ -891,8 +1257,41 @@ class CloudWatchOmniClient(BaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_lookups"]
+    ) -> ListLookupsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/get_paginator.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_observations"]
+    ) -> ListObservationsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/get_paginator.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_omni_dashboards"]
     ) -> ListOmniDashboardsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudwatchomni/client/get_paginator.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cloudwatchomni/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_omni_slos"]
+    ) -> ListOmniSlosPaginator:
         """
         Create a paginator for an operation.
 

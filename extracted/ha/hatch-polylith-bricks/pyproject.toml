@@ -1,29 +1,31 @@
-[tool.poetry]
+[project]
 name = "hatch-polylith-bricks"
-version = "1.5.8"
+version = "1.6.0"
 description = "Hatch build hook plugin for Polylith"
-authors = ['David Vujic']
-homepage = "https://davidvujic.github.io/python-polylith-docs/"
-repository = "https://github.com/davidvujic/python-polylith"
-license = "MIT"
+authors = [{ name = "David Vujic" }]
 readme = "README.md"
-
-packages = [
-    {include = "hatch_polylith_bricks"},
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = [
+    "tomlkit",
+    "hatchling",
 ]
-
 classifiers = [
   "Framework :: Hatch",
 ]
 
-[tool.poetry.dependencies]
-python = "^3.8"
-hatchling = "1.*"
-tomlkit = "0.*"
+[project.urls]
+Repository = "https://github.com/davidvujic/python-polylith"
+Documentation = "https://davidvujic.github.io/python-polylith-docs"
 
-[tool.poetry.plugins.hatch]
+[project.entry-points.hatch]
 polylith-bricks = "hatch_polylith_bricks.polylith.hatch_hooks.hooks"
 
+[tool.poetry]
+packages = [
+    {include = "hatch_polylith_bricks"},
+]
+
 [build-system]
-requires = ["poetry-core>=1.0.0"]
+requires = ["poetry-core>=2.0.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"

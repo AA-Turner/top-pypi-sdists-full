@@ -207,7 +207,7 @@ class Command(Record):
     state: CommandState = CommandState.OPEN
     #: Who asked (`user:<id>`, or a token's).
     requested_by: str | None = None
-    #: What the asker said (`probe samples cancel --reason`).
+    #: What the asker said (`probe episodes cancel --reason`).
     note: str | None = Field(default=None, max_length=MAX_NOTE_CHARS)
     #: The writer session that claimed it.
     claimed_by: UUID | None = None

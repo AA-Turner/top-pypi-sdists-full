@@ -1,0 +1,191 @@
+[build-system]
+requires = [
+    "hatchling",
+]
+build-backend = "hatchling.build"
+
+[project]
+name = "airflow-supervisor"
+authors = [
+    {name = "the airflow-supervisor authors", email = "t.paine154@gmail.com"},
+]
+description = "Supervisor operators and configuration for long-running tasks"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+version = "1.13.2"
+requires-python = ">=3.11"
+keywords = []
+
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Python :: Implementation :: PyPy",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+
+dependencies = [
+    "jinja2>=3",
+    "airflow-ha>=1.6.5,<1.7",
+    "airflow-pydantic>=1.7.0,<1.8",
+    "supervisor-pydantic>=1.5.1,<1.6",
+]
+
+[project.optional-dependencies]
+develop = [
+    "build",
+    "bump-my-version",
+    "check-dist",
+    "codespell",
+    "hatchling",
+    "mdformat",
+    "mdformat-myst",
+    "mdformat-tables>=1",
+    "pytest",
+    "pytest-cov",
+    "supervisor",
+    "ruff",
+    "twine",
+    "ty",
+    "uv",
+    "wheel",
+    # airflow-config integration
+    "airflow-config>=0.1.2",
+    "airflow-pydantic",
+    # airflow-balancer integration
+    "airflow-balancer>=0.3.1",
+    # temp
+    "supervisor-pydantic>=1.5.1,<1.6",
+]
+airflow = [
+    "apache-airflow>=2.8,<4",
+    "apache-airflow-providers-ssh",
+    "apache-airflow-providers-standard",
+]
+airflow3 = [
+    "apache-airflow>=3,<3.4",
+    "apache-airflow-providers-ssh",
+    "apache-airflow-providers-standard",
+    # SQLAlchemy 2.1 removes ScalarAttributeImpl, used by sqlalchemy-utils.
+    "sqlalchemy<2.2",
+]
+
+[project.scripts]
+
+[project.entry-points."airflow.plugins"]
+supervisor-viewer = "airflow_supervisor.ui.airflow:SupervisorViewerPlugin"
+
+[project.urls]
+Repository = "https://github.com/airflow-laminar/airflow-supervisor"
+Homepage = "https://github.com/airflow-laminar/airflow-supervisor"
+
+[tool.bumpversion]
+current_version = "1.13.2"
+commit = true
+tag = true
+commit_args = "-s"
+
+[[tool.bumpversion.files]]
+filename = "airflow_supervisor/__init__.py"
+search = '__version__ = "{current_version}"'
+replace = '__version__ = "{new_version}"'
+
+[[tool.bumpversion.files]]
+filename = "pyproject.toml"
+search = 'version = "{current_version}"'
+replace = 'version = "{new_version}"'
+
+[tool.coverage.run]
+branch = true
+omit = [
+    "airflow_supervisor/tests/integration/*",
+]
+
+[tool.coverage.report]
+exclude_also = [
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+    "@(abc\\.)?abstractmethod",
+]
+ignore_errors = true
+fail_under = 40
+
+[tool.hatch.build]
+artifacts = []
+
+[tool.hatch.build.sources]
+src = "/"
+
+[tool.hatch.build.targets.sdist]
+packages = [
+    "airflow_supervisor",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = [
+    "airflow_supervisor",
+]
+
+[tool.pytest.ini_options]
+addopts = [
+    "-vvv",
+    "--junitxml=junit.xml",
+]
+testpaths = "airflow_supervisor/tests"
+
+[tool.ty.analysis]
+allowed-unresolved-imports = ["airflow.**", "fastapi.**", "flask.**"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+extend-select = [
+    "I",
+]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+default-section = "third-party"
+known-first-party = [
+    "airflow_supervisor",
+]
+section-order = [
+    "future",
+    "standard-library",
+    "third-party",
+    "first-party",
+    "local-folder",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = [
+    "F401",
+    "F403",
+]
+
+[tool.yardang]
+title = "airflow-supervisor"
+root = "README.md"
+theme = "sphinxawesome_theme"
+pages = [
+    "docs/src/tutorial.md",
+    "docs/src/how-to.md",
+    "docs/src/observability.md",
+    "docs/src/supervisor-viewer-tutorial.md",
+    "docs/src/supervisor-viewer-how-to.md",
+    "docs/src/explanation.md",
+    "docs/src/api.md",
+]
+use-autoapi = false
+
+[tool.yardang.llms]
+enabled = true
+description = "Apache Airflow integration for supervisord-managed jobs"
+build-parallel = true
+suffix-mode = "auto"
+full-build = true

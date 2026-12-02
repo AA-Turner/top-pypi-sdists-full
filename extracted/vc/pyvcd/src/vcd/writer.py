@@ -12,6 +12,7 @@ from collections.abc import Generator, Sequence
 from datetime import datetime
 from itertools import zip_longest
 from numbers import Number
+from operator import index
 from types import TracebackType
 from typing import IO, Any, Generic, TypeVar
 
@@ -202,11 +203,27 @@ class VCDWriter:
             else:
                 raise ValueError(f"Must supply size for {var_type} var_type")
 
+        raw_sizes = size if isinstance(size, Sequence) else (size,)
+        if not raw_sizes:
+            raise ValueError("Variable size must not be empty")
+        sizes: list[int] = []
+        for item in raw_sizes:
+            # bool passes index(), but would be written as "True" or "False"
+            if isinstance(item, bool):
+                raise TypeError(f"Invalid variable size {item!r}")
+            try:
+                item_size = index(item)
+            except TypeError:
+                raise TypeError(f"Invalid variable size {item!r}") from None
+            if item_size < 1:
+                raise ValueError(f"Variable size must be positive, not {item_size}")
+            sizes.append(item_size)
+
         if isinstance(size, Sequence):
-            size = tuple(size)
+            size = tuple(sizes)
             var_size = sum(size)
         else:
-            var_size = size
+            size = var_size = sizes[0]
 
         ident = _encode_identifier(self._next_var_id)
 
@@ -307,6 +324,8 @@ class VCDWriter:
 
     def dump_off(self, timestamp: TimeValue) -> None:
         """Suspend dumping to VCD file."""
+        if self._closed:
+            raise VCDPhaseError("Cannot dump_off() after close()")
         if self._registering:
             self._finalize_registration()
         self._set_timestamp(timestamp)
@@ -323,6 +342,8 @@ class VCDWriter:
 
     def dump_on(self, timestamp: TimeValue) -> None:
         """Resume dumping to VCD file."""
+        if self._closed:
+            raise VCDPhaseError("Cannot dump_on() after close()")
         if self._registering:
             self._finalize_registration()
         self._set_timestamp(timestamp)

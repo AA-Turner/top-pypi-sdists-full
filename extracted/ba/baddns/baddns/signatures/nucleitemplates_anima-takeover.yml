@@ -1,0 +1,19 @@
+identifiers:
+  cnames:
+  - type: word
+    value: animaapp.io
+  ips: []
+  nameservers: []
+  not_cnames: []
+matcher_rule:
+  matchers:
+  - condition: and
+    part: body
+    type: word
+    words:
+    - Anima - Page Not Found
+    - The page you were looking for does not exist.
+  matchers-condition: and
+mode: http
+service_name: Anima Takeover Detection
+source: nucleitemplates

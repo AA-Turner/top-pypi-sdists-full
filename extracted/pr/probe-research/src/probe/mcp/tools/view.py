@@ -76,10 +76,6 @@ _VIEWS: dict[tuple[str, str], str] = {
     (EntityType.RUN, View.HANDOFF): "_view_handoff",
     (EntityType.RUN, View.LINEAGE): "_view_run_lineage",
     (EntityType.RUN, View.EVENTS): "_view_events",
-    # 0135. The AUTHORED inventory, not `trajectory` narrowed to rollouts: those spans carry no
-    # title, description or note, so an agent cannot see a researcher already wrote down what went
-    # wrong on trial 34. A sidecar also outlives the bounded span slice that would report it absent.
-    (EntityType.RUN, View.TRIALS): "_view_run_trials",
     # Phase 6: the run's resolved owner/repo@sha, plus the diff against another run via
     # view_options={"compare_to": ...} (see the builder for why it rides this view, not `reproduce`).
     (EntityType.RUN, View.CODE): "_view_run_code",
@@ -158,11 +154,6 @@ _VIEWS: dict[tuple[str, str], str] = {
     # A project's plan stages (plan stages R21). Read-only; `probe plan save|update` write.
     (EntityType.PROJECT, View.PLAN): "_build_project_plan_view",
     (EntityType.GROUP, View.CARD): "_view_card",
-    # One rollout as an entity (0135). NO `notes` view or card excerpt, unlike every other entity: a
-    # Trial has no notes document. A rollout ran once and is immutable, so `description` holds what
-    # a reader needs; a second free-text field is one more place to look. `trajectory` needs work: see below.
-    (EntityType.TRIAL, View.CARD): "_view_card",
-    (EntityType.TRIAL, View.TRAJECTORY): "_view_trial_trajectory",
     # Artifacts: the reuse-before-create seam, reached by NAME; where the retired `asset:<name>`
     # check went. #143 folded assets into artifacts and for one release the instructions named a
     # route with no builder: compliant agents got a 422 and read it as licence to duplicate,
@@ -220,13 +211,10 @@ _VIEWS.update(
 # Keyed by (kind, view): GET /v1/projects/{id}/artifacts takes no filters, so `kind` is honest on a
 # RUN's artifacts and a lie on an experiment's.
 _VIEW_OPTIONS: dict[tuple[str, str], set[str]] = {
-    (EntityType.RUN, View.TRAJECTORY): {"span_type", "parent_span_id", "step_from", "step_to"},
-    # `span_type` ONLY, applied AFTER the subtree walk, not passed to the route: server-side it would
-    # delete intermediate parents and orphan descendants, so a rollout -> turn -> tool_call tree
-    # filtered to `tool_call` would come back EMPTY, confidently wrong. `step_from`/`step_to` are
-    # absent likewise: the window is chosen from the trial's own step and a caller's could exclude it.
-    (EntityType.TRIAL, View.TRAJECTORY): {"span_type"},
-    (EntityType.RUN, View.METRICS): {"key", "kind"},
+    # `rollout`: one rollout's whole tree (`?rollout=`); `parent_span_id` stops at its direct children.
+    (EntityType.RUN, View.TRAJECTORY): {"span_type", "parent_span_id", "step_from", "step_to", "rollout"},
+    # `search`: keys containing it, any case, server-side (`GET /v1/runs/{id}/series?q=`).
+    (EntityType.RUN, View.METRICS): {"key", "kind", "search"},
     (EntityType.RUN, View.ARTIFACTS): {"kind", "step_from", "step_to", "name", "scope"},
     # `requirement` is applied HERE: /v1/artifacts/{id}/versions takes no filter, so this is an
     # honest client-side narrowing of a fully-read chain.

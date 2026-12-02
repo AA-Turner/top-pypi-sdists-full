@@ -1,0 +1,269 @@
+//! The mirror's daemon-connection plumbing: the ordered line reader,
+//! the request/reply `command` helper, and the `pane-info` reply parser.
+
+use crate::mux::LocalStream;
+use interprocess::TryClone as _;
+use std::io::{self, BufRead, BufReader, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Daemon lines buffered between the reader thread and their consumer. When
+/// full, the reader stops reading and the socket pushes back on the daemon,
+/// as it did when the drain read the socket directly.
+const MUX_LINE_BACKLOG: usize = 256;
+
+/// The daemon connection's lines, read in order by one thread.
+///
+/// Named pipes reject I/O timeouts, so a reply deadline cannot be a socket
+/// read timeout; it is a `recv_timeout` on this channel instead. The same
+/// receiver moves to the drain thread after the handshake, so no line is
+/// lost at the hand-off. The reader thread exits at EOF, on a read error,
+/// or at its first send after the receiver drops.
+pub(super) struct MuxLines {
+    pub(super) rx: Receiver<io::Result<String>>,
+    stopped: Arc<AtomicBool>,
+    wake: LocalStream,
+}
+
+impl Drop for MuxLines {
+    fn drop(&mut self) {
+        self.stopped.store(true, Ordering::Relaxed);
+        // A quiet pane otherwise leaves the reader blocked in read forever.
+        let _ = writeln!(self.wake, "list-panes");
+        let _ = self.wake.flush();
+    }
+}
+
+impl MuxLines {
+    /// Start the reader thread over `stream` (the connection's read half).
+    pub(super) fn spawn(stream: LocalStream) -> io::Result<Self> {
+        let (tx, rx): (SyncSender<io::Result<String>>, _) =
+            std::sync::mpsc::sync_channel(MUX_LINE_BACKLOG);
+        let stopped = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&stopped);
+        let wake = stream.try_clone()?;
+        std::thread::Builder::new()
+            .name("mux-mirror-reader".to_string())
+            .spawn(move || {
+                for line in BufReader::new(stream).lines() {
+                    let failed = line.is_err();
+                    if stop.load(Ordering::Relaxed) || tx.send(line).is_err() || failed {
+                        break;
+                    }
+                }
+            })?;
+        Ok(Self { rx, stopped, wake })
+    }
+}
+
+/// Send one command and read its reply block, skipping pushed lines read
+/// along the way. `%error` becomes an `Err`, and so does a reply block that
+/// has not closed within `timeout` of the send: pushed `%output` interleaved
+/// with the reply cannot extend that deadline.
+pub(super) fn command(
+    writer: &mut LocalStream,
+    reader: &MuxLines,
+    line: &str,
+    timeout: Duration,
+) -> io::Result<Vec<String>> {
+    command_with_generation(writer, reader, line, timeout).map(|(body, _)| body)
+}
+
+/// [`command`], plus the reply's closing-flag generation (`gen=<N>` on the
+/// `%end` line — the replay fence the seed replies carry, card 01a205ba).
+/// `None` when the closing line carried no token (a pre-fence daemon).
+pub(super) fn command_with_generation(
+    writer: &mut LocalStream,
+    reader: &MuxLines,
+    line: &str,
+    timeout: Duration,
+) -> io::Result<(Vec<String>, Option<u64>)> {
+    writeln!(writer, "{line}")?;
+    writer.flush()?;
+    let deadline = Instant::now() + timeout;
+    let mut body: Option<Vec<String>> = None;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let next = match reader.rx.recv_timeout(remaining) {
+            Ok(next) => next?,
+            Err(RecvTimeoutError::Timeout) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("no reply to {line:?} within {timeout:?}"),
+                ));
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
+                    "the daemon closed the connection",
+                ));
+            }
+        };
+        if next.starts_with("%begin") {
+            body = Some(Vec::new());
+        } else if body.is_some() && next.starts_with("%end") {
+            // The closing flags ride the %end line's tail (`%end <ts> <n>
+            // [flags]`): the replay fence is the `gen=` token there.
+            let generation = next
+                .split_whitespace()
+                .find_map(|token| token.strip_prefix("gen="))
+                .and_then(|value| value.parse().ok());
+            return Ok((body.unwrap_or_default(), generation));
+        } else if body.is_some() && next.starts_with("%error") {
+            return Err(io::Error::other(format!(
+                "{line:?} failed: {}",
+                body.unwrap_or_default().join(" ")
+            )));
+        } else if let Some(body) = body.as_mut() {
+            body.push(next);
+        }
+    }
+}
+
+/// The connect-time version exchange (ARC-001): ask the daemon's `version`.
+/// `Ok(None)` is a legacy daemon that answered with its unknown-command
+/// `%error`: grammar skew is a supported state, so the caller continues in
+/// compatibility mode. A timeout or a closed connection is a real failure.
+pub(super) fn negotiate_version(
+    writer: &mut LocalStream,
+    reader: &MuxLines,
+    timeout: Duration,
+) -> io::Result<Option<String>> {
+    match command(writer, reader, "version", timeout) {
+        Ok(body) => Ok(Some(body.into_iter().next().unwrap_or_default())),
+        Err(err) if err.kind() == io::ErrorKind::Other => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+/// Parse `%N @W COLSxROWS` (the `pane-info` reply) into window and size.
+pub(super) fn parse_pane_info(line: &str) -> Option<(String, usize, usize)> {
+    let mut fields = line.split_whitespace().skip(1);
+    let window = fields.next()?.to_string();
+    let (cols, rows) = fields.next()?.split_once('x')?;
+    Some((window, cols.parse().ok()?, rows.parse().ok()?))
+}
+
+/// Decode the `pane-info` row's `cwd=` tail token (base64, card 01a1ce6a).
+pub(super) fn parse_cwd_token(line: &str) -> Option<String> {
+    let value = line
+        .split_whitespace()
+        .find_map(|t| t.strip_prefix("cwd="))?;
+    decode_b64(value)
+}
+
+/// Whether the row carries `reflow=1` (ENH-045): the daemon-side pane
+/// terminal runs xterm-style resize reflow, so a mirroring terminal must
+/// enable the same mode or its grid diverges on every resize. Absent on
+/// older daemons and default-mode panes — false either way.
+pub(super) fn parse_reflow_token(line: &str) -> bool {
+    line.split_whitespace().any(|t| t == "reflow=1")
+}
+
+/// Decode the row's `cwdhost=` tail token: the OSC 7 hostname riding the
+/// daemon's cwd. Absent (or a kernel-cwd/spawn-floor cwd) = local by
+/// construction.
+pub(super) fn parse_cwdhost_token(line: &str) -> Option<String> {
+    let value = line
+        .split_whitespace()
+        .find_map(|t| t.strip_prefix("cwdhost="))?;
+    decode_b64(value)
+}
+
+fn decode_b64(value: &str) -> Option<String> {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(value)
+        .ok()?;
+    String::from_utf8(bytes).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One scripted daemon connection: answers `version` with `reply`
+    /// (`ok` picks `%end` vs the `%error` an old daemon gives an unknown
+    /// verb) and returns the streamer-side halves.
+    fn scripted_daemon(tag: &str, reply: &'static str, ok: bool) -> (LocalStream, MuxLines) {
+        use interprocess::local_socket::traits::Listener as _;
+        let dir = tempfile::Builder::new()
+            .prefix(tag)
+            .tempdir()
+            .expect("temp dir");
+        let socket = dir.path().join("s");
+        let listener = crate::mux::ipc::bind_local_listener(&socket).expect("bind");
+        std::thread::spawn(move || {
+            use std::io::BufRead as _;
+            let stream = listener.accept().expect("accept");
+            let mut out = stream.try_clone().expect("clone");
+            let mut lines = BufReader::new(stream).lines();
+            let _keep_dir = dir;
+            while let Some(Ok(line)) = lines.next() {
+                if line == "version" {
+                    let block = crate::mux::emit_block(1, reply, ok);
+                    let _ = out.write_all(block.as_bytes());
+                    let _ = out.flush();
+                }
+            }
+        });
+        let stream = crate::mux::connect_local_stream(&socket).expect("connect");
+        let writer = stream.try_clone().expect("clone");
+        (writer, MuxLines::spawn(stream).expect("reader"))
+    }
+
+    #[test]
+    fn a_current_daemon_serves_its_stamp() {
+        let (mut writer, reader) = scripted_daemon("par-mux-ver-", "0.82.0+abc", true);
+        let stamp = negotiate_version(&mut writer, &reader, Duration::from_secs(5))
+            .expect("the exchange succeeds");
+        assert_eq!(stamp.as_deref(), Some("0.82.0+abc"));
+    }
+
+    /// ARC-001 legacy fallback: an unknown-command `%error` is a legacy
+    /// daemon (version unknown), not a connect failure.
+    #[test]
+    fn a_legacy_daemon_refusing_version_is_unknown_not_an_error() {
+        let (mut writer, reader) =
+            scripted_daemon("par-mux-leg-", "unknown command: version", false);
+        let stamp = negotiate_version(&mut writer, &reader, Duration::from_secs(5))
+            .expect("grammar skew must not fail the session");
+        assert_eq!(stamp, None);
+    }
+
+    /// A silent daemon is a real failure (the reply deadline), not a
+    /// legacy one: it must surface as TimedOut.
+    #[test]
+    fn a_silent_daemon_is_a_timeout_not_a_legacy_daemon() {
+        let (mut writer, reader) = scripted_daemon("par-mux-sil-", "", true);
+        // Ask the scripted daemon for something it never answers.
+        let err = command(
+            &mut writer,
+            &reader,
+            "list-panes",
+            Duration::from_millis(200),
+        )
+        .expect_err("no reply");
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn pane_info_parses() {
+        assert_eq!(
+            parse_pane_info("%3 @1 120x40"),
+            Some(("@1".to_string(), 120, 40))
+        );
+        assert_eq!(parse_pane_info("%3 @1"), None);
+    }
+
+    #[test]
+    fn pane_cwd_tokens_decode() {
+        let line = "%3 @1 80x24 cwd=L3RtcA== cwdhost=c3NoaG9zdA==";
+        assert_eq!(parse_cwd_token(line).as_deref(), Some("/tmp"));
+        assert_eq!(parse_cwdhost_token(line).as_deref(), Some("sshhost"));
+        assert_eq!(parse_cwd_token("%3 @1 80x24"), None);
+        assert_eq!(parse_cwdhost_token("%3 @1 80x24"), None);
+    }
+}

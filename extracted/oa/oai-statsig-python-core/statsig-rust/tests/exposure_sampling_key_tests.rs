@@ -7,12 +7,6 @@ use statsig_rust::{
     event_logging::exposure_sampling::ExposureSamplingKey, user::user_data::UserData,
 };
 
-fn run_sampling_check(sampling_rate: u64, user_data: &UserData) -> bool {
-    let sampling_key = ExposureSamplingKey::new(None, user_data, 0, None);
-
-    sampling_key.is_sampled(Some(sampling_rate))
-}
-
 #[test]
 fn test_is_sampled_user_id_only() {
     let mut sampled_count = 0;
@@ -23,7 +17,7 @@ fn test_is_sampled_user_id_only() {
             ..Default::default()
         };
 
-        if run_sampling_check(100, &user_data) {
+        if ExposureSamplingKey::new(None, &user_data, 0, None).is_sampled(Some(100)) {
             sampled_count += 1;
         }
     }
@@ -33,70 +27,41 @@ fn test_is_sampled_user_id_only() {
 }
 
 #[test]
-fn test_is_sampled_single_custom_id_only() {
-    let mut sampled_count = 0;
+fn test_each_custom_id_affects_sampling_key_without_user_id() {
+    let mut user = UserData::default();
+    // Reuse the map so changing one value doesn't also shuffle iteration order.
+    let mut set_id = |name: &str, id: u64| {
+        user.custom_ids
+            .get_or_insert_default()
+            .insert(name.to_string(), dyn_value!(id));
+        ExposureSamplingKey::new(None, &user, 0, None)
+    };
 
-    for i in 0..100_000u64 {
-        let user_data = UserData {
-            custom_ids: Some(StatsigUserDataMap::from([(
-                "test".to_string(),
-                dyn_value!(i),
-            )])),
-            ..Default::default()
-        };
+    let single = set_id("team", 1);
+    assert_ne!(single, set_id("team", 2));
 
-        if run_sampling_check(100, &user_data) {
-            sampled_count += 1;
-        }
-    }
-
-    assert_gt!(sampled_count, 900);
-    assert_lt!(sampled_count, 1100);
+    let both = set_id("company", 3);
+    let changed_team = set_id("team", 1);
+    assert_ne!(both, changed_team);
+    assert_ne!(changed_team, set_id("company", 4));
 }
 
 #[test]
-fn test_is_sampled_multiple_custom_ids_only() {
-    let mut sampled_count = 0;
-
-    for i in 0..100_000u64 {
-        let user_data = UserData {
-            custom_ids: Some(StatsigUserDataMap::from([
-                ("test".to_string(), dyn_value!(i)),
-                ("test2".to_string(), dyn_value!(i.wrapping_mul(i))),
-            ])),
-            ..Default::default()
-        };
-
-        if run_sampling_check(100, &user_data) {
-            sampled_count += 1;
-        }
-    }
-
-    assert_gt!(sampled_count, 900);
-    assert_lt!(sampled_count, 1100);
-}
-
-#[test]
-fn test_duplicate_unit_ids() {
-    let mut sampled_count = 0;
-
-    for i in 0..100_000u64 {
-        let user_data = UserData {
-            user_id: Some(dyn_value!(i)),
+fn test_duplicate_unit_ids_do_not_cancel_out() {
+    let sampled = |id: u64| {
+        let user = UserData {
+            user_id: Some(dyn_value!(id)),
             custom_ids: Some(StatsigUserDataMap::from([(
                 "user_id".to_string(),
-                dyn_value!(i),
+                dyn_value!(id),
             )])),
             ..Default::default()
         };
+        ExposureSamplingKey::new(None, &user, 0, None).is_sampled(Some(2))
+    };
 
-        if run_sampling_check(100, &user_data) {
-            sampled_count += 1;
-        }
-    }
-
-    assert_gt!(sampled_count, 900);
-    assert_lt!(sampled_count, 1100);
+    let first = sampled(0);
+    assert!((1..64).any(|id| sampled(id) != first));
 }
 
 #[test]

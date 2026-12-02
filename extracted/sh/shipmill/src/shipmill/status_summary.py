@@ -1,0 +1,315 @@
+"""Spec 091: the repo's status in a few lines. `shipmill status --summary` prints the gate's
+state from its state directory (tick.json, gate.json, last-result.json) and the default
+branch's last landed pull request, the totals of open issues and pull requests, and each open
+item on one of four lines by who holds it, folded from spec 094's records (`shipmill queue`).
+The split is read from the conditions
+`status --item` gives each item (spec 088), and through them from watch_state.py's GATE_RETRY,
+GATE_PAUSED, and GATE_IDLE rows, which come from the gate's hand-off record, handed.json
+(spec 046, D-87, spec 089). It only reads (S-091-9)."""
+
+import datetime as dt
+import json
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+
+from shipmill import queue, status
+from shipmill.config import CONFIG_PATH
+from shipmill.errors import ReleaseError
+from shipmill.gate import (
+    LAST_RESULT,
+    RECORD,
+    TICK,
+    Action,
+    LastResult,
+    StateRunner,
+    TickRecord,
+    load_last_result,
+    load_launch,
+    load_tick,
+)
+from shipmill.item_status import Condition, Kind, PullDetail
+from shipmill.item_status import Holder as ItemHolder
+from shipmill.land_window import LandWindow
+from shipmill.queue import linked as linked
+from shipmill.status import CHECK_FAILURES, CLOSED_STATES, Facts, ago, first_line, gh_read, no_job_fix
+from shipmill.walk import HISTORY, LANDED, Landed, last_landed
+
+
+class Holder(StrEnum):
+    """Who holds an open item, one of the summary's four lines (spec 091)"""
+
+    MAINTAINER = "maintainer"
+    AGENT = "agent"
+    ATTENTION = "attention"
+    NOBODY = "nobody"
+
+
+# S-091-5, S-091-6: an item counts on the first of these that holds
+PRECEDENCE = (Holder.ATTENTION, Holder.MAINTAINER, Holder.AGENT, Holder.NOBODY)
+# S-091-1: the lines in the order they print, with their labels
+LINES = (
+    (Holder.MAINTAINER, "waits on you"),
+    (Holder.AGENT, "agent takes it"),
+    (Holder.ATTENTION, "needs attention"),
+    (Holder.NOBODY, "waits on nobody"),
+)
+WIDTH = max(len(label) for _, label in LINES)
+RUNS = frozenset({Action.RUNNING.value, Action.STALLED.value})  # tick.json names the session it waits on
+LAUNCHES = frozenset({Action.LAUNCH.value, Action.SESSION_DEAD.value})  # gate.json names the session it started
+SESSION_SHOWN = 8  # a session id's first characters on the text line
+
+
+# S-094-13: the finer holders of spec 094 count on the four lines; a person, another repo, or a
+# postponement is outside the factory, as spec 091's waits on nobody
+FOLD = {
+    ItemHolder.ATTENTION: Holder.ATTENTION,
+    ItemHolder.MAINTAINER: Holder.MAINTAINER,
+    ItemHolder.AGENT: Holder.AGENT,
+    ItemHolder.PEOPLE: Holder.NOBODY,
+    ItemHolder.ELSEWHERE: Holder.NOBODY,
+    ItemHolder.POSTPONED: Holder.NOBODY,
+    ItemHolder.NOBODY: Holder.NOBODY,
+}
+
+
+def own_holder(conditions: Sequence[Condition]) -> Holder:
+    """S-091-5, S-091-6: attention when the gate's record holds it, else the maintainer, else
+    an agent, else nobody (a person or an event), folded from queue's holder (S-094-13)"""
+    return FOLD[queue.own_holder(conditions)]
+
+
+def resolve(own: Mapping[int, Holder], links: Mapping[int, tuple[int, ...]]) -> dict[int, Holder]:
+    """S-091-7: each item's line, the first in PRECEDENCE among its own and its links' lines;
+    an item on a cycle of links counts by its own conditions alone, so every walk ends"""
+    return {n: holder for n, (holder, _) in queue.placed(own, links, PRECEDENCE).items()}
+
+
+@dataclass(frozen=True, slots=True)
+class Split:
+    """The open items by who holds them: each line's issues and pull requests, ascending"""
+
+    issues: Mapping[Holder, tuple[int, ...]]
+    pulls: Mapping[Holder, tuple[int, ...]]
+
+    def record(self) -> dict[str, object]:
+        return {h.value: {"issues": list(self.issues.get(h, ())), "pulls": list(self.pulls.get(h, ()))} for h in Holder}
+
+
+def split(facts: Facts, read_detail: Callable[[int], PullDetail], window: LandWindow | None) -> Split:
+    """S-091-4 to S-091-7: every open issue and pull request on exactly one line, from the
+    records queue builds, each holder folded onto its line (S-094-13)"""
+    by_issue: dict[Holder, list[int]] = {}
+    by_pull: dict[Holder, list[int]] = {}
+    for n, item in queue.items(facts, read_detail, window).items():
+        (by_issue if item.kind is Kind.ISSUE else by_pull).setdefault(FOLD[item.holder], []).append(n)
+    return Split(
+        {h: tuple(sorted(ns)) for h, ns in by_issue.items()},
+        {h: tuple(sorted(ns)) for h, ns in by_pull.items()},
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Session:
+    """The session the gate's last tick says runs: its id and the item it was handed"""
+
+    session: str
+    item: str | None
+
+    def record(self) -> dict[str, object]:
+        return {"session": self.session, "item": self.item}
+
+
+class NoTickReason(StrEnum):
+    """S-091-10: why no tick is recorded, as this host's launchd shows it"""
+
+    NO_LAUNCHD = "no_launchd"  # this host has no launchd: the gate may run on another one
+    NO_JOB = "no_job"  # no gate job on this host: intended when the gate runs elsewhere
+    NOT_LOADED = "not_loaded"  # the job is installed and launchd doesn't run it: broken
+    NEVER_TICKED = "never_ticked"  # the job is loaded and has never written a tick: broken
+
+
+NO_TICK_SHOWN = {
+    NoTickReason.NO_LAUNCHD: "no launchd on this host: the gate may run on another host",
+    NoTickReason.NO_JOB: "no launchd job on this host: the gate may run on another host",
+    NoTickReason.NOT_LOADED: "launchd job installed but not loaded",
+    NoTickReason.NEVER_TICKED: "launchd job loaded, never ticked",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class NoTick:
+    """S-091-10, S-091-11: why no tick is recorded, with the fix `shipmill factory` gives"""
+
+    reason: NoTickReason
+    fix: str | None
+
+
+def read_no_tick(repo: str, home: Path, platform: str, run: StateRunner, uid: int, command: str) -> NoTick:
+    """S-091-10: the launchd job as `shipmill factory`'s gate check reads it (its file, then
+    `launchctl print`), read only when no tick is recorded; a gate on another host leaves no
+    trace here, so no job reads as possibly elsewhere, not as down"""
+    if platform != "darwin":
+        return NoTick(NoTickReason.NO_LAUNCHD, None)
+    plist = status.job_plist(repo, home)
+    if not plist.is_file():
+        return NoTick(NoTickReason.NO_JOB, no_job_fix(repo, command))
+    if status.launchctl_printed(repo, uid, run) is None:
+        return NoTick(NoTickReason.NOT_LOADED, status.load_fix(uid, plist))
+    return NoTick(NoTickReason.NEVER_TICKED, f"{command} factory")
+
+
+@dataclass(frozen=True, slots=True)
+class GateState:
+    """S-091-2, S-091-3: the gate line's parts, each read on its own"""
+
+    configured: bool
+    tick: TickRecord | None = None
+    tick_error: str | None = None
+    running: Session | None = None
+    running_error: str | None = None
+    result: LastResult | None = None
+    result_error: str | None = None
+    landed: Landed | None = None
+    no_tick: NoTick | None = None  # S-091-10: read only when tick.json is absent
+
+    @property
+    def fix(self) -> str | None:
+        """S-091-10: the fix for why no tick is recorded, a line of its own under the gate's"""
+        return None if self.no_tick is None else self.no_tick.fix
+
+    def text(self, now: dt.datetime) -> str:
+        if not self.configured:
+            return f"none: no [agents] in {CONFIG_PATH}"
+        if self.tick_error is not None:
+            tick = f"unread {TICK}: {self.tick_error}"
+        elif self.tick is None:
+            why = "" if self.no_tick is None else f" ({NO_TICK_SHOWN[self.no_tick.reason]})"
+            tick = f"no tick recorded{why}"
+        else:
+            tick = f"{self.tick.action} {ago(now - self.tick.at)} ago"
+        if self.running_error is not None:
+            running = f"unread {RECORD}: {self.running_error}"
+        elif self.running is None:
+            running = "no session runs"
+        else:
+            running = f"session {self.running.session[:SESSION_SHOWN]} on {self.running.item or 'item not recorded'}"
+        if self.result_error is not None:
+            result = f"unread {LAST_RESULT}: {self.result_error}"
+        elif self.result is None:
+            result = "no session has ended with a result yet"
+        else:
+            found = self.result
+            result = f"last result {ago(now - found.at)} ago (session {found.session[:SESSION_SHOWN]} on {found.item})"
+        landed = (
+            f"no landed pull request in the last {LANDED} commits"
+            if self.landed is None
+            else f"last landed #{self.landed.number} {ago(now - self.landed.at)} ago"
+        )
+        lead = f"{tick}: {running}" if self.tick is not None else f"{tick}; {running}"
+        return f"{lead}; {result}; {landed}"
+
+    def record(self) -> dict[str, object]:
+        if not self.configured:
+            return {"configured": False}
+        tick = None if self.tick is None else {"at": self.tick.at.isoformat(), "action": self.tick.action}
+        return {
+            "configured": True,
+            "tick": tick,
+            "tick_error": self.tick_error,
+            "no_tick_reason": None if self.no_tick is None else self.no_tick.reason.value,
+            "no_tick_fix": self.fix,
+            "running": None if self.running is None else self.running.record(),
+            "running_error": self.running_error,
+            "result": None if self.result is None else self.result.record(),
+            "result_error": self.result_error,
+            "landed": None if self.landed is None else self.landed.record(),
+        }
+
+
+def read_gate_state(
+    state: Path, configured: bool, landed: Landed | None, no_tick: Callable[[], NoTick] | None = None
+) -> GateState:
+    """S-091-2, S-091-3: tick.json, the running session (tick.json's, or gate.json's for a tick
+    that launched one), and last-result.json, each file's error its own part's (D-55); without
+    tick.json, why there is none, from no_tick (S-091-10)"""
+    if not configured:
+        return GateState(False)
+    tick = tick_error = running = running_error = result = result_error = None
+    try:
+        tick = load_tick(state / TICK)
+    except CHECK_FAILURES as exc:
+        tick_error = first_line(exc)
+    if tick is not None and tick.action in RUNS and tick.running is not None:
+        running = Session(tick.running.session, tick.running.item)
+    elif tick is not None and tick.action in LAUNCHES:
+        try:
+            launch = load_launch(state / RECORD)
+            running = None if launch is None else Session(launch.session, launch.item)
+        except CHECK_FAILURES as exc:
+            running_error = first_line(exc)
+    try:
+        result = load_last_result(state / LAST_RESULT)
+    except CHECK_FAILURES as exc:
+        result_error = first_line(exc)
+    why = None if tick is not None or tick_error is not None or no_tick is None else no_tick()
+    return GateState(True, tick, tick_error, running, running_error, result, result_error, landed, why)
+
+
+LANDED_QUERY = (
+    "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {"
+    f" defaultBranchRef {{ target {{ {HISTORY} }} }} }} }}"
+)
+
+
+def read_landed(repo: str, run: StateRunner) -> Landed | None:
+    """S-091-2: the newest merged pull request of the default branch's last LANDED commits,
+    as the gate's change check reads it (S-048-21)"""
+    owner, _, name = repo.partition("/")
+    cmd = ["gh", "api", "graphql", "-f", f"query={LANDED_QUERY}", "-F", f"owner={owner}", "-F", f"name={name}"]
+    text = gh_read(cmd, run, "gh api graphql (the default branch's last landed pull request)")
+    try:
+        default = json.loads(text)["data"]["repository"]["defaultBranchRef"]
+    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise ReleaseError(f"gh api graphql printed {text[:300]!r} for the default branch") from exc
+    if not isinstance(default, dict):
+        raise ReleaseError(f"gh api graphql printed no default branch for {repo}: {text[:300]}")
+    return last_landed(default)
+
+
+@dataclass(frozen=True, slots=True)
+class Summary:
+    repo: str
+    gate: GateState
+    issues: int
+    pulls: int
+    split: Split
+
+    def text(self, now: dt.datetime) -> str:
+        lines = [f"{self.repo}: {counted(self.issues, 'open issue')}, {counted(self.pulls, 'pull request')}"]
+        lines.append(f"  {'gate':<{WIDTH}}  {self.gate.text(now)}")
+        if self.gate.fix is not None:
+            lines.append(f"  {'':<{WIDTH}}  fix: {self.gate.fix}")
+        for holder, label in LINES:
+            issues, pulls = self.split.issues.get(holder, ()), self.split.pulls.get(holder, ())
+            parts = [counted(len(ns), what) for ns, what in ((issues, "issue"), (pulls, "pull request")) if ns]
+            lines.append(f"  {label:<{WIDTH}}  {', '.join(parts) or 'none'}")
+        return "\n".join(lines) + "\n"
+
+    def record(self) -> dict[str, object]:
+        return {
+            "repo": self.repo,
+            "gate": self.gate.record(),
+            "totals": {"issues": self.issues, "pulls": self.pulls},
+            "split": self.split.record(),
+        }
+
+
+def counted(count: int, what: str) -> str:
+    return f"{count} {what}{'' if count == 1 else 's'}"
+
+
+def summarize(facts: Facts, gate: GateState, found: Split) -> Summary:
+    issues = sum(1 for i in facts.issues if i.state not in CLOSED_STATES and not i.closed)
+    return Summary(facts.repo, gate, issues, len(facts.pulls), found)

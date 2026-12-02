@@ -35,6 +35,7 @@ from ...config.values import MatrixConfig
 from ...flagtypes import (
     BuildPolicyFlag,
     CacheAction,
+    CacheKind,
     ConfigAction,
     DecisionOrderFlag,
     DistPolicyFlag,
@@ -261,6 +262,14 @@ class ProjectKeys(
         docs="reference/distribution-policy.md",
     )
 
+    cache_built_metadata = Tri(
+        key=Layer[bool](
+            rdefault=False, parse=values.parse_bool, render=hooks.render_bool
+        ),
+        help="reuse cached metadata from permitted index source builds",
+        docs="reference/package-policy.md",
+    )
+
     allow_zip_sdists = Tri(
         key=Layer[bool](
             rdefault=False, parse=values.parse_bool, render=hooks.render_bool
@@ -334,6 +343,23 @@ class ProjectKeys(
         ),
         help="the member paths a workspace root declares",
         docs="how-to/workspaces.md",
+    )
+
+    uv_packages = Key(
+        Layer[Mapping[str, bool]](
+            rdefault=_EMPTY_MAPPING,
+            parse=values.parse_uv_packages,
+            render=hooks.render_uv_packages,
+            label="table(package=bool)",
+        ),
+        help="which project or workspace packages uv locks install",
+        docs="reference/formats.md",
+    )
+
+    import_uv_packages = Key(
+        Layer[bool](rdefault=False, parse=values.parse_bool, render=hooks.render_bool),
+        help="read uv's package choices when writing a uv lock",
+        docs="reference/formats.md",
     )
 
     plans = Key(
@@ -595,8 +621,8 @@ class UserKeys(Table, on=_LAYERED, scope=Scope.USER, docs="reference/cli.md"):
         ),
         env=True,
         help=(
-            "emit pylock, requirements with index-pin hash lines, or requirements "
-            "without them"
+            "emit pylock, uv.lock, poetry.lock, pdm.lock, requirements with index-pin "
+            "hash lines, or requirements without them"
         ),
         docs="reference/formats.md",
         on=("lock", "config"),
@@ -723,7 +749,7 @@ class ConfigWords(Table, on=("config",), docs="reference/cli.md"):
 
 
 class CacheWords(Table, on=("cache",), docs="reference/cache.md"):
-    """``nab cache``'s word, plus ``nab config``'s path and ``nab lock``'s output.
+    """``nab cache``'s operands, plus ``nab config``'s path and ``nab lock``'s output.
 
     Those two are second declarations of names ``ConfigWords`` and
     ``RunFlags`` have already bound, and a table binds each name once.
@@ -731,6 +757,11 @@ class CacheWords(Table, on=("cache",), docs="reference/cache.md"):
 
     action = Verb[CacheAction](
         help="what to do with the cache",
+    )
+
+    kind = Operand[CacheKind](
+        default="all",
+        help="which cache to clear (default: all)",
     )
 
     path = Value[Path](
@@ -795,6 +826,12 @@ class RunFlags(Table, on=_RUN, docs="reference/cli.md"):
         default=False,
         negatable=True,
         help="re-anchor a relative upload window to now",
+        on=("lock",),
+        action=True,
+    )
+
+    upgrade_packages = Many[str](
+        help="resolve a package afresh while preferring other saved versions",
         on=("lock",),
         action=True,
     )

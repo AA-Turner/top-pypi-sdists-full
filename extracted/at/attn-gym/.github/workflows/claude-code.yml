@@ -1,0 +1,16 @@
+name: Claude Code
+
+on:
+  issue_comment:
+    types: [created]
+  issues:
+    types: [opened]
+
+jobs:
+  claude-code:
+    uses: pytorch/test-infra/.github/workflows/_claude-code.yml@6f37b78f7f4703a08e2deb07a4ab50f9c5f700b4 # main
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      id-token: write

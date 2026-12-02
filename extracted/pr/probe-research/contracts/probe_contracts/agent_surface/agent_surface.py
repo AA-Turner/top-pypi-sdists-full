@@ -1,9 +1,12 @@
-"""The view vocabulary both agent surfaces (MCP, page generation) speak; generated into agent/.
-
-Imports nothing. Coverage may differ per surface, spelling may not. Why: DESIGN.md.
+"""The view vocabulary both agent surfaces (MCP, page generation) speak, and the MCP's renamed tools; generated
+into agent/. Imports only the standard library. Coverage may differ per surface, spelling may not. Why: DESIGN.md.
 """
 
 from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any
 
 from ..compat import StrEnum
 
@@ -22,9 +25,6 @@ class ViewKind(StrEnum):
     #: One titled sub-note (0146), by its own id (the one catalog rows and sub-note lists carry).
     #: Card-only: the card is the document (title, body, headroom); history stays on the dashboard.
     SUB_NOTE = "sub_note"
-    #: One rollout as an entity, not a span (0135): it carries an authored title, description and notes.
-    #: Reached by its rollout span id, the dashboard's URL identity. Why: DESIGN.md (trial).
-    TRIAL = "trial"
     ARTIFACT = "artifact"
     #: One paper (0152) a research project was built from. A kind, not a filter on `papers`: it has its
     #: own row, distilled record and citation identity (`source_ref.paper_id`).
@@ -77,9 +77,6 @@ class View(StrEnum):
     NOTES = "notes"
     #: Sweeps and ensembles under an experiment.
     GROUPS = "groups"
-    #: Rollouts under a run (like `GROUPS` on an experiment: a trial has one parent run). Filtering the
-    #: run's spans for `rollout` returns spans, not authored Trials, so no title, description or note.
-    TRIALS = "trials"
     #: Immutable published manifests.
     VERSIONS = "versions"
     #: A session's normalized transcript, in bounded sections.
@@ -213,7 +210,6 @@ VIEW_MATRIX: dict[ViewKind, frozenset[View]] = {
             View.METRICS,
             View.HANDOFF,
             View.ARTIFACTS,
-            View.TRIALS,
             # integrations-v2 phase 6: the run's owner/repo@sha, and a diff against another run
             # (GET /v1/runs/{ref}/code and /code/compare).
             View.CODE,
@@ -227,9 +223,6 @@ VIEW_MATRIX: dict[ViewKind, frozenset[View]] = {
             View.PANES,
         }
     ),
-    # The one entity with no notes (immutable; `description` holds it). Its `trajectory` is its whole
-    # subtree, which narrowing the run's cannot give; no `artifacts` or `diff`: DESIGN.md (trial views).
-    ViewKind.TRIAL: frozenset({View.CARD, View.RECORD, View.TRAJECTORY}),
     #: `lineage` (0255): which run wrote this file and which read it. No `notes` here or on a group: since
     #: 2026-10-16 a file is described in its run's notes, a sweep in its experiment's.
     ViewKind.ARTIFACT: frozenset(
@@ -268,9 +261,12 @@ VIEW_PURPOSE: dict[View, str] = {
     View.NOTES: "hidden operational notes: decisions, caveats, handoffs",
     View.ARTIFACTS: "the files the work produced at this grain",
     View.VERSIONS: "an artifact's or dataset's versions (a checkpoint: its run's saves); the reuse check",
-    View.METRICS: "series summaries; view_options.key drills to raw points",
-    View.TRAJECTORY: "the spans themselves -- ask a TRIAL for one rollout's subtree",
-    View.TRIALS: "the run's authored trials, newest step first",
+    View.METRICS: (
+        "series summaries; the first page adds `key_metrics` (the run page's pinned top cards, [] = none)"
+        " and `reward_curves` (an RL trainer's reward key and the look-alikes it logged, with what each"
+        " means); view_options.key drills to raw points"
+    ),
+    View.TRAJECTORY: "the spans themselves",
     View.EVENTS: "the append-only lifecycle log",
     View.LINEAGE: "what it came from: parents, files read, and who wrote them",
     View.REPRODUCE: "everything needed to run it again, plus a completeness verdict",
@@ -341,7 +337,6 @@ VIEW_ADMISSION: dict[View, Admits] = {
     View.CARD: Admits.RETURNED_IDS,
     View.RECORD: Admits.NOTHING,
     View.ARTIFACTS: Admits.RETURNED_IDS,
-    View.TRIALS: Admits.RETURNED_IDS,
     View.GROUPS: Admits.RETURNED_IDS,
     View.VERSIONS: Admits.RETURNED_IDS,
     View.LINEAGE: Admits.RETURNED_IDS,
@@ -398,14 +393,50 @@ GENERATION_VIEWS: dict[ViewKind, frozenset[View]] = {
             View.LINEAGE,
             View.METRICS,
             View.ARTIFACTS,
-            View.TRIALS,
             # No `summary`: 0220 removed a run's authored document (a column, never on the
             # Overview page lane), so there is nothing to read.
         }
     ),
-    ViewKind.TRIAL: frozenset({View.CARD, View.TRAJECTORY}),
     # No `notes`: an artifact carries a `description`, not a notes document.
     ViewKind.ARTIFACT: frozenset({View.CARD, View.VERSIONS, View.CONTENT}),
     ViewKind.SESSION: frozenset({View.CARD}),
     ViewKind.PAPER: frozenset({View.CARD}),
+}
+
+
+@dataclass(frozen=True)
+class ToolRename:
+    """An MCP tool renamed outright. The MCP refuses the old name with `get_call_hint`; the assistant
+    replays a stored call to it under the new name (`rename_input`), so an old chat keeps that evidence."""
+
+    tool: str
+    #: Old view -> new view; a view not named here kept its word.
+    views: Mapping[str, str] = field(default_factory=dict)
+    #: Old argument -> new argument, keyed by the OLD view; "" is every other view.
+    arguments: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+
+    def rename_input(self, tool_input: Mapping[str, Any]) -> dict[str, Any]:
+        """A stored call's input in the new words. A view this table does not know keeps its value."""
+        view = str(tool_input.get("view", ""))
+        renames = self.arguments.get(view, self.arguments.get("", {}))
+        renamed = {renames.get(key, key): value for key, value in tool_input.items()}
+        if view in self.views:
+            renamed["view"] = self.views[view]
+        return renamed
+
+    def get_call_hint(self) -> str:
+        """The call to make instead, as the MCP's refusal names it."""
+        views = "|".join(f'"{view}"' for view in self.views.values())
+        new_names = dict.fromkeys(new for renames in self.arguments.values() for new in renames.values())
+        parts = ([f"view={views}"] if views else []) + [f"{name}=..." for name in new_names]
+        return f"{self.tool}({', '.join(parts)})" if parts else self.tool
+
+
+#: Old MCP tool name -> its rename, the one table. 2026-11-30 (RL agent reads PR1): the Episodes page's words.
+RENAMED_TOOLS: dict[str, ToolRename] = {
+    "samples": ToolRename(
+        tool="episodes",
+        views={"list": "branches", "show": "branch", "turns": "live_turns", "task_samples": "task_branches"},
+        arguments={"": {"sample": "branch"}, "turns": {"sample": "rollout"}},
+    ),
 }

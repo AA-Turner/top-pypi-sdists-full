@@ -1,6 +1,6 @@
 [project]
 name = "teddy-cli"
-version = "0.2.3"
+version = "0.3.0"
 description = "The local-first, test-driven agentic engineering harness. Because you should own the means of development."
 readme = "README.md"
 keywords = [
@@ -18,7 +18,7 @@ requires-python = ">=3.11, <3.15"
 dependencies = [
     "typer",
     "pyperclip",
-    "playwright",
+    "pypdf>=7.1.1,<8",
     "httpx>=0.28.1,<0.29",
     "beautifulsoup4>=4.14.3,<5",
     "requests>=2.33.0,<3",
@@ -125,6 +125,11 @@ ignore = ["E501"]
 "tests/suites/unit/core/services/test_orchestrator_data_flow.py" = ["TID251"]
 "tests/suites/unit/core/services/test_session_lifecycle_manager.py" = ["TID251"]
 "tests/suites/unit/core/services/test_session_orchestrator_pruning.py" = ["TID251"]
+# The READ-preview regressions drive an editor launch that has no injection
+# seam, so they patch module-level symbols and build their mock app directly.
+# Migrating them onto constructor injection is scheduled with the broader
+# quality-gate debt, not with the session content cache slice.
+"tests/suites/unit/adapters/inbound/test_read_preview_opens_real_file.py" = ["TID251"]
 
 # The showcase recording driver is a single linear pexpect script that mirrors
 # the user journey for the demo GIF. It has no test coverage, so splitting

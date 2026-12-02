@@ -5,9 +5,12 @@ that can be collected during workflow and activity execution for display
 in the Automation Engine UI.
 """
 
-from typing import Optional, Union
-
 from pydantic import BaseModel
+
+__all__ = [
+    "Artifact",
+    "Metric",
+]
 
 
 class Metric(BaseModel):
@@ -39,8 +42,8 @@ class Metric(BaseModel):
     """
 
     name: str
-    value: Union[int, float, str]
-    display_name: Optional[str] = None
+    value: int | float | str
+    display_name: str | None = None
 
 
 class Artifact(BaseModel):
@@ -70,4 +73,4 @@ class Artifact(BaseModel):
 
     name: str
     path: str
-    display_name: Optional[str] = None
+    display_name: str | None = None

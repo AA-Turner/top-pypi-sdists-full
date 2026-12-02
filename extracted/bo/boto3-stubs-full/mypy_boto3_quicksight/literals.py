@@ -1235,7 +1235,7 @@ SelfUpgradeRequestStatusType = Literal[
 ]
 SelfUpgradeStatusType = Literal["ADMIN_APPROVAL", "AUTO_APPROVAL"]
 ServiceRoleTypeType = Literal["CUSTOMER_MANAGED", "QUICKSIGHT_MANAGED"]
-ServiceTypeType = Literal["ATHENA", "GLUE_DATA_CATALOG", "QBUSINESS", "REDSHIFT"]
+ServiceTypeType = Literal["ATHENA", "GLUE_DATA_CATALOG", "KIRO", "QBUSINESS", "REDSHIFT"]
 SharingModelType = Literal["ACCOUNT", "NAMESPACE"]
 SheetContentTypeType = Literal["INTERACTIVE", "PAGINATED"]
 SheetControlDateTimePickerTypeType = Literal["DATE_RANGE", "SINGLE_VALUED"]
@@ -1416,12 +1416,14 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
     "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -1431,6 +1433,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -1443,6 +1446,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -1475,6 +1479,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -1518,6 +1523,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",

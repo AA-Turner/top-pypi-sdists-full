@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-__lazy_modules__ = ("nab_provider.records", "nab_provider.tags")
+__lazy_modules__ = (
+    "nab_provider._provider.record_counts",
+    "nab_provider.records",
+    "nab_provider.tags",
+)
 
 import sys
 from itertools import compress
@@ -10,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from ..records import WheelFile
 from ..tags import parse_wheel_tag_set
+from .record_counts import RecordCounter
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -30,26 +35,26 @@ class CandidateView:
 
     __slots__ = (
         "_last_matching",
-        "_version_counts",
+        "_record_counter",
         "distributions",
         "empty_versions",
         "tag_exclusions",
     )
 
-    _version_counts: tuple[tuple[Version, ...], dict[Version, int]] | None
+    _record_counter: RecordCounter | None
     _last_matching: tuple[VersionRange, int] | None
 
     def __init__(
         self,
-        distributions: list[tuple[Version, DistFile]],
-        tag_exclusions: list[tuple[Version, int]],
+        distributions: Sequence[tuple[Version, DistFile]],
+        tag_exclusions: Sequence[tuple[Version, int]],
         empty_versions: int,
     ) -> None:
         """Retain one projection and initialize its derived count views."""
         self.distributions = tuple(distributions)
         self.tag_exclusions = tuple(tag_exclusions)
         self.empty_versions = empty_versions
-        self._version_counts = None
+        self._record_counter = None
         self._last_matching = None
 
     def count_matching(self, version_range: VersionRange) -> int:
@@ -58,19 +63,15 @@ class CandidateView:
         if previous is not None and version_range == previous[0]:
             return previous[1]
 
-        prepared = self._version_counts
-        if prepared is None:
+        counter = self._record_counter
+        if counter is None:
             counts: dict[Version, int] = {}
             for version, _ in self.distributions:
                 counts[version] = counts.get(version, 0) + 1
-            prepared = (tuple(counts), counts)
-            self._version_counts = prepared
+            counter = RecordCounter(tuple(counts), counts)
+            self._record_counter = counter
 
-        versions, counts = prepared
-        count = sum(
-            counts[version]
-            for version in version_range.filter(versions, prereleases=True)
-        )
+        count = counter.count(version_range)
         self._last_matching = (version_range, count)
         return count
 
@@ -141,6 +142,9 @@ class CandidatePreparation:
 
     def _project(self, accepted: tuple[bool, ...]) -> CandidateView:
         """Project original rows and retain the same diagnostic deltas."""
+        if all(accepted):
+            return CandidateView(self._rows, [], 0)
+
         # Code zero keeps sdists without consulting wheel tags.
         if isinstance(self._codes, str):
             table = {index + 1: int(value) for index, value in enumerate(accepted)}
@@ -149,9 +153,7 @@ class CandidatePreparation:
         else:
             mask = bytes(group == 0 or accepted[group - 1] for group in self._codes)
 
-        result = list(compress(self._rows, mask))
-        if not mask.count(b"\0"):
-            return CandidateView(result, [], 0)
+        result = tuple(compress(self._rows, mask))
 
         exclusions: list[tuple[Version, int]] = []
         rejected: set[Version] = set()

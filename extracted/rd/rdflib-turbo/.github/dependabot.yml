@@ -1,0 +1,56 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: cron
+      cronjob: "45 17 * * *"
+      timezone: Etc/UTC
+    allow:
+      - dependency-type: all
+    groups:
+      compatible:
+        update-types: [minor, patch]
+        patterns: ['*']
+      security:
+        applies-to: security-updates
+        patterns: ['*']
+    commit-message:
+      prefix: build
+      include: scope
+  - package-ecosystem: uv
+    directories: [/, /tools/dev, /tools/packaging, /tools/docs]
+    schedule:
+      interval: cron
+      cronjob: "45 17 * * *"
+      timezone: Etc/UTC
+    groups:
+      compatible:
+        update-types: [minor, patch]
+        patterns: ['*']
+      security:
+        applies-to: security-updates
+        patterns: ['*']
+    commit-message:
+      prefix: build
+      include: scope
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: cron
+      cronjob: "45 17 * * *"
+      timezone: Etc/UTC
+    groups:
+      shared-policy:
+        applies-to: version-updates
+        patterns: ['legra-ai/github-actions*']
+      compatible:
+        update-types: [minor, patch]
+        patterns: ['*']
+        exclude-patterns: ['legra-ai/github-actions*']
+      security:
+        applies-to: security-updates
+        patterns: ['*']
+    commit-message:
+      prefix: ci
+      include: scope

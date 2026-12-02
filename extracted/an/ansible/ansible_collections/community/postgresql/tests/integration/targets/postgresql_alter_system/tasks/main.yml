@@ -21,8 +21,20 @@
   - name: Test params of string type
     include_tasks: test_strings.yml
 
+  - name: Test boolean and enum values written in other spellings
+    include_tasks: test_bool_enum_spellings.yml
+
   - name: Test params of boolean type
     include_tasks: test_bools.yml
+
+  - name: Test list params with the GUC_LIST_QUOTE flag
+    include_tasks: test_guc_list_quote.yml
+
+  - name: Test params waiting for a restart
+    include_tasks: test_pending_restart.yml
+
+  - name: Test params set for the role the module connects as
+    include_tasks: test_session_overrides.yml
 
   - name: Test options coverage
     include_tasks: options_coverage.yml

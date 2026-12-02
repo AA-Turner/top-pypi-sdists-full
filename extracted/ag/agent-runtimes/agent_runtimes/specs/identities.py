@@ -3,7 +3,7 @@
 """
 Identity Catalog.
 
-Who is acting when an agent acts: a person, an agent, an application, an
+Who is acting when an agent acts: a person, an agent, an agent, an
 organization, a visitor or a service, issued by Datalayer IAM, the Personal Agent
 Protocol, Amazon Bedrock AgentCore Identity or an organization's OIDC provider;
 how each proves it, the token it holds, where its third-party credentials are kept.
@@ -420,8 +420,8 @@ POPPY_PERSONAL_AGENT_IDENTITY_0_0_1 = IdentitySpec.model_validate(
         "id": "poppy-personal-agent",
         "version": "0.0.1",
         "name": "Poppy personal agent",
-        "description": "An application acting for a person at a company, under the Personal Agent Protocol: one client id per application published with its keys, a pairwise user id per company that companies cannot link, DPoP-bound tokens, keys signed in Vault transit and never handed to a runtime.",
-        "subject": "application",
+        "description": "An agent acting for a person at a company, under the Personal Agent Protocol: one client id per agent published with its keys, a pairwise user id per company that companies cannot link, DPoP-bound tokens, keys signed in Vault transit and never handed to a runtime.",
+        "subject": "agent",
         "provider": "poppy",
         "protocols": ["poppy", "web-bot-auth"],
         "inbound": {

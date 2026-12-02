@@ -1,0 +1,41 @@
+name: Flywheel Jira close on merge wrapper
+
+on:
+  workflow_call:
+    inputs:
+      project_key:
+        description: "Jira project key"
+        required: true
+        type: string
+      stories_dir:
+        description: "Relative path to the stories root (epic <KEY>.md markers)"
+        required: false
+        type: string
+        default: "docs/stories"
+      jira_base_url:
+        description: "Jira Cloud base URL retained for compatibility/logging"
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  version-guard:
+    uses: ./.github/workflows/flywheel-version-guard.yml
+    with:
+      wrapper_file: .github/workflows/flywheel-jira-close-on-merge.yml
+
+  close:
+    needs: version-guard
+    permissions:
+      contents: read
+    uses: invoice-cloud/Flywheel/.github/workflows/jira-close-on-merge.yml@v1.3.3
+    with:
+      project_key: ${{ inputs.project_key }}
+      stories_dir: ${{ inputs.stories_dir }}
+      jira_base_url: ${{ inputs.jira_base_url }}
+      jira_cloud_id: ${{ vars.JIRA_CLOUD_ID }}
+      install_from_local: false
+      flywheel_version: "1.3.3"
+    secrets:
+      JIRA_OAUTH_CLIENT_ID: ${{ secrets.JIRA_OAUTH_CLIENT_ID }}
+      JIRA_OAUTH_CLIENT_SECRET: ${{ secrets.JIRA_OAUTH_CLIENT_SECRET }}

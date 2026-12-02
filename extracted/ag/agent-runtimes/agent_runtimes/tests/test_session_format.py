@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 from reactor import PluginManifest, PluginPlatform, hookimpl
 
-from agent_runtimes.apps.session_files import (
+from agent_runtimes.agents.session_files import (
     DATALAYER_SESSION_FORMAT,
     REDACTED,
     Redactor,
@@ -33,8 +33,8 @@ SESSION = {
     "uid": "session-x001",
     "agent": "shield-mvp-codex",
     "harness": "codex",
-    "app": {"id": "shield-mvp", "version": 3, "name": "Shield MVP", "kind": "chat"},
-    "instance": {"app_uid": "app-1", "deployment_uid": "", "version": 3},
+    "agentspec": {"id": "shield-mvp", "version": 3, "name": "Shield MVP", "kind": "chat"},
+    "instance": {"agentspec_uid": "app-1", "deployment_uid": "", "version": 3},
     "opened_by": {"kind": "person", "uid": "01jq"},
     "state": "paused",
     "title": "The refactor",

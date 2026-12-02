@@ -27,6 +27,7 @@ from typing import Any
 from probe.generated.samples import AttemptPhase
 
 from .._live import LiveAttempts, refuse_commands
+from .readers import get_verdict
 from .rows import LIVE_KEY_FIELD, STOP_REASON_FIELD, TASK_KEY_FIELD, Split, get_scenario
 from .tool_loop import ROLLOUT_EVAL_FIELD, ROLLOUT_FIELD, open_recording, watch_tool_loop_imports
 from .wrapping import guard, guard_async, is_wrapped, make_install, set_wrapped
@@ -137,11 +138,14 @@ class VerlLive:
             self._version = version if self._version is None else max(self._version, version)
 
     def end_loop(self, key: str, output: Any) -> None:
-        """The loop returned: graded when it scored itself (`reward_score`, a reward loop worker's), else `ungraded` (V1
-        writes its output to the TransferQueue and returns nothing)."""
+        """The loop returned: graded when it scored itself (`reward_score`, a reward loop worker's, and its boolean `acc`
+        among `reward_extra_info`), else `ungraded` (V1 writes its output to the TransferQueue and returns nothing)."""
         self._turns.pop(key, None)
         reward = getattr(output, "reward_score", None)
-        self.attempts.end([{"key": key, "outcome": self.attempts.get_outcome(reward)}])
+        extra = getattr(output, "extra_fields", None)
+        info = extra.get("reward_extra_info") if isinstance(extra, Mapping) else None
+        passed = get_verdict(info) if isinstance(info, Mapping) else None
+        self.attempts.end([{"key": key, "outcome": self.attempts.get_outcome(reward, passed=passed)}])
 
     def end_error(self, key: str, error: BaseException) -> None:
         self._turns.pop(key, None)

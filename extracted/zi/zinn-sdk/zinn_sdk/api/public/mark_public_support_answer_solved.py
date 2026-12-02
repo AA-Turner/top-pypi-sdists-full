@@ -1,0 +1,176 @@
+from http import HTTPStatus
+from typing import Any, cast
+from urllib.parse import quote
+from uuid import UUID
+
+import httpx
+
+from ... import errors
+from ...client import AuthenticatedClient, Client
+from ...models.error import Error
+from ...types import Response
+
+
+def _get_kwargs(
+    deflection_id: UUID,
+) -> dict[str, Any]:
+
+    _kwargs: dict[str, Any] = {
+        "method": "post",
+        "url": "/v1/public/support/deflect/{deflection_id}/solved".format(
+            deflection_id=quote(str(deflection_id), safe=""),
+        ),
+    }
+
+    return _kwargs
+
+
+def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Response) -> Any | Error | None:
+    if response.status_code == 204:
+        response_204 = cast(Any, None)
+        return response_204
+
+    if response.status_code == 429:
+        response_429 = Error.from_dict(response.json())
+
+        return response_429
+
+    if client.raise_on_unexpected_status:
+        raise errors.UnexpectedStatus(response.status_code, response.content)
+    else:
+        return None
+
+
+def _build_response(*, client: AuthenticatedClient | Client, response: httpx.Response) -> Response[Any | Error]:
+    return Response(
+        status_code=HTTPStatus(response.status_code),
+        content=response.content,
+        headers=response.headers,
+        parsed=_parse_response(client=client, response=response),
+    )
+
+
+def sync_detailed(
+    deflection_id: UUID,
+    *,
+    client: AuthenticatedClient | Client,
+) -> Response[Any | Error]:
+    """ "That solved it" on a public support form — a ticket the AI prevented.
+
+     **Anonymous** (s1014 L39). Moves only a PUBLIC answer (platform organization, surface
+    `public`/`plugin`/`chat`) shown in the last 24 hours. Always `204`, so whether an id exists is not
+    disclosed to an anonymous caller.
+
+    Args:
+        deflection_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Response[Any | Error]
+    """
+
+    kwargs = _get_kwargs(
+        deflection_id=deflection_id,
+    )
+
+    response = client.get_httpx_client().request(
+        **kwargs,
+    )
+
+    return _build_response(client=client, response=response)
+
+
+def sync(
+    deflection_id: UUID,
+    *,
+    client: AuthenticatedClient | Client,
+) -> Any | Error | None:
+    """ "That solved it" on a public support form — a ticket the AI prevented.
+
+     **Anonymous** (s1014 L39). Moves only a PUBLIC answer (platform organization, surface
+    `public`/`plugin`/`chat`) shown in the last 24 hours. Always `204`, so whether an id exists is not
+    disclosed to an anonymous caller.
+
+    Args:
+        deflection_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Any | Error
+    """
+
+    return sync_detailed(
+        deflection_id=deflection_id,
+        client=client,
+    ).parsed
+
+
+async def asyncio_detailed(
+    deflection_id: UUID,
+    *,
+    client: AuthenticatedClient | Client,
+) -> Response[Any | Error]:
+    """ "That solved it" on a public support form — a ticket the AI prevented.
+
+     **Anonymous** (s1014 L39). Moves only a PUBLIC answer (platform organization, surface
+    `public`/`plugin`/`chat`) shown in the last 24 hours. Always `204`, so whether an id exists is not
+    disclosed to an anonymous caller.
+
+    Args:
+        deflection_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Response[Any | Error]
+    """
+
+    kwargs = _get_kwargs(
+        deflection_id=deflection_id,
+    )
+
+    response = await client.get_async_httpx_client().request(**kwargs)
+
+    return _build_response(client=client, response=response)
+
+
+async def asyncio(
+    deflection_id: UUID,
+    *,
+    client: AuthenticatedClient | Client,
+) -> Any | Error | None:
+    """ "That solved it" on a public support form — a ticket the AI prevented.
+
+     **Anonymous** (s1014 L39). Moves only a PUBLIC answer (platform organization, surface
+    `public`/`plugin`/`chat`) shown in the last 24 hours. Always `204`, so whether an id exists is not
+    disclosed to an anonymous caller.
+
+    Args:
+        deflection_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Any | Error
+    """
+
+    return (
+        await asyncio_detailed(
+            deflection_id=deflection_id,
+            client=client,
+        )
+    ).parsed

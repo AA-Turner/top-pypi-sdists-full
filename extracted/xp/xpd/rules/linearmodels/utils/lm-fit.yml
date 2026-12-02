@@ -1,0 +1,6 @@
+id: lm-fit
+language: python
+arguments: [CLASS]
+utils:
+  model: { matches: { lm-model: { CLASS: { matches: CLASS } } } }
+rule: { kind: call, has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^fit$' } }, { has: { field: object, matches: model } }] } }

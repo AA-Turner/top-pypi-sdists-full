@@ -3,9 +3,9 @@ use std::{fs::Metadata, path::Path, time::UNIX_EPOCH};
 use crate::StatsigErr;
 
 use super::{
-    InternedStore,
-    mmap_manifest::{MmapV2Publication, inspect_mmap_v2_publication},
-    mmap_manifest_path_for_sdk_key, mmap_v2_path_for_sdk_key,
+    InternedStore, committed_mmap_paths,
+    mmap_manifest::{MmapV2Publication, select_publication},
+    previous_mmap_path,
 };
 
 /// Describes the interned mmap artifacts linked at the SDK-owned location.
@@ -48,7 +48,7 @@ impl MmapArtifactState {
 
 /// Safe metadata for an SDK-owned interned mmap artifact.
 ///
-/// Byte counts cover only currently linked V2 and manifest files. They do
+/// Byte counts cover the selected archive and manifest. They do
 /// not include unlinked generations that remain mapped by readers or transient
 /// writer files. State and format reflect a reader-selectable publication
 /// observed during inspection. Linked file sizes and modification times are
@@ -83,21 +83,20 @@ impl InternedStore {
     /// `preload_mmap`. The snapshot is informational and does not map or parse
     /// the archived config payload.
     pub fn inspect_mmap_artifact(sdk_key: &str) -> Result<MmapArtifactSnapshot, StatsigErr> {
-        let v2_path = mmap_v2_path_for_sdk_key(sdk_key);
-        let manifest_path = mmap_manifest_path_for_sdk_key(sdk_key);
-
-        let publication = inspect_mmap_v2_publication(&manifest_path, &v2_path)?;
+        let (manifest_path, v2_path) = committed_mmap_paths(sdk_key, None);
+        let (publication, _, version) =
+            select_publication(&manifest_path, &v2_path, sdk_key, None)?;
         let manifest_metadata = metadata_if_linked(&manifest_path)?;
 
         let (state, format_version, committed_v2_metadata) = match publication {
             MmapV2Publication::Absent => (MmapArtifactState::Missing, None, None),
-            MmapV2Publication::Committed(file) => {
+            MmapV2Publication::Committed { file, .. } => {
                 let metadata = file
                     .metadata()
                     .map_err(|error| StatsigErr::FileError(error.to_string()))?;
                 (
                     MmapArtifactState::CommittedV2,
-                    Some(crate::interned_values::INTERNED_MMAP_FORMAT_VERSION),
+                    Some(version),
                     Some(metadata),
                 )
             }
@@ -105,10 +104,15 @@ impl InternedStore {
             MmapV2Publication::Invalid(_) => (MmapArtifactState::Invalid, None, None),
         };
 
-        let v2_metadata = match committed_v2_metadata {
+        let mut v2_metadata = match committed_v2_metadata {
             Some(metadata) => Some(metadata),
             None => metadata_if_linked(&v2_path)?,
         };
+        if v2_metadata.is_none() {
+            if let Some((_, path)) = previous_mmap_path(sdk_key, &v2_path) {
+                v2_metadata = metadata_if_linked(&path)?;
+            }
+        }
         let v2_bytes = v2_metadata.as_ref().map(Metadata::len);
         let manifest_bytes = manifest_metadata.as_ref().map(Metadata::len);
         let total_linked_bytes = [v2_bytes, manifest_bytes]

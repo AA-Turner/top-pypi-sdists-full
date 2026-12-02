@@ -44,12 +44,15 @@ _SM_PREFIX = b"sm:"  # Stage manifest cache entries
 # and the `*.pvt` files Pivot wrote into its outputs as its own (`pvt_members`)
 _NOCOMMIT_PREFIX = b"nocommit:"
 # The keys `types.NoCommitRecord` declares that are each a str -> str mapping the reader validates
-# alone; `params` is a JSON object and `reads` a list of content hashes, each validated alone too.
+# alone; `params` is a JSON object, `reads` a list of content hashes and `instance_of` a string,
+# each validated alone too.
 _NO_COMMIT_FIELDS = ("code_manifest", "dep_hashes", "output_hashes", "output_paths", "pvt_members")
 _NO_COMMIT_PARAMS = "params"
 _NO_COMMIT_READS = "reads"
+_NO_COMMIT_INSTANCE_OF = "instance_of"
 # The keys a --no-commit run writes (`types.NoCommitRun`): applying its record replaces all of
-# them, so the reads of an earlier run that read more never stay beside this run's outputs.
+# them, so the reads of an earlier run that read more never stay beside this run's outputs, and
+# the `instance_of` of an earlier instance's run never stays beside a variant's of the same name.
 _NO_COMMIT_RUN_FIELDS = (
     "code_manifest",
     "dep_hashes",
@@ -57,6 +60,7 @@ _NO_COMMIT_RUN_FIELDS = (
     "output_hashes",
     "output_paths",
     _NO_COMMIT_READS,
+    _NO_COMMIT_INSTANCE_OF,
 )
 
 # Default LMDB map size (10GB virtual - grows as needed)
@@ -525,6 +529,13 @@ def _match_cached_hash(value: bytes | None, fs_stat: os.stat_result) -> str | No
     return None
 
 
+class PrunePlan(typing.NamedTuple):
+    """What ``StateDB.prune_runs`` does at a retention (``StateDB.plan_prune``)."""
+
+    to_delete: list[str]  # the IDs of the runs it deletes, newest first
+    to_keep: frozenset[str]  # the IDs of the runs it keeps (``run_history.run_cache_keeps``)
+
+
 class StateDB:
     """LMDB cache of file hashes and generation counters.
 
@@ -545,7 +556,6 @@ class StateDB:
     _readonly: bool
     _write_timeout: float
     _write_lock_path: pathlib.Path
-    _mounts: mounts.Mounts | None
     _identity_devices: dict[int, bool]
 
     def __init__(
@@ -569,7 +579,6 @@ class StateDB:
         self._readonly = readonly
         self._write_timeout = write_timeout
         self._write_lock_path = lmdb_path / "pivot-write.lock"
-        self._mounts = None
         self._identity_devices = dict[int, bool]()
 
     @property
@@ -685,17 +694,11 @@ class StateDB:
         return results
 
     def _identity_allowed(self, device: int, path: pathlib.Path) -> bool:
-        """Whether a file on ``device`` may be looked up by identity.
-
-        The mount table is read on this StateDB's first identity lookup, and each device is
-        decided once, so a lookup costs one dict read.
-        """
+        """Whether a file on ``device`` may be looked up by identity."""
         allowed = self._identity_devices.get(device)
         if allowed is None:
-            if self._mounts is None:
-                self._mounts = mounts.read_mounts()
             allowed = self._identity_devices[device] = mounts.device_allowed(
-                self._mounts, device, path
+                mounts.read_mounts(), device, path
             )
         return allowed
 
@@ -1164,31 +1167,32 @@ class StateDB:
         self._check_closed()
         return int(self._env.info()["last_txnid"])
 
-    def prune_runs(self, retention: int) -> int:
-        """Remove oldest runs beyond retention limit and orphaned run cache entries.
+    def plan_prune(self, retention: int) -> PrunePlan | None:
+        """What ``prune_runs`` does at ``retention``, read without mutating anything; None when
+        no run is beyond the retention, and the prune removes nothing."""
+        self._check_closed()
+        # Get more than retention to find deletable ones
+        runs = [run["run_id"] for run in self.list_runs(limit=retention + 1000)]
+        if len(runs) <= retention:
+            return None
+        return PrunePlan(to_delete=runs[retention:], to_keep=frozenset(runs[:retention]))
 
-        Returns number of runs deleted. Run cache entries referencing deleted runs
-        are also removed automatically.
-        """
+    def prune_runs(self, retention: int) -> int:
+        """Remove the oldest runs beyond the retention (``plan_prune``), and the run-cache rows
+        the runs it keeps do not keep (``prune_run_cache``). Returns number of runs deleted."""
         self._check_closed()
         self._check_write_allowed()
-        runs = self.list_runs(
-            limit=retention + 1000
-        )  # Get more than retention to find deletable ones
-        if len(runs) <= retention:
+        plan = self.plan_prune(retention)
+        if plan is None:
             return 0
-        to_keep = runs[:retention]
-        to_delete = runs[retention:]
 
         with self._write_transaction(timeout=self._write_timeout) as txn:
-            for run in to_delete:
-                key = _RUN_PREFIX + run["run_id"].encode()
-                txn.delete(key)
+            for run_id in plan.to_delete:
+                txn.delete(_RUN_PREFIX + run_id.encode())
 
-        valid_run_ids = {run["run_id"] for run in to_keep}
-        self.prune_run_cache(valid_run_ids)
+        self.prune_run_cache(plan.to_keep)
 
-        return len(to_delete)
+        return len(plan.to_delete)
 
     # -------------------------------------------------------------------------
     # Run cache for skip detection (like DVC's run cache)
@@ -1242,8 +1246,8 @@ class StateDB:
         """The stage's `nocommit:` record, or None (absent, or not a JSON object).
 
         Each key `types.NoCommitRecord` declares (`code_manifest`, `dep_hashes`, `params`,
-        `output_hashes`, `output_paths`, `pvt_members`, `reads`) is validated on its own: a
-        malformed one is dropped and hides no other.
+        `output_hashes`, `output_paths`, `pvt_members`, `reads`, `instance_of`) is validated on
+        its own: a malformed one is dropped and hides no other.
         Every other key reads as stored, and a record without these keys reads as present.
         """
         self._check_closed()
@@ -1259,6 +1263,8 @@ class StateDB:
             del record[_NO_COMMIT_PARAMS]
         if _NO_COMMIT_READS in record and not _is_hash_list(record[_NO_COMMIT_READS]):
             del record[_NO_COMMIT_READS]
+        if _NO_COMMIT_INSTANCE_OF in record and not isinstance(record[_NO_COMMIT_INSTANCE_OF], str):
+            del record[_NO_COMMIT_INSTANCE_OF]
         return typing.cast("NoCommitRecord", typing.cast("object", record))
 
     def list_no_commit_reads(self) -> set[str]:
@@ -1325,16 +1331,41 @@ class StateDB:
         except lmdb.MapFullError as error:
             raise self._database_full_error() from error
 
-    def prune_run_cache(self, valid_run_ids: set[str]) -> int:
-        """Remove run cache entries that reference runs not in valid_run_ids.
-
-        Entries with run_id starting with '__' are sentinel values (e.g., '__committed__')
-        and are never pruned.
-
-        Returns number of entries deleted.
-        """
+    def set_no_commit_instance_of(self, stage_name: str, instance_of: str | None) -> bool:
+        """Make the stage's `nocommit:` record name mapped stage ``instance_of`` in
+        `instance_of`, or name none for None, keeping every other field as stored; return
+        whether the record changed. A stage without a readable record has none to change."""
         self._check_closed()
         self._check_write_allowed()
+        key = _NOCOMMIT_PREFIX + stage_name.encode()
+        try:
+            with self._write_transaction(timeout=self._write_timeout) as txn:
+                record = _json_object(txn.get(key))
+                if record is None:
+                    return False
+                recorded = record.get(_NO_COMMIT_INSTANCE_OF)
+                if (recorded if isinstance(recorded, str) else None) == instance_of:
+                    return False
+                if instance_of is None:
+                    del record[_NO_COMMIT_INSTANCE_OF]
+                else:
+                    record[_NO_COMMIT_INSTANCE_OF] = instance_of
+                txn.put(key, json.dumps(record).encode())
+                return True
+        except lmdb.MapFullError as error:
+            raise self._database_full_error() from error
+
+    def prune_run_cache(self, valid_run_ids: frozenset[str]) -> int:
+        """Remove the run-cache rows that a prune of run history keeping the runs
+        ``valid_run_ids`` drops (``run_history.run_cache_keeps``). Returns number of entries
+        deleted.
+
+        The rows are read in a short read transaction and deleted in a write transaction, where
+        each is read again: another process may have filed a row at the same key in between, and
+        a row the rule now keeps stays."""
+        self._check_closed()
+        self._check_write_allowed()
+        keeps = run_history.run_cache_keeps(valid_run_ids)
         to_delete = list[bytes]()
         with self._read_transaction() as txn:
             cursor = txn.cursor()
@@ -1343,9 +1374,7 @@ class StateDB:
                 while key.startswith(_RUNCACHE_PREFIX):
                     value = cursor.value()
                     entry = run_history.deserialize_run_cache_entry(value)
-                    run_id = entry["run_id"]
-                    # Never prune sentinel run_ids (e.g., __committed__ from pivot commit)
-                    if not run_id.startswith("__") and run_id not in valid_run_ids:
+                    if not keeps(entry["run_id"]):
                         to_delete.append(key)
                     if not cursor.next():
                         break
@@ -1354,10 +1383,15 @@ class StateDB:
         if not to_delete:
             return 0
 
+        deleted = 0
         with self._write_transaction(timeout=self._write_timeout) as txn:
             for key in to_delete:
+                value = txn.get(key)
+                if value is None or keeps(run_history.deserialize_run_cache_entry(value)["run_id"]):
+                    continue
                 txn.delete(key)
-        return len(to_delete)
+                deleted += 1
+        return deleted
 
     # -------------------------------------------------------------------------
     # Deferred writes for multi-process safety
@@ -1575,6 +1609,52 @@ def open_readonly(
         return
     with state_db:
         yield state_db
+
+
+def record_instance_of(
+    state_dir: pathlib.Path,
+    stage_name: str,
+    instance_of: str | None,
+    *,
+    reader: StateDB | None = None,
+) -> None:
+    """Make each surviving `nocommit:` record of ``stage_name``, in ``state_dir`` and the
+    project's other state directory (``state_dir.readable_state_dirs``), name mapped stage
+    ``instance_of``, or none for None, where it names another. A committed skip of the stage
+    calls this beside the same write to its lock (``lock.StageLock.record_instance_of``), under
+    the artifact locks it decided under: the files are an instance's only when the lock and every
+    record agree (``expansion.recorded_instance_of``), so a record an earlier run left must not
+    keep naming another stage than the one the skip found current.
+
+    ``reader``, a read-only database of ``state_dir`` the caller holds open (the database the
+    skip reads its generations through), reads that directory's record, so a stage with no
+    record costs one read transaction and no open. Only `instance_of` changes, and only a
+    directory whose record differs is opened to write. A state database that is missing, or
+    that this user cannot open to read, contributes no record and is logged at debug level by
+    ``open_readonly``; a read or write that fails after that is logged as a warning. Either way
+    the stage stays skipped."""
+    for directory in state_dir_mod.readable_state_dirs(state_dir):
+        try:
+            if reader is not None and directory == state_dir:
+                record = reader.get_no_commit_record(stage_name)
+            else:
+                with open_readonly(directory, create=False) as state_db:
+                    record = None if state_db is None else state_db.get_no_commit_record(stage_name)
+            if record is None:
+                continue
+            if (record["instance_of"] if "instance_of" in record else None) == instance_of:
+                continue
+            with StateDB(directory) as state_db:
+                state_db.set_no_commit_instance_of(stage_name, instance_of)
+        except (exceptions.PivotDBWriteTimeoutError, StateDBError, lmdb.Error, OSError) as e:
+            logger.warning(
+                "Could not record in the --no-commit record of '%s' in %s that it is an instance "
+                + "of %s: %s",
+                stage_name,
+                directory,
+                "no mapped stage" if instance_of is None else f"'{instance_of}'",
+                e,
+            )
 
 
 FileHashSaveEntry = tuple[str, int, int, int, int, str] | tuple[pathlib.Path, os.stat_result, str]

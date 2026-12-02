@@ -1,0 +1,23 @@
+id: axis-title-column-name
+language: python
+severity: info
+message: '$A="$V" puts the column name $V on the axis as its title. px.scatter(x="gdpPercap") drew the axis title "gdpPercap". Tufte asks for words that are spelled out, and lists abbreviations that the reader has to decode as unfriendly. Name the axis in words with labels={"$V": "..."} in the same call.'
+rule:
+  kind: call
+  all:
+    - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(area|bar|box|density_contour|ecdf|funnel|histogram|line|line_3d|scatter|scatter_3d|strip|violin)$' } }, { has: { field: object, matches: { px: { ALIAS: { pattern: $PX } } } } }] }
+    - has:
+        field: arguments
+        has:
+          kind: keyword_argument
+          all:
+            - has: { field: name, pattern: $A, regex: '^[xy]$' }
+            - has:
+                field: value
+                kind: string
+                not: { has: { kind: interpolation } }
+                has: { kind: string_content, pattern: $V, regex: '^[A-Za-z][A-Za-z0-9]*([_][A-Za-z0-9]+)+$|[a-z][A-Z][a-z]' }
+    - not: { has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^(labels)$' } } } }
+    - not: { has: { field: arguments, has: { kind: dictionary_splat } } }
+    - not: { inside: { stopBy: end, kind: module, regex: '[xy]axis[0-9]*(_title|_title_text|\s*=\s*(dict\(|\{))|["''][xy]axis[0-9]*["'']\s*:|update_[xy]axes\(|for_each_[xy]axis|[.]title[.]text' } }
+metadata: { style: house }

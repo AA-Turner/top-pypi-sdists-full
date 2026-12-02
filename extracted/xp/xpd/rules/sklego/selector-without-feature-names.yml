@@ -1,0 +1,41 @@
+id: selector-without-feature-names
+language: python
+severity: error
+message: $C has no set_output and no get_feature_names_out, so this call on a pipeline that holds it raises ValueError or AttributeError. Select the columns with a ColumnTransformer and "passthrough", which has both.
+rule:
+  pattern: $P.$M($$$B)
+  all:
+    - has: { field: function, has: { field: object, kind: call, matches: holds-selector } }
+constraints:
+  M: { regex: '^(set_output|get_feature_names_out)$' }
+utils:
+  holds-selector:
+    all:
+      - has: { field: function, regex: '(^|\.)(make_pipeline|Pipeline|make_debug_pipeline|DebugPipeline)$' }
+      - has: { field: arguments, has: { stopBy: end, kind: call, has: { field: function, any: [{ kind: attribute, has: { field: attribute, pattern: $C } }, { pattern: $C }], regex: '(^|\.)(ColumnSelector|ColumnDropper|TypeSelector|PandasTypeSelector)$' } } }
+---
+id: selector-without-feature-names
+language: python
+severity: error
+message: $C has no set_output and no get_feature_names_out, so this call on a pipeline that holds it raises ValueError or AttributeError. Select the columns with a ColumnTransformer and "passthrough", which has both.
+rule:
+  any:
+    - pattern: $V.fit($$$D).$M($$$B)
+    - pattern: $V.$M($$$B)
+  inside:
+    stopBy: end
+    kind: module
+    has:
+      stopBy: end
+      kind: assignment
+      all:
+        - has: { field: left, pattern: $V }
+        - has: { field: right, kind: call, matches: holds-selector }
+constraints:
+  M: { regex: '^(set_output|get_feature_names_out)$' }
+  V: { kind: identifier }
+utils:
+  holds-selector:
+    all:
+      - has: { field: function, regex: '(^|\.)(make_pipeline|Pipeline|make_debug_pipeline|DebugPipeline)$' }
+      - has: { field: arguments, has: { stopBy: end, kind: call, has: { field: function, any: [{ kind: attribute, has: { field: attribute, pattern: $C } }, { pattern: $C }], regex: '(^|\.)(ColumnSelector|ColumnDropper|TypeSelector|PandasTypeSelector)$' } } }

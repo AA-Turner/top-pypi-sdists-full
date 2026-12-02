@@ -1,0 +1,31 @@
+name: Flywheel story post-exec gate wrapper
+
+# Managed by Flywheel; do not edit by hand.
+#
+# Forwards to the pinned reusable post-execution-notes gate so adopters inherit
+# the closure-PR check without carrying its logic.
+
+on:
+  workflow_call:
+    inputs:
+      stories_dir:
+        description: "Repo-relative stories root"
+        required: false
+        type: string
+        default: "docs/stories"
+
+jobs:
+  version-guard:
+    uses: ./.github/workflows/flywheel-version-guard.yml
+    with:
+      wrapper_file: .github/workflows/flywheel-story-post-exec-gate.yml
+
+  post-exec-gate:
+    needs: version-guard
+    permissions:
+      contents: read
+    uses: invoice-cloud/Flywheel/.github/workflows/post-exec-notes-gate.yml@v1.3.3
+    with:
+      stories_dir: ${{ inputs.stories_dir }}
+      install_from_local: false
+      flywheel_version: "1.3.3"

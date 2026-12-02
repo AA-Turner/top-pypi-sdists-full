@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from mypy_boto3_dlm.literals import DefaultPoliciesTypeValuesType
+    from mypy_boto3_dlm.literals import CopyIntervalUnitValuesType
 
-    data: DefaultPoliciesTypeValuesType = "ALL"
+    data: CopyIntervalUnitValuesType = "DAYS"
     ```
 """
 
@@ -22,6 +22,7 @@ else:
     from typing_extensions import Literal
 
 __all__ = (
+    "CopyIntervalUnitValuesType",
     "DLMServiceName",
     "DefaultPoliciesTypeValuesType",
     "DefaultPolicyTypeValuesType",
@@ -31,6 +32,7 @@ __all__ = (
     "GettablePolicyStateValuesType",
     "IntervalUnitValuesType",
     "LocationValuesType",
+    "PolicyClassValuesType",
     "PolicyLanguageValuesType",
     "PolicyTypeValuesType",
     "RegionName",
@@ -43,6 +45,7 @@ __all__ = (
     "StageValuesType",
 )
 
+CopyIntervalUnitValuesType = Literal["DAYS", "HOURS"]
 DefaultPoliciesTypeValuesType = Literal["ALL", "INSTANCE", "VOLUME"]
 DefaultPolicyTypeValuesType = Literal["INSTANCE", "VOLUME"]
 EventSourceValuesType = Literal["MANAGED_CWE"]
@@ -51,6 +54,7 @@ ExecutionHandlerServiceValuesType = Literal["AWS_SYSTEMS_MANAGER"]
 GettablePolicyStateValuesType = Literal["DISABLED", "ENABLED", "ERROR"]
 IntervalUnitValuesType = Literal["HOURS"]
 LocationValuesType = Literal["CLOUD", "LOCAL_ZONE", "OUTPOST_LOCAL"]
+PolicyClassValuesType = Literal["MULTI_AVAILABILITY_ZONE_POLICY"]
 PolicyLanguageValuesType = Literal["SIMPLIFIED", "STANDARD"]
 PolicyTypeValuesType = Literal["EBS_SNAPSHOT_MANAGEMENT", "EVENT_BASED_POLICY", "IMAGE_MANAGEMENT"]
 ResourceLocationValuesType = Literal["CLOUD", "LOCAL_ZONE", "OUTPOST"]
@@ -60,23 +64,28 @@ SettablePolicyStateValuesType = Literal["DISABLED", "ENABLED"]
 StageValuesType = Literal["POST", "PRE"]
 DLMServiceName = Literal["dlm"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
     "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -86,6 +95,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -98,6 +108,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -130,6 +141,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -168,10 +180,13 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
     "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -209,6 +224,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -352,6 +368,7 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
@@ -359,10 +376,12 @@ ServiceName = Literal[
     "partnercentral-account",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -418,7 +437,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",

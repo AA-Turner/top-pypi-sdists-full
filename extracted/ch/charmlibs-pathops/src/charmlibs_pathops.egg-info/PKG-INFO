@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: charmlibs-pathops
-Version: 1.4.1
+Version: 1.4.2
 Summary: A pathlib-like interface for Juju K8s charms to interact with files in their workload container.
 Author: The Charm Tech team at Canonical Ltd.
 License-Expression: Apache-2.0

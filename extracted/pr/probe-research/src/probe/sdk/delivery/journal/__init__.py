@@ -8,6 +8,7 @@ import importlib
 # Every piece loads here, as `probe.sdk.journal` loaded whole: a piece first imported at interpreter
 # exit would exec there (CPython 3.12 then loses an uncaught Ctrl-C's exit code).
 for _piece in (
+    "probe.sdk.delivery.journal.failures.auto_retries",
     "probe.sdk.delivery.journal.failures.discards",
     "probe.sdk.delivery.journal.failures.failures",
     "probe.sdk.delivery.journal.failures.pause",

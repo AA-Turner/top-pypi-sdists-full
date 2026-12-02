@@ -273,7 +273,9 @@ class YamlSource:
             return located[1]
         return located[2]
 
-    def scalar_lines_for_path(self, path: tuple[Any, ...]) -> tuple[int, int] | None:
+    def scalar_lines_for_path(
+        self, path: tuple[Any, ...], *, literal_block_only: bool = False
+    ) -> tuple[int, int] | None:
         """Return the one-based lines of a scalar written at the path itself.
 
         A value reached through an alias or a merge is written elsewhere, so
@@ -284,6 +286,11 @@ class YamlSource:
             return None
         node, _, _, fallback_line = located
         if fallback_line is not None or not isinstance(node, ScalarNode):
+            return None
+        if literal_block_only and (
+            node.style != "|"
+            or not self._lines[node.start_mark.line].startswith("|", node.start_mark.column)
+        ):
             return None
         first = node.start_mark.line
         last = node.end_mark.line
@@ -348,6 +355,35 @@ def load_yaml_with_locations(
     except Exception:
         # Some SafeLoader scalar constructors raise ordinary Python errors.
         return None
+    finally:
+        if loader is not None:
+            loader.dispose()
+
+
+def load_yaml_documents_with_locations(
+    text: str, *, max_documents: int = 32
+) -> list[tuple[dict[Any, Any], YamlSource]]:
+    """Parse a bounded stream of YAML mappings while retaining original lines."""
+    if yaml is None or max_documents < 1:
+        return []
+    loader = None
+    documents = []
+    try:
+        loader = _LocationLoader(text, 64, 50_000)
+        for _ in range(max_documents):
+            if not loader.check_node():
+                return documents
+            root = loader.get_node()
+            if not isinstance(root, MappingNode):
+                continue
+            source = YamlSource(root, loader)
+            data = loader.construct_document(root)
+            if isinstance(data, dict):
+                source.data = data
+                documents.append((data, source))
+        return [] if loader.check_node() else documents
+    except Exception:
+        return []
     finally:
         if loader is not None:
             loader.dispose()

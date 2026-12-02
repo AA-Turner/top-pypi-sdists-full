@@ -1,0 +1,567 @@
+id: removed-in-arch
+language: python
+severity: error
+message: arch 9.0 removed arch.__future__, and this import raises ModuleNotFoundError. It has done nothing since arch 6.2, where forecast got reindex=False as its default. Delete the import.
+rule:
+  any:
+    - kind: import_from_statement
+      regex: '^from\s+arch\.__future__(\.\w+)*\s+import\b'
+    - kind: import_statement
+      regex: '^import\s+arch\.__future__\b'
+  not: { matches: compat-code }
+fix: ""
+metadata: { fix: unsafe, since: "9.0" }
+---
+id: removed-in-arch
+language: python
+severity: error
+message: arch 9.0 removed the type keyword of hedgehog_plot, and this call raises TypeError. Write plot_type, which takes the same values.
+rule:
+  kind: identifier
+  regex: '^type$'
+  inside:
+    kind: keyword_argument
+    field: name
+    inside:
+      kind: argument_list
+      inside:
+        kind: call
+        has:
+          field: function
+          kind: attribute
+          all:
+            - has: { field: attribute, regex: '^hedgehog_plot$' }
+            - has: { field: object, matches: result }
+  not: { matches: compat-code }
+utils:
+  model-call: { kind: call, has: { field: function, regex: '(^|\.)(arch_model|ConstantMean|ZeroMean|ARX|HARX|LS|MAMean|ARCHInMean)$' } }
+  model:
+    any:
+      - matches: model-call
+      - kind: identifier
+        pattern: $M
+        all:
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $M } }, { has: { field: right, matches: model-call } }] } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $M } }, { not: { has: { field: right, matches: model-call } } }] } } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $M } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $M } }, { kind: named_expression, has: { field: name, pattern: $M } }] } } }
+  fit-call: { kind: call, has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(fit|fix)$' } }, { has: { field: object, matches: model } }] } }
+  result:
+    any:
+      - matches: fit-call
+      - kind: identifier
+        pattern: $R
+        all:
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $R } }, { has: { field: right, matches: fit-call } }] } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $R } }, { not: { has: { field: right, matches: fit-call } } }] } } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $R } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $R } }, { kind: named_expression, has: { field: name, pattern: $R } }] } } }
+fix: plot_type
+metadata: { fix: safe, since: "9.0" }
+---
+id: removed-in-arch
+language: python
+severity: error
+message: arch 9.0 removed the type keyword of hedgehog_plot, and this call raises TypeError. Write plot_type, which takes the same values.
+rule:
+  kind: identifier
+  regex: '^type$'
+  inside:
+    kind: keyword_argument
+    field: name
+    inside:
+      kind: argument_list
+      inside:
+        kind: call
+        has:
+          field: function
+          kind: attribute
+          all:
+            - has: { field: attribute, regex: '^hedgehog_plot$' }
+            - not: { has: { field: object, matches: result } }
+  not: { matches: compat-code }
+utils:
+  model-call: { kind: call, has: { field: function, regex: '(^|\.)(arch_model|ConstantMean|ZeroMean|ARX|HARX|LS|MAMean|ARCHInMean)$' } }
+  model:
+    any:
+      - matches: model-call
+      - kind: identifier
+        pattern: $M
+        all:
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $M } }, { has: { field: right, matches: model-call } }] } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $M } }, { not: { has: { field: right, matches: model-call } } }] } } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $M } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $M } }, { kind: named_expression, has: { field: name, pattern: $M } }] } } }
+  fit-call: { kind: call, has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(fit|fix)$' } }, { has: { field: object, matches: model } }] } }
+  result:
+    any:
+      - matches: fit-call
+      - kind: identifier
+        pattern: $R
+        all:
+          - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $R } }, { has: { field: right, matches: fit-call } }] } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $R } }, { not: { has: { field: right, matches: fit-call } } }] } } }
+          - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $R } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $R } }, { kind: named_expression, has: { field: name, pattern: $R } }] } } }
+metadata: { since: "9.0" }
+---
+id: removed-in-arch
+language: python
+severity: error
+message: arch 8.0 removed the random_state keyword of $C, which now reads it as data and raises TypeError. Write seed, which takes the same RandomState, a Generator or an integer.
+rule:
+  kind: identifier
+  regex: '^random_state$'
+  inside:
+    kind: keyword_argument
+    field: name
+    inside:
+      kind: argument_list
+      inside:
+        kind: call
+        has: { field: function, pattern: $C, regex: '(^|\.)(IIDBootstrap|IndependentSamplesBootstrap|StationaryBootstrap|CircularBlockBootstrap|MovingBlockBootstrap)$' }
+  not: { matches: compat-code }
+fix: seed
+metadata: { fix: safe, since: "8.0" }
+---
+id: removed-in-arch
+language: python
+severity: error
+message: arch 8.0 removed the random_state keyword of $C, which now reads it as data and raises TypeError. Write seed, which takes the same RandomState, a Generator or an integer.
+rule:
+  kind: identifier
+  regex: '^random_state$'
+  inside:
+    kind: keyword_argument
+    field: name
+    inside:
+      kind: argument_list
+      inside:
+        kind: call
+        has: { field: function, pattern: $C, regex: '(^|\.)LocalBlockBootstrap$' }
+  not: { matches: compat-code }
+fix: seed
+metadata: { fix: unsafe, since: "8.0" }
+---
+id: removed-in-arch
+language: python
+severity: error
+message: arch 8.0 removed the random_state keyword of $C, and this call raises TypeError. Write seed, which takes the same RandomState, a Generator or an integer.
+rule:
+  kind: identifier
+  regex: '^random_state$'
+  inside:
+    kind: keyword_argument
+    field: name
+    inside:
+      kind: argument_list
+      inside:
+        kind: call
+        has: { field: function, pattern: $C, matches: distribution-class }
+  not: { matches: compat-code }
+utils:
+  distribution-class:
+    any:
+      - kind: attribute
+        regex: '^arch\.univariate(\.distribution)?\.(Normal|StudentsT|SkewStudent|GeneralizedError)$'
+      - kind: identifier
+        regex: '^(Normal|StudentsT|SkewStudent|GeneralizedError)$'
+        pattern: $N
+        inside:
+          kind: module
+          stopBy: end
+          has:
+            kind: import_from_statement
+            stopBy: end
+            all:
+              - has: { field: module_name, regex: '^arch\.univariate(\.distribution)?$' }
+              - has: { stopBy: end, kind: identifier, pattern: $N }
+fix: seed
+metadata: { fix: safe, since: "8.0" }
+---
+id: removed-in-arch
+language: python
+severity: error
+message: $C takes no positional argument since arch 8.0, and this call raises TypeError. Write $C(seed=$A), which takes the same RandomState, a Generator or an integer.
+rule:
+  kind: call
+  all:
+    - has: { field: function, pattern: $C, matches: distribution-class }
+    - has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, not: { any: [{ kind: keyword_argument }, { kind: dictionary_splat }, { kind: list_splat }] }, pattern: $A } }
+    - not: { has: { field: arguments, has: { nthChild: { position: 2, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } } } } }
+  not: { matches: compat-code }
+utils:
+  distribution-class:
+    any:
+      - kind: attribute
+        regex: '^arch\.univariate(\.distribution)?\.(Normal|StudentsT|SkewStudent|GeneralizedError)$'
+      - kind: identifier
+        regex: '^(Normal|StudentsT|SkewStudent|GeneralizedError)$'
+        pattern: $N
+        inside:
+          kind: module
+          stopBy: end
+          has:
+            kind: import_from_statement
+            stopBy: end
+            all:
+              - has: { field: module_name, regex: '^arch\.univariate(\.distribution)?$' }
+              - has: { stopBy: end, kind: identifier, pattern: $N }
+fix: $C(seed=$A)
+metadata: { fix: safe, since: "8.0" }
+---
+id: removed-in-arch
+language: python
+severity: error
+message: $C takes no positional argument since arch 8.0, and this call raises TypeError. Pass the RandomState, a Generator or an integer as seed.
+rule:
+  kind: call
+  all:
+    - has: { field: function, pattern: $C, matches: distribution-class }
+    - has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } }, not: { any: [{ kind: keyword_argument }, { kind: dictionary_splat }, { kind: list_splat }] } } }
+    - has: { field: arguments, has: { nthChild: { position: 2, ofRule: { not: { any: [{ kind: comment }, { kind: line_continuation }] } } } } }
+  not: { matches: compat-code }
+utils:
+  distribution-class:
+    any:
+      - kind: attribute
+        regex: '^arch\.univariate(\.distribution)?\.(Normal|StudentsT|SkewStudent|GeneralizedError)$'
+      - kind: identifier
+        regex: '^(Normal|StudentsT|SkewStudent|GeneralizedError)$'
+        pattern: $N
+        inside:
+          kind: module
+          stopBy: end
+          has:
+            kind: import_from_statement
+            stopBy: end
+            all:
+              - has: { field: module_name, regex: '^arch\.univariate(\.distribution)?$' }
+              - has: { stopBy: end, kind: identifier, pattern: $N }
+metadata: { since: "8.0" }
+---
+id: removed-in-arch
+language: python
+severity: error
+message: arch 8.0 removed get_state from the bootstraps, and this call raises AttributeError. Write $O.state, which holds the state of the bootstrap's generator.
+rule:
+  kind: call
+  pattern: $O.get_state()
+  has: { field: function, kind: attribute, has: { field: object, matches: resampler } }
+  not: { matches: compat-code }
+utils:
+  resampler-call: { kind: call, has: { field: function, regex: '(^|\.)(IIDBootstrap|IndependentSamplesBootstrap|StationaryBootstrap|CircularBlockBootstrap|MovingBlockBootstrap)$' } }
+  resampler:
+    kind: identifier
+    pattern: $B
+    all:
+      - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { has: { field: right, matches: resampler-call } }] } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { not: { has: { field: right, matches: resampler-call } } }] } } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $B } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $B } }, { kind: named_expression, has: { field: name, pattern: $B } }] } } }
+fix: $O.state
+metadata: { fix: safe, since: "8.0" }
+---
+id: removed-in-arch
+language: python
+severity: error
+message: arch 8.0 removed get_state from the bootstraps, and this call raises AttributeError. Write $O.state, which holds the state of the bootstrap's generator.
+rule:
+  kind: call
+  pattern: $O.get_state()
+  has: { field: function, kind: attribute, has: { field: object, matches: resampler, not: { matches: old-resampler } } }
+  not: { matches: compat-code }
+utils:
+  resampler-call: { kind: call, has: { field: function, regex: '(^|\.)(IIDBootstrap|IndependentSamplesBootstrap|StationaryBootstrap|CircularBlockBootstrap|MovingBlockBootstrap|LocalBlockBootstrap)$' } }
+  resampler:
+    kind: identifier
+    pattern: $B
+    all:
+      - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { has: { field: right, matches: resampler-call } }] } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { not: { has: { field: right, matches: resampler-call } } }] } } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $B } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $B } }, { kind: named_expression, has: { field: name, pattern: $B } }] } } }
+  old-resampler-call: { kind: call, has: { field: function, regex: '(^|\.)(IIDBootstrap|IndependentSamplesBootstrap|StationaryBootstrap|CircularBlockBootstrap|MovingBlockBootstrap)$' } }
+  old-resampler:
+    kind: identifier
+    pattern: $B
+    all:
+      - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { has: { field: right, matches: old-resampler-call } }] } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { not: { has: { field: right, matches: old-resampler-call } } }] } } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $B } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $B } }, { kind: named_expression, has: { field: name, pattern: $B } }] } } }
+fix: $O.state
+metadata: { fix: unsafe, since: "8.0" }
+---
+id: removed-in-arch
+language: python
+severity: error
+message: arch 8.0 removed set_state from the bootstraps, and this call raises AttributeError. Write $O.state = $S.
+rule:
+  kind: call
+  pattern: $O.set_state($S)
+  all:
+    - has: { field: function, kind: attribute, has: { field: object, matches: resampler } }
+    - inside: { kind: expression_statement }
+    - not: { has: { field: arguments, has: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } } }
+  not: { matches: compat-code }
+utils:
+  resampler-call: { kind: call, has: { field: function, regex: '(^|\.)(IIDBootstrap|IndependentSamplesBootstrap|StationaryBootstrap|CircularBlockBootstrap|MovingBlockBootstrap)$' } }
+  resampler:
+    kind: identifier
+    pattern: $B
+    all:
+      - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { has: { field: right, matches: resampler-call } }] } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { not: { has: { field: right, matches: resampler-call } } }] } } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $B } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $B } }, { kind: named_expression, has: { field: name, pattern: $B } }] } } }
+fix: $O.state = $S
+metadata: { fix: safe, since: "8.0" }
+---
+id: removed-in-arch
+language: python
+severity: error
+message: arch 8.0 removed set_state from the bootstraps, and this call raises AttributeError. Write $O.state = $S.
+rule:
+  kind: call
+  pattern: $O.set_state($S)
+  all:
+    - has: { field: function, kind: attribute, has: { field: object, matches: resampler, not: { matches: old-resampler } } }
+    - inside: { kind: expression_statement }
+    - not: { has: { field: arguments, has: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } } }
+  not: { matches: compat-code }
+utils:
+  resampler-call: { kind: call, has: { field: function, regex: '(^|\.)(IIDBootstrap|IndependentSamplesBootstrap|StationaryBootstrap|CircularBlockBootstrap|MovingBlockBootstrap|LocalBlockBootstrap)$' } }
+  resampler:
+    kind: identifier
+    pattern: $B
+    all:
+      - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { has: { field: right, matches: resampler-call } }] } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { not: { has: { field: right, matches: resampler-call } } }] } } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $B } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $B } }, { kind: named_expression, has: { field: name, pattern: $B } }] } } }
+  old-resampler-call: { kind: call, has: { field: function, regex: '(^|\.)(IIDBootstrap|IndependentSamplesBootstrap|StationaryBootstrap|CircularBlockBootstrap|MovingBlockBootstrap)$' } }
+  old-resampler:
+    kind: identifier
+    pattern: $B
+    all:
+      - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { has: { field: right, matches: old-resampler-call } }] } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { not: { has: { field: right, matches: old-resampler-call } } }] } } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $B } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $B } }, { kind: named_expression, has: { field: name, pattern: $B } }] } } }
+fix: $O.state = $S
+metadata: { fix: unsafe, since: "8.0" }
+---
+id: removed-in-arch
+language: python
+severity: error
+message: arch 8.0 removed $A from the bootstraps and the multiple comparison tests, and this call raises AttributeError. Pass seed when the object is created, and read or set the generator's state through the state property.
+rule:
+  kind: call
+  has:
+    field: function
+    kind: attribute
+    all:
+      - has: { field: attribute, pattern: $A, regex: '^(seed|get_state|set_state)$' }
+      - has: { field: object, matches: resampler }
+  not:
+    any:
+      - matches: compat-code
+      - all:
+          - has: { field: function, kind: attribute, has: { field: object, matches: bootstrap } }
+          - any:
+              - pattern: $O.get_state()
+              - all:
+                  - pattern: $O.set_state($S)
+                  - inside: { kind: expression_statement }
+                  - not: { has: { field: arguments, has: { any: [{ kind: keyword_argument }, { kind: list_splat }, { kind: dictionary_splat }] } } }
+utils:
+  resampler-call: { kind: call, has: { field: function, regex: '(^|\.)(IIDBootstrap|IndependentSamplesBootstrap|StationaryBootstrap|CircularBlockBootstrap|MovingBlockBootstrap|LocalBlockBootstrap|SPA|StepM|MCS|RealityCheck)$' } }
+  bootstrap-call: { kind: call, has: { field: function, regex: '(^|\.)(IIDBootstrap|IndependentSamplesBootstrap|StationaryBootstrap|CircularBlockBootstrap|MovingBlockBootstrap|LocalBlockBootstrap)$' } }
+  bootstrap:
+    kind: identifier
+    pattern: $B
+    all:
+      - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { has: { field: right, matches: bootstrap-call } }] } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { not: { has: { field: right, matches: bootstrap-call } } }] } } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $B } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $B } }, { kind: named_expression, has: { field: name, pattern: $B } }] } } }
+  resampler:
+    kind: identifier
+    pattern: $B
+    all:
+      - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { has: { field: right, matches: resampler-call } }] } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { not: { has: { field: right, matches: resampler-call } } }] } } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $B } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $B } }, { kind: named_expression, has: { field: name, pattern: $B } }] } } }
+metadata: { since: "8.0" }
+---
+id: removed-in-arch
+language: python
+severity: error
+message: arch 8.0 removed the random_state property of the bootstraps, and using it raises AttributeError. Write $O.generator, the RandomState or Generator that the bootstrap draws from.
+rule:
+  kind: attribute
+  pattern: $O.random_state
+  all:
+    - has: { field: object, matches: resampler }
+    - not: { inside: { kind: call, field: function } }
+  not: { matches: compat-code }
+utils:
+  resampler-call: { kind: call, has: { field: function, regex: '(^|\.)(IIDBootstrap|IndependentSamplesBootstrap|StationaryBootstrap|CircularBlockBootstrap|MovingBlockBootstrap)$' } }
+  resampler:
+    kind: identifier
+    pattern: $B
+    all:
+      - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { has: { field: right, matches: resampler-call } }] } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { not: { has: { field: right, matches: resampler-call } } }] } } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $B } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $B } }, { kind: named_expression, has: { field: name, pattern: $B } }] } } }
+fix: $O.generator
+metadata: { fix: safe, since: "8.0" }
+---
+id: removed-in-arch
+language: python
+severity: error
+message: arch 8.0 removed the random_state property of the bootstraps, and using it raises AttributeError. Write $O.generator, the RandomState or Generator that the bootstrap draws from.
+rule:
+  kind: attribute
+  pattern: $O.random_state
+  all:
+    - has: { field: object, matches: resampler, not: { matches: old-resampler } }
+    - not: { inside: { kind: call, field: function } }
+  not: { matches: compat-code }
+utils:
+  resampler-call: { kind: call, has: { field: function, regex: '(^|\.)(IIDBootstrap|IndependentSamplesBootstrap|StationaryBootstrap|CircularBlockBootstrap|MovingBlockBootstrap|LocalBlockBootstrap)$' } }
+  resampler:
+    kind: identifier
+    pattern: $B
+    all:
+      - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { has: { field: right, matches: resampler-call } }] } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { not: { has: { field: right, matches: resampler-call } } }] } } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $B } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $B } }, { kind: named_expression, has: { field: name, pattern: $B } }] } } }
+  old-resampler-call: { kind: call, has: { field: function, regex: '(^|\.)(IIDBootstrap|IndependentSamplesBootstrap|StationaryBootstrap|CircularBlockBootstrap|MovingBlockBootstrap)$' } }
+  old-resampler:
+    kind: identifier
+    pattern: $B
+    all:
+      - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { has: { field: right, matches: old-resampler-call } }] } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { not: { has: { field: right, matches: old-resampler-call } } }] } } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $B } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $B } }, { kind: named_expression, has: { field: name, pattern: $B } }] } } }
+fix: $O.generator
+metadata: { fix: unsafe, since: "8.0" }
+---
+id: removed-in-arch
+language: python
+severity: error
+message: arch.utility has not exported cov_nw since arch 8.0, and this import raises ImportError. Import it from arch.utility.cov.
+rule:
+  kind: import_from_statement
+  all:
+    - has: { field: module_name, regex: '^arch\.utility$' }
+    - has: { matches: cov-name, pattern: $COV }
+    - not: { has: { matches: other-name } }
+  not: { matches: compat-code }
+utils:
+  cov-name: { any: [{ kind: dotted_name, regex: '^cov_nw$' }, { kind: aliased_import, has: { field: name, regex: '^cov_nw$' } }] }
+  other-name: { any: [{ kind: dotted_name, not: { regex: '^(cov_nw|arch\.utility)$' } }, { kind: aliased_import, not: { has: { field: name, regex: '^cov_nw$' } } }] }
+fix: from arch.utility.cov import $COV
+metadata: { fix: safe, since: "8.0" }
+---
+id: removed-in-arch
+language: python
+severity: error
+message: arch.utility has not exported cov_nw since arch 8.0, and this import raises ImportError. Import it from arch.utility.cov.
+rule:
+  kind: import_from_statement
+  pattern: from arch.utility import $$$NAMES
+  all:
+    - has: { field: module_name, regex: '^arch\.utility$' }
+    - has: { matches: cov-name, pattern: $COV }
+    - has: { matches: other-name }
+  not: { matches: compat-code }
+utils:
+  cov-name: { any: [{ kind: dotted_name, regex: '^cov_nw$' }, { kind: aliased_import, has: { field: name, regex: '^cov_nw$' } }] }
+  other-name: { any: [{ kind: dotted_name, not: { regex: '^(cov_nw|arch\.utility)$' } }, { kind: aliased_import, not: { has: { field: name, regex: '^cov_nw$' } } }] }
+rewriters:
+  - id: drop
+    rule: { matches: cov-name }
+    fix: ""
+  - id: keep
+    rule: { pattern: $N, not: { any: [{ kind: comment }, { kind: line_continuation }] } }
+    fix: "$N, "
+transform:
+  KEPT:
+    rewrite: { source: $$$NAMES, rewriters: [drop, keep], joinBy: "" }
+  REST:
+    replace: { source: $KEPT, replace: ", $", by: "" }
+fix: |-
+  from arch.utility import $REST
+  from arch.utility.cov import $COV
+metadata: { fix: safe, since: "8.0" }
+---
+id: removed-in-arch
+language: python
+severity: error
+message: arch.utility has not exported cov_nw since arch 8.0, and this import raises ImportError. Import it from arch.utility.cov.
+rule:
+  kind: import_from_statement
+  all:
+    - has: { field: module_name, regex: '^arch\.utility$' }
+    - regex: '\bcov_nw\b'
+    - not: { has: { matches: cov-name } }
+  not: { matches: compat-code }
+utils:
+  cov-name: { any: [{ kind: dotted_name, regex: '^cov_nw$' }, { kind: aliased_import, has: { field: name, regex: '^cov_nw$' } }] }
+  other-name: { any: [{ kind: dotted_name, not: { regex: '^(cov_nw|arch\.utility)$' } }, { kind: aliased_import, not: { has: { field: name, regex: '^cov_nw$' } } }] }
+metadata: { since: "8.0" }
+---
+id: removed-in-arch
+language: python
+severity: error
+message: $A of this object is read only since arch 9.0, and the assignment raises AttributeError. Create a new object with the value you want.
+rule:
+  kind: assignment
+  has:
+    field: left
+    kind: attribute
+    any:
+      - all:
+          - has: { field: attribute, pattern: $A, regex: '^block_size$' }
+          - has: { field: object, matches: block-bootstrap }
+      - all:
+          - has: { field: attribute, pattern: $A, regex: '^bootstrap$' }
+          - has: { field: object, matches: comparison }
+  not: { matches: compat-code }
+utils:
+  block-call: { kind: call, has: { field: function, regex: '(^|\.)(StationaryBootstrap|CircularBlockBootstrap|MovingBlockBootstrap|LocalBlockBootstrap)$' } }
+  block-bootstrap:
+    kind: identifier
+    pattern: $B
+    all:
+      - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { has: { field: right, matches: block-call } }] } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { not: { has: { field: right, matches: block-call } } }] } } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $B } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $B } }, { kind: named_expression, has: { field: name, pattern: $B } }] } } }
+  comparison-call: { kind: call, has: { field: function, regex: '(^|\.)(SPA|StepM|MCS|RealityCheck)$' } }
+  comparison:
+    kind: identifier
+    pattern: $B
+    all:
+      - inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { has: { field: right, matches: comparison-call } }] } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, kind: assignment, all: [{ has: { field: left, pattern: $B } }, { not: { has: { field: right, matches: comparison-call } } }] } } }
+      - not: { inside: { kind: module, stopBy: end, has: { stopBy: end, any: [{ any: [{ kind: parameters }, { kind: lambda_parameters }, { kind: as_pattern_target }, { kind: pattern_list }, { kind: tuple_pattern }], has: { stopBy: end, kind: identifier, pattern: $B } }, { any: [{ kind: for_statement }, { kind: for_in_clause }], has: { field: left, pattern: $B } }, { kind: named_expression, has: { field: name, pattern: $B } }] } } }
+metadata: { since: "9.0" }
+---
+id: removed-in-arch
+language: python
+severity: error
+message: $C takes nested=True only with studentize=True since arch 9.0, and this call raises ValueError. Drop nested, or drop studentize=False.
+rule:
+  kind: keyword_argument
+  regex: '^nested\s*=\s*True$'
+  inside:
+    kind: argument_list
+    all:
+      - has: { kind: keyword_argument, regex: '^studentize\s*=\s*False$' }
+      - inside:
+          kind: call
+          has:
+            field: function
+            pattern: $C
+            any:
+              - { kind: attribute, regex: '^arch\.bootstrap(\.multiple_comparison)?\.(SPA|StepM|RealityCheck)$' }
+              - kind: identifier
+                regex: '^(SPA|StepM|RealityCheck)$'
+                inside:
+                  kind: module
+                  stopBy: end
+                  has: { kind: import_from_statement, stopBy: end, all: [{ has: { field: module_name, regex: '^arch\.bootstrap(\.multiple_comparison)?$' } }, { has: { stopBy: end, kind: identifier, pattern: $C } }] }
+  not: { matches: compat-code }
+metadata: { since: "9.0" }

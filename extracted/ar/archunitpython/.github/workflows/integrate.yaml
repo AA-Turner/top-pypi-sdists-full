@@ -1,0 +1,81 @@
+name: Integrate
+on:
+    - push
+    - pull_request
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: true
+jobs:
+    integrate:
+        runs-on: ubuntu-latest
+        strategy:
+            matrix:
+                python-version: ["3.10", "3.11", "3.12", "3.13"]
+        steps:
+            - uses: actions/checkout@v7
+            - name: Set up Python ${{ matrix.python-version }}
+              uses: actions/setup-python@v7
+              with:
+                  python-version: ${{ matrix.python-version }}
+            - name: Cache pip
+              uses: actions/cache@v6
+              with:
+                  path: ~/.cache/pip
+                  key: pip-${{ runner.os }}-${{ matrix.python-version }}-${{ hashFiles('pyproject.toml') }}
+                  restore-keys: |
+                      pip-${{ runner.os }}-${{ matrix.python-version }}-
+            - name: Install dependencies
+              run: pip install -e ".[dev]"
+            - name: Check release metadata
+              run: python scripts/check_release_metadata.py
+            - name: Lint
+              run: ruff check src/ scripts/
+            - name: Type check
+              run: mypy src/archunitpython/ --ignore-missing-imports
+            - name: Test
+              run: pytest --tb=short -q
+            - name: Build package
+              run: python -m build
+
+    publish:
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        needs: integrate
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+            issues: write
+            pull-requests: write
+            id-token: write
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  fetch-depth: 0
+                  token: ${{ secrets.GITHUB_TOKEN }}
+            - name: Setup Node.js
+              uses: actions/setup-node@v7
+              with:
+                  node-version: 22
+            - name: Set up Python
+              uses: actions/setup-python@v7
+              with:
+                  python-version: "3.12"
+            - name: Install semantic-release plugins
+              run: npm install -g semantic-release @semantic-release/changelog @semantic-release/git @semantic-release/exec @semantic-release/github
+            - name: Semantic Release
+              id: release
+              run: npx semantic-release
+              env:
+                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            # After semantic-release: re-read the (potentially bumped) pyproject.toml,
+            # build, and publish to PyPI
+            - name: Pull latest (version-bumped) commit
+              run: git pull --ff-only origin main || true
+            - name: Install build tools
+              run: pip install build twine
+            - name: Build package
+              run: python -m build
+            - name: Publish to PyPI
+              env:
+                  TWINE_USERNAME: __token__
+                  TWINE_PASSWORD: ${{ secrets.PYPI_TOKEN }}
+              run: twine upload dist/* --skip-existing

@@ -38,6 +38,8 @@ _LAZY: dict[str, str] = {
     "source": "catalog",
     "EnvironmentRef": "catalog",
     "environment": "catalog",
+    "EvalRef": "catalog",
+    "eval": "catalog",
     "Rewind": "client.resources.runs.reopen.conflict",
     "Edit": "client",
     "CommandKind": "run.commands.commands",
@@ -82,6 +84,7 @@ if TYPE_CHECKING:  # eager names for type checkers / IDEs; never executed at run
     from .catalog.refs import DatasetRef, SourceRef
     from .catalog.catalog import source
     from .catalog.environments import EnvironmentRef, environment
+    from .catalog.evals import EvalRef, eval
     from .capture.capture import (
         CaptureLedger,
         CaptureState,
@@ -135,6 +138,7 @@ __all__ = [
     "Edit",
     "CommandKind",
     "EnvironmentRef",
+    "EvalRef",
     "Run",
     "Settings",
     "SourceRef",
@@ -143,6 +147,7 @@ __all__ = [
     "active_run",
     "context",
     "environment",
+    "eval",
     "expect",
     "finish",
     "init",

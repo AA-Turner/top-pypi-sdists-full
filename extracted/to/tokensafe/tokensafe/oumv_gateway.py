@@ -1,0 +1,2360 @@
+"""
+Universal OUMV (Observe, Understand, Mutate, Verify) Runtime Gateway for TokenSafe.
+Connects AI coding agents to live Frontend (tokensafe-ui, Vite, React) and Backend
+(FastAPI, Go, Node.js) DevServers via UARP JSON-RPC 2.0.
+"""
+
+import os
+import json
+import time
+import re
+import socket
+import hashlib
+import ipaddress
+import itertools
+import functools
+import threading
+import uuid
+import urllib.request
+import urllib.error
+import urllib.parse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Dict, Any, Optional, Tuple, List
+from tokensafe.paths import get_active_workspace
+from tokensafe.win_paths import is_within
+from tokensafe import oumv_home
+
+
+class OUMVRpcError(RuntimeError):
+    """Raised when a live OUMV runtime explicitly returns a JSON-RPC error."""
+
+    def __init__(self, message: str, code: Optional[int] = None, transport: Optional[str] = None):
+        super().__init__(message)
+        # The JSON-RPC code, when the runtime sent one. Classification must not depend
+        # on the message text: every adapter words -32601 differently.
+        self.code = code
+        # None: the runtime answered. "refused": nothing was delivered (safe to fall
+        # back offline). "timeout": the request may have been applied — never retry
+        # a write behind it.
+        self.transport = transport
+
+
+class OUMVUnsupportedMethodError(OUMVRpcError):
+    """The runtime answered but does not implement the requested method.
+
+    This is not a safety rejection: the runtime cannot mediate the operation at
+    all, so the gateway may perform the guarded offline edit instead.
+    """
+
+
+_UNSUPPORTED_HINTS = (
+    "unknown method",
+    "method not found",
+    "-32601",
+    "not implemented",
+    "not supported",
+)
+
+# Handshake version this gateway speaks (previewEdit/batch/sandbox need 1.6.0).
+_CLIENT_PROTOCOL_VERSION = "1.6.0"
+
+# Per-method HTTP budgets. A write that outlives its budget may still land in the
+# runtime, so these are sized for real work, not for liveness probes.
+_RPC_TIMEOUTS = {
+    "oumv/handshake": 0.35,
+    "oumv/applyEdit": 20.0,
+    "oumv/previewEdit": 20.0,
+    "oumv/verify": 25.0,
+    "oumv/build": 25.0,
+    "oumv/cancel": 5.0,
+}
+_RPC_DEFAULT_TIMEOUT = 10.0
+_RPC_MAX_TIMEOUT = 175.0
+_RPC_MAX_REPLY_BYTES = 16 * 1024 * 1024
+
+_LOOPBACK_NAMES = frozenset({"localhost", "ip6-localhost", "ip6-loopback"})
+
+
+def _is_loopback_url(url: Optional[str]) -> bool:
+    """http(s) URL whose host is a loopback name or address."""
+    try:
+        parsed = urllib.parse.urlparse(str(url or ""))
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return False
+    if host in _LOOPBACK_NAMES or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _remote_runtimes_allowed() -> bool:
+    return (os.environ.get("TOKENSAFE_OUMV_ALLOW_REMOTE") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _is_method_missing(exc: BaseException) -> bool:
+    """-32601 by code; message hints only when the runtime sent no code at all."""
+    if not isinstance(exc, OUMVRpcError) or exc.transport:
+        return False
+    if exc.code is not None:
+        return exc.code == -32601
+    text = str(exc).lower()
+    return any(hint in text for hint in _UNSUPPORTED_HINTS)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A runtime never redirects; following one would carry the session token
+    and the edit payload to whatever host the Location header names."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        return None
+
+
+# No proxies (HTTP_PROXY would otherwise route loopback traffic, token included,
+# through a corporate proxy on Linux) and no redirects.
+_RPC_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+# Unique JSON-RPC ids per process: every call used to send id 1.
+_RPC_IDS = itertools.count(1)
+
+# Spec §2.1: every request carries a `requestId` the runtime can be asked to
+# cancel. Handshake and cancel itself are control messages and carry none.
+_NO_REQUEST_ID_METHODS = frozenset({"oumv/handshake", "oumv/cancel"})
+
+# In-flight registry: {workspace key: {requestId: {"url", "method", "count", "startedAt"}}}
+# in insertion order, so cancel(target='last') names the most recent request.
+_INFLIGHT_LOCK = threading.Lock()
+_INFLIGHT: Dict[str, Dict[str, Dict[str, Any]]] = {}
+
+# Per-thread call scope set by @_tracks_request: one tool call runs in one thread.
+_CALL_CTX = threading.local()
+
+
+def _new_request_id() -> str:
+    return str(uuid.uuid4())
+
+
+def _inflight_add(ws_key: str, request_id: str, url: str, method: str) -> None:
+    with _INFLIGHT_LOCK:
+        per_ws = _INFLIGHT.setdefault(ws_key, {})
+        entry = per_ws.pop(request_id, None) or {"count": 0}
+        entry.update({"url": url, "method": method, "startedAt": time.time()})
+        entry["count"] += 1
+        per_ws[request_id] = entry  # re-inserted last: most recent
+
+
+def _inflight_remove(ws_key: str, request_id: str) -> None:
+    with _INFLIGHT_LOCK:
+        per_ws = _INFLIGHT.get(ws_key)
+        if not per_ws or request_id not in per_ws:
+            return
+        per_ws[request_id]["count"] -= 1
+        if per_ws[request_id]["count"] <= 0:
+            del per_ws[request_id]
+        if not per_ws:
+            _INFLIGHT.pop(ws_key, None)
+
+
+def _tracks_request(fn):
+    """Gives a public gateway call one requestId for all of its runtime RPCs.
+
+    The caller may supply `request_id` (so a parallel call can cancel it);
+    otherwise a uuid4 is generated. A result produced by a live runtime echoes
+    it as `requestId`. Nested calls (preview's offline retry) reuse the outer
+    scope.
+    """
+
+    @functools.wraps(fn)
+    def wrapper(cls, *args, request_id: Optional[str] = None, **kwargs):
+        outer = getattr(_CALL_CTX, "scope", None)
+        rid = str(request_id or "").strip()
+        if outer is not None and not rid:
+            return fn(cls, *args, **kwargs)
+        scope = {
+            "requestId": rid or _new_request_id(),
+            "ws": cls._ws_key(kwargs.get("workspace_dir")),
+            "live": False,
+        }
+        _CALL_CTX.scope = scope
+        try:
+            res = fn(cls, *args, **kwargs)
+        finally:
+            _CALL_CTX.scope = outer
+        if scope["live"] and isinstance(res, dict):
+            res.setdefault("requestId", scope["requestId"])
+        return res
+
+    return wrapper
+
+
+class OUMVGateway:
+    """Dispatches OUMV protocol calls to live DevServers with zero-config discovery."""
+
+    # Per-workspace endpoint cache: one process serves several workspace roots
+    # (multi-root sessions), so root A's live runtime must never leak into
+    # root B's status/observe answer.
+    _workspace_states: Dict[str, Dict[str, Any]] = {}
+    # The MCP server runs tool calls concurrently: one thread adding a root's
+    # state while another iterates every root raised "dictionary changed size
+    # during iteration". Inserts and whole-dict walks go through this lock.
+    _states_lock = threading.Lock()
+    _SCAN_INTERVAL_SEC: float = 5.0
+    # Liveness cache for descriptor-derived ports: the bash guard runs per command,
+    # so a TCP probe must be memoized instead of blocking every invocation.
+    _port_liveness: Dict[Tuple[str, int], Tuple[float, bool]] = {}
+    _PORT_TTL_SEC: float = 8.0
+    # Handshake memo: the 5 s scan used to open a new runtime session on every
+    # pass and never close any. The handshake result carries the sessionId the
+    # runtime issued, and later calls reuse it.
+    _handshake_cache: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}
+    _HANDSHAKE_TTL_SEC: float = 300.0
+    _PORT_PROBE_TIMEOUT: float = 0.05
+    # Descriptors left behind by a crashed dev server must not stay authoritative forever.
+    _DESCRIPTOR_MAX_AGE_SEC: float = 12 * 3600.0
+
+    @classmethod
+    def _is_port_open(cls, host: str, port: int, timeout: Optional[float] = None, use_cache: bool = True) -> bool:
+        """Cheap TCP liveness check with a short TTL cache (never raises)."""
+        key = (host or "127.0.0.1", int(port))
+        now = time.time()
+        if use_cache:
+            hit = cls._port_liveness.get(key)
+            if hit and (now - hit[0]) < cls._PORT_TTL_SEC:
+                return hit[1]
+        alive = False
+        try:
+            with socket.create_connection(key, timeout=timeout or cls._PORT_PROBE_TIMEOUT):
+                alive = True
+        except OSError:
+            alive = False
+        cls._port_liveness[key] = (now, alive)
+        return alive
+
+    @classmethod
+    def _is_url_live(cls, url: Optional[str]) -> bool:
+        """True when a runtime URL's port accepts connections (port-less URLs are trusted)."""
+        if not url:
+            return False
+        try:
+            parsed = urllib.parse.urlparse(url)
+            port = parsed.port
+        except ValueError:
+            return False
+        except Exception:
+            return True
+        if not port:
+            return True
+        return cls._is_port_open(parsed.hostname or "127.0.0.1", int(port))
+
+    @classmethod
+    def _ws_key(cls, workspace_dir: Optional[str] = None) -> str:
+        """Canonical per-workspace cache key (realpath'd, never empty)."""
+        base = workspace_dir or get_active_workspace() or os.getcwd()
+        return os.path.realpath(os.path.abspath(base))
+
+    @classmethod
+    def _state_for(cls, workspace_dir: Optional[str] = None) -> Dict[str, Any]:
+        """Per-workspace endpoint state: {"fe", "be", "last_scan"}."""
+        key = cls._ws_key(workspace_dir)
+        with cls._states_lock:
+            return cls._workspace_states.setdefault(key, {"fe": None, "be": None, "last_scan": 0.0})
+
+    @classmethod
+    def _states_snapshot(cls) -> List[Tuple[str, Dict[str, Any]]]:
+        """(ws key, state) pairs, copied under the lock so callers may iterate."""
+        with cls._states_lock:
+            return list(cls._workspace_states.items())
+
+    @classmethod
+    def _drop_stale_descriptor_endpoints(cls, workspace_dir: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Clears descriptor-sourced endpoints whose port no longer listens.
+
+        A descriptor is a hint written by the dev server; after a crash it keeps
+        pointing at a dead (or reused) port and every consumer would report CONNECTED.
+        Without a workspace_dir, every cached workspace is checked; with one, only
+        that root's state is touched (and its drops reported to the caller).
+        Returns the dropped entries so callers can explain the downgrade.
+        """
+        dropped: List[Dict[str, Any]] = []
+        if workspace_dir is not None:
+            states = [cls._state_for(workspace_dir)]
+        elif cls._workspace_states:
+            states = [st for _key, st in cls._states_snapshot()]
+        else:
+            states = [cls._state_for(None)]
+        for st in states:
+            for slot in ("fe", "be"):
+                entry = st.get(slot)
+                # Probe-discovered endpoints die too: only descriptor entries used to
+                # be checked, so a stopped dev server stayed "connected" for the life
+                # of the process and every write failed instead of going offline.
+                if entry:
+                    url = entry.get("url")
+                    if url and not cls._is_url_live(url):
+                        dropped.append(entry)
+                        st[slot] = None
+        return dropped
+
+    @classmethod
+    def _forget_endpoint(cls, url: Optional[str]) -> None:
+        """Drops every cached endpoint at `url` (it refused a connection)."""
+        if not url:
+            return
+        for _key, st in cls._states_snapshot():
+            for slot in ("fe", "be"):
+                entry = st.get(slot)
+                if entry and entry.get("url") == url:
+                    st[slot] = None
+        try:
+            parsed = urllib.parse.urlparse(url)
+            if parsed.port:
+                cls._port_liveness.pop((parsed.hostname or "127.0.0.1", int(parsed.port)), None)
+        except ValueError:
+            pass
+
+    @classmethod
+    def get_endpoints(cls, workspace_dir: Optional[str] = None) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+        """Returns (frontend_endpoint, backend_endpoint) for the given workspace root.
+
+        Each root has its own scan timestamp and endpoint pair; a scan performed for
+        root A never satisfies root B's discovery.
+        """
+        st = cls._state_for(workspace_dir)
+        now = time.time()
+        if now - st["last_scan"] > cls._SCAN_INTERVAL_SEC:
+            cls.scan(workspace_dir=workspace_dir)
+        elif not st["fe"] and not st["be"]:
+            # Negative result cached: without a runtime, every call used to
+            # re-probe all 14 well-known URLs. Until the interval passes only
+            # the cheap descriptor files are re-read, so a dev server that
+            # writes its runtime.json is still picked up at once.
+            ws = workspace_dir or get_active_workspace() or os.getcwd()
+            cls._check_workspace_runtime_files(ws, st)
+        cls._drop_stale_descriptor_endpoints(workspace_dir)
+        return st["fe"], st["be"]
+
+    @classmethod
+    def scan(cls, workspace_dir: Optional[str] = None):
+        """Scans workspace runtime lockfiles and local ports in parallel."""
+        ws = workspace_dir or get_active_workspace() or os.getcwd()
+        st = cls._state_for(ws)
+        st["stale"] = []
+        st["last_scan"] = time.time()
+
+        # 0. A probe-found endpoint is re-confirmed on every scan: its port may now
+        # belong to another checkout's dev server (or to nothing OUMV at all).
+        for slot in ("fe", "be"):
+            entry = st.get(slot)
+            if entry and entry.get("source") != "descriptor":
+                handshake = cls._handshake(entry.get("url"), entry.get("sessionToken"))
+                if handshake is None or not cls._probed_runtime_belongs_to(handshake, entry["url"], ws):
+                    st[slot] = None
+
+        # 1. Check workspace runtime files (.tokensafe/runtime.json or .oumv/runtime.json)
+        cls._check_workspace_runtime_files(ws, st)
+
+        # 2. Parallel candidate probe for remaining missing endpoints
+        env_fe = os.environ.get("TOKENSAFE_FRONTEND_URL")
+        fe_candidates = [
+            *( [env_fe] if env_fe else [] ),
+            "http://localhost:5173/__oumv/rpc",
+            "http://localhost:5173/__tokensafe_ui/rpc",
+            "http://localhost:5173/__agent_dom/rpc",
+            "http://localhost:3000/__oumv/rpc",
+            "http://localhost:3000/__tokensafe_ui/rpc",
+            "http://localhost:4173/__oumv/rpc",
+            "http://localhost:5174/__oumv/rpc",
+            "http://localhost:8081/__oumv/rpc",
+        ]
+
+        env_be = os.environ.get("TOKENSAFE_BACKEND_URL")
+        be_candidates = [
+            *( [env_be] if env_be else [] ),
+            "http://localhost:8080/__oumv/rpc",
+            "http://localhost:8000/__oumv/rpc",
+            "http://localhost:3001/__oumv/rpc",
+            "http://localhost:5000/__oumv/rpc",
+            "http://localhost:9000/__oumv/rpc",
+            "http://localhost:4000/__oumv/rpc",
+        ]
+
+        with ThreadPoolExecutor(max_workers=6) as executor:
+            future_fe = executor.submit(cls._probe_candidates, fe_candidates, "frontend", ws) if not st["fe"] else None
+            future_be = executor.submit(cls._probe_candidates, be_candidates, "backend", ws) if not st["be"] else None
+
+            if future_fe:
+                found_fe = future_fe.result()
+                if found_fe:
+                    st["fe"] = found_fe
+            if future_be:
+                found_be = future_be.result()
+                if found_be:
+                    st["be"] = found_be
+
+    @staticmethod
+    def global_runtime_file(workspace_dir: str) -> str:
+        """Zero-footprint global runtime descriptor path outside the target repo."""
+        # oumv_home.ws_id / tokensafe_home key policy, backups and tokens the same way.
+        canonical = os.path.realpath(os.path.abspath(workspace_dir))
+        ws_id = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+        tokensafe_home = os.environ.get("TOKENSAFE_HOME") or os.path.expanduser("~/.tokensafe")
+        return os.path.join(tokensafe_home, "runtimes", f"{ws_id}.json")
+
+    @staticmethod
+    def _descriptor_path_is_trusted(path: str, workspace_dir: Optional[str] = None) -> bool:
+        """Only the global registry is trusted; a repo-local descriptor is not.
+
+        A descriptor committed to the repository is data from the repo: it could
+        name another project's runtime (or another host, or another workspace's
+        token) and the gateway would adopt it. The global entry lives outside the
+        repo, is written 0600, and must record this workspace root, so adopting it
+        cannot redirect the gateway or hand it a token it never issued.
+        """
+        try:
+            canonical = os.path.realpath(os.path.abspath(path))
+            tokensafe_home = os.environ.get("TOKENSAFE_HOME") or os.path.expanduser("~/.tokensafe")
+            runtimes_dir = os.path.realpath(os.path.join(tokensafe_home, "runtimes"))
+            if os.path.dirname(canonical) != runtimes_dir:
+                return False
+            if os.stat(canonical).st_mode & 0o077:
+                return False  # group/world-readable: the descriptor carries a token
+            with open(canonical, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            recorded = (
+                data.get("workspaceRoot")
+                or (data.get("frontend") or {}).get("workspaceRoot")
+                or (data.get("backend") or {}).get("workspaceRoot")
+                or data.get("workspace")
+            )
+            if not recorded:
+                return False
+            recorded_real = os.path.realpath(os.path.abspath(str(recorded)))
+            if workspace_dir and recorded_real != os.path.realpath(os.path.abspath(workspace_dir)):
+                return False  # entry under this key describes another root: stale reuse
+            from tokensafe.paths import is_transient_dir
+            if is_transient_dir(recorded_real) and not os.path.isdir(recorded_real):
+                return False
+            return True
+        except Exception:
+            return False
+
+    @staticmethod
+    def _record_stale(st: Dict[str, Any], kind: Any, url: Any, reason: str) -> None:
+        """Collects a descriptor that must not be adopted, with the reason."""
+        st.setdefault("stale", []).append({"kind": kind, "url": url, "reason": reason})
+
+    @classmethod
+    def _check_workspace_runtime_files(cls, workspace_dir: str, st: Optional[Dict[str, Any]] = None):
+        st = st if st is not None else cls._state_for(workspace_dir)
+        # Only the global registry is adopted; a repo-local descriptor is reported
+        # as untrusted instead of being read (a clone must not be able to redirect
+        # calls or hand over another workspace's token).
+        for repo_descriptor in (
+            os.path.join(workspace_dir, ".oumv", "runtime.json"),
+            os.path.join(workspace_dir, ".tokensafe", "runtime.json"),
+        ):
+            if os.path.isfile(repo_descriptor):
+                cls._record_stale(
+                    st, None, None,
+                    f"{os.path.basename(os.path.dirname(repo_descriptor))}/runtime.json is repo-local "
+                    "and is not trusted",
+                )
+        global_path = cls.global_runtime_file(workspace_dir)
+        lock_paths: List[str] = []
+        if os.path.isfile(global_path):
+            if cls._descriptor_path_is_trusted(global_path, workspace_dir):
+                lock_paths = [global_path]
+            else:
+                try:
+                    with open(global_path, "r", encoding="utf-8") as f:
+                        json.load(f)
+                    cls._record_stale(
+                        st, None, None,
+                        "global runtime descriptor is not trusted (mode or workspace root)",
+                    )
+                except Exception as exc:
+                    cls._record_stale(st, None, None, f"runtime.json is unreadable: {exc}")
+        now = time.time()
+        for lp in lock_paths:
+            if not os.path.isfile(lp):
+                continue
+            try:
+                # §9.2: a reader treats a descriptor without a live handshake as
+                # stale, and an old one is stale by age even if a port answers.
+                if now - os.path.getmtime(lp) > cls._DESCRIPTOR_MAX_AGE_SEC:
+                    cls._record_stale(st, None, None, f"{os.path.basename(lp)} is older than 12 h (stale dev server)")
+                    continue
+                with open(lp, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if not isinstance(data, dict):
+                    raise ValueError("descriptor root is not an object")
+            except Exception as exc:
+                # A corrupt registry must be reported, never silently trusted.
+                cls._record_stale(st, None, None, f"{os.path.basename(lp)} is unreadable: {exc}")
+                continue
+            for kind, slot, default_name in (
+                ("frontend", "fe", "tokensafe-ui"),
+                ("backend", "be", "tokensafe-backend"),
+            ):
+                info = data.get(kind)
+                if not isinstance(info, dict) or not info.get("url"):
+                    continue
+                url = str(info["url"])
+                if not _is_loopback_url(url) and not _remote_runtimes_allowed():
+                    # A descriptor committed to a repo could otherwise point the
+                    # gateway (edits, session token, observe answers) at any host.
+                    cls._record_stale(st, kind, url, "descriptor points at a non-loopback host (refused)")
+                    continue
+                # Adapters that never write their token into the descriptor (PHP;
+                # Node given only the env token) were launched by TokenSafe with a
+                # token it recorded outside the repo.
+                token = (
+                    info.get("session_token") or info.get("sessionToken")
+                    or oumv_home.read_session_token(workspace_dir, kind)
+                )
+                handshake = cls._handshake(url, token)
+                if handshake is None:
+                    cls._record_stale(st, kind, url, "descriptor present but no live OUMV handshake")
+                    continue
+                entry = {
+                    "kind": kind,
+                    "name": info.get("name", default_name),
+                    "version": info.get("version", "1.0.0"),
+                    "url": url,
+                    "sessionToken": token,
+                    "healthy": True,
+                    "source": "descriptor",
+                    "capabilities": cls._caps_from_handshake(handshake),
+                }
+                if kind == "backend" and info.get("frontend"):
+                    # Spec §7.4: the descriptor names its browser bridge, so
+                    # discovery knows client components are reachable.
+                    entry["bridge"] = info.get("frontend")
+                st[slot] = entry
+        return st
+
+    @classmethod
+    def prune_stale_descriptors(cls, workspace_dir: Optional[str] = None) -> List[str]:
+        """Removes this workspace's descriptors that have no live runtime.
+
+        Explicit `tokensafe oumv doctor --prune` only: a reader never deletes a
+        file on its own (it could race a writer that is just starting up).
+        """
+        ws = workspace_dir or get_active_workspace() or os.getcwd()
+        removed: List[str] = []
+        for path in (
+            cls.global_runtime_file(ws),
+            os.path.join(ws, ".tokensafe", "runtime.json"),
+            os.path.join(ws, ".oumv", "runtime.json"),
+        ):
+            if not os.path.isfile(path):
+                continue
+            try:
+                if time.time() - os.path.getmtime(path) > cls._DESCRIPTOR_MAX_AGE_SEC:
+                    os.unlink(path)
+                    removed.append(path)
+                    continue
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if not isinstance(data, dict):
+                    raise ValueError("descriptor root is not an object")
+            except Exception:
+                os.unlink(path)
+                removed.append(path)
+                continue
+            live = False
+            for key in ("frontend", "backend"):
+                info = data.get(key)
+                if info and info.get("url") and cls._runtime_is_reachable(
+                    info["url"], info.get("sessionToken")
+                ):
+                    live = True
+            if not live:
+                os.unlink(path)
+                removed.append(path)
+        return removed
+
+    @classmethod
+    def prune_backups(cls, workspace_dir: str, *, keep_per_file: int = 20,
+                      max_age_days: int = 30) -> List[str]:
+        """Bounds ``TOKENSAFE_HOME/backups/<ws_id>``: the newest ``keep_per_file``
+        per source file and nothing older than ``max_age_days``. Best-effort by
+        design — a retention failure must never fail the mutation that
+        triggered it."""
+        directory = oumv_home.backup_dir(workspace_dir)
+        if not os.path.isdir(directory):
+            return []
+        try:
+            entries = list(os.scandir(directory))
+        except OSError:
+            return []
+        groups: Dict[str, List[Any]] = {}
+        for entry in entries:
+            if not entry.is_file() or not entry.name.endswith(".bak"):
+                continue
+            stem = entry.name.split("_", 1)[1] if "_" in entry.name else entry.name
+            groups.setdefault(stem, []).append(entry)
+        now = time.time()
+        removed: List[str] = []
+        for backups in groups.values():
+            backups.sort(key=lambda item: item.stat().st_mtime, reverse=True)
+            for index, entry in enumerate(backups):
+                try:
+                    age_days = (now - entry.stat().st_mtime) / 86400
+                except OSError:
+                    continue
+                if index >= keep_per_file or age_days > max_age_days:
+                    try:
+                        os.unlink(entry.path)
+                        removed.append(entry.path)
+                    except OSError:
+                        pass
+        return removed
+
+    @staticmethod
+    def _caps_from_handshake(res: Dict[str, Any]) -> Dict[str, Any]:
+        """Capability summary from a live handshake (never from a descriptor file:
+        a descriptor is a hint, the handshake is what the runtime actually serves)."""
+        caps = res.get("capabilities") if isinstance(res.get("capabilities"), dict) else {}
+
+        def _sub(name: str) -> Dict[str, Any]:
+            val = caps.get(name)
+            return val if isinstance(val, dict) else {}
+
+        return {
+            "observeLevels": _sub("observe").get("levels"),
+            "causality": _sub("understand").get("causality"),
+            "occ": _sub("mutate").get("occ"),
+            # Spec §8.5 (revision v1.11): a read-only deployment registers no writing
+            # method at all, so the answer is -32601 and this flag is the
+            # authoritative "do not edit behind its back" signal.
+            "readOnly": bool(caps.get("readOnly")),
+            # Spec §7.4 (revision v1.12): a browser bridge turns the server runtime
+            # into one that can see client components and dispatch DOM actions.
+            "bridge": {
+                "ephemeralDispatch": bool(_sub("mutate").get("ephemeralDispatch")),
+                "surfaceDiff": bool(_sub("verify").get("surfaceDiff")),
+            },
+            "protocolVersion": res.get("protocolVersion"),
+        }
+
+    @classmethod
+    def _handshake(cls, url: Optional[str], token: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """The runtime's handshake result, or None when nothing OUMV answers at `url`.
+
+        Memoised per (url, token): a scan every 5 s created a new runtime session
+        each time and never closed one, so a long-lived dev server accumulated
+        sessions forever. The TTL is well below the default session TTL.
+        """
+        if not url:
+            return None
+        key = (url, token or "")
+        now = time.time()
+        cached = cls._handshake_cache.get(key)
+        if cached and now - cached[0] < cls._HANDSHAKE_TTL_SEC:
+            return cached[1]
+        try:
+            res = cls._rpc_call(url, "oumv/handshake", {"protocolVersion": _CLIENT_PROTOCOL_VERSION}, token=token)
+        except Exception:
+            return None
+        if isinstance(res, dict) and "runtimeInfo" in res:
+            cls._handshake_cache[key] = (now, res)
+            return res
+        return None
+
+    @classmethod
+    def _send_cancel(cls, url: str, request_id: str, token: Optional[str]) -> None:
+        """Best-effort `oumv/cancel` after a local timeout (spec §3).
+
+        Without it the runtime keeps working on a request whose caller has given
+        up — a long build or verify used to run to completion unobserved.
+        """
+        try:
+            payload = json.dumps({
+                "jsonrpc": "2.0",
+                "id": next(_RPC_IDS),
+                "method": "oumv/cancel",
+                "params": {"requestId": request_id},
+            }).encode("utf-8")
+            headers = {"Content-Type": "application/json", "User-Agent": "TokenSafe-Gateway/1.0"}
+            if token:
+                headers["X-OUMV-Session-Token"] = token
+            req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+            with _RPC_OPENER.open(req, timeout=1.0):
+                pass
+        except Exception:
+            pass
+
+    @classmethod
+    def _probe_candidates(cls, urls: List[str], kind: str, workspace_dir: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        # A runtime TokenSafe spawned for this root answers only with its token.
+        token = oumv_home.read_session_token(workspace_dir, kind)
+        for url in urls:
+            res = cls._handshake(url, token)
+            used_token = token
+            if res is None and token and cls._is_url_live(url):
+                # A runtime not launched by TokenSafe has its own (or no) token.
+                res = cls._handshake(url)
+                used_token = None
+            if res is None:
+                continue
+            if workspace_dir is not None and not cls._probed_runtime_belongs_to(res, url, workspace_dir):
+                continue
+            info = res.get("runtimeInfo") if isinstance(res.get("runtimeInfo"), dict) else {}
+            return {
+                "kind": kind,
+                "name": info.get("name", f"{kind}-runtime"),
+                "version": info.get("version", "1.0.0"),
+                "url": url,
+                "sessionToken": used_token,
+                "healthy": True,
+                "source": "probe",
+                "capabilities": cls._caps_from_handshake(res),
+            }
+        return None
+
+    @classmethod
+    def _probed_runtime_belongs_to(cls, handshake: Dict[str, Any], url: str, workspace_dir: str) -> bool:
+        """Whether a runtime found by a well-known-port probe may serve `workspace_dir`.
+
+        Port probes (5173, 3000, …) find whatever dev server listens there, which
+        may belong to another checkout: workspace B then observed and mutated
+        workspace A's runtime. A runtime that reports its root must match; one that
+        reports none is refused when another workspace in this process already
+        adopted that URL (one dev server serves one root).
+        """
+        want = cls._ws_key(workspace_dir)
+        info = handshake.get("runtimeInfo") if isinstance(handshake.get("runtimeInfo"), dict) else {}
+        reported = None
+        for src in (info, handshake):
+            for key in ("workspaceRoot", "root", "cwd"):
+                val = src.get(key) if isinstance(src, dict) else None
+                if isinstance(val, str) and val.strip():
+                    reported = val.strip()
+                    break
+            if reported:
+                break
+        if reported:
+            try:
+                return os.path.realpath(os.path.abspath(reported)) == want
+            except Exception:
+                return False
+        for ws_key, st in cls._states_snapshot():
+            if ws_key == want:
+                continue
+            for slot in ("fe", "be"):
+                entry = st.get(slot)
+                if entry and entry.get("url") == url:
+                    return False
+        return True
+
+    @classmethod
+    def _runtime_is_reachable(cls, url: Optional[str], token: Optional[str] = None) -> bool:
+        """True when a live OUMV runtime answers a handshake at `url`."""
+        return cls._handshake(url, token) is not None
+
+    @classmethod
+    def _rpc_call(
+        cls,
+        endpoint_url: str,
+        method: str,
+        params: Optional[dict] = None,
+        timeout: Optional[float] = None,
+        token: Optional[str] = None,
+    ) -> Any:
+        if timeout is None:
+            timeout = _RPC_TIMEOUTS.get(method, _RPC_DEFAULT_TIMEOUT)
+        if not _is_loopback_url(endpoint_url) and not _remote_runtimes_allowed():
+            raise OUMVRpcError(
+                f"refusing non-loopback OUMV runtime {endpoint_url} "
+                "(set TOKENSAFE_OUMV_ALLOW_REMOTE=1 to allow)",
+                transport="refused",
+            )
+        params = dict(params or {})
+        scope = getattr(_CALL_CTX, "scope", None)
+        tracked_id: Optional[str] = None
+        if method not in _NO_REQUEST_ID_METHODS:
+            tracked_id = str(params.get("requestId") or "").strip() or (
+                scope["requestId"] if scope else _new_request_id()
+            )
+            params["requestId"] = tracked_id
+        headers = {"Content-Type": "application/json", "User-Agent": "TokenSafe-Gateway/1.0"}
+        # Session tokens live in per-workspace states; a URL identifies its runtime
+        # unambiguously, so scan every root's state for a match. A descriptor probe
+        # passes the token before the entry is adopted.
+        if token is None:
+            for _key, st in cls._states_snapshot():
+                for slot in ("fe", "be"):
+                    entry = st.get(slot)
+                    if entry and entry.get("url") == endpoint_url and entry.get("sessionToken"):
+                        token = entry["sessionToken"]
+                        break
+                if token:
+                    break
+
+        if token:
+            headers["X-OUMV-Session-Token"] = token
+
+        # Reuse the session the handshake issued instead of opening a new one on
+        # every call; the handshake memo makes this the same session for the TTL.
+        if method != "oumv/handshake":
+            cached = cls._handshake_cache.get((endpoint_url, token or ""))
+            if cached:
+                session_id = cached[1].get("sessionId")
+                if isinstance(session_id, str) and session_id:
+                    params.setdefault("sessionId", session_id)
+
+        payload = json.dumps({
+            "jsonrpc": "2.0",
+            "id": next(_RPC_IDS),
+            "method": method,
+            "params": params,
+        }).encode("utf-8")
+
+        req = urllib.request.Request(
+            endpoint_url,
+            data=payload,
+            headers=headers,
+            method="POST",
+        )
+
+        ws_key = scope["ws"] if scope else "_global"
+        if tracked_id:
+            _inflight_add(ws_key, tracked_id, endpoint_url, method)
+        try:
+            result = cls._rpc_send(req, endpoint_url, timeout)
+        except OUMVRpcError as exc:
+            # A local timeout must tell the runtime to stop: without cancel it
+            # kept running a request whose caller had already given up.
+            if getattr(exc, "transport", None) == "timeout" and tracked_id:
+                cls._send_cancel(endpoint_url, tracked_id, token)
+            raise
+        finally:
+            if tracked_id:
+                _inflight_remove(ws_key, tracked_id)
+        if tracked_id and scope is not None:
+            scope["live"] = True
+        return result
+
+    @classmethod
+    def _rpc_send(cls, req: urllib.request.Request, endpoint_url: str, timeout: float) -> Any:
+        # A tools/call that was cancelled or timed out sends no further RPC.
+        from tokensafe.call_context import check_cancelled
+        check_cancelled()
+        try:
+            with _RPC_OPENER.open(req, timeout=timeout) as resp:
+                # Bounded body: loopback-only, but a runaway runtime reply must not
+                # be buffered whole (16 MB is far above any OUMV answer).
+                body = resp.read(_RPC_MAX_REPLY_BYTES + 1)
+                if len(body) > _RPC_MAX_REPLY_BYTES:
+                    raise OUMVRpcError(f"reply from {endpoint_url} exceeds {_RPC_MAX_REPLY_BYTES} bytes")
+                data = json.loads(body.decode("utf-8"))
+                if not isinstance(data, dict):
+                    raise OUMVRpcError(f"non-JSON-RPC reply from {endpoint_url}")
+                if "error" in data and data["error"]:
+                    err = data["error"]
+                    if isinstance(err, dict):
+                        code = err.get("code")
+                        msg = err.get("message") or str(err)
+                        raise OUMVRpcError(f"JSON-RPC error ({code}) from {endpoint_url}: {msg}", code=code)
+                    raise OUMVRpcError(f"JSON-RPC error from {endpoint_url}: {err}")
+                return data.get("result")
+        except urllib.error.HTTPError as exc:
+            # Some bridges answer an unsupported method with HTTP 400 instead of a
+            # JSON-RPC envelope. Treat that as a protocol error (RuntimeError) so
+            # callers can fall back to offline operation instead of crashing on OSError.
+            code, msg = cls._http_error_detail(exc)
+            raise OUMVRpcError(f"JSON-RPC error ({code}) from {endpoint_url}: {msg}", code=code) from exc
+        except urllib.error.URLError as exc:
+            reason = exc.reason
+            if isinstance(reason, (ConnectionRefusedError, socket.gaierror)):
+                raise OUMVRpcError(f"runtime unreachable at {endpoint_url}: {reason}", transport="refused") from exc
+            kind = "timeout" if isinstance(reason, (TimeoutError, socket.timeout)) else "lost"
+            raise OUMVRpcError(f"runtime unreachable at {endpoint_url}: {reason}", transport=kind) from exc
+        except ValueError as exc:
+            raise OUMVRpcError(f"non-JSON reply from {endpoint_url}: {exc}") from exc
+        except (TimeoutError, socket.timeout) as exc:
+            raise OUMVRpcError(
+                f"runtime timed out at {endpoint_url} after {timeout:g}s: {exc}", transport="timeout"
+            ) from exc
+        except ConnectionRefusedError as exc:
+            raise OUMVRpcError(f"runtime unreachable at {endpoint_url}: {exc}", transport="refused") from exc
+        except OSError as exc:
+            raise OUMVRpcError(f"runtime connection lost at {endpoint_url}: {exc}", transport="lost") from exc
+
+    @staticmethod
+    def _http_error_detail(exc: urllib.error.HTTPError) -> Tuple[Optional[int], str]:
+        """Extracts (JSON-RPC code, message) from an HTTP error body (read once)."""
+        try:
+            raw = exc.read().decode("utf-8", "replace")
+        except Exception:
+            return None, str(exc)
+        try:
+            err = json.loads(raw).get("error")
+            if isinstance(err, dict):
+                return err.get("code"), err.get("message") or raw.strip() or str(exc)
+            if isinstance(err, str):
+                return None, err
+        except Exception:
+            pass
+        return None, raw.strip() or str(exc)
+
+    @classmethod
+    def _resolve_client_url(cls, runtime: str = "auto", target: Optional[str] = None, workspace_dir: Optional[str] = None) -> str:
+        fe, be = cls.get_endpoints(workspace_dir=workspace_dir)
+
+        if runtime == "frontend":
+            if not fe:
+                raise RuntimeError("No active frontend runtime detected on ports 5173/3000")
+            return fe["url"]
+        elif runtime == "backend":
+            if not be:
+                raise RuntimeError("No active backend runtime detected on ports 8080/8000")
+            return be["url"]
+
+        # Auto detection based on target
+        if target:
+            try:
+                from tokensafe.retrofit import OUMVProjectContext
+                # The call's own root: the active workspace may be another repo.
+                ctx = OUMVProjectContext.get_for_workspace(workspace_dir)
+                detected_rt = ctx.resolve_target_runtime(target)
+                if detected_rt == "backend" and be:
+                    return be["url"]
+                elif detected_rt == "frontend" and fe:
+                    return fe["url"]
+            except Exception:
+                pass
+
+            # Frontend files first: an absolute `/…/App.tsx` starts with "/" too.
+            if target.endswith((".tsx", ".jsx", ".vue", ".svelte")) and fe:
+                return fe["url"]
+            # Backend hints: HTTP method prefixes, API paths, SQL, handlers
+            if any(target.startswith(m) for m in ["GET ", "POST ", "PUT ", "DELETE ", "PATCH "]) or "/api/" in target or target.startswith("/"):
+                if be:
+                    return be["url"]
+            # Frontend hints: DOM selectors (#, .), components (<, JSX, Tab)
+            if any(target.startswith(c) for c in ["#", ".", "[", "button", "input"]) or target.startswith("<"):
+                if fe:
+                    return fe["url"]
+
+        # Default fallback: backend if exists else frontend
+        if be:
+            return be["url"]
+        if fe:
+            return fe["url"]
+        raise RuntimeError("No live OUMV runtime (Frontend or Backend) detected in workspace.")
+
+    @classmethod
+    def _runtime_marker_path(cls, workspace_dir: Optional[str] = None) -> str:
+        from tokensafe.paths import resolve_data_dir
+        ws = os.path.realpath(os.path.abspath(workspace_dir or get_active_workspace()))
+        ws_id = hashlib.sha256(ws.encode("utf-8")).hexdigest()[:16]
+        return os.path.join(resolve_data_dir(), f".oumv_used_{ws_id}")
+
+    @classmethod
+    def mark_oumv_used(cls, workspace_dir: Optional[str] = None) -> None:
+        try:
+            marker = cls._runtime_marker_path(workspace_dir)
+            os.makedirs(os.path.dirname(marker), exist_ok=True)
+            with open(marker, "w", encoding="utf-8") as f:
+                f.write(str(time.time()))
+        except Exception:
+            pass
+
+    @classmethod
+    def was_recently_used(cls, workspace_dir: Optional[str] = None, max_age_sec: float = 1800.0) -> bool:
+        try:
+            marker = cls._runtime_marker_path(workspace_dir)
+            if not os.path.isfile(marker):
+                return False
+            return (time.time() - os.path.getmtime(marker)) < max_age_sec
+        except Exception:
+            return False
+
+    @classmethod
+    def get_live_ports(cls, workspace_dir: Optional[str] = None) -> List[int]:
+        """Ports from OUMV runtime descriptors that are fresh AND actually listening.
+
+        Guards that hard-block raw curl rely on this list, so a descriptor left behind
+        by a crashed dev server (or a port later reused by another process) must not
+        count as a live runtime.
+        """
+        ws = workspace_dir or get_active_workspace()
+        now = time.time()
+        ports: List[int] = []
+        allow_remote = _remote_runtimes_allowed()
+        for lp in (
+            cls.global_runtime_file(ws),
+            os.path.join(ws, ".tokensafe", "runtime.json"),
+            os.path.join(ws, ".oumv", "runtime.json"),
+        ):
+            if not os.path.isfile(lp) or not cls._descriptor_path_is_trusted(lp, ws):
+                continue
+            try:
+                if (now - os.path.getmtime(lp)) > cls._DESCRIPTOR_MAX_AGE_SEC:
+                    continue
+                with open(lp, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                for sec in ("frontend", "backend"):
+                    url = (data.get(sec) or {}).get("url")
+                    if not url or (not allow_remote and not _is_loopback_url(url)):
+                        continue
+                    parsed = urllib.parse.urlparse(url)
+                    if not parsed.port:
+                        continue
+                    port = int(parsed.port)
+                    if port in ports:
+                        continue
+                    if cls._is_port_open(parsed.hostname or "127.0.0.1", port):
+                        ports.append(port)
+            except Exception:
+                pass
+        return ports
+
+    # 1. Tool: oumv_status
+    @classmethod
+    def status(cls, workspace_dir: Optional[str] = None, warm_graph: bool = True) -> Dict[str, Any]:
+        cls.mark_oumv_used(workspace_dir)
+        ws = workspace_dir or get_active_workspace() or os.getcwd()
+        cls.scan(workspace_dir=ws)
+        # A descriptor whose port is closed must not be reported as a live runtime.
+        dropped = cls._drop_stale_descriptor_endpoints(ws)
+        st = cls._state_for(ws)
+        fe, be = st["fe"], st["be"]
+
+        # Out-of-the-box stack detection
+        stack_info = {}
+        from tokensafe.stack_summary import compact_detected_stack
+        try:
+            from tokensafe.retrofit import detect_project_stack_cached
+            stack_info = detect_project_stack_cached(ws)
+        except Exception:
+            pass
+
+        be_stack = stack_info.get("backend") or {}
+        be_unsupported = bool(be_stack) and not be_stack.get("oumv_supported", True) and not be
+
+        result: Dict[str, Any] = {
+            "mode": "OUT_OF_THE_BOX_HYBRID",
+            "frontend": fe or {
+                "status": "DISCONNECTED",
+                "framework": (stack_info.get("frontend") or {}).get("framework", "None"),
+                "tip": "Static AST analysis active. Run 'tokensafe dev' (zero repo footprint) for live Vite OUMV.",
+            },
+            "backend": be or ({
+                "status": "UNSUPPORTED",
+                "framework": be_stack.get("framework", "node"),
+                "provider": be_stack.get("provider", "node"),
+                "tip": f"No OUMV runtime adapter for {be_stack.get('framework', 'Node.js')} yet (planned). Use repo_map, smart_read_file, and scoped_search for backend code.",
+            } if be_unsupported else {
+                "status": "DISCONNECTED",
+                "framework": be_stack.get("framework", "None"),
+                "tip": "Static AST analysis active. When backend DevServer starts (port 8080/8000), live OUMV auto-connects.",
+            }),
+            "adapters": cls._adapter_lifecycle(stack_info, fe, be),
+            "staticIntelligence": "ACTIVE (L0/L1/L2 AST observation & cross-stack linking ready)",
+            # Actionable rows verbatim; tooling/library packages folded into one
+            # line per role (the full list stays in detect_project_stack).
+            "detectedStack": compact_detected_stack(stack_info),
+            "workspace": ws,
+        }
+        if dropped:
+            result["staleRuntimes"] = [
+                {
+                    "kind": d.get("kind"),
+                    "url": d.get("url"),
+                    "reason": "runtime descriptor present but its port is closed (crashed dev server?)",
+                }
+                for d in dropped
+            ]
+        # Descriptors rejected by the scan (corrupt file, expired TTL, no live
+        # handshake) are reported too, so the downgrade is visible and explained.
+        recorded_stale = list(st.get("stale") or [])
+        if recorded_stale:
+            result["staleRuntimes"] = result.get("staleRuntimes", []) + recorded_stale
+        # A cold AST crawl costs ~15 s on a large monorepo. Start it now, in the
+        # background, so the first repo_map/observe/mutate call finds it warm.
+        # Short-lived hooks pass warm_graph=False: the interpreter waits for the
+        # crawl thread at exit, so warming there costs the same seconds.
+        if warm_graph:
+            try:
+                from tokensafe.graph_engine import GraphEngine
+                GraphEngine.warm_async(ws)
+            except Exception:
+                pass
+        return result
+
+    @staticmethod
+    def _adapter_lifecycle(stack_info: Dict[str, Any], fe: Optional[Dict[str, Any]], be: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Per-adapter readiness per the OUMV Adapter Contract (schemas/adapter.json).
+
+        Every entry carries ONE machine-readable readiness verdict (`status`, mirrored
+        by `effective`): active > supported > partial > planned > unsupported. A runtime
+        that answers UNSUPPORTED for a detected stack can no longer be reported as a
+        `ready` adapter from the catalog at the same time.
+        """
+        adapters: List[Dict[str, Any]] = []
+        fe_info = stack_info.get("frontend") or {}
+        be_info = stack_info.get("backend") or {}
+        fe_detected = bool(fe_info)
+        be_detected = bool(be_info)
+        if not fe_detected and not be_detected:
+            return adapters
+
+        try:
+            from tokensafe.retrofit import get_adapters_catalog
+            catalog = get_adapters_catalog()
+        except Exception:
+            catalog = []
+
+        def _find_adapter(profile: str, provider: Optional[str]) -> Dict[str, Any]:
+            """Exact catalog match only — never substitute a ready adapter of the same
+            profile for a different provider (that is how planned stacks looked ready)."""
+            if provider:
+                for a in catalog:
+                    if a.get("id") == f"{profile}/{provider}":
+                        return a
+            return {}
+
+        def _entry(profile: str, connected: Optional[Dict[str, Any]], detected: bool, info: Dict[str, Any]) -> Dict[str, Any]:
+            provider = info.get("provider")
+            adapter = _find_adapter(profile, provider)
+            catalog_status = adapter.get("status", "planned")
+            catalog_ready = catalog_status == "ready"
+            exact_match = bool(adapter)
+            detection_planned = info.get("status") == "planned" or info.get("oumv_supported") is False
+
+            if connected:
+                effective = "active"
+            elif not detected:
+                effective = "unsupported"
+            elif detection_planned or not catalog_ready:
+                effective = "planned"
+            elif not exact_match:
+                # A ready adapter exists for the profile but not for this provider.
+                effective = "partial"
+            else:
+                effective = "supported"
+
+            if effective == "active":
+                state, health = "ACTIVE", "healthy"
+                detail = f"Live runtime: {connected.get('name', 'unknown')}"
+            elif effective in ("supported", "partial"):
+                state, health = "HANDSHAKE", "degraded"
+                detail = (
+                    f"Detected statically ({info.get('framework', 'unknown')}); runtime offline — "
+                    "hybrid static fallback active"
+                )
+                if effective == "partial":
+                    detail += f"; no exact adapter for {profile}/{provider} yet"
+            elif effective == "planned":
+                state, health = "UNSUPPORTED", "unsupported"
+                detail = (
+                    f"{f'{profile}/{provider}' if provider else profile} has no implemented OUMV runtime adapter yet. "
+                    "Do not use tokensafe:oumv for this profile — use repo_map, smart_read_file, and scoped_search instead."
+                )
+            else:
+                state, health = "DISCOVER", "unavailable"
+                detail = "Not detected in this workspace"
+
+            caps = adapter.get("capabilities") if effective in ("active", "supported", "partial") else []
+            return {
+                "profile": profile,
+                "adapter": adapter.get("id", f"{profile}/{provider or 'unknown'}"),
+                "status": effective,
+                "effective": effective,
+                "catalogStatus": catalog_status,
+                "technology": adapter.get("technology"),
+                "capabilities": caps,
+                "lifecycle": {"state": state, "health": {"status": health, "detail": detail}},
+                "security": {
+                    "productionFailClosed": True,
+                    "workspaceBoundary": True,
+                },
+            }
+
+        adapters.append(_entry("frontend", fe, fe_detected, fe_info))
+        adapters.append(_entry("backend", be, be_detected, be_info))
+        return adapters
+
+    @staticmethod
+    def _unsupported_backend_notice(workspace_dir: Optional[str], runtime: str) -> Optional[Dict[str, Any]]:
+        if runtime != "backend":
+            return None
+        ws = workspace_dir or get_active_workspace()
+        try:
+            from tokensafe.retrofit import detect_project_stack
+            stack = detect_project_stack(ws)
+            be = stack.get("backend") or {}
+            if be and not be.get("oumv_supported", True):
+                fe = stack.get("frontend")
+                supported = [f"frontend/{fe['provider']}"] if fe and fe.get("oumv_supported", True) else []
+                return {
+                    "unsupportedRuntime": f"backend/{be.get('provider', 'node')}",
+                    "framework": be.get("framework"),
+                    "supportedProfiles": supported,
+                    "guidance": (
+                        f"OUMV runtime adapter for {be.get('framework', 'Node.js')} is not available yet (planned). "
+                        "Static L1 still answers for one file: "
+                        "tokensafe:oumv(action='observe', level='L1', path='<file>') returns its symbols, "
+                        "file.version (the OCC token) and mutation how-to. "
+                        "For source edits use tokensafe:apply_edits, or tokensafe:oumv(action='mutate') offline "
+                        "with that expectedVersion (OCC + syntax guard + backup); "
+                        + ("keep using tokensafe:oumv(runtime='frontend') for UI." if supported else "use standard tests for verification.")
+                    ),
+                }
+        except Exception:
+            pass
+        return None
+
+    # 2. Tool: oumv_observe
+    @classmethod
+    def _observe_target(cls, target: Optional[str], path: Optional[str], workspace_dir: Optional[str]) -> Optional[str]:
+        """`path` is a file to observe, not a second spelling of `workspace_dir`.
+
+        The 2026-11-28 paidz session passed path=<file> and got target:null plus a
+        33 KB whole-repo L1 dump: the file path was consumed as a workspace root.
+        """
+        t = (target or "").strip()
+        if t:
+            return t
+        raw = (path or "").strip()
+        if not raw:
+            return None
+        ws = workspace_dir or get_active_workspace() or os.getcwd()
+        candidates = [raw] if os.path.isabs(raw) else [os.path.join(ws, raw), raw]
+        for cand in candidates:
+            if os.path.isfile(cand):
+                try:
+                    return os.path.relpath(os.path.abspath(cand), os.path.abspath(ws)).replace(os.sep, "/")
+                except ValueError:
+                    return os.path.basename(cand)
+        return None
+
+    @classmethod
+    @_tracks_request
+    def observe(cls, level: str = "L0", target: Optional[str] = None, runtime: str = "auto",
+                workspace_dir: Optional[str] = None, path: Optional[str] = None) -> Any:
+        cls.mark_oumv_used(workspace_dir)
+        target = cls._observe_target(target, path, workspace_dir)
+        fe, be = cls.get_endpoints(workspace_dir=workspace_dir)
+        if runtime == "backend" and not be:
+            notice = cls._unsupported_backend_notice(workspace_dir, runtime)
+            if notice:
+                from tokensafe.graph_engine import GraphEngine
+                ws = workspace_dir or get_active_workspace()
+                res = GraphEngine.get_instance(ws).get_static_oumv_slice(level=level, target=target)
+                res.update(notice)
+                return res
+
+        # Consolidated fullstack L0 pulse (~30 tokens)
+        if level.upper() == "L0" and (not target or target == "fullstack") and (runtime in ("auto", "")):
+            results = {"mode": "FULLSTACK_PULSE"}
+            if fe:
+                try:
+                    results["frontend"] = cls._rpc_call(fe["url"], "oumv/observe", {"level": "L0"})
+                except Exception as e:
+                    results["frontend"] = {"error": str(e)}
+            if be:
+                try:
+                    results["backend"] = cls._rpc_call(be["url"], "oumv/observe", {"level": "L0"})
+                except Exception as e:
+                    results["backend"] = {"error": str(e)}
+
+            # Out-of-the-box fallback when both are offline
+            if not fe and not be:
+                from tokensafe.graph_engine import GraphEngine
+                ws = workspace_dir or get_active_workspace()
+                graph = GraphEngine.get_instance(ws)
+                results["staticAnalysis"] = graph.get_static_oumv_slice(level="L0")
+                results["tip"] = "DevServers offline — static AST intelligence active out-of-the-box."
+            else:
+                if not fe:
+                    results["frontend"] = {"status": "OFFLINE_STATIC", "tip": "Frontend DevServer offline (using static AST)"}
+                if not be:
+                    results["backend"] = {"status": "OFFLINE_STATIC", "tip": "Backend DevServer offline (using static AST)"}
+
+            return results
+
+        try:
+            url = cls._resolve_client_url(runtime=runtime, target=target, workspace_dir=workspace_dir)
+            res = cls._rpc_call(url, "oumv/observe", {"level": level, "target": target, "componentId": target})
+            if isinstance(res, dict) and "evidence" not in res:
+                res["evidence"] = {"provenance": "runtime", "confidence": "confirmed", "sourceAdapter": "live-devserver"}
+            return res
+        except RuntimeError as exc:
+            # Level 1 Static Fallback via GraphEngine
+            from tokensafe.graph_engine import GraphEngine
+            ws = workspace_dir or get_active_workspace()
+            graph = GraphEngine.get_instance(ws)
+            res = graph.get_static_oumv_slice(level=level, target=target)
+            cls._attach_runtime_error(res, exc)
+            return res
+
+    @classmethod
+    def _attach_runtime_error(cls, res: Any, exc: BaseException) -> None:
+        """A static fallback must say why the live runtime did not answer.
+
+        Only "no runtime at all" is silent; a runtime that answered with an error
+        (auth, invalid target, adapter crash) used to be indistinguishable from an
+        offline one, so the agent trusted a static answer over a live failure.
+        """
+        if not isinstance(exc, OUMVRpcError) or not isinstance(res, dict):
+            return
+        if exc.transport == "refused":
+            return  # the dev server is gone; the static answer is the whole story
+        res["runtimeError"] = {
+            "message": str(exc),
+            "code": exc.code,
+            "transport": exc.transport,
+            "note": "the live runtime failed this call; the answer below is the static fallback",
+        }
+
+    # 2.5 Tool: oumv_brief — one call for skeleton + call sites + props + state
+    @classmethod
+    def brief(cls, target: Optional[str] = None, symbol: Optional[str] = None,
+              workspace_dir: Optional[str] = None, path: Optional[str] = None) -> Any:
+        cls.mark_oumv_used(workspace_dir)
+        target = cls._observe_target(target, path, workspace_dir)
+        from tokensafe.oumv_brief import build_brief
+        ws = workspace_dir or get_active_workspace() or os.getcwd()
+        return build_brief(ws, target or "", symbol=symbol)
+
+    # 3. Tool: oumv_understand
+    @classmethod
+    @_tracks_request
+    def understand(cls, query: str = "causality", target: Optional[str] = None, runtime: str = "auto",
+                   workspace_dir: Optional[str] = None, path: Optional[str] = None) -> Any:
+        cls.mark_oumv_used(workspace_dir)
+        target = cls._observe_target(target, path, workspace_dir)
+        fe, be = cls.get_endpoints(workspace_dir=workspace_dir)
+        if runtime == "backend" and not be:
+            notice = cls._unsupported_backend_notice(workspace_dir, runtime)
+            if notice:
+                return notice
+
+        from tokensafe.graph_engine import GraphEngine
+        ws = workspace_dir or get_active_workspace()
+        graph = GraphEngine.get_instance(ws)
+
+        # Impact analysis: static cross-stack graph as the backbone, runtime answers attached when online
+        if query == "impact":
+            report: Dict[str, Any] = {
+                "query": "impact",
+                "target": target,
+                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            }
+            report.update(graph.get_static_impact(target or ""))
+            if target:
+                if fe:
+                    try:
+                        report["frontendImpact"] = cls._rpc_call(fe["url"], "oumv/understand", {"query": "impact", "target": target, "componentId": target})
+                    except Exception as e:
+                        report["frontendError"] = str(e)
+                if be:
+                    try:
+                        report["backendImpact"] = cls._rpc_call(be["url"], "oumv/understand", {"query": "impact", "target": target})
+                    except Exception as e:
+                        report["backendError"] = str(e)
+            return report
+
+        # Cross-layer causality query. Handled for every runtime value: with an
+        # explicit runtime this used to skip the static backbone entirely, and
+        # offline it fell through to the generic slice below.
+        if query == "causality":
+            report = {
+                "query": "causality",
+                "target": target,
+                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            }
+            if be:
+                try:
+                    report["backendCausality"] = cls._rpc_call(be["url"], "oumv/understand", {"query": query, "target": target})
+                except Exception as e:
+                    report["backendError"] = str(e)
+            if fe:
+                try:
+                    report["frontendCausality"] = cls._rpc_call(fe["url"], "oumv/understand", {"query": query, "target": target, "componentId": target})
+                except Exception as e:
+                    report["frontendError"] = str(e)
+
+            # Unified cross-stack relationships (frontend call -> backend endpoint), available online and offline
+            cross = cls._static_cross_stack(graph, target)
+            if cross["edges"]:
+                report["crossStack"] = cross
+
+            # Out-of-the-box static fallback if neither is online
+            if not be and not fe:
+                report["staticAnalysis"] = graph.get_static_oumv_slice(level="L1", target=target)
+                report["evidence"] = {"provenance": "static", "confidence": "confirmed", "sourceAdapter": "tokensafe-graph-engine"}
+
+            return report
+
+        # Static L2 flow (offline contract): handler -> callees -> literal route.
+        if query == "flow":
+            report = graph.get_static_flow(target or "")
+            report.setdefault("query", "flow")
+            return report
+
+        try:
+            # A live adapter may accept queries beyond the offline contract.
+            url = cls._resolve_client_url(runtime=runtime, target=target, workspace_dir=workspace_dir)
+            return cls._rpc_call(url, "oumv/understand", {"query": query, "target": target, "componentId": target})
+        except RuntimeError as exc:
+            if isinstance(exc, OUMVRpcError) and exc.transport is None and not _is_method_missing(exc):
+                # The runtime answered this query with an error: report that, not
+                # "unsupported query".
+                raise
+            # Prose in `query` is not a question: the offline contract answers
+            # impact/causality/flow only. Returning a surface dump here looked like
+            # an answer (level "L1", confidence "confirmed") to a query nobody parsed.
+            return {
+                "query": query,
+                "target": target,
+                "error": "UNSUPPORTED_QUERY",
+                "mode": "STATIC_SURFACE",
+                "supportedQueries": ["impact", "causality", "flow"],
+                "hint": (
+                    "query is an enum, not text: 'impact' answers who depends on the target, "
+                    "'causality' answers why state X / how frontend calls map to endpoints, "
+                    "'flow' answers which client routes a handler reaches (L2). "
+                    "For 'what this handler does', read the symbol with smart_read_file."
+                ),
+                "evidence": {"provenance": "static", "confidence": "confirmed", "sourceAdapter": "tokensafe-graph-engine"},
+            }
+
+    @staticmethod
+    def _static_cross_stack(graph: Any, target: Optional[str]) -> Dict[str, Any]:
+        """Cross-stack edges (frontend API call -> backend endpoint) from the static graph."""
+        evidence = {"provenance": "static", "sourceAdapter": "tokensafe-graph-engine", "confidence": "probable"}
+        edges: List[Dict[str, Any]] = []
+        for link in getattr(graph, "api_links", []):
+            if target:
+                t = target.lower()
+                hay = " ".join([
+                    link["source"].get("route") or "", link["source"].get("file") or "",
+                    link["target"].get("route") or "", link["target"].get("file") or "",
+                ]).lower()
+                if t not in hay:
+                    continue
+            edges.append({
+                "source": link["source"],
+                "target": link["target"],
+                "evidence": evidence,
+            })
+        return {"edges": edges[:30], "count": len(edges), "evidence": evidence}
+
+    @staticmethod
+    def _file_symbol_items(ws: str, rel_path: str) -> List[Tuple[str, Any]]:
+        """(qualified name, symbol) pairs declared in one file, e.g. ("UserService::save", sym).
+
+        Parsed without crawling the repository. The qualified name is the graph key
+        minus its `<rel_path>::` prefix, so nesting (class -> method) is kept.
+        """
+        try:
+            from tokensafe.graph_engine import CodeGraph
+            full = os.path.join(ws, rel_path)
+            if not os.path.isfile(full):
+                return []
+            graph = CodeGraph(ws, use_disk_cache=False)
+            graph._index_file(full, rel_path)
+        except Exception:
+            return []
+        prefix = f"{rel_path}::"
+        items: List[Tuple[str, Any]] = []
+        for key in graph.file_symbols.get(rel_path, []):
+            sym = graph.symbols.get(key)
+            if sym is None:
+                continue
+            qual = key[len(prefix):] if key.startswith(prefix) else sym.name
+            items.append((qual, sym))
+        return items
+
+    @classmethod
+    def _file_symbols(cls, ws: str, rel_path: str) -> List[Any]:
+        """Symbols declared in one file, parsed without crawling the repository."""
+        return [sym for _qual, sym in cls._file_symbol_items(ws, rel_path)]
+
+    @classmethod
+    def _resolve_symbol_range(cls, ws: str, rel_path: str, symbol: str) -> Optional[tuple]:
+        """Line range of exactly one declaration, or None when absent or ambiguous.
+
+        `UserService.save` / `UserService::save` must name that method: the old
+        lookup dropped the qualifier, matched every `save` (and, as a last resort,
+        any name ending in it, e.g. `autosave`) and kept the tightest range, so
+        `mutate` could overwrite `OrderRepo.save` instead. Now:
+          1. exact qualified path (`save` = top-level, `UserService::save` = method);
+          2. a qualified path ending in the requested one (`Outer::UserService::save`);
+          3. the bare name, then case-insensitively, only when a single declaration
+             carries it (functions/methods outrank same-named locals).
+        Several remaining candidates are ambiguous and return None, never a guess.
+        """
+        items = cls._file_symbol_items(ws, rel_path)
+        if not items:
+            return None
+        wanted = (symbol or "").strip()
+        parts = [p for p in re.split(r"::|\.", wanted) if p]
+        if not parts:
+            return None
+        qualified = "::".join(parts)
+        short = parts[-1]
+
+        def _pick(cands: List[Tuple[str, Any]]) -> Optional[Any]:
+            if not cands:
+                return None
+            funcs = [c for c in cands if c[1].kind in ("function", "method")]
+            pool = funcs or cands
+            spans = {(s.line_start, s.line_end) for _q, s in pool}
+            return pool[0][1] if len(spans) == 1 else None
+
+        stages = [
+            [c for c in items if c[0] == qualified],
+            [c for c in items if c[0].endswith("::" + qualified)],
+        ]
+        if len(parts) == 1:
+            stages.append([c for c in items if c[1].name == short])
+            stages.append([c for c in items if c[1].name.lower() == short.lower()])
+        else:
+            # Languages whose graph keys carry no class nesting (e.g. Go receivers)
+            # still resolve a qualified request when the bare name is unique.
+            stages.append([c for c in items if c[1].name == short])
+
+        best = None
+        for cands in stages:
+            if cands:
+                best = _pick(cands)
+                break
+        if best is None or best.line_start < 1 or best.line_end < best.line_start:
+            return None
+        return best.line_start, best.line_end
+
+    @classmethod
+    def _file_symbol_names(cls, ws: str, rel_path: str) -> List[str]:
+        return [s.name for s in cls._file_symbols(ws, rel_path)]
+
+    @classmethod
+    def _file_symbol_qualified_names(cls, ws: str, rel_path: str) -> List[str]:
+        return [qual.replace("::", ".") for qual, _s in cls._file_symbol_items(ws, rel_path)]
+
+    @staticmethod
+    def _splice_range(content: str, start_line: int, end_line: int, replacement: str) -> str:
+        """Replaces lines [start_line, end_line] (1-based, inclusive) in `content`."""
+        lines = content.splitlines(keepends=True)
+        newline = "\r\n" if "\r\n" in content[:4096] else "\n"
+        rep = replacement
+        if not rep.endswith(("\n", "\r")):
+            rep += newline
+        return "".join(lines[:start_line - 1]) + rep + "".join(lines[end_line:])
+
+    # 4. Tool: oumv_mutate
+    @classmethod
+    @_tracks_request
+    def mutate(cls, path: str, symbol: Optional[str] = None, replacement: Optional[str] = None, expected_version: Optional[str] = None, runtime: str = "auto", workspace_dir: Optional[str] = None) -> Any:
+        # Workspace policy (enabled by default unless explicitly opted out): the
+        # repo's .tokensafe/oumv.json and the authoritative out-of-repo copy,
+        # deny wins. The repo file itself is never an agent write target.
+        ws = workspace_dir or get_active_workspace()
+        cls._enforce_write_policy(ws, "mutate", [path])
+
+        url: Optional[str] = None
+        try:
+            url = cls._resolve_client_url(runtime=runtime, target=path, workspace_dir=workspace_dir)
+            # Spec §4.3: `mode` is mandatory when `symbol` is present. Sending only
+            # the symbol made the runtime default to replace and write the snippet
+            # as the WHOLE file — a one-function edit truncated every other symbol.
+            # The deprecated filePath/source aliases and null fields are gone: every
+            # runtime reads path/replacement, and a null never means "absent".
+            params: Dict[str, Any] = {"path": path, "mode": "symbol" if symbol else "replace"}
+            if symbol:
+                params["symbol"] = symbol
+            if replacement is not None:
+                params["replacement"] = replacement
+            if expected_version:
+                params["expectedVersion"] = expected_version
+            return cls._rpc_call(url, "oumv/applyEdit", params)
+        except RuntimeError as e:
+            fallback_reason: Optional[str] = None
+            if isinstance(e, OUMVRpcError) and e.transport == "refused":
+                # Nothing was delivered (the dev server stopped): forget the endpoint
+                # and perform the same guarded edit offline.
+                cls._forget_endpoint(url)
+                fallback_reason = str(e)
+            elif isinstance(e, OUMVRpcError) and e.transport in ("timeout", "lost"):
+                # The request may have reached the runtime and been applied. Writing
+                # it again offline (or letting the agent blindly retry) could apply
+                # it twice or clobber what the runtime wrote.
+                raise RuntimeError(
+                    f"[OUMV TIMEOUT] {e}. The runtime may have applied the edit: re-read "
+                    "file.version (oumv observe L1) before retrying with expectedVersion."
+                ) from e
+            elif isinstance(e, OUMVRpcError) and not isinstance(e, OUMVUnsupportedMethodError):
+                if not _is_method_missing(e):
+                    # Explicit safety rejection (conflict, syntax, permission): obey it.
+                    raise
+                # Spec §8.5 (revision v1.11): a *live* runtime that does not register
+                # applyEdit has no write path on purpose (read-only deployment, or the
+                # production lock-down). The offline path below would silently restore
+                # the very write path the deployment removed, so refuse instead of
+                # editing behind its back. The fallback stays for a runtime that died
+                # mid-flight, where nothing is reachable to ask.
+                if cls._runtime_is_reachable(url):
+                    raise RuntimeError(
+                        "[OUMV PERMISSION_DENIED: -32007] the OUMV runtime is running read-only "
+                        "(oumv/applyEdit is not registered, spec §8.5); the edit was refused instead "
+                        "of being written offline behind its back."
+                    )
+                # Nothing answered: the dev server is offline, so the same guarded edit
+                # is performed locally and the result says why.
+                e = OUMVUnsupportedMethodError(str(e), code=getattr(e, "code", None))
+            # Out-of-the-box direct fallback when live dev-servers are offline
+            if replacement is not None:
+                abs_path = os.path.normpath(os.path.join(ws, path))
+                # Real-path containment: a raw prefix test accepts sibling
+                # directories whose names share a prefix (`app` vs `application`).
+                if not is_within(ws, abs_path):
+                    raise RuntimeError(f"[OUMV SECURITY_VIOLATION: -32003] Path traversal blocked: {path}")
+
+                # Read -> OCC check -> write under TokenSafe's per-file lock.
+                with oumv_home.file_write_lock(abs_path):
+                    return cls._offline_write_locked(
+                        ws, path, abs_path, symbol, replacement, expected_version, e, fallback_reason
+                    )
+            raise
+
+    @classmethod
+    def _offline_write_locked(cls, ws: str, path: str, abs_path: str, symbol: Optional[str],
+                              replacement: str, expected_version: Optional[str],
+                              e: BaseException, fallback_reason: Optional[str]) -> Dict[str, Any]:
+        """The guarded offline edit; the caller holds ``file_write_lock(abs_path)``.
+
+        The lock only serializes TokenSafe's own writers (gateway mutate and
+        apply_edits). External editors do not take it, so the final re-hash
+        right before ``os.replace`` stays.
+        """
+        content = b""
+        current_version = None
+        if os.path.isfile(abs_path):
+            with open(abs_path, "rb") as f:
+                content = f.read()
+            current_version = "sha256:" + hashlib.sha256(content).hexdigest()
+
+        # OCC is the protocol's write contract, not an option: without a
+        # version an offline write silently overwrote whatever changed since
+        # the agent last looked. The current version is in the error, so the
+        # retry is one call.
+        if current_version is not None and not expected_version:
+            raise RuntimeError(
+                f"[OUMV VERSION_REQUIRED: -32602] expectedVersion is required to edit an existing file "
+                f"({path}); its current version is {current_version}. Re-read it if you have not "
+                "seen this version, then retry with expectedVersion."
+            )
+        if expected_version and current_version is None:
+            raise RuntimeError(
+                f"[OUMV CONFLICT: -32001] OCC version mismatch: expected {expected_version}, "
+                f"but {path} does not exist"
+            )
+        if expected_version and current_version and expected_version != current_version:
+            raise RuntimeError(f"[OUMV CONFLICT: -32001] OCC version mismatch: expected {expected_version}, current is {current_version}")
+
+        # A symbol-scoped edit replaces that declaration only. Writing the
+        # snippet as the whole file — which this path used to do — silently
+        # truncated every other symbol in the target.
+        new_content = replacement
+        symbol_range = None
+        if symbol and os.path.isfile(abs_path):
+            rel_path = os.path.relpath(abs_path, os.path.abspath(ws)).replace("\\", "/")
+            symbol_range = cls._resolve_symbol_range(ws, rel_path, symbol)
+            if not symbol_range:
+                known = cls._file_symbol_qualified_names(ws, rel_path)
+                raise RuntimeError(
+                    f"[OUMV SYMBOL_NOT_FOUND] '{symbol}' is not declared in {path}, "
+                    f"or several declarations share that name (qualify it, e.g. Class.method). "
+                    f"Known symbols: {', '.join(known[:12]) or 'none'}. "
+                    f"For a non-declaration range use apply_edits(start_line/end_line) instead."
+                )
+            start_line, end_line = symbol_range
+            try:
+                current_text = content.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                # errors="replace" rewrote every non-UTF-8 byte outside the
+                # symbol as U+FFFD: a one-function edit corrupted the file.
+                raise RuntimeError(
+                    f"[OUMV ENCODING_UNSUPPORTED] {path} is not valid UTF-8 ({exc.reason} at byte "
+                    f"{exc.start}); a symbol edit would corrupt the rest of the file. Convert it to "
+                    "UTF-8 first or replace the whole file."
+                ) from exc
+            new_content = cls._splice_range(current_text, start_line, end_line, replacement)
+
+        # Syntax pre-flight: never persist syntactically broken code (OUMV spec §8 Mutation Policy)
+        from tokensafe.syntax_guard import check_syntax
+        syntax_check = check_syntax(abs_path, new_content)
+        if syntax_check.get("status") == "failed":
+            raise RuntimeError(
+                f"[OUMV SYNTAX_ERROR: -32002] Edit rejected by syntax guard "
+                f"({syntax_check.get('tool')}): {syntax_check.get('error')}"
+            )
+
+        # Automatic backup of previous content before overwriting
+        from tokensafe.atomic_io import write_atomic
+        backup_path = None
+        if current_version is not None:
+            try:
+                # Outside the repo: an agent could otherwise rewrite or delete
+                # its own rollback points.
+                backup_dir = oumv_home.backup_dir(ws)
+                os.makedirs(backup_dir, exist_ok=True)
+                digest = hashlib.sha256(content).hexdigest()[:8]
+                # The path hash keeps `a/index.ts` and `b/index.ts` in separate
+                # retention groups (prune_backups groups by the part after
+                # the first "_").
+                rel_key = os.path.relpath(abs_path, os.path.abspath(ws)).replace("\\", "/")
+                path_tag = hashlib.sha256(rel_key.encode("utf-8")).hexdigest()[:8]
+                backup_path = os.path.join(
+                    backup_dir, f"{digest}_{path_tag}-{os.path.basename(abs_path)}.bak"
+                )
+                write_atomic(backup_path, content)
+            except Exception:
+                backup_path = None
+
+        # Re-check right before the rename: the syntax guard can take seconds,
+        # and a write that landed meanwhile must not be overwritten.
+        if cls._hash_version(abs_path) != current_version:
+            raise RuntimeError(
+                f"[OUMV CONFLICT: -32001] {path} changed while the edit was being checked "
+                f"(expected {current_version}, now {cls._hash_version(abs_path)}); nothing was written."
+            )
+        # New files get ordinary permissions, not mkstemp's 0600.
+        write_atomic(abs_path, new_content, mode=None if current_version is not None else 0o644)
+
+        new_version = "sha256:" + hashlib.sha256(new_content.encode("utf-8")).hexdigest()
+        try:
+            OUMVGateway.prune_backups(ws)
+        except Exception:
+            pass
+        result = {
+            "success": True,
+            "path": path,
+            "symbol": symbol,
+            "newVersion": new_version,
+            "mode": "OUT_OF_THE_BOX_DIRECT_EDIT",
+            "syntaxCheck": syntax_check,
+            "message": "Surgical edit applied directly to workspace file (dev-server offline)",
+        }
+        if symbol_range:
+            result["symbolRange"] = {"startLine": symbol_range[0], "endLine": symbol_range[1]}
+        if backup_path:
+            result["backupPath"] = backup_path
+            result["rollbackHint"] = f"Previous content backed up at {backup_path}"
+        if isinstance(e, OUMVUnsupportedMethodError):
+            # The runtime was reachable but has no applyEdit: the edit was
+            # mediated by the gateway instead. Say so instead of implying
+            # the runtime verified it.
+            result["mode"] = "RUNTIME_LACKS_APPLYEDIT_OFFLINE_FALLBACK"
+            result["runtimeFallbackReason"] = str(e)
+            result["message"] = (
+                "Live runtime does not implement oumv/applyEdit; edit applied by the gateway "
+                "with the same OCC, syntax-guard and backup checks"
+            )
+        elif fallback_reason:
+            result["mode"] = "RUNTIME_GONE_OFFLINE_FALLBACK"
+            result["runtimeFallbackReason"] = fallback_reason
+        return result
+
+    @classmethod
+    def _enforce_write_policy(cls, ws: Optional[str], action: str, paths: List[Optional[str]] = ()) -> None:
+        """Raises PERMISSION_DENIED for a policy-denied action or a policy-file target."""
+        base = ws or get_active_workspace() or os.getcwd()
+        for raw in paths:
+            if not raw:
+                continue
+            abs_path = raw if os.path.isabs(raw) else os.path.join(base, raw)
+            if oumv_home.is_policy_config_path(abs_path):
+                raise RuntimeError(oumv_home.policy_edit_refusal(abs_path))
+        denial = oumv_home.permission_denial(base, action)
+        if denial:
+            raise RuntimeError(denial)
+
+    # 5. Tool: oumv_verify
+    @classmethod
+    @_tracks_request
+    def verify(cls, target: str, action: str = "invoke", payload: Optional[dict] = None, runtime: str = "auto", workspace_dir: Optional[str] = None, sandbox: Optional[dict] = None) -> Any:
+        cls.mark_oumv_used(workspace_dir)
+        if runtime == "backend":
+            _, be = cls.get_endpoints(workspace_dir=workspace_dir)
+            if not be:
+                notice = cls._unsupported_backend_notice(workspace_dir, runtime)
+                if notice:
+                    return {"status": "unsupported", **notice}
+        try:
+            url = cls._resolve_client_url(runtime=runtime, target=target, workspace_dir=workspace_dir)
+        except RuntimeError:
+            # No runtime endpoint at all: answer the static subset the graph can
+            # prove instead of a bare "No live OUMV runtime" the agent cannot act
+            # on. A runtime that IS found but rejects or fails the call keeps
+            # raising — "runtime answered with an error" is not "offline".
+            return cls._static_verify(target, action, payload or {}, workspace_dir, sandbox)
+        # A live verify dispatches application code (handlers, DOM actions):
+        # policy applies. The static subset above executes nothing.
+        cls._enforce_write_policy(workspace_dir, "verify")
+        params = {
+            "target": target,
+            "componentId": target,
+            "action": action,
+            "payload": payload or {},
+        }
+        # spec §4 (wire 1.4.0): the runtime decides whether it can honour the
+        # sandbox; we forward the request instead of guessing.
+        if isinstance(sandbox, dict) and sandbox.get("mode"):
+            params["sandbox"] = sandbox
+        res = cls._rpc_call(url, "oumv/verify", params)
+        # Honest verification scope (spec §13): state exactly what was verified.
+        if isinstance(res, dict):
+            if not isinstance(res.get("scope"), dict):
+                res["scope"] = {}
+            scope = res["scope"]
+            if not isinstance(scope.get("checked"), list):
+                scope["checked"] = []
+            checked = scope["checked"]
+            checked_entry = "in-memory dispatch against live runtime"
+            if checked_entry not in checked:
+                checked.append(checked_entry)
+            scope.setdefault("notExecuted", [
+                "end-to-end browser flow",
+                "production behavior",
+                "full test suite",
+            ])
+        return res
+
+    @classmethod
+    def _static_verify(cls, target: str, action: str, payload: dict, workspace_dir: Optional[str], sandbox: Optional[dict]) -> Dict[str, Any]:
+        """Offline verify: only what the static index can prove, labelled as such.
+
+        A live runtime dispatches actions in memory; without one the gateway can
+        still check the preconditions — the file exists, it parses, the OCC token
+        matches, a named symbol is declared, and the route/symbol is present in
+        the static surface. Those checks are named in ``scope.checked``; anything
+        that needs execution is listed in ``scope.notExecuted``.
+        """
+        ws = os.path.abspath(workspace_dir or get_active_workspace() or os.getcwd())
+        raw = (target or "").strip()
+        checks: Dict[str, Any] = {}
+        checked: List[str] = []
+        not_executed: List[str] = [
+            "in-memory dispatch (no live OUMV runtime)",
+            "end-to-end browser flow",
+            "production behavior",
+            "full test suite",
+        ]
+        failures: List[str] = []
+        resolved_file = False
+        found_static = False
+
+        abs_path = raw if os.path.isabs(raw) else os.path.join(ws, raw)
+        if raw and os.path.isfile(abs_path):
+            resolved_file = True
+            abs_path = os.path.abspath(abs_path)
+            rel = os.path.relpath(abs_path, ws).replace(os.sep, "/")
+            if rel.startswith("../"):
+                # Outside the workspace: keep the absolute path instead of a
+                # traversal-looking relative one (verify is read-only).
+                rel = abs_path.replace(os.sep, "/")
+            checks["file"] = {"path": rel, "exists": True}
+            checked.append("target file exists")
+            current_version = cls._hash_version(abs_path)
+            checks["currentVersion"] = current_version
+            try:
+                with open(abs_path, "r", encoding="utf-8", errors="replace") as f:
+                    source = f.read()
+            except OSError:
+                source = ""
+            from tokensafe.syntax_guard import check_syntax
+            checks["syntax"] = check_syntax(abs_path, source) if source else {"status": "skipped", "reason": "unreadable file"}
+            checked.append("syntax check")
+            if checks["syntax"].get("status") == "failed":
+                failures.append(f"syntax check failed: {checks['syntax'].get('error') or 'parse error'}")
+            expected = str(payload.get("expectedVersion") or "").strip()
+            if expected:
+                occ_ok = expected == current_version
+                checks["occ"] = {"expected": expected, "current": current_version, "match": occ_ok}
+                checked.append("OCC version")
+                if not occ_ok:
+                    failures.append(f"OCC version mismatch: expected {expected}, current is {current_version}")
+            wanted_symbol = str(payload.get("symbol") or "").strip()
+            if wanted_symbol:
+                symbol_range = cls._resolve_symbol_range(ws, rel, wanted_symbol)
+                checks["symbol"] = {
+                    "name": wanted_symbol,
+                    "found": bool(symbol_range),
+                    "lines": list(symbol_range) if symbol_range else None,
+                }
+                checked.append("symbol presence")
+                if not symbol_range:
+                    failures.append(f"symbol '{wanted_symbol}' is not declared in {rel}")
+            try:
+                from tokensafe.graph_engine import GraphEngine
+                surface = GraphEngine.get_instance(ws).get_static_oumv_slice(level="L1", target=rel)
+                checks["staticSurface"] = {
+                    "endpoints": len(surface.get("endpoints") or []),
+                    "clientCalls": len(surface.get("clientCalls") or []),
+                    "symbols": len(surface.get("matchingSymbols") or []),
+                }
+                checked.append("static surface (endpoints/client calls)")
+            except Exception:
+                checks["staticSurface"] = {"status": "unavailable"}
+        elif raw:
+            route_method = ""
+            lookup = raw
+            method_match = re.match(r"^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\S+)$", raw, re.IGNORECASE)
+            if method_match:
+                # The documented target format is 'POST /api/orders'; the static
+                # index keys endpoints by path, so verify the method separately.
+                route_method = method_match.group(1).upper()
+                lookup = method_match.group(2)
+            try:
+                from tokensafe.graph_engine import GraphEngine
+                surface = GraphEngine.get_instance(ws).get_static_oumv_slice(level="L1", target=lookup)
+                endpoints = surface.get("endpoints") or []
+                symbols = surface.get("matchingSymbols") or []
+                if route_method and endpoints:
+                    methods = sorted({str(item.get("method") or "").upper() for item in endpoints})
+                    matched = [item for item in endpoints if str(item.get("method") or "").upper() == route_method]
+                    checks["route"] = {
+                        "path": lookup,
+                        "method": route_method,
+                        "methodMatch": bool(matched),
+                        "availableMethods": methods,
+                    }
+                    checked.append("route method")
+                    endpoints = matched
+                found_static = bool(endpoints or symbols)
+                checks["staticSurface"] = {
+                    "endpoints": [
+                        {"method": item.get("method"), "path": item.get("path") or item.get("route") or item.get("target")}
+                        for item in endpoints[:10]
+                    ],
+                    "symbols": [
+                        {"name": item.get("name"), "kind": item.get("kind"), "file": item.get("file")}
+                        for item in symbols[:10]
+                    ],
+                }
+                checked.append("static endpoint/symbol index lookup")
+            except Exception as exc:
+                checks["staticSurface"] = {"status": "unavailable", "reason": str(exc)}
+
+        checks["action"] = {
+            "requested": action,
+            "executed": False,
+            "reason": "in-memory action dispatch requires a live OUMV runtime",
+        }
+
+        sandbox_note = None
+        if isinstance(sandbox, dict) and sandbox.get("mode"):
+            sandbox_note = {
+                "requested": sandbox.get("mode"),
+                "status": "unavailable offline",
+                "reason": "sandbox rollback runs inside the live runtime's transaction",
+            }
+            not_executed.insert(0, "sandbox rollback")
+
+        if failures:
+            status = "FAILED"
+            hint = "Static checks failed and need no runtime to reproduce; fix them, then re-run verify."
+        elif resolved_file or found_static:
+            # Not "PASSED": nothing was executed, and agents read a bare PASSED as
+            # "the behaviour works".
+            status = "STATIC_PASSED"
+            hint = (
+                "Static checks only. Start the runtime (`tokensafe dev` or `tokensafe run-backend ...`) "
+                "for in-memory dispatch and surface diffs."
+            )
+        else:
+            status = "UNKNOWN"
+            hint = (
+                "Target is not in the static index — that is not proof of absence (dynamic routes, "
+                "generated files). Start the runtime for a real dispatch, or pass a file path."
+            )
+
+        result: Dict[str, Any] = {
+            "status": status,
+            "mode": "OFFLINE_STATIC_VERIFY",
+            "target": raw,
+            "action": action,
+            "checks": checks,
+            "scope": {"checked": checked, "notExecuted": not_executed, "mode": "static"},
+            "requiresRuntime": True,
+            "evidence": {
+                "provenance": "static",
+                "sourceAdapter": "tokensafe-graph-engine",
+                "confidence": "confirmed",
+            },
+            "hint": hint,
+        }
+        if sandbox_note:
+            result["sandbox"] = sandbox_note
+        if failures:
+            result["failures"] = failures
+        return result
+
+    # 6. Tool: oumv_graph — unified cross-stack intelligence graph (spec §11)
+    @classmethod
+    def graph(cls, query: str = "overview", target: Optional[str] = None, workspace_dir: Optional[str] = None) -> Any:
+        """Unified graph over static + runtime evidence, with §11.4-style queries."""
+        fe, be = cls.get_endpoints(workspace_dir=workspace_dir)
+        from tokensafe.cross_stack import build_unified_graph, who_depends_on, impact_from_graph
+
+        ws = workspace_dir or get_active_workspace()
+
+        q = (query or "overview").strip()
+        if q == "who_depends_on":
+            full = build_unified_graph(workspace_dir=ws, fe=fe, be=be, rpc_call=cls._rpc_call)
+            return who_depends_on(target or "", full)
+        if q == "impact":
+            full = build_unified_graph(workspace_dir=ws, fe=fe, be=be, rpc_call=cls._rpc_call)
+            return impact_from_graph(target or "", full)
+
+        g = build_unified_graph(workspace_dir=ws, fe=fe, be=be, rpc_call=cls._rpc_call)
+        if target:
+            t = target.lower()
+            g["nodes"] = [n for n in g["nodes"] if t in str(n).lower()][:50]
+            g["edges"] = [e for e in g["edges"] if t in (e["source"] + e["target"]).lower()][:50]
+            g["filteredBy"] = target
+        return g
+
+    # 7. Tool: oumv index — repo-wide symbol search (spec §14, optional extension)
+    _INDEX_MATCH_CAP = 50
+
+    @classmethod
+    def index(cls, query: str, kinds: Optional[List[str]] = None, limit: int = 25, workspace_dir: Optional[str] = None) -> Dict[str, Any]:
+        """Repo-wide symbol search over the static code graph (spec `oumv/index`).
+
+        Closes the largest remaining agent token sink: without it, "where is X
+        defined / who calls Y" needs raw grep. Ranking: exact name > prefix >
+        qualified-suffix > substring; reverse-edge count (who imports/calls this
+        symbol) breaks ties. Falls back to the FTS5 content index when the graph
+        holds nothing for the query, and labels that fallback honestly.
+        """
+        from tokensafe.graph_engine import GraphEngine
+        ws = workspace_dir or get_active_workspace() or os.getcwd()
+        q = (query or "").strip()
+        if not q:
+            return {
+                "workspace": ws,
+                "query": query,
+                "error": "VALIDATION_FAILED",
+                "hint": "query is required (a symbol name, Type.member, or substring)",
+            }
+        kind_filter = {k.strip().lower() for k in (kinds or []) if str(k).strip()}
+
+        graph = GraphEngine.get_instance(ws)
+        q_lower = q.lower()
+        scored: List[Tuple[int, int, str, Any]] = []  # (rank, -refs, sym_key, sym)
+        for key, sym in getattr(graph, "symbols", {}).items():
+            name = (sym.name or "").lower()
+            if not name:
+                continue
+            if q_lower == name:
+                rank = 0
+            elif name.startswith(q_lower):
+                rank = 1
+            elif key.lower().endswith("." + q_lower) or key.lower().endswith("::" + q_lower) or name.endswith("." + q_lower):
+                rank = 2
+            elif q_lower in name or q_lower in (sym.signature or "").lower():
+                rank = 3
+            else:
+                continue
+            if kind_filter and sym.kind.lower() not in kind_filter:
+                continue
+            refs = len(getattr(graph, "rev_edges", {}).get(key, ()) or ())
+            scored.append((rank, -refs, key, sym))
+
+        scored.sort(key=lambda item: (item[0], item[1], item[2]))
+        matches = [
+            {
+                "resourceId": f"{sym.kind}:{sym.name}@{sym.file_path}",
+                "name": sym.name,
+                "kind": sym.kind,
+                "file": sym.file_path,
+                "lines": [int(sym.line_start or 0), int(sym.line_end or 0)],
+                "signature": (sym.signature or "").strip(),
+                "refs": -neg_refs,
+                "match": {0: "exact", 1: "prefix", 2: "qualified-suffix", 3: "substring"}[rank],
+            }
+            for rank, neg_refs, _key, sym in scored[:limit]
+        ]
+        provenance = "static-graph"
+        if not matches:
+            try:
+                from tokensafe.fts_index import CodeFTSIndex
+                fts_rows = CodeFTSIndex(ws).search(q, limit=limit) or []
+                matches = [
+                    {
+                        "resourceId": f"text:{row.get('file')}:{row.get('line')}",
+                        "name": str(row.get("content", ""))[:120],
+                        "kind": "text",
+                        "file": row.get("file"),
+                        "lines": [int(row.get("line") or 0), int(row.get("line") or 0)],
+                        "signature": "",
+                        "refs": 0,
+                        "match": "fts-content",
+                    }
+                    for row in fts_rows
+                ]
+                provenance = "fts-content-index"
+            except Exception:
+                matches = []
+        matches = matches[: cls._INDEX_MATCH_CAP]
+        return {
+            "workspace": ws,
+            "query": q,
+            "matches": matches,
+            "totalMatches": len(scored) if provenance == "static-graph" else len(matches),
+            "truncated": (len(scored) if provenance == "static-graph" else len(matches)) > len(matches),
+            "provenance": provenance,
+            "evidence": {"provenance": "static", "confidence": "confirmed", "sourceAdapter": "tokensafe-graph-engine"},
+        }
+
+    # 8. Tool: oumv preview — dry-run diff before commit (spec `oumv/previewEdit`)
+    @classmethod
+    @_tracks_request
+    def preview(cls, path: str, symbol: Optional[str] = None, replacement: Optional[str] = None,
+                expected_version: Optional[str] = None, batch: Optional[List[dict]] = None,
+                runtime: str = "auto", workspace_dir: Optional[str] = None) -> Any:
+        """Dry-run an edit: returns the would-be result WITHOUT writing anything.
+
+        Delegates to a live runtime implementing `oumv/previewEdit` when one is
+        connected. Without a live runtime, only the honest subset is served
+        offline: a whole-file replacement preview (real unified diff against the
+        current bytes + syntax check). Symbol-level offline preview is refused
+        instead of guessing a diff the runtime never computed.
+        """
+        ws = workspace_dir or get_active_workspace() or os.getcwd()
+        # A preview of an edit to the policy file is refused like the edit itself;
+        # `permissions.preview=false` (either policy file) turns previews off.
+        batch_paths = [str(item.get("path") or item.get("filePath") or "")
+                       for item in (batch or []) if isinstance(item, dict)]
+        cls._enforce_write_policy(ws, "preview", [path, *batch_paths])
+        # Same wire shape as mutate (spec §4.3): an explicit mode, no deprecated
+        # aliases and no null fields, so a symbol preview cannot degrade into a
+        # whole-file diff.
+        params: Dict[str, Any] = {"path": path, "mode": "symbol" if symbol else "replace"}
+        if symbol:
+            params["symbol"] = symbol
+        if replacement is not None:
+            params["replacement"] = replacement
+        if expected_version:
+            params["expectedVersion"] = expected_version
+        if batch:
+            params["edits"] = batch
+        try:
+            url = cls._resolve_client_url(runtime=runtime, target=path, workspace_dir=workspace_dir)
+            res = cls._rpc_call(url, "oumv/previewEdit", params)
+            if isinstance(res, dict):
+                res.setdefault("mode", "LIVE_RUNTIME_PREVIEW")
+            return res
+        except OUMVRpcError as e:
+            if e.transport == "refused":
+                cls._forget_endpoint(url)
+                return cls.preview(path, symbol=symbol, replacement=replacement,
+                                   expected_version=expected_version, batch=batch,
+                                   runtime=runtime, workspace_dir=workspace_dir)
+            if not _is_method_missing(e):
+                raise  # explicit protocol rejection (conflict/syntax/permission) — obey it
+            raise OUMVUnsupportedMethodError(str(e), code=e.code)
+        except RuntimeError as e:
+            if not any(hint in str(e).lower() for hint in _UNSUPPORTED_HINTS):
+                offline = {
+                    "mode": "OFFLINE_FULL_FILE_PREVIEW",
+                    "path": path,
+                    "workspace": ws,
+                    "requiresRuntime": True,
+                    "hint": (
+                        "mutate.preview needs a live OUMV runtime implementing oumv/previewEdit "
+                        "(wire 1.6.0+). Only whole-file replacement previews work offline."
+                    ),
+                }
+                if symbol:
+                    offline["error"] = "UNSUPPORTED_OFFLINE"
+                    offline["detail"] = "symbol-level preview needs the runtime's AST; nothing was computed or written"
+                    return offline
+                if replacement is None:
+                    offline["error"] = "VALIDATION_FAILED"
+                    offline["detail"] = "offline preview requires 'replacement' (whole-file content)"
+                    return offline
+                abs_path = os.path.normpath(os.path.join(ws, path))
+                if not is_within(ws, abs_path):
+                    return {"mode": "OFFLINE_FULL_FILE_PREVIEW", "error": "SECURITY_VIOLATION", "detail": f"Path traversal blocked: {path}"}
+                current = ""
+                if os.path.isfile(abs_path):
+                    with open(abs_path, "r", encoding="utf-8", errors="replace") as f:
+                        current = f.read()
+                import difflib
+                diff_lines = list(difflib.unified_diff(
+                    current.splitlines(keepends=True),
+                    (replacement or "").splitlines(keepends=True),
+                    fromfile=f"a/{path}", tofile=f"b/{path}",
+                ))
+                offline["diff"] = "".join(diff_lines)
+                offline["unchanged"] = current == (replacement or "")
+                offline["currentVersion"] = cls._hash_version(abs_path)
+                from tokensafe.syntax_guard import check_syntax
+                offline["syntaxCheck"] = check_syntax(abs_path, replacement)
+                return offline
+            raise
+
+    # 9. Tool: oumv build — run the runtime's build/test command (spec §14.3)
+    @classmethod
+    @_tracks_request
+    def build(cls, command: Optional[str] = None, target: Optional[str] = None,
+              timeout_ms: Optional[int] = None, runtime: str = "auto", workspace_dir: Optional[str] = None) -> Any:
+        """Proxies `oumv/build` to a live runtime; no fabricated offline diagnostics.
+
+        §14.3 is an optional extension: a runtime that does not implement it
+        answers -32601, and without a live runtime the honest answer is that the
+        gateway cannot run the application's own build — not a guessed verdict.
+        """
+        cls.mark_oumv_used(workspace_dir)
+        # Build runs the application's own commands: policy applies.
+        cls._enforce_write_policy(workspace_dir, "build")
+        params: Dict[str, Any] = {}
+        if command:
+            params["command"] = command
+        if target:
+            params["target"] = target
+        if timeout_ms:
+            params["timeoutMs"] = int(timeout_ms)
+        try:
+            url = cls._resolve_client_url(runtime=runtime, target=target, workspace_dir=workspace_dir)
+            # The caller's budget plus a margin for the runtime to report; a fixed
+            # 3 s cut every real build and reported it as "runtime unreachable".
+            http_timeout = (
+                min(int(timeout_ms) / 1000.0 + 5.0, _RPC_MAX_TIMEOUT) if timeout_ms else None
+            )
+            res = cls._rpc_call(url, "oumv/build", params, timeout=http_timeout)
+            if isinstance(res, dict) and "evidence" not in res:
+                res["evidence"] = {"provenance": "runtime", "confidence": "confirmed", "sourceAdapter": "live-devserver"}
+            return res
+        except OUMVRpcError as e:
+            if not _is_method_missing(e):
+                raise
+            raise OUMVUnsupportedMethodError(str(e), code=e.code)
+        except RuntimeError as e:
+            # A plain RuntimeError here means no runtime is reachable: the honest
+            # answer is a skip with a reason, never a fabricated verdict.
+            if any(hint in str(e).lower() for hint in _UNSUPPORTED_HINTS):
+                raise
+            return {
+                "status": "skipped",
+                "command": command or "none",
+                "diagnostics": [],
+                "skipReason": (
+                    "oumv/build needs a live OUMV runtime implementing §14.3; "
+                    "no DevServer is reachable in this workspace"
+                ),
+                "requiresRuntime": True,
+                "hint": "start 'tokensafe dev' (or the app's OUMV adapter) and retry; or run the build/test command yourself",
+            }
+
+    # 10. Tool: oumv cancel — cooperative cancellation by requestId (spec §3)
+    @classmethod
+    def cancel(cls, request_id: Optional[str] = None, target: Optional[str] = None,
+               runtime: str = "auto", workspace_dir: Optional[str] = None) -> Any:
+        """Proxies `oumv/cancel`.
+
+        Cancellation is cooperative and best-effort: the runtime answers
+        `{"cancelled": bool}` — a request that already finished is not an error.
+        There is no offline fallback, because a cancellation no runtime received
+        is not a cancellation.
+        """
+        cls.mark_oumv_used(workspace_dir)
+        request_id = (request_id or "").strip()
+        target = (target or "").strip()
+        if not request_id and not target:
+            raise ValueError("cancel needs requestId or target='last'")
+        url: Optional[str] = None
+        if not request_id:
+            if target.lower() != "last":
+                raise ValueError("cancel target must be 'last' (or pass requestId)")
+            found = cls.last_inflight(workspace_dir)
+            if not found:
+                return {
+                    "cancelled": False,
+                    "requestId": None,
+                    "reason": "no OUMV request is in flight for this workspace",
+                }
+            request_id, url = found
+        else:
+            url = cls._inflight_url(workspace_dir, request_id)
+        params: Dict[str, Any] = {"requestId": request_id}
+        if not url:
+            url = cls._resolve_client_url(runtime=runtime, workspace_dir=workspace_dir)
+        try:
+            res = cls._rpc_call(url, "oumv/cancel", params)
+        except OUMVRpcError as e:
+            if not _is_method_missing(e):
+                raise
+            raise OUMVUnsupportedMethodError(str(e), code=e.code)
+        if isinstance(res, dict):
+            res.setdefault("requestId", request_id)
+            if "evidence" not in res:
+                res["evidence"] = {"provenance": "runtime", "confidence": "confirmed", "sourceAdapter": "live-devserver"}
+        return res
+
+    @classmethod
+    def cancel_inflight(cls, request_id: str) -> Optional[Any]:
+        """Forwards `oumv/cancel` for `request_id` if it is in flight in any workspace.
+
+        Used by the MCP transport when the client sends `notifications/cancelled`
+        (or a call times out): the transport knows the requestId it assigned, not
+        the workspace key. Returns the runtime's answer, or None when nothing with
+        that id is in flight (the call never reached a runtime). Never raises.
+        """
+        rid = str(request_id or "").strip()
+        if not rid:
+            return None
+        with _INFLIGHT_LOCK:
+            url = next((per_ws[rid]["url"] for per_ws in _INFLIGHT.values() if rid in per_ws), None)
+        if not url:
+            return None
+        try:
+            return cls._rpc_call(url, "oumv/cancel", {"requestId": rid})
+        except Exception:
+            return None
+
+    @classmethod
+    def inflight(cls, workspace_dir: Optional[str] = None) -> List[Dict[str, Any]]:
+        """In-flight requests of this workspace, oldest first (snapshot)."""
+        key = cls._ws_key(workspace_dir)
+        with _INFLIGHT_LOCK:
+            return [
+                {"requestId": rid, "url": e["url"], "method": e["method"], "startedAt": e["startedAt"]}
+                for rid, e in _INFLIGHT.get(key, {}).items()
+            ]
+
+    @classmethod
+    def last_inflight(cls, workspace_dir: Optional[str] = None) -> Optional[Tuple[str, str]]:
+        """(requestId, url) of the most recent in-flight request, or None."""
+        items = cls.inflight(workspace_dir)
+        if not items:
+            return None
+        return items[-1]["requestId"], items[-1]["url"]
+
+    @classmethod
+    def _inflight_url(cls, workspace_dir: Optional[str], request_id: str) -> Optional[str]:
+        with _INFLIGHT_LOCK:
+            entry = _INFLIGHT.get(cls._ws_key(workspace_dir), {}).get(request_id)
+            return entry["url"] if entry else None
+
+    @staticmethod
+    def _hash_version(abs_path: str) -> Optional[str]:
+        import hashlib as _hashlib
+        if not os.path.isfile(abs_path):
+            return None
+        with open(abs_path, "rb") as f:
+            return "sha256:" + _hashlib.sha256(f.read()).hexdigest()

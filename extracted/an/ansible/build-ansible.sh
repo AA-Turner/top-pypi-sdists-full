@@ -5,7 +5,7 @@
 
 set -e
 
-VERSION="15.0.0"
+VERSION="15.1.0"
 MAJOR="15"
 
 # For idempotency, remove build data or built output first

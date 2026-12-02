@@ -67,7 +67,9 @@ class RobotsTxtFile:
             else:
                 body = await response.read()
             # `utf-8-sig` drops a leading byte order mark, which would otherwise hide the first rule line from Protego.
-            robots = Protego.parse(body.decode('utf-8-sig'))
+            # Bytes that are not UTF-8 become U+FFFD. Protego decodes the same bytes in a URL to U+FFFD too, so a rule
+            # path that holds such a byte matches the URL it is written for.
+            robots = Protego.parse(body.decode('utf-8-sig', errors='replace'))
 
         except Exception as e:
             logger.warning(f'Failed to fetch from robots.txt from "{url}" with error: "{e}"')
@@ -95,7 +97,8 @@ class RobotsTxtFile:
             user_agent: The user-agent string to check permissions for. Defaults to '*' which matches any user-agent.
         """
         check_url = URL(url)
-        if check_url.origin() != self._original_url:
+        # Compare string forms, because `URL` equality treats an explicit default port as another origin.
+        if str(check_url.origin()) != str(self._original_url):
             return True
         return bool(self._robots.can_fetch(str(check_url), user_agent))
 

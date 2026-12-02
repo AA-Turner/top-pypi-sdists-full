@@ -474,7 +474,9 @@ def test_runtime_import_cycle_is_reported_once_per_component(tmp_path):
         tmp_path,
         {
             "package.json": json.dumps({"name": "app"}),
-            "src/a.ts": "import { b } from './b';\nexport const a = () => b;\n",
+            "src/a.ts": (
+                "import { b } from './b';\nimport './b';\nexport const a = () => b;\n"
+            ),
             "src/b.ts": (
                 "import { a } from './a';\nimport { c } from './c';\n"
                 "export const b = () => [a, c];\n"
@@ -496,11 +498,69 @@ def test_runtime_import_cycle_is_reported_once_per_component(tmp_path):
     assert finding["cycle"] == ["src/a.ts", "src/b.ts"]
     assert finding["cycle_length"] == 2
     assert finding["component_files"] == ["src/a.ts", "src/b.ts", "src/c.ts"]
+    assert finding["cycle_edges"] == [
+        ["src/a.ts", "src/b.ts"],
+        ["src/b.ts", "src/a.ts"],
+        ["src/b.ts", "src/c.ts"],
+        ["src/c.ts", "src/b.ts"],
+    ]
+    assert [
+        (_relative(tmp_path, site["file"]), site["start_line"], site["end_line"])
+        for site in finding["related_locations"]
+    ] == [
+        ("src/a.ts", 1, 1),
+        ("src/a.ts", 2, 2),
+        ("src/b.ts", 1, 1),
+        ("src/b.ts", 2, 2),
+        ("src/c.ts", 1, 1),
+    ]
     assert finding["message"] == (
         "Circular dependency: src/a.ts → src/b.ts → src/a.ts"
     )
     assert _relative(tmp_path, finding["file"]) == "src/a.ts"
     assert finding["line"] == 1
+
+
+@pytest.mark.parametrize(
+    ("specifier", "cyclic_suffix", "expected"),
+    [
+        ("$lib/runtime.js", "js", [["src/lib/runtime.js", "src/routes/+page.js"]]),
+        ("../lib/runtime.js", "ts", []),
+    ],
+)
+def test_sveltekit_cycles_follow_the_proved_runtime_file(
+    tmp_path, specifier, cyclic_suffix, expected
+):
+    providers = {suffix: "export const helper = () => 1;" for suffix in ("js", "ts")}
+    providers[cyclic_suffix] = (
+        "import { load } from '../routes/+page.js';\n"
+        "export const helper = () => typeof load;\n"
+    )
+    result = _scan(
+        tmp_path,
+        {
+            "package.json": json.dumps(
+                {
+                    "name": "app",
+                    "private": True,
+                    "type": "module",
+                    "devDependencies": {"@sveltejs/kit": "^2.55.0"},
+                }
+            ),
+            "svelte.config.js": "export default { kit: {} };\n",
+            "vite.config.js": (
+                "import { sveltekit } from '@sveltejs/kit/vite';\n"
+                "export default { plugins: [sveltekit()] };\n"
+            ),
+            "src/routes/+page.js": (
+                f"import {{ helper }} from '{specifier}';\n"
+                "export const load = () => ({ value: typeof helper });\n"
+            ),
+            **{f"src/lib/runtime.{suffix}": text for suffix, text in providers.items()},
+        },
+        quality=False,
+    )
+    assert _cycles(result) == expected
 
 
 def test_reexport_require_and_component_cycles_are_reported(tmp_path):

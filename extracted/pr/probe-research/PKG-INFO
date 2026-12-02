@@ -1,7 +1,7 @@
 Metadata-Version: 2.5
 Name: probe-research
-Version: 0.689.0
-Summary: Probe: experiment tracking for ML teams and their coding agents (SDK, CLI, read-only MCP).
+Version: 0.716.0
+Summary: Probe: experiment tracking for ML teams and their coding agents (SDK, CLI, hosted read-only MCP server).
 Project-URL: Homepage, https://www.useprobe.ai
 Project-URL: Documentation, https://docs.prbe.ai
 Project-URL: Repository, https://github.com/prbe-ai/probe
@@ -25,6 +25,7 @@ Requires-Dist: nvidia-ml-py>=12.535
 Requires-Dist: pathspec>=1.0
 Requires-Dist: psutil>=5.9
 Requires-Dist: pydantic>=2.9
+Requires-Dist: pyyaml>=6.0
 Requires-Dist: questionary<3,>=2.0
 Requires-Dist: tiktoken<0.14,>=0.8
 Requires-Dist: tomli>=1.1; python_version < '3.11'
@@ -35,7 +36,7 @@ Requires-Dist: anyio>=4.5; extra == 'all'
 Requires-Dist: cryptography>=3.4; extra == 'all'
 Requires-Dist: mcp<2,>=1.30; extra == 'all'
 Requires-Dist: pillow>=10.3; extra == 'all'
-Requires-Dist: probe-research-cli==0.689.0; extra == 'all'
+Requires-Dist: probe-research-cli==0.716.0; extra == 'all'
 Requires-Dist: questionary<3,>=2.0; extra == 'all'
 Requires-Dist: tiktoken<0.14,>=0.8; extra == 'all'
 Requires-Dist: tomlkit>=0.12; extra == 'all'
@@ -44,13 +45,13 @@ Requires-Dist: zstandard>=0.23; extra == 'all'
 Provides-Extra: cli
 Requires-Dist: cryptography>=3.4; extra == 'cli'
 Requires-Dist: pillow>=10.3; extra == 'cli'
-Requires-Dist: probe-research-cli==0.689.0; extra == 'cli'
+Requires-Dist: probe-research-cli==0.716.0; extra == 'cli'
 Requires-Dist: questionary<3,>=2.0; extra == 'cli'
 Requires-Dist: tomlkit>=0.12; extra == 'cli'
 Requires-Dist: typer<0.29,>=0.12; extra == 'cli'
 Requires-Dist: zstandard>=0.23; extra == 'cli'
 Provides-Extra: daemon
-Requires-Dist: probe-research-cli==0.689.0; extra == 'daemon'
+Requires-Dist: probe-research-cli==0.716.0; extra == 'daemon'
 Requires-Dist: pydantic-ai-harness[skills]==0.59.0; extra == 'daemon'
 Requires-Dist: pydantic-ai-skills==2.0.0; extra == 'daemon'
 Requires-Dist: pydantic-ai-slim[mcp,openai]==2.59.0; extra == 'daemon'
@@ -75,7 +76,7 @@ Requires-Dist: safetensors>=0.4; extra == 'dev'
 Requires-Dist: zstandard>=0.23; extra == 'dev'
 Provides-Extra: harbor
 Requires-Dist: harbor<0.26,>=0.20; (python_version >= '3.12') and extra == 'harbor'
-Requires-Dist: probe-research-cli==0.689.0; extra == 'harbor'
+Requires-Dist: probe-research-cli==0.716.0; extra == 'harbor'
 Provides-Extra: huggingface
 Requires-Dist: transformers[torch]>=4.46; extra == 'huggingface'
 Provides-Extra: lightning
@@ -444,10 +445,10 @@ arrays. The train ranks add what they trained on, Miles' normalized reward and
 their own per-token arrays, and commit each step. Weight versions, saved
 iterations and, with `--use-miles-dashboard`, the compute timeline (phases, SGLang
 engine series, engine topology) are recorded too. Read them with
-`probe samples ...`. Extra per-sample numbers: `sample.metadata["probe_metrics"]`,
+`probe episodes ...`. Extra per-sample numbers: `sample.metadata["probe_metrics"]`,
 or `--probe-sample-metrics '{"agent/turns": "metadata.agent_metrics.turns"}'`
 (current Miles) / `args.probe_sample_metrics` (the fork);
-`--probe-reward-max` sets the reward a sample passes at (default 1.0). The old
+`--probe-reward-max` sets the reward a sample passes at. The old
 names `per_sample_rollout_log` / `make_per_sample_rollout_log` now write samples.
 
 The shared metric queue jobs wrote before W16 is retired: CLI 0.469.0 still drains one
@@ -836,12 +837,11 @@ or UUID returned by browse/search; `team-note` addresses the shared team documen
 
 | Kind | Views |
 |---|---|
-| run | `card` · `record` · `notes` · `summary` · `trajectory` · `trials` · `metrics` · `artifacts` · `reproduce` · `handoff` · `lineage` · `events` · `code` · `views` · `diff` · `sessions` |
+| run | `card` · `record` · `notes` · `summary` · `trajectory` · `metrics` · `artifacts` · `reproduce` · `handoff` · `lineage` · `events` · `code` · `views` · `diff` · `sessions` |
 | experiment | `card` · `record` · `notes` · `summary` · `artifacts` · `lineage` · `groups` · `versions` · `reproduce` · `code` · `inherited` (a fork's source run files; its runs with `view_options={"runs": true}`) |
 | artifact | `card` · `record` · `versions` · `sessions` |
 | project | `card` · `record` · `artifacts` · `notes` · `summary` · `code` · `papers` · `readme` |
 | group | `card` · `record` |
-| trial | `card` · `record` · `trajectory` |
 | session | `card` · `record` · `transcript` |
 | team note | `card` · `record` |
 | sub-note (`sub_note:<uuid>`) | `card` — the whole document |
@@ -850,8 +850,9 @@ or UUID returned by browse/search; `team-note` addresses the shared team documen
 | checkpoint (`checkpoint:<uuid>`, `checkpoint:<run ref>@best[:<callback>]\|latest\|step<N>`) | `card` · `record` · `versions` (the run's other saves) · `lineage` |
 | source (`source:<uuid>`, `source:<canonical_key>[@<revision>]`) | `card` · `record` · `lineage` |
 
-A run's `diff` is one trial's sandbox filesystem diff (`view_options.trial`, optionally
-`path_prefix`); `sessions` names the captured coding sessions behind a run or file.
+A run's `diff` is one rollout's sandbox filesystem diff: `view_options.trial` names the
+attempt its sandbox-state bundle was captured under (Harbor's trial name), optionally
+`path_prefix`; `sessions` names the captured coding sessions behind a run or file.
 
 On a dataset, checkpoint or source, `lineage` is the provenance walk (`GET /v1/provenance`):
 typed nodes, sources included, and edges with roles and provenance, rooted at the resolved

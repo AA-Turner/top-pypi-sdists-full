@@ -1,0 +1,100 @@
+"""Typed use of the public API, which `mypy --strict` checks in test_stubs.py."""
+
+from typing import assert_type
+from io import BytesIO
+from pathlib import Path
+
+from covalence import (
+    Blob, BlobFact, Cas, Cid, Codec, DigestAccumulator, DigestResult, Error,
+    Fact, Hash, IntegrityError, Kv, Value, digest_fileobj,
+)
+from covalence import config
+
+
+def use_config(path: Path) -> None:
+    assert_type(config.config_dir("example"), Path)
+    assert_type(config.cache_dir("example", override_dir=path), Path)
+    assert_type(config.data_dir("example"), Path)
+    assert_type(config.state_dir("example"), Path)
+    assert_type(config.runtime_dir("example"), Path)
+    assert_type(config.parse("enabled = true")["enabled"] == True, bool)
+    for value in config.read(path).values():
+        if isinstance(value, str):
+            assert_type(value, str)
+    for value in config.read_required(str(path)).values():
+        if isinstance(value, int):
+            assert_type(value, int)
+
+
+def use_cids() -> None:
+    cid = Cid.of(b"hello", hash="sha2-256", codec=Codec("raw"))
+    assert_type(cid, Cid)
+    assert_type(Cid(str(cid)), Cid)
+    assert_type(Cid(bytes(cid)), Cid)
+    assert_type(cid.codec.name, str | None)
+    assert_type(cid.hash, Hash)
+    assert_type(cid.digest, bytes)
+    assert_type(Hash.from_code(0x12).code, int)
+
+
+def use_values(cid: Cid) -> None:
+    value = Value({"name": "a", "link": cid, "items": [1, b"x", None]})
+    assert_type(value.kind == "map", bool)
+    assert_type(Value.decode(value.encode()), Value)
+    assert_type(value.links(), list[Cid])
+    native = value.to_native()
+    if isinstance(native, dict) and isinstance(native["link"], Cid):
+        assert_type(native["link"], Cid)
+
+
+def use_digests() -> None:
+    digest = DigestAccumulator("both", max_len=6)
+    digest.update(b"abc")
+    digest.update(bytearray(b"def"))
+    finished = digest.finish()
+    assert_type(finished, DigestResult)
+    assert_type(finished == finished, bool)
+    assert_type(hash(finished), int)
+    result = digest_fileobj(BytesIO(b"abc"), algorithms="blake3", max_len=3)
+    assert_type(result.len, int)
+    assert_type(result.sha256, bytes | None)
+    assert_type(result.blake3, bytes | None)
+    assert_type(result.raw_blake3, Cid | None)
+
+
+def use_stores(path: str) -> None:
+    cas = Cas.kv(Kv.memory(), prefix="blobs/")
+    compressed = Cas.kv(Kv.memory(), compression="zstd", level=3)
+    assert_type(compressed, Cas)
+    assert_type(compressed.put(b"data"), Cid)
+    assert_type(Cas.kv(Kv.memory(), compression="identity"), Cas)
+    assert_type(Cas.kv(Kv.memory(), compression="deflate", level=0), Cas)
+    assert_type(Cas.kv(Kv.memory(), compression="gzip"), Cas)
+    assert_type(Cas.kv(Kv.memory(), compression="br"), Cas)
+    cid = cas.put(bytearray(b"data"))
+    assert_type(cas.get(cid), bytes | None)
+    assert_type(cas.get_range(cid, 0, 2), bytes | None)
+    assert_type(cas.missing([cid]), list[Cid])
+    assert_type(Cas.sqlite(path).put_value([1, 2]), Cid)
+    fact = cas.get_fact(cid)
+    if fact is not None:
+        assert_type(fact.value(), Value)
+        checked: Fact = fact
+        assert_type(checked.cid, Cid)
+
+
+def use_blobs() -> None:
+    blob = Blob(b"hello").slice(1, 3)
+    assert_type(blob, Blob)
+    assert_type(blob.read_all(), bytes)
+    assert_type(blob.fact(Cid.of(b"ell")), BlobFact | None)
+
+
+def handle_errors(cas: Cas, cid: Cid) -> bytes | None:
+    try:
+        return cas.get(cid)
+    except IntegrityError as error:
+        assert_type(error, IntegrityError)
+        raise ValueError("corrupt") from error
+    except Error:
+        return None

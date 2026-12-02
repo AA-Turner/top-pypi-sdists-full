@@ -804,6 +804,9 @@ def parse_grouped_window(f: Feature) -> WindowConfigResolved:
 
     parsed_filters = clean_filters(joined_class, filters)
 
+    if isinstance(f.window_materialization, dict) and "visibility_feature" in f.window_materialization:
+        raise ChalkParseError(f"'{f.fqn}': group_by_windowed does not support visibility_feature")
+
     if isinstance(f.window_materialization, dict) and f.window_materialization.get("cached_values_only", False):
         raise ChalkParseError(
             f"The feature '{f.fqn}' sets `cached_values_only`, which applies only to windowed scalar "
@@ -1838,7 +1841,33 @@ def parse_windowed_materialization(f: Feature) -> WindowConfigResolved | None:
         bucket_start = bucket_start.replace(tzinfo=timezone.utc)
     bucket_start = bucket_start.astimezone(tz=timezone.utc)
 
+    visibility_feature = None
+    if isinstance(f.window_materialization, dict) and "visibility_feature" in f.window_materialization:
+        reference = f.window_materialization["visibility_feature"]
+        try:
+            visibility_feature = unwrap_feature(reference)
+        except (TypeError, ValueError) as e:
+            raise ChalkParseError(f"'{f.fqn}': cannot resolve visibility_feature '{reference}'") from e
+        if (
+            visibility_feature.path
+            or visibility_feature.namespace != joined_class.namespace
+            or not (visibility_feature.is_scalar or visibility_feature.is_feature_time)
+            or not pa.types.is_timestamp(visibility_feature.converter.pyarrow_dtype)
+        ):
+            raise ChalkParseError(
+                f"'{f.fqn}': visibility_feature must name a timestamp on '{joined_class.namespace}', got '{reference}'"
+            )
+        if not any(
+            (flt.operation == "<=" and flt.rhs is Now and flt.lhs is visibility_feature)
+            or (flt.operation == ">=" and flt.lhs is Now and flt.rhs is visibility_feature)
+            for flt in parsed_filters
+        ):
+            raise ChalkParseError(
+                f"'{f.fqn}': expected the visibility predicate '_.{visibility_feature.attribute_name} <= _.chalk_now'"
+            )
+
     return WindowConfigResolved(
+        visibility_feature=visibility_feature,
         namespace=joined_class.namespace,
         group_by=group_by_features,
         bucket_duration_seconds=int(bucket_duration.total_seconds()),

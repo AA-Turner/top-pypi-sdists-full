@@ -1,0 +1,157 @@
+id: marker-size-diameter
+language: python
+severity: error
+message: plotly reads $SIZE as the diameter of each marker, so the area grows with the square of the value. Markers of size 10 and 20 were drawn with areas of 78.5 and 314.2 square pixels, which is a Lie Factor of 3 in Tufte's terms. Add sizemode="area" and sizeref=2 * max(size) / largest_diameter ** 2 to the marker.
+rule:
+  kind: call
+  all:
+    - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(Scatter|Scatter3d|Scattercarpet|Scattergeo|Scattergl|Scattermap|Scatterpolar|Scatterpolargl|Scattersmith|Scatterternary|Splom)$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+    - has:
+        field: arguments
+        has:
+          kind: keyword_argument
+          all:
+            - has: { field: name, regex: '^marker$' }
+            - has:
+                field: value
+                any:
+                  - kind: call
+                    all:
+                      - has: { field: function, regex: '^dict$' }
+                      - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(size)$' } }, { has: { field: value, pattern: $SIZE, matches: data-values } }] } }
+                  - kind: dictionary
+                    has: { kind: pair, all: [{ has: { field: key, regex: '^["'']size["'']$' } }, { has: { field: value, pattern: $SIZE, matches: data-values } }] }
+                  - kind: call
+                    all:
+                      - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^Marker$' } }, { has: { field: object, kind: attribute, has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } } }] }
+                      - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(size)$' } }, { has: { field: value, pattern: $SIZE, matches: data-values } }] } }
+    - not: { has: { field: arguments, has: { kind: dictionary_splat } } }
+    - not:
+        inside:
+          stopBy: end
+          kind: module
+          has:
+            stopBy: end
+            any: [{ kind: identifier }, { kind: string }]
+            regex: 'sizemode'
+            not:
+              any:
+                - inside: { kind: keyword_argument, field: name, has: { field: value, kind: string, regex: '^[rbuRBU]*["'']diameter["'']$' } }
+                - inside: { kind: pair, field: key, has: { field: value, kind: string, regex: '^[rbuRBU]*["'']diameter["'']$' } }
+utils:
+  data-values:
+    all:
+      - any: [{ matches: column }, { has: { stopBy: end, matches: column } }]
+      - not: { any: [{ kind: list }, { kind: list_comprehension }, { kind: tuple }, { kind: dictionary }] }
+      - not: { has: { stopBy: end, any: [{ kind: conditional_expression }, { kind: attribute, has: { field: attribute, regex: '^(where|select|map|apply)$' } }] } }
+      - not: { any: [{ matches: rescaled }, { has: { stopBy: end, matches: rescaled } }] }
+      - not: { any: [{ matches: size-column }, { has: { stopBy: end, matches: size-column } }] }
+  size-column:
+    any:
+      - { kind: subscript, has: { field: subscript, kind: string, regex: '(?i)^[rbu]*["''](size|sizes|marker_?size|bubble_?size|point_?size|dot_?size|scaled_?size|size_?scaled|size_?px)["'']$' } }
+      - { kind: attribute, has: { field: attribute, regex: '(?i)^(size|sizes|marker_?size|bubble_?size|point_?size|dot_?size|scaled_?size|size_?scaled|size_?px)$' } }
+  rescaled:
+    any:
+      - { kind: binary_operator, has: { field: operator, regex: '^\*\*$' } }
+      - { kind: call, has: { field: function, regex: '(^|\.)(sqrt|cbrt|power|float_power|pow|log|log2|log10|log1p)$' } }
+  column:
+    any:
+      - kind: subscript
+        all:
+          - has: { field: subscript, kind: string }
+          - has: { stopBy: end, matches: source }
+      - kind: attribute
+        all:
+          - has: { field: object, matches: source }
+          - has: { field: attribute, not: { regex: '^(T|array|at|attrs|axes|columns|dtype|dtypes|empty|flags|hasnans|iat|iloc|index|is_monotonic_decreasing|is_monotonic_increasing|is_unique|loc|name|nbytes|ndim|shape|size|style|values)$' } }
+          - not: { inside: { kind: call, field: function } }
+  source:
+    kind: identifier
+    pattern: $D
+    inside:
+      stopBy: end
+      kind: call
+      has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(x|y|z|lon|lat|r|theta|a|b|c|real|imag|locations)$' } }, { has: { field: value, any: [{ pattern: $D }, { has: { stopBy: end, kind: identifier, pattern: $D } }] } }] } }
+---
+id: marker-size-diameter
+language: python
+severity: error
+message: plotly reads $SIZE as the diameter of each marker, so the area grows with the square of the value. Markers of size 10 and 20 were drawn with areas of 78.5 and 314.2 square pixels, which is a Lie Factor of 3 in Tufte's terms. Add sizemode="area" and sizeref=2 * max(size) / largest_diameter ** 2 to the marker.
+rule:
+  kind: call
+  all:
+    - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(Scatter|Scatter3d|Scattercarpet|Scattergeo|Scattergl|Scattermap|Scatterpolar|Scatterpolargl|Scattersmith|Scatterternary|Splom)$' } }, { has: { field: object, matches: { go: { ALIAS: { pattern: $GO } } } } }] }
+    - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(marker_size)$' } }, { has: { field: value, pattern: $SIZE, matches: data-values } }] } }
+    - not: { has: { field: arguments, has: { kind: dictionary_splat } } }
+    - not:
+        inside:
+          stopBy: end
+          kind: module
+          has:
+            stopBy: end
+            any: [{ kind: identifier }, { kind: string }]
+            regex: 'sizemode'
+            not:
+              any:
+                - inside: { kind: keyword_argument, field: name, has: { field: value, kind: string, regex: '^[rbuRBU]*["'']diameter["'']$' } }
+                - inside: { kind: pair, field: key, has: { field: value, kind: string, regex: '^[rbuRBU]*["'']diameter["'']$' } }
+utils:
+  data-values:
+    all:
+      - any: [{ matches: column }, { has: { stopBy: end, matches: column } }]
+      - not: { any: [{ kind: list }, { kind: list_comprehension }, { kind: tuple }, { kind: dictionary }] }
+      - not: { has: { stopBy: end, any: [{ kind: conditional_expression }, { kind: attribute, has: { field: attribute, regex: '^(where|select|map|apply)$' } }] } }
+      - not: { any: [{ matches: rescaled }, { has: { stopBy: end, matches: rescaled } }] }
+      - not: { any: [{ matches: size-column }, { has: { stopBy: end, matches: size-column } }] }
+  size-column:
+    any:
+      - { kind: subscript, has: { field: subscript, kind: string, regex: '(?i)^[rbu]*["''](size|sizes|marker_?size|bubble_?size|point_?size|dot_?size|scaled_?size|size_?scaled|size_?px)["'']$' } }
+      - { kind: attribute, has: { field: attribute, regex: '(?i)^(size|sizes|marker_?size|bubble_?size|point_?size|dot_?size|scaled_?size|size_?scaled|size_?px)$' } }
+  rescaled:
+    any:
+      - { kind: binary_operator, has: { field: operator, regex: '^\*\*$' } }
+      - { kind: call, has: { field: function, regex: '(^|\.)(sqrt|cbrt|power|float_power|pow|log|log2|log10|log1p)$' } }
+  column:
+    any:
+      - kind: subscript
+        all:
+          - has: { field: subscript, kind: string }
+          - has: { stopBy: end, matches: source }
+      - kind: attribute
+        all:
+          - has: { field: object, matches: source }
+          - has: { field: attribute, not: { regex: '^(T|array|at|attrs|axes|columns|dtype|dtypes|empty|flags|hasnans|iat|iloc|index|is_monotonic_decreasing|is_monotonic_increasing|is_unique|loc|name|nbytes|ndim|shape|size|style|values)$' } }
+          - not: { inside: { kind: call, field: function } }
+  source:
+    kind: identifier
+    pattern: $D
+    inside:
+      stopBy: end
+      kind: call
+      has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, regex: '^(x|y|z|lon|lat|r|theta|a|b|c|real|imag|locations)$' } }, { has: { field: value, any: [{ pattern: $D }, { has: { stopBy: end, kind: identifier, pattern: $D } }] } }] } }
+---
+id: marker-size-diameter
+language: python
+severity: error
+message: sizemode="diameter" makes plotly read the size column of this px figure as the diameter of each marker, where px set the area, so the area grows with the square of the value. Markers of size 10 and 20 were drawn with areas of 78.5 and 314.2 square pixels, which is a Lie Factor of 3 in Tufte's terms. Drop the sizemode to keep the area that px set.
+rule:
+  any:
+    - { kind: keyword_argument, has: { field: name, regex: '^(marker_sizemode|sizemode)$' } }
+    - { kind: pair, has: { field: key, regex: '^["'']sizemode["'']$' } }
+  all:
+    - has: { field: value, kind: string, regex: '^[rbuRBU]*["'']diameter["'']$' }
+    - inside: { stopBy: end, kind: call, has: { field: function, kind: attribute, has: { field: attribute, regex: '^update_traces$' } } }
+    - inside:
+        stopBy: end
+        kind: module
+        has:
+          stopBy: end
+          kind: call
+          all:
+            - has: { field: function, kind: attribute, all: [{ has: { field: attribute, regex: '^(scatter|scatter_3d|scatter_geo|scatter_map|scatter_mapbox|scatter_matrix|scatter_polar|scatter_ternary)$' } }, { has: { field: object, matches: { px: { ALIAS: { pattern: $PX } } } } }] }
+            - has: { field: arguments, has: { kind: keyword_argument, has: { field: name, regex: '^size$' } } }
+fix:
+  template: ''
+  expandStart: { regex: '^,$' }
+  expandEnd: { regex: '^,$', follows: { follows: { regex: '^[({]$' } } }
+metadata: { fix: unsafe }

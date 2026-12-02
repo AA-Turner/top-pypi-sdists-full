@@ -13,6 +13,7 @@ import traceback
 from pathlib import Path
 from collections import Counter, defaultdict
 from collections.abc import Callable
+from functools import partial
 from typing import TypeVar
 
 try:
@@ -111,6 +112,10 @@ from skylos.deadcode.same_name_definitions import (
 from skylos.deadcode.django_converter_liveness import find_django_converter_classes
 
 from skylos.rules.quality.policy import analyze_repo_policy
+from skylos.rules.quality.comment_density import (
+    RULE_ID as COMMENT_DENSITY_RULE_ID,
+    repository_comment_density,
+)
 from skylos.rules.vibe_dictionary import build_vibe_dictionary
 from skylos.rules.quality.clones import (
     CloneConfig,
@@ -122,6 +127,7 @@ from skylos.rules.quality.clones import (
     without_test_only_groups,
 )
 from skylos.analysis.penalties import apply_penalties
+from skylos.analysis.progress import counted_items, start_phase
 from skylos.analysis.file_worker import process_file
 
 from skylos.scale.parallel_static import (
@@ -750,6 +756,7 @@ def _dependency_bump_findings(
 
 
 MAX_SECRET_CONFIG_BYTES = 8_000_000
+MAX_DIFF_TEST_SOURCE_BYTES = 2 * 1024 * 1024
 _GENERATED_GREP_CACHE_RELATIVE = Path(".skylos/cache/grep_results.json")
 _GIT_TRACKING_TIMEOUT_SECONDS = 5
 
@@ -788,6 +795,7 @@ ANALYZED_SOURCE_SUFFIXES = frozenset(
         *_CSHARP_SOURCE_EXTS,
         *_KOTLIN_SOURCE_EXTS,
         *_SHELL_SOURCE_EXTS,
+        ".sql",
     }
 )
 _PYTHON_SOURCE_ROOT_NAMES = {"src", "lib", "python"}
@@ -2267,6 +2275,7 @@ class Skylos:
         ".zsh": "Shell",
         ".ksh": "Shell",
         ".bats": "Shell",
+        ".sql": "SQL",
     }
 
     def _count_languages(self, files) -> dict[str, int]:
@@ -2557,6 +2566,7 @@ class Skylos:
         *,
         credit_references=True,
         reexport_context=None,
+        framework_reexport_reads=None,
     ):
         self._ts_reexport_ref_counts = {}
         self._ts_source_raw_imports = ts_raw_imports
@@ -2572,16 +2582,29 @@ class Skylos:
             credit_references=credit_references,
             reexport_context=reexport_context,
             discarded_reexport_refs=self._ts_reexport_ref_counts,
+            framework_reexport_reads=framework_reexport_reads,
         )
 
     def _demote_unconsumed_ts_exports(
-        self, files=None, exclude_folders=None, workspace_inventory=None
+        self,
+        files=None,
+        exclude_folders=None,
+        workspace_inventory=None,
+        *,
+        framework_bindings=None,
     ):
         if not hasattr(self, "ts_consumed_exports"):
             return
         from skylos.visitors.languages.typescript.analysis import (
             mark_source_data_ts_exports_consumed,
         )
+
+        if framework_bindings:
+            for defn in self.defs.values():
+                bindings = framework_bindings.get(os.path.realpath(defn.filename), ())
+                if (defn.name, defn.line) in bindings:
+                    defn.references = max(defn.references, 1)
+                    _mark_evidence_ref(defn, "framework_root")
 
         self._ts_source_read_edges = mark_source_data_ts_exports_consumed(
             self.defs,
@@ -2599,6 +2622,7 @@ class Skylos:
             browser_entry_points=getattr(self, "_browser_script_entry_files", ()),
             raw_imports=getattr(self, "_ts_source_raw_imports", {}),
             monorepo_resolver=getattr(self, "_ts_source_resolver", None),
+            framework_entry_points=getattr(self, "_ts_framework_entry_points", ()),
         )
         mark_package_api_ts_exports_consumed(
             self.defs,
@@ -2625,6 +2649,7 @@ class Skylos:
             self.ts_consumed_exports,
             lifecycle_entry_points=lifecycle_entry_points,
             bundle_entry_points=bundle_entry_points,
+            framework_bindings=framework_bindings,
         )
 
     def _collect_ts_module_requests(
@@ -2659,7 +2684,9 @@ class Skylos:
             return
         self._ts_module_requests = requests
         # One resolution per specifier and directory, shared with SKY-CIRC.
-        self._ts_module_resolver = CachedModuleResolver(resolver)
+        self._ts_module_resolver = CachedModuleResolver(
+            resolver, ts_raw_imports=ts_raw_imports
+        )
         if not enable_quality or "SKY-Q414" in project_ignore:
             return
         from skylos.visitors.languages.typescript.unresolved_imports import (
@@ -2712,6 +2739,7 @@ class Skylos:
             browser_entry_points=getattr(self, "_browser_script_entry_files", ()),
             source_read_edges=getattr(self, "_ts_source_read_edges", {}),
             evidence_roots=True,
+            framework_entry_points=getattr(self, "_ts_framework_entry_points", ()),
         )
 
     def _find_unused_ts_exports(self, files, exclude_folders, workspace_inventory=None):
@@ -2743,6 +2771,7 @@ class Skylos:
             exclude_folders=exclude_folders,
             browser_entry_points=getattr(self, "_browser_script_entry_files", ()),
             analysis_errors=analysis_errors,
+            framework_reexport_reads=getattr(self, "_ts_framework_reexport_reads", {}),
         )
         self._ts_export_surface = report["surface"]
         return report
@@ -2839,6 +2868,7 @@ class Skylos:
             getattr(self, "_project_root", None),
             getattr(self, "_analysis_scope", None),
             analysis_errors,
+            project=getattr(self, "_rust_project", None),
         )
         self._rust_reachability_report = rust_report
         for key in rust_report.unreachable_keys:
@@ -3029,7 +3059,15 @@ class Skylos:
             from skylos.deadcode.reachability import analyze_python_reachability
 
             report = analyze_python_reachability(
-                self.defs, files, self._project_root, module_names=module_names
+                self.defs,
+                files,
+                self._project_root,
+                module_names=module_names,
+                ignored_load_sites=getattr(
+                    getattr(self, "_fastapi_liveness_report", None),
+                    "registration_argument_sites",
+                    (),
+                ),
             )
             if not report.complete:
                 return
@@ -3138,7 +3176,7 @@ class Skylos:
             if reason in defn.why_unused:
                 defn.why_unused.remove(reason)
 
-    def _grep_verify(self, *, use_project_cache: bool = True):
+    def _grep_verify(self, *, use_project_cache: bool = True, progress_callback=None):
         """Post-pass: use grep strategies to rescue false-positive dead code."""
         from skylos.core.grep_cache import GrepCache
         from skylos.core.grep_verify import grep_verify_findings
@@ -3210,8 +3248,10 @@ class Skylos:
                     project_root,
                     cache=grep_cache,
                     time_budget=grep_budget,
+                    progress_callback=progress_callback,
                     **filter_kwargs,
                 )
+            start_phase(progress_callback, "applying verification results")
         finally:
             if use_project_cache:
                 grep_cache.save(grep_root)
@@ -3270,7 +3310,7 @@ class Skylos:
             logger.info(f"Grep verify: rescued {rescued} findings from dead code")
         return rescued
 
-    def _apply_dead_code_liveness(self, files):
+    def _apply_dead_code_liveness(self, files, progress_callback=None):
         try:
             from skylos.deadcode.liveness import apply_dead_code_liveness
 
@@ -3286,6 +3326,7 @@ class Skylos:
                 django_converter_classes=getattr(
                     self, "_global_django_path_converter_classes", None
                 ),
+                progress_callback=progress_callback,
             )
             self._dead_code_liveness_report = report
             if report.rescued:
@@ -3313,10 +3354,6 @@ class Skylos:
                 logger.error(traceback.format_exc())
 
     def _mark_refs(self, progress_callback=None, *, scan_root=None):
-        total_refs = len(self.refs)
-        if progress_callback:
-            progress_callback(0, total_refs or 1, Path("PHASE: mark refs"))
-
         import_to_original = {}
         file_families = {}
         family_candidates = {}
@@ -3506,13 +3543,16 @@ class Skylos:
                     matches.append(definition)
             return matches
 
-        total_refs = len(self.refs)
         tick_every = int(os.getenv("SKYLOS_MARKREFS_TICK", str(MARKREFS_TICK_DEFAULT)))
         rust_project = getattr(self, "_rust_project", None)
 
-        for i, (ref, ref_file) in enumerate(self.refs, 1):
-            if progress_callback and (i == 1 or i % tick_every == 0 or i == total_refs):
-                progress_callback(i, total_refs or 1, Path("PHASE: mark refs"))
+        for ref, ref_file in counted_items(
+            self.refs,
+            progress_callback,
+            "mark refs",
+            len(self.refs),
+            interval=max(1, tick_every),
+        ):
             ref_family = _source_family(ref_file)
 
             if ref_family == "dart" and str(ref_file) in getattr(
@@ -3842,6 +3882,7 @@ class Skylos:
                         d.references += 1
                     continue
 
+        start_phase(progress_callback, "implicit references")
         from skylos.analysis.implicit_refs import pattern_tracker as global_tracker
 
         global_tracker.apply_class_member_strings(self.defs)
@@ -4626,6 +4667,7 @@ class Skylos:
         self._sca_coverage = None
         self._supply_chain_summary = None
 
+        start_phase(progress_callback, "file discovery")
         raw_first = Path(
             path[0] if isinstance(path, (list, tuple)) else path
         ).expanduser()
@@ -4649,11 +4691,14 @@ class Skylos:
             project_root = project_root.parent
         if project_root.exists():
             project_root = _resolve_analysis_root(project_root)
-        scope_is_full_root = (
+        scans_repository_root = (
             not isinstance(path, (list, tuple))
             and not first_is_symlink
             and _first.is_dir()
             and _first.resolve(strict=False) == project_root.resolve(strict=False)
+        )
+        scope_is_full_root = (
+            scans_repository_root
             and not exclude_folders
             and changed_files is None
         )
@@ -4718,6 +4763,17 @@ class Skylos:
                     ]
                 )
             )
+        # SQL has no project-wide reference graph. Read only the SQL files for
+        # which this run requested quality or security checks.
+        if not (enable_quality or enable_danger) or changed_files is not None:
+            changed_sql = (
+                {str(Path(f).absolute()) for f in changed_files}
+                if (enable_quality or enable_danger) and changed_files is not None else set()
+            )
+            files = [
+                f for f in files
+                if f.suffix.lower() != ".sql" or str(f.absolute()) in changed_sql
+            ]
         self._generated_file_scope = None
         if skip_generated and files:
             files, self._generated_file_scope = _skip_generated_files(
@@ -4727,6 +4783,7 @@ class Skylos:
                 generated_keep_paths,
                 changed_files=changed_source_paths,
             )
+        start_phase(progress_callback, "scan preparation")
         verification_surface_root = _verification_surface_root(
             path,
             root,
@@ -4809,6 +4866,7 @@ class Skylos:
         secret_checked_files: set[str] = set()
 
         if not files:
+            start_phase(progress_callback, "configuration checks")
             if enable_danger:
                 logger.info(
                     f"No application source files in {path}; running configuration checks"
@@ -4866,13 +4924,15 @@ class Skylos:
                     diff_base = resolve_diff_base_ref(root)
                     signals = changed_files
                     if signals is None and not diff_base:
-                        detected = context.run(
+                        detected = context.run_bytes(
                             "diff", "--name-only", "--no-relative", "-z", "HEAD"
                         )
-                        if detected.returncode == 0:
+                        if detected.returncode == 0 and isinstance(
+                            detected.stdout, bytes
+                        ):
                             signals = {
-                                str(context.root / name)
-                                for name in detected.stdout.split("\0")
+                                str(context.root / os.fsdecode(name))
+                                for name in detected.stdout.split(b"\0")
                                 if name
                             }
                         elif _requires_security_control_history(context, None, ()):
@@ -5193,6 +5253,7 @@ class Skylos:
                         expected_checks=self._ai_verification_expectations,
                     )
                 )
+            start_phase(progress_callback, "building report")
             from skylos.reporting.assessment import compute_assessment
             from skylos.reporting.finding_types import (
                 annotate_finding_types,
@@ -5338,6 +5399,7 @@ class Skylos:
         effective_file_configs = {} if include_review_context else None
         configuration_coverage = {}
         ruby_security_coverage = []
+        sql_coverage = []
         swift_reflection_facts = {}
         dart_bindings = {}
         csharp_reference_context = {}
@@ -5376,6 +5438,7 @@ class Skylos:
         )
 
         try:
+            start_phase(progress_callback, "file analysis", total=len(files))
             outs = run_proc_file_parallel(
                 files,
                 modmap,
@@ -5407,7 +5470,10 @@ class Skylos:
                     )
                 )
 
-            for file, out in zip(files, outs):
+            for file, out in counted_items(
+                zip(files, outs), progress_callback, "combining file results", len(files),
+                path_of=lambda item: item[0],
+            ):
                 if isinstance(out, WorkerCrash):
                     analysis_errors.append(
                         _analysis_error_payload(
@@ -5488,6 +5554,9 @@ class Skylos:
                     empty_file_finding,
                     cfg,
                 ) = out[:12]
+                sql_file_coverage = getattr(framework_flags, "sql_coverage", None)
+                if sql_file_coverage:
+                    sql_coverage.append(sql_file_coverage)
                 if enable_danger and str(file).endswith(_RUBY_SOURCE_EXTS):
                     coverage = getattr(framework_flags, "security_coverage", None)
                     if isinstance(coverage, dict):
@@ -5668,11 +5737,18 @@ class Skylos:
                                 )
                                 src_lines = src.splitlines(True)
                             rel = str(Path(file).relative_to(root))
+                            f_ignore = per_file_ignore_lines.get(str(file), set())
+                            f_ignore_rules = per_file_ignore_rules.get(str(file), {})
                             ctx = {
                                 "relpath": rel,
                                 "lines": src_lines,
                                 "tree": None,
                                 "abs_path": str(file),
+                                # Keep original finding boundaries when the
+                                # native analyzer partitions inline ignores.
+                                "group_private_key_fragments": not (
+                                    f_ignore or f_ignore_rules
+                                ),
                             }
                             if str(file).endswith(_TS_JS_SOURCE_EXTS) or (
                                 comment_family(file) is not None
@@ -5688,10 +5764,6 @@ class Skylos:
                                     )
                             secret_checked_files.add(str(Path(file).resolve()))
                             if findings:
-                                f_ignore = per_file_ignore_lines.get(str(file), set())
-                                f_ignore_rules = per_file_ignore_rules.get(
-                                    str(file), {}
-                                )
                                 if f_ignore or f_ignore_rules:
                                     for sf in findings:
                                         if _finding_is_inline_ignored(
@@ -5720,6 +5792,7 @@ class Skylos:
                             logger.debug("Secret scan failed for file", exc_info=True)
 
             if enable_secrets and _secrets_scan_ctx is not None:
+                start_phase(progress_callback, "configuration secrets")
                 scanned = set(secret_scanned_files)
                 all_secrets.extend(
                     _scan_secret_config_candidates(
@@ -5797,6 +5870,7 @@ class Skylos:
                     }
                 )
 
+        start_phase(progress_callback, "project changes")
         git_context = GitContext.from_path(root)
         # Diff-based signals also read uncommitted work during a full scan.
         # Keep those files separate: they must not narrow the full scan's
@@ -5812,13 +5886,15 @@ class Skylos:
                 signal_base = resolve_diff_base_ref(root)
                 merge_base = _working_tree_diff_start(git_context, signal_base)
                 for revision in (merge_base or "HEAD", "--cached"):
-                    diff_result = git_context.run(
+                    diff_result = git_context.run_bytes(
                         "diff", "--name-only", "--no-relative", "-z", revision
                     )
-                    if diff_result.returncode == 0:
+                    if diff_result.returncode == 0 and isinstance(
+                        diff_result.stdout, bytes
+                    ):
                         detected_changes.update(
-                            str(git_context.root / name)
-                            for name in diff_result.stdout.split("\0")
+                            str(git_context.root / os.fsdecode(name))
+                            for name in diff_result.stdout.split(b"\0")
                             if name
                         )
                 if detected_changes:
@@ -5928,6 +6004,7 @@ class Skylos:
 
         self.pattern_trackers = pattern_trackers
 
+        start_phase(progress_callback, "framework analysis")
         _suppress_django_admin_stubs(empty_files, file_contexts, root)
 
         self._global_abc_classes = set()
@@ -5937,15 +6014,32 @@ class Skylos:
         self._global_protocol_implementers = {}
         self._global_protocol_method_names = {}
         self._global_django_path_converter_classes = find_django_converter_classes(
-            self.defs, files, root
+            self.defs, files, root, progress_callback=progress_callback
         )
+        start_phase(progress_callback, "framework analysis")
         self._global_dependency_alias_names = set()
 
         from skylos.deadcode.fastapi_evidence import reconcile_fastapi_evidence
 
         self._fastapi_liveness_report = reconcile_fastapi_evidence(
-            self.defs, file_contexts, self.refs, files, root
+            self.defs,
+            file_contexts,
+            self.refs,
+            files,
+            root,
+            closed_world=(
+                not analysis_errors and self._has_complete_python_reachability_scope()
+            ),
         )
+
+        from skylos.deadcode.web_framework_liveness import (
+            reconcile_flask_blueprint_decorators,
+        )
+
+        if not analysis_errors and self._has_complete_python_reachability_scope():
+            reconcile_flask_blueprint_decorators(
+                self.defs, file_contexts, self.refs, files, root
+            )
 
         for defs, test_flags, framework_flags, file, mod, cfg in file_contexts:
             self._global_dependency_alias_names.update(
@@ -6043,6 +6137,7 @@ class Skylos:
                 apply_penalties(self, definition, test_flags, framework_flags, cfg)
 
         if enable_danger:
+            start_phase(progress_callback, "configuration checks")
             try:
                 from skylos.rules.config import scan_config_files
 
@@ -6665,6 +6760,12 @@ class Skylos:
                             assertion_findings = detect_assertion_weakening(
                                 diff_text,
                                 cf,
+                                read_head_source=partial(
+                                    read_project_text_no_symlink,
+                                    root,
+                                    rel_cf,
+                                    max_bytes=MAX_DIFF_TEST_SOURCE_BYTES,
+                                ),
                             )
                             _extend_unsuppressed_ai_defect_findings(
                                 assertion_findings,
@@ -6744,6 +6845,15 @@ class Skylos:
         unused_dependency_analysis = None
         npm_dependency_analysis = None
         if enable_quality:
+            if (
+                scans_repository_root
+                and requested_changed_files is None
+                and not os.environ.get("SKYLOS_DIFF_BASE")
+                and COMMENT_DENSITY_RULE_ID not in project_ignore
+            ):
+                density = repository_comment_density(files, project_root)
+                if density is not None:
+                    all_quality.append(density)
             if progress_callback:
                 progress_callback(0, 1, Path("PHASE: dependency quality scan"))
             unused_dependency_analysis = {
@@ -6933,6 +7043,7 @@ class Skylos:
                 )
             )
 
+        start_phase(progress_callback, "project imports")
         from skylos.visitors.languages.typescript.resolve import MonorepoResolver
 
         monorepo_resolver = MonorepoResolver(str(self._project_root))
@@ -6985,13 +7096,37 @@ class Skylos:
                     if os.getenv("SKYLOS_DEBUG"):
                         logger.error("JS API hallucination scan failed", exc_info=True)
 
+        from skylos.deadcode.sveltekit import discover_sveltekit_entries
+        from skylos.deadcode.sveltekit_aliases import (
+            resolve_sveltekit_entry_imports,
+            sveltekit_resolver,
+        )
+
+        sveltekit = discover_sveltekit_entries(
+            project_root, files, exclude_folders=exclude_folders
+        )
+        component_root = Path(root).resolve()
+        entry_components = {
+            component
+            for component in sveltekit.components
+            if Path(component).is_relative_to(component_root)
+        }
+        self._ts_framework_entry_points = set(sveltekit.module_exports) | entry_components
+        self._ts_framework_reexport_reads = sveltekit.reexport_reads
+        framework_resolver = sveltekit_resolver(monorepo_resolver, sveltekit.lib_directories)
+
         component_import_coverage = {}
         try:
             from skylos.deadcode.component_imports import expand_component_imports
 
             component_imports, component_import_coverage = expand_component_imports(
-                Path(root), files, ts_raw_imports,
-                resolver=monorepo_resolver, exclude_folders=exclude_folders,
+                Path(root),
+                files,
+                ts_raw_imports,
+                resolver=monorepo_resolver,
+                exclude_folders=exclude_folders,
+                framework_entries=self._ts_framework_entry_points,
+                framework_resolver=framework_resolver,
             )
             for importer, entries in component_imports.items():
                 ts_raw_imports.setdefault(importer, []).extend(entries)
@@ -7002,8 +7137,13 @@ class Skylos:
             # Pages, layouts and auto-registered components are graph roots
             # (their imports are reachable), like MDX documents above.
             for component, entries in expand_framework_component_imports(
-                Path(root), files, ts_raw_imports,
-                resolver=monorepo_resolver, exclude_folders=exclude_folders,
+                Path(root),
+                files,
+                ts_raw_imports,
+                resolver=monorepo_resolver,
+                exclude_folders=exclude_folders,
+                sveltekit_explicit_packages=sveltekit.configured_packages,
+                framework_entries=entry_components,
             ).items():
                 ts_raw_imports.setdefault(component, []).extend(entries)
         except Exception as error:
@@ -7013,6 +7153,10 @@ class Skylos:
             }
             if os.getenv("SKYLOS_DEBUG"):
                 logger.error("Component import graph scan failed", exc_info=True)
+
+        resolve_sveltekit_entry_imports(
+            ts_raw_imports, self._ts_framework_entry_points, framework_resolver
+        )
 
         if component_import_coverage.get("complete") is False:
             for issue in component_import_coverage.get("issues", []):
@@ -7131,6 +7275,7 @@ class Skylos:
         # rebuilt without those consumers.
         self._ts_file_importers_of = self._ts_importers_of
         self._ts_file_wildcard_edges = self._ts_wildcard_edges
+        # Framework entries protect live consumers during pruning.
         live_ts_imports, dead_ts_modules = prune_dead_ts_import_consumers(
             ts_raw_imports,
             self.defs,
@@ -7143,6 +7288,7 @@ class Skylos:
             browser_entry_points=self._browser_script_entry_files,
             monorepo_resolver=graph_resolver,
             analysis_errors=analysis_errors,
+            framework_entry_points=self._ts_framework_entry_points,
         )
         if dead_ts_modules:
             local_import_reads = {
@@ -7170,6 +7316,7 @@ class Skylos:
             live_ts_imports,
             graph_resolver,
             reexport_context=reexport_context,
+            framework_reexport_reads=self._ts_framework_reexport_reads,
         )
         if self._ts_reexport_ref_counts:
             from skylos.visitors.languages.typescript.reexport_demand import (
@@ -7200,8 +7347,7 @@ class Skylos:
                         continue
                 _mark_evidence_ref(defn, "top_level_execution")
 
-        if progress_callback:
-            progress_callback(0, 1, Path("PHASE: mark refs"))
+        start_phase(progress_callback, "reference indexing")
         self._rust_project = None
         if any(str(file).endswith(_RUST_SOURCE_EXTS) for file in files):
             from skylos.visitors.languages.rust.project_model import build_project
@@ -7219,6 +7365,13 @@ class Skylos:
             # Cargo targets and the `mod` tree: crate identity for the
             # reference pass, then re-exports, aliases and lint levels.
             self._rust_project = build_project(root, files)
+            from skylos.visitors.languages.rust.effective_visibility import (
+                apply_effective_visibility,
+            )
+
+            apply_effective_visibility(
+                self.defs, self._rust_project, self._analysis_scope, analysis_errors
+            )
         if swift_reflection_facts:
             from skylos.visitors.languages.swift.project_reflection import (
                 apply_project_reflection,
@@ -7246,14 +7399,16 @@ class Skylos:
                 apply_project_liveness,
             )
 
-            apply_project_liveness(self.defs, self.refs, self._rust_project)
+            apply_project_liveness(
+                self.defs, self.refs, self._rust_project, exclude_folders=exclude_folders
+            )
         self._mark_reflected_module_members(set(modmap.values()))
         self._mark_call_arg_method_refs()
         mark_signature_contract_parameters(self.defs)
 
         if progress_callback:
             progress_callback(0, 1, Path("PHASE: dead-code liveness"))
-        self._apply_dead_code_liveness(files)
+        self._apply_dead_code_liveness(files, progress_callback=progress_callback)
 
         if progress_callback:
             progress_callback(0, 1, Path("PHASE: hierarchy refs"))
@@ -7285,7 +7440,10 @@ class Skylos:
         )
 
         self._demote_unconsumed_ts_exports(
-            files, exclude_folders, workspace_inventory=workspace_inventory
+            files,
+            exclude_folders,
+            workspace_inventory=workspace_inventory,
+            framework_bindings=sveltekit.export_bindings,
         )
 
         if progress_callback:
@@ -7339,7 +7497,7 @@ class Skylos:
             if progress_callback:
                 progress_callback(0, 1, Path("PHASE: grep verify"))
             grep_verify_report["rescued_count"] = self._grep_verify(
-                use_project_cache=grep_cache
+                use_project_cache=grep_cache, progress_callback=progress_callback
             )
             if grep_verify_report.get("complete") is False:
                 analysis_errors.append(
@@ -7350,6 +7508,7 @@ class Skylos:
                     )
                 )
 
+        start_phase(progress_callback, "unused files and exports")
         dead_ts_files = self._find_dead_ts_files(
             files, exclude_folders, workspace_inventory=workspace_inventory
         )
@@ -7405,7 +7564,45 @@ class Skylos:
         analysis_errors, outside_diff_warnings = _split_outside_diff_analysis_errors(
             analysis_errors, changed_files
         )
+        if (
+            enable_danger
+            and self._rust_project is not None
+            and "SKY-D216" not in project_ignore
+        ):
+            from skylos.visitors.languages.rust.project_security import (
+                sibling_http_findings,
+            )
+
+            selected = {
+                str(file)
+                for _, _, _, file, _, cfg in file_contexts
+                if str(file).endswith(".rs") and "SKY-D216" not in cfg.get("ignore", ())
+            }
+            existing = {
+                (row.get("file"), row.get("line"))
+                for row in all_dangers
+                if row.get("rule_id") == "SKY-D216"
+            }
+            _extend_unsuppressed_danger_findings(
+                (
+                    row
+                    for row in sibling_http_findings(self._rust_project, selected)
+                    if (row["file"], row["line"]) not in existing
+                ),
+                project_ignore=project_ignore,
+                per_file_ignore_lines=per_file_ignore_lines,
+                per_file_ignore_rules=per_file_ignore_rules,
+                all_dangers=all_dangers,
+                all_suppressed=all_suppressed,
+            )
         if enable_danger and all_dangers:
+            if self._rust_project is not None:
+                from skylos.visitors.languages.rust.danger import drop_non_unix_permission_reviews
+
+                all_dangers = drop_non_unix_permission_reviews(
+                    all_dangers, self._rust_project, self._analysis_scope,
+                    analysis_errors or outside_diff_warnings,
+                )
             from skylos.rules.danger.danger_fs.closed_world import (
                 drop_closed_world_helper_findings,
             )
@@ -7478,6 +7675,26 @@ class Skylos:
             self._enum_member_findings = _report_member_findings(
                 enum_findings, enum_member_coverage, "SKY-U007", **member_filter
             )
+        self._rust_variants_below_threshold = False
+        if self._rust_project is not None and "SKY-U009" not in project_ignore:
+            from skylos.deadcode.confidence import CONFIDENCE_CAPS
+            from skylos.visitors.languages.rust.unused_variants import (
+                find_unused_variants,
+            )
+
+            rust_variants = find_unused_variants(
+                self._rust_project, self._analysis_scope, analysis_errors
+            )
+            rust_coverage = {}
+            self._enum_member_findings.extend(
+                _report_member_findings(
+                    rust_variants, rust_coverage, "SKY-U009", **member_filter
+                )
+            )
+            self._rust_variants_below_threshold = (
+                thr > CONFIDENCE_CAPS["experimental_language"]
+                and rust_coverage["below_threshold_count"] > 0
+            )
         self._namespace_member_findings = []
         namespace_member_coverage = {
             "status": "not_run", "complete": False,
@@ -7492,6 +7709,7 @@ class Skylos:
                 "SKY-U008",
                 **member_filter,
             )
+        start_phase(progress_callback, "building report")
         result = self._build_result(
             files,
             thr,
@@ -7546,6 +7764,13 @@ class Skylos:
             result["analysis_summary"]["configuration_coverage"] = (
                 configuration_coverage
             )
+        if sql_coverage:
+            checked = sum(row["status"] == "checked" for row in sql_coverage)
+            result["analysis_summary"]["sql_analysis"] = {
+                "checked_files": checked,
+                "unchecked_files": len(sql_coverage) - checked,
+                "files": sorted(sql_coverage, key=lambda row: row["file"]),
+            }
         if ruby_security_coverage:
             result["analysis_summary"]["ruby_security_coverage"] = (
                 ruby_security_coverage
@@ -7690,6 +7915,7 @@ def proc_file(
     project_root=None,
     credential_source_locations=(),
     go_scan_scope=None,
+    csharp_route_facts=None,
 ) -> tuple | None:
     return process_file(
         file_or_args,
@@ -7705,6 +7931,7 @@ def proc_file(
         project_root=project_root,
         credential_source_locations=credential_source_locations,
         go_scan_scope=go_scan_scope,
+        csharp_route_facts=csharp_route_facts,
         visitor_class=Visitor,
         test_aware_visitor_class=TestAwareVisitor,
         framework_aware_visitor_class=FrameworkAwareVisitor,

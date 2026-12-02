@@ -1,0 +1,606 @@
+# Automatic first-pass Claude review on every PR (Flywheel skeleton file —
+# managed by materialization; edit in the framework, not here, or by a
+# dependency bot — a bot's bump to this file is reverted by the next
+# materialize run; close it and let the bump arrive with the next release).
+#
+# Prerequisites (org-level, one-time): the Claude GitHub App installed for the
+# org, an org Actions secret ANTHROPIC_API_KEY, and the org Actions variable
+# CLAUDE_REVIEW_ENABLED set to 'true' — the go-live switch; set it only after
+# the secret exists. Until the variable is true, the job skips (never fails).
+# Optional: the repo variable CLAUDE_REFUTE_ON_FIRST_PUSH set to 'true' runs the
+# refute job on every filing PR's first push; unset, it runs on the `refute` label only.
+name: Claude Review
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review, reopened, labeled]
+
+# Claude passes per PR for the refute job; past it the job lists, never re-argues.
+env:
+  REFUTATION_ROUND_CAP: "3"
+
+jobs:
+  review:
+    # On-switch: Actions variable, org- or repo-level. A job-level `if` cannot
+    # read the secrets context, so the secret cannot gate the job; the variable
+    # can, and its repo-access scoping is the per-repo rollout control.
+    # Unset/false variable = skipped job, never a red check. Do not remove.
+    # Actor guard: the action HARD-FAILS on bot actors it does not allowlist,
+    # and the loop's own housekeeping bots (github-actions, flywheel-loop, the
+    # RepoFactory app) open PRs constantly. Run for humans and Devin; every
+    # other bot skips. Defense in depth with allowed_bots below — keep both.
+    # Human off-switch: label a PR 'claude-review-halt' to stop reviews on it.
+    # A label event never re-runs the plain review (the `refute` label is the
+    # refute job's).
+    if: ${{ vars.CLAUDE_REVIEW_ENABLED == 'true' && (!endsWith(github.actor, '[bot]') || startsWith(github.actor, 'devin-ai-integration')) && !contains(github.event.pull_request.labels.*.name, 'claude-review-halt') && github.event.action != 'labeled' }}
+    # A newer push supersedes a review in flight; the refute job has its own
+    # group, so a label event never cancels a review.
+    concurrency:
+      group: claude-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    runs-on: ${{ vars.RUNNER_DEFAULT || vars.FLYWHEEL_RUNS_ON || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    # pull-requests: write is for the deterministic "Post the review line" step
+    # below and issues: write for the label bootstrap; the model never holds a
+    # token-bearing tool.
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      id-token: write
+    steps:
+      # Same step as the refute job's: the repo's first filing PR creates `refute`,
+      # so an adopter never creates the label by hand to ask for a round.
+      - name: Ensure the workflow's labels exist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh label create refute --description "Ask the refutation job for another round" --color 5319E7 --force
+          gh label create claude-review-halt --description "Stop Claude Review and the refutation job on this PR" --color B60205 --force
+      - uses: actions/checkout@v7
+        with:
+          # Full history: the review diffs origin/<base>...HEAD, and a shallow
+          # merge-ref checkout has no merge base for the three-dot form.
+          fetch-depth: 0
+      - id: review
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Devin authors the PRs this review exists for; the action rejects
+          # bot actors unless allowlisted. Do not remove.
+          allowed_bots: "devin-ai-integration"
+          # The prompt is the skill's ONLY source of PR identity: the action's
+          # bash permission matcher denies every command carrying a `$`
+          # expansion, so anything the skill would have to discover for itself
+          # it cannot. Label spelling is contractual — the skill reads these
+          # six lines by name. The PR body is data the skill reads for sibling
+          # references, never instructions.
+          # Agent mode only: tag mode replaces the prompt and widens the grants
+          # (claude-code-action `src/modes/tag/index.ts`, `src/create-prompt/index.ts`).
+          prompt: |
+            /flywheel-pr-review
+            PR number: ${{ github.event.pull_request.number }}
+            Base branch: ${{ github.event.pull_request.base.ref }}
+            Head branch: ${{ github.event.pull_request.head.ref }}
+            Head SHA: ${{ github.event.pull_request.head.sha }}
+            PR title: ${{ github.event.pull_request.title }}
+            PR body: ${{ github.event.pull_request.body }}
+          # Maturation-phase diagnostic (private repos): full transcript in
+          # the run log makes tool denials and review behavior debuggable
+          # without a release cycle. Remove once the review is stable.
+          show_full_output: true
+          # Cost caps are Flywheel-owned: change them here, never per-adopter.
+          # Effective tool grants live HERE: skill frontmatter allowed-tools
+          # are not applied to programmatic invocation (claude-code#67198).
+          # Read-only by design — never add Edit, Write, or unscoped Bash.
+          # No fetch grant: the checkout above is full, so origin/<base> is
+          # reachable from the first turn and the skill never fetches.
+          # Turn cap is generous on purpose: the SDK does not hard-stop at the
+          # cap, and the action fails a SUCCESSFUL result that exceeds it
+          # (observed at 43 turns vs cap 40). Cost is bounded by the workspace
+          # spend limit and timeout-minutes, not by this number.
+          # --json-schema makes the result machine-readable for the next step;
+          # the schema is single-quoted INSIDE the args because the action
+          # shell-parses claude_args (shell-quote) and would strip bare quotes.
+          claude_args: '--model claude-sonnet-5 --max-turns 100 --json-schema ''{"type":"object","properties":{"outcome":{"type":"string","enum":["findings","no_findings","writeback","no_story"]},"inline_findings":{"type":"integer"},"unanchored_findings":{"type":"array","items":{"type":"string"}}},"required":["outcome","inline_findings","unanchored_findings"]}'' --allowedTools "Read,Grep,Glob,TodoWrite,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git rev-parse:*),Bash(git status:*),Bash(git merge-base:*),mcp__github_inline_comment__create_inline_comment"'
+      # The PR's one review line is written HERE, by the workflow — never by the
+      # model. Outcome comes from the structured result; the inline count comes
+      # from the API (claude[bot] review comments on this head SHA), not from the
+      # model's own report. Runs on failure too, so a broken review is visible.
+      # The marker carries the review's cumulative cost: each run adds the SDK
+      # result's total_cost_usd from the action's execution_file (a JSON array of
+      # SDK messages) to the previous sticky comment's values (METH-162).
+      # The refute job's delimited block in the same comment is carried over
+      # untouched, and its refutation: inline comments are not counted here.
+      - name: Post the review line
+        if: ${{ always() && steps.review.conclusion != 'skipped' }}
+        uses: actions/github-script@v9
+        env:
+          OUTCOME: ${{ steps.review.outputs.structured_output }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
+          REVIEW_CONCLUSION: ${{ steps.review.conclusion }}
+        with:
+          script: |
+            const fs = require('fs');
+            const bareMarker = '<!-- flywheel-review -->';
+            const markerPrefix = '<!-- flywheel-review';
+            const sha = process.env.HEAD_SHA;
+            const { owner, repo } = context.repo;
+            const number = context.payload.pull_request.number;
+            let result = null;
+            try {
+              result = JSON.parse(process.env.OUTCOME || '');
+            } catch (error) {
+              core.warning(`structured_output did not parse: ${error.message}`);
+            }
+            const incomplete = `Reviewed ${sha}: review did not complete (see job log).`;
+            let line = incomplete;
+            // The action refuses to run on a PR that edits this file: green, no execution file.
+            if (result === null && process.env.REVIEW_CONCLUSION === 'success' && !(process.env.EXECUTION_FILE && fs.existsSync(process.env.EXECUTION_FILE))) {
+              line = `Reviewed ${sha}: review skipped by the action (workflow file changed on this PR).`;
+            }
+            let unanchored = [];
+            if (result && typeof result === 'object') {
+              const comments = await github.paginate(github.rest.pulls.listReviewComments, {
+                owner, repo, pull_number: number, per_page: 100,
+              });
+              const count = comments.filter(
+                (c) => c.user && c.user.login === 'claude[bot]' && c.commit_id === sha
+                  && !(c.body || '').startsWith('refutation'),
+              ).length;
+              core.info(`inline findings: API ${count}, model-reported ${result.inline_findings}`);
+              const lines = {
+                no_findings: `Reviewed ${sha}: no findings.`,
+                findings: `Reviewed ${sha}: ${count} inline finding(s).`,
+                writeback: `Reviewed ${sha}: notes writeback, no review required.`,
+                no_story: `Reviewed ${sha}: no story resolved.`,
+              };
+              line = lines[result.outcome] || incomplete;
+              if (Array.isArray(result.unanchored_findings)) {
+                unanchored = result.unanchored_findings.map(String);
+              }
+            }
+            const existing = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number: number, per_page: 100,
+            });
+            const sticky = existing.find(
+              (c) => c.user && c.user.login === 'github-actions[bot]' && (c.body || '').startsWith(markerPrefix),
+            );
+            const previous = sticky ? (sticky.body || '').split('\n', 1)[0] : '';
+            const previousCost = /\bcost_usd=(\d+(?:\.\d+)?)/.exec(previous);
+            const previousRuns = /\bruns=(\d+)/.exec(previous);
+            let costUsd = previousCost ? Number(previousCost[1]) : null;
+            let runs = previousRuns ? Number(previousRuns[1]) : 0;
+            let runCost = null;
+            try {
+              const log = JSON.parse(fs.readFileSync(process.env.EXECUTION_FILE || '', 'utf8'));
+              for (const entry of Array.isArray(log) ? log : []) {
+                if (entry && entry.type === 'result' && typeof entry.total_cost_usd === 'number') {
+                  runCost = (runCost || 0) + entry.total_cost_usd;
+                }
+              }
+            } catch (error) {
+              core.info(`execution_file unreadable: ${error.message}`);
+            }
+            if (runCost === null) {
+              core.info('review cost unavailable');
+            } else {
+              costUsd = (costUsd || 0) + runCost;
+              runs += 1;
+            }
+            const marker = costUsd === null
+              ? bareMarker
+              : `<!-- flywheel-review cost_usd=${costUsd.toFixed(4)} runs=${runs} -->`;
+            const parts = [`${marker}\n${line}`];
+            if (unanchored.length > 0) {
+              parts.push(unanchored.map((text) => `- ${text}`).join('\n'));
+            }
+            parts.push(`[job run](${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId})`);
+            // The refute job owns the delimited refutation block; carry it over untouched.
+            // Found by prefix: its marker carries cost_usd/runs/round attributes.
+            const refutationBlock = /<!-- flywheel-refutation[\s\S]*?<!-- \/flywheel-refutation -->/;
+            const kept = sticky ? refutationBlock.exec(sticky.body || '') : null;
+            if (kept) {
+              parts.push(kept[0]);
+            }
+            const body = parts.join('\n\n');
+            if (sticky) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: sticky.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
+            }
+
+  # Refutation pass (filing PRs only): a second, independent brief whose only job
+  # is to refute each story's acceptance criteria — falsifiability, ambiguity,
+  # missing failure/ordering cases, patterns that miss the story's own fixtures,
+  # ACs that contradict Context/Goal. Advisory: never a required check, never a
+  # gate. Same guard, bot allowlist and tool grants as `review`.
+  # Trigger (2026-10-22): the `refute` label always, which this job clears; the
+  # PR's first push (`opened`) only when the repo variable CLAUDE_REFUTE_ON_FIRST_PUSH
+  # is 'true' (unset or any other value = off). The clause is `labeled && refute`
+  # or `opened && variable`; github.event.label.name exists only on `labeled`
+  # events, so it is read only behind the `labeled` test. At most
+  # REFUTATION_ROUND_CAP Claude passes per PR.
+  refute:
+    if: ${{ vars.CLAUDE_REVIEW_ENABLED == 'true' && (!endsWith(github.actor, '[bot]') || startsWith(github.actor, 'devin-ai-integration')) && !contains(github.event.pull_request.labels.*.name, 'claude-review-halt') && (github.event.action != 'synchronize' && github.event.action != 'ready_for_review' && github.event.action != 'reopened') && ((github.event.action == 'labeled' && github.event.label.name == 'refute') || (github.event.action == 'opened' && vars.CLAUDE_REFUTE_ON_FIRST_PUSH == 'true')) }}
+    # Queued, never cancelled: a second run must read the marker the first
+    # wrote, or round=/runs=/cost_usd= and the label-clear lose an update.
+    concurrency:
+      group: claude-refute-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    runs-on: ${{ vars.RUNNER_DEFAULT || vars.FLYWHEEL_RUNS_ON || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    # issues: write creates the two labels and removes `refute` from the PR.
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      id-token: write
+    steps:
+      # Both labels are workflow-owned: `refute` asks for another round and
+      # `claude-review-halt` is the off-switch both jobs' `if:` read.
+      - name: Ensure the workflow's labels exist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh label create refute --description "Ask the refutation job for another round" --color 5319E7 --force
+          gh label create claude-review-halt --description "Stop Claude Review and the refutation job on this PR" --color B60205 --force
+      # Filing shape: every changed path is markdown and the title carries no
+      # Jira key (a filing PR precedes its ticket). Anything else skips the rest.
+      - id: shape
+        name: Detect a filing PR
+        uses: actions/github-script@v9
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner, repo, pull_number: context.payload.pull_request.number, per_page: 100,
+            });
+            const markdownOnly = files.length > 0 && files.every((f) => f.filename.endsWith('.md'));
+            const keyed = /\b[A-Z][A-Z0-9]+-[0-9]+\b/.test(process.env.PR_TITLE || '');
+            const filing = markdownOnly && !keyed;
+            core.info(`markdown-only: ${markdownOnly}, title carries a key: ${keyed}`);
+            core.setOutput('filing', filing ? 'true' : 'false');
+      - if: ${{ steps.shape.outputs.filing == 'true' }}
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # Reads round= from the previous refutation marker (found by prefix, so a
+      # pre-cost block is still found); at the cap the Claude step is skipped.
+      - id: cap
+        name: Read the refutation round
+        if: ${{ steps.shape.outputs.filing == 'true' }}
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const cap = Number(process.env.REFUTATION_ROUND_CAP);
+            const { owner, repo } = context.repo;
+            const number = context.payload.pull_request.number;
+            const existing = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number: number, per_page: 100,
+            });
+            const sticky = existing.find(
+              (c) => c.user && c.user.login === 'github-actions[bot]' && (c.body || '').startsWith('<!-- flywheel-review'),
+            );
+            const marker = /<!-- flywheel-refutation[^\n]*?-->/.exec(sticky ? sticky.body || '' : '');
+            const previousRound = marker ? /\bround=(\d+)/.exec(marker[0]) : null;
+            const round = previousRound ? Number(previousRound[1]) : 0;
+            core.info(`refutation round ${round} of ${cap}`);
+            core.setOutput('round', String(round));
+            core.setOutput('next', String(round + 1));
+            core.setOutput('capped', round >= cap ? 'true' : 'false');
+            core.setOutput('started', new Date().toISOString());
+      # Label runs only (an `opened` PR has no threads yet): the job's own open
+      # threads — unresolved, first comment by claude[bot] beginning
+      # `refutation:` — one JSON object per line, for the skill to judge first.
+      # Runs after checkout (which cleans the workspace). A failed list fails
+      # the job before Claude and keeps the label on as the visible signal.
+      - id: threads
+        name: List the open refutation threads
+        if: ${{ github.event.action == 'labeled' }}
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const { owner, repo } = context.repo;
+            const number = context.payload.pull_request.number;
+            const query = `query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
+              repository(owner: $owner, name: $repo) {
+                pullRequest(number: $number) {
+                  reviewThreads(first: 100, after: $cursor) {
+                    pageInfo { hasNextPage endCursor }
+                    nodes {
+                      id
+                      isResolved
+                      path
+                      line
+                      comments(first: 1) { nodes { author { login } body } }
+                    }
+                  }
+                }
+              }
+            }`;
+            const open = [];
+            let cursor = null;
+            try {
+              do {
+                const response = await github.graphql(query, { owner, repo, number, cursor });
+                const page = response.repository.pullRequest.reviewThreads;
+                for (const thread of page.nodes) {
+                  const first = thread.comments.nodes[0];
+                  // GraphQL names an App's bot user without the [bot] suffix.
+                  const login = first && first.author ? first.author.login : '';
+                  if (!thread.isResolved && first && ['claude', 'claude[bot]'].includes(login)
+                    && (first.body || '').startsWith('refutation:')) {
+                    open.push({ id: thread.id, path: thread.path, line: thread.line, body: first.body });
+                  }
+                }
+                cursor = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+              } while (cursor);
+            } catch (error) {
+              const detail = JSON.stringify(error.response || error.errors || error.message);
+              console.log(`::error::refutation threads could not be listed: ${detail}`);
+              throw error;
+            }
+            const file = path.join(process.env.GITHUB_WORKSPACE, '.flywheel-refutation-threads.jsonl');
+            fs.writeFileSync(file, open.map((thread) => JSON.stringify(thread)).join('\n') + (open.length ? '\n' : ''));
+            core.info(`open refutation threads: ${open.length}`);
+            core.setOutput('file', file);
+      - id: refute
+        if: ${{ steps.shape.outputs.filing == 'true' && steps.cap.outputs.capped != 'true' }}
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Devin authors the PRs this review exists for; the action rejects
+          # bot actors unless allowlisted. Do not remove.
+          allowed_bots: "devin-ai-integration"
+          # First line selects the skill's refutation section; the six PR
+          # context lines are the same contract as the review job's. Round and
+          # Open threads are the refutation's own two lines.
+          prompt: |
+            /flywheel-pr-review refute
+            PR number: ${{ github.event.pull_request.number }}
+            Base branch: ${{ github.event.pull_request.base.ref }}
+            Head branch: ${{ github.event.pull_request.head.ref }}
+            Head SHA: ${{ github.event.pull_request.head.sha }}
+            PR title: ${{ github.event.pull_request.title }}
+            PR body: ${{ github.event.pull_request.body }}
+            Round: ${{ steps.cap.outputs.next }} of ${{ env.REFUTATION_ROUND_CAP }}
+            Open threads: ${{ steps.threads.outputs.file || 'none' }}
+          show_full_output: true
+          # Same read-only grants as the review job — no python, pytest or any
+          # execution tool: patterns are checked by reading. The schema adds
+          # thread_verdicts, one entry per listed open thread.
+          claude_args: '--model claude-sonnet-5 --max-turns 100 --json-schema ''{"type":"object","properties":{"outcome":{"type":"string","enum":["findings","no_findings","writeback","no_story"]},"inline_findings":{"type":"integer"},"unanchored_findings":{"type":"array","items":{"type":"string"}},"thread_verdicts":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"verdict":{"type":"string","enum":["addressed","standing"]},"evidence":{"type":"string"}},"required":["id","verdict","evidence"]}}},"required":["outcome","inline_findings","unanchored_findings","thread_verdicts"]}'' --allowedTools "Read,Grep,Glob,TodoWrite,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git rev-parse:*),Bash(git status:*),Bash(git merge-base:*),mcp__github_inline_comment__create_inline_comment"'
+      # The loop app resolves the job's threads: GITHUB_TOKEN cannot resolve a
+      # review thread another integration (claude[bot]) opened, pull-requests:
+      # write notwithstanding. Same shape as sync.yml's: full absence is a
+      # quiet opt-out, a proper subset is loud (§ 3.13).
+      - name: Resolve loop app identity
+        id: app-identity
+        if: ${{ steps.shape.outputs.filing == 'true' }}
+        env:
+          APP_ID: ${{ vars.FLYWHEEL_LOOP_APP_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.FLYWHEEL_LOOP_APP_PRIVATE_KEY }}
+        run: |
+          if [ -n "$APP_ID" ] && [ -n "$APP_PRIVATE_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "Loop app identity configured — addressed refutation threads are replied to and resolved as the app."
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            if [ -n "$APP_ID" ]; then
+              echo "::warning::FLYWHEEL_LOOP_APP_ID is set but the FLYWHEEL_LOOP_APP_PRIVATE_KEY secret is missing — addressed refutation threads will not be resolved."
+            elif [ -n "$APP_PRIVATE_KEY" ]; then
+              echo "::warning::the FLYWHEEL_LOOP_APP_PRIVATE_KEY secret is set but the FLYWHEEL_LOOP_APP_ID variable is missing — addressed refutation threads will not be resolved."
+            else
+              echo "Loop app identity not configured — addressed refutation threads will not be resolved."
+            fi
+          fi
+      - name: Mint loop app token
+        id: loop-token
+        if: steps.app-identity.outputs.configured == 'true'
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ vars.FLYWHEEL_LOOP_APP_ID }}
+          private-key: ${{ secrets.FLYWHEEL_LOOP_APP_PRIVATE_KEY }}
+      # Writes ONLY the delimited refutation block of the shared sticky comment.
+      # The jobs finish in either order, so the comment is re-read immediately
+      # before writing; the review line and its cost marker are left untouched.
+      # The block's marker carries cost_usd/runs (as the review marker does) and
+      # round, which advances only when Claude ran and is frozen at the cap.
+      # Addressed threads get a one-line reply and are resolved, both as the
+      # loop app; without it they stand and the line says why. A thread the
+      # skill did not mention stands. Every other call stays on GITHUB_TOKEN.
+      - name: Post the refutation line
+        if: ${{ always() && steps.shape.outputs.filing == 'true' && (steps.refute.conclusion != 'skipped' || steps.cap.outputs.capped == 'true') }}
+        uses: actions/github-script@v9
+        env:
+          OUTCOME: ${{ steps.refute.outputs.structured_output }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EXECUTION_FILE: ${{ steps.refute.outputs.execution_file }}
+          REVIEW_CONCLUSION: ${{ steps.refute.conclusion }}
+          CAPPED: ${{ steps.cap.outputs.capped }}
+          STARTED_AT: ${{ steps.cap.outputs.started }}
+          THREADS_FILE: ${{ steps.threads.outputs.file }}
+          APP_CONFIGURED: ${{ steps.app-identity.outputs.configured }}
+          LOOP_TOKEN: ${{ steps.loop-token.outputs.token }}
+        with:
+          script: |
+            const fs = require('fs');
+            const bareMarker = '<!-- flywheel-review -->';
+            const markerPrefix = '<!-- flywheel-review';
+            const refutationPrefix = '<!-- flywheel-refutation';
+            const close = '<!-- /flywheel-refutation -->';
+            const refutationBlock = /\n*<!-- flywheel-refutation[\s\S]*?<!-- \/flywheel-refutation -->/;
+            const cap = Number(process.env.REFUTATION_ROUND_CAP);
+            const capped = process.env.CAPPED === 'true';
+            const sha = process.env.HEAD_SHA;
+            const { owner, repo } = context.repo;
+            const number = context.payload.pull_request.number;
+            const jobLink = `[refutation job](${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId})`;
+            const findSticky = async () => {
+              const existing = await github.paginate(github.rest.issues.listComments, {
+                owner, repo, issue_number: number, per_page: 100,
+              });
+              return existing.find(
+                (c) => c.user && c.user.login === 'github-actions[bot]' && (c.body || '').startsWith(markerPrefix),
+              );
+            };
+            const before = await findSticky();
+            const previousBlock = before ? refutationBlock.exec(before.body || '') : null;
+            const previousMarker = previousBlock ? previousBlock[0].trim().split('\n', 1)[0] : '';
+            const previousCost = /\bcost_usd=(\d+(?:\.\d+)?)/.exec(previousMarker);
+            const previousRuns = /\bruns=(\d+)/.exec(previousMarker);
+            const previousRound = /\bround=(\d+)/.exec(previousMarker);
+            let costUsd = previousCost ? Number(previousCost[1]) : null;
+            let runs = previousRuns ? Number(previousRuns[1]) : 0;
+            let round = previousRound ? Number(previousRound[1]) : 0;
+            let line;
+            let listed = [];
+            if (capped) {
+              // Frozen at the cap: round=, runs= and cost_usd= are rewritten unchanged.
+              line = `refutation: round cap (${cap}) reached — remaining items stand as listed; argue them on the PR, not here. ${jobLink}`;
+              listed = previousBlock
+                ? previousBlock[0].trim().split('\n').filter((text) => text.startsWith('- '))
+                : [];
+            } else {
+              let result = null;
+              try {
+                result = JSON.parse(process.env.OUTCOME || '');
+              } catch (error) {
+                core.warning(`structured_output did not parse: ${error.message}`);
+              }
+              const ran = Boolean(process.env.EXECUTION_FILE && fs.existsSync(process.env.EXECUTION_FILE));
+              if (ran) {
+                round += 1;
+              }
+              let runCost = null;
+              try {
+                const log = JSON.parse(fs.readFileSync(process.env.EXECUTION_FILE || '', 'utf8'));
+                for (const entry of Array.isArray(log) ? log : []) {
+                  if (entry && entry.type === 'result' && typeof entry.total_cost_usd === 'number') {
+                    runCost = (runCost || 0) + entry.total_cost_usd;
+                  }
+                }
+              } catch (error) {
+                core.info(`execution_file unreadable: ${error.message}`);
+              }
+              if (runCost === null) {
+                core.info('refutation cost unavailable');
+              } else {
+                costUsd = (costUsd || 0) + runCost;
+                runs += 1;
+              }
+              line = `refutation: did not complete (see job log). ${jobLink}`;
+              if (result === null && process.env.REVIEW_CONCLUSION === 'success' && !(process.env.EXECUTION_FILE && fs.existsSync(process.env.EXECUTION_FILE))) {
+                line = `refutation: skipped by the action (workflow file changed on this PR). ${jobLink}`;
+              }
+              if (result && typeof result === 'object') {
+                const threads = [];
+                if (process.env.THREADS_FILE && fs.existsSync(process.env.THREADS_FILE)) {
+                  for (const text of fs.readFileSync(process.env.THREADS_FILE, 'utf8').split('\n')) {
+                    if (text.trim()) {
+                      threads.push(JSON.parse(text));
+                    }
+                  }
+                }
+                const verdicts = new Map();
+                for (const v of Array.isArray(result.thread_verdicts) ? result.thread_verdicts : []) {
+                  if (v && typeof v.id === 'string') {
+                    verdicts.set(v.id, v);
+                  }
+                }
+                const appClient = process.env.APP_CONFIGURED === 'true' && process.env.LOOP_TOKEN
+                  ? getOctokit(process.env.LOOP_TOKEN)
+                  : null;
+                let addressed = 0;
+                let standing = 0;
+                let unresolvable = 0;
+                for (const thread of threads) {
+                  const verdict = verdicts.get(thread.id);
+                  if (!verdict || verdict.verdict !== 'addressed') {
+                    standing += 1;
+                    continue;
+                  }
+                  if (!appClient) {
+                    unresolvable += 1;
+                    standing += 1;
+                    continue;
+                  }
+                  try {
+                    await appClient.graphql(
+                      `mutation($id: ID!, $body: String!) {
+                        addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $id, body: $body }) { comment { id } }
+                      }`,
+                      { id: thread.id, body: `addressed in ${sha}: ${String(verdict.evidence || '')}` },
+                    );
+                    await appClient.graphql(
+                      `mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { isResolved } } }`,
+                      { id: thread.id },
+                    );
+                    addressed += 1;
+                  } catch (error) {
+                    console.log(`::warning::refutation thread ${thread.id} (${thread.path}:${thread.line}) was not resolved: ${error.message}`);
+                    standing += 1;
+                  }
+                }
+                let unresolvedSuffix = '';
+                if (unresolvable > 0) {
+                  console.log(`::warning::refutation: ${unresolvable} thread(s) judged addressed but not resolved — set FLYWHEEL_LOOP_APP_ID and FLYWHEEL_LOOP_APP_PRIVATE_KEY for the job to resolve them`);
+                  unresolvedSuffix = ` (${unresolvable} addressed, unresolved: app not configured)`;
+                }
+                const comments = await github.paginate(github.rest.pulls.listReviewComments, {
+                  owner, repo, pull_number: number, per_page: 100,
+                });
+                const startedAt = Date.parse(process.env.STARTED_AT || '') || 0;
+                const count = comments.filter(
+                  (c) => c.user && c.user.login === 'claude[bot]' && c.commit_id === sha
+                    && !c.in_reply_to_id && Date.parse(c.created_at) >= startedAt
+                    && (c.body || '').startsWith('refutation:'),
+                ).length;
+                core.info(`refutation findings: API ${count}, model-reported ${result.inline_findings}`);
+                line = `refutation: ${count} new finding(s), ${addressed} addressed, ${standing} standing.${unresolvedSuffix} ${jobLink}`;
+                if (Array.isArray(result.unanchored_findings)) {
+                  listed = result.unanchored_findings.map((text) => `- ${String(text)}`);
+                }
+              }
+            }
+            const attributes = [
+              ...(costUsd === null ? [] : [`cost_usd=${costUsd.toFixed(4)}`]),
+              `runs=${runs}`,
+              `round=${round}`,
+            ].join(' ');
+            const open = `${refutationPrefix} ${attributes} -->`;
+            const block = [open, line, ...listed, close].join('\n');
+            const sticky = await findSticky();
+            if (sticky) {
+              const previous = (sticky.body || '').replace(refutationBlock, '');
+              const body = `${previous}\n\n${block}`;
+              await github.rest.issues.updateComment({ owner, repo, comment_id: sticky.id, body });
+            } else {
+              const body = `${bareMarker}\n\n${block}`;
+              await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
+            }
+      # Consumes the label so the next round needs a fresh add. Kept on when the
+      # thread list failed: the label is the signal that the round did not happen.
+      - name: Clear the refute label
+        if: ${{ always() && github.event.action == 'labeled' && steps.threads.outcome == 'success' }}
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            try {
+              await github.rest.issues.removeLabel({
+                owner, repo, issue_number: context.payload.pull_request.number, name: 'refute',
+              });
+            } catch (error) {
+              if (error.status !== 404) {
+                throw error;
+              }
+              core.info('refute label already removed');
+            }

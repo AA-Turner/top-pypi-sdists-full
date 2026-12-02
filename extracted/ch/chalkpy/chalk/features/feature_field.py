@@ -227,6 +227,7 @@ class WindowConfigResolved:
     offline_continuous_buffer_duration_seconds: int | None = None
     """The continuous buffer offline queries use in place of `continuous_buffer_duration_seconds`.
     `None` means they use the online buffer, which is what every aggregation not setting it does."""
+    visibility_feature: Feature | None = None
 
 
 class Feature(Generic[_TPrim, _TRich]):

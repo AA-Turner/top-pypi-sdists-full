@@ -1,0 +1,61 @@
+name: Flywheel populate story ACUs wrapper
+
+on:
+  workflow_call:
+    inputs:
+      story-path-pattern:
+        description: "Glob pattern for story markdown files"
+        required: false
+        type: string
+        default: "docs/stories/**/*.md"
+      default-branch:
+        description: "Default branch to open PRs against"
+        required: false
+        type: string
+        default: "main"
+      pr-labels:
+        description: "Comma-separated labels for the follow-on PR"
+        required: false
+        type: string
+        default: "methodology,automated"
+
+jobs:
+  version-guard:
+    uses: ./.github/workflows/flywheel-version-guard.yml
+    with:
+      wrapper_file: .github/workflows/flywheel-populate-story-acus.yml
+
+  populate-acus:
+    needs: version-guard
+    permissions:
+      contents: write
+      pull-requests: write
+      # Sidecar flow outcomes (METH-105): the populator reads each retiring story's
+      # implementation PR check runs. A caller job's permissions cap the reusable
+      # workflow's, so this has to be granted here too or every CI-derived outcome
+      # field degrades to null.
+      checks: read
+    uses: invoice-cloud/Flywheel/.github/workflows/populate-story-acus.yml@v1.3.3
+    with:
+      story-path-pattern: ${{ inputs.story-path-pattern }}
+      default-branch: ${{ inputs.default-branch }}
+      pr-labels: ${{ inputs.pr-labels }}
+      devin-org-id: ${{ vars.DEVIN_ORG_ID }}
+      devin-api-root: ${{ vars.DEVIN_API_ROOT || 'https://api.devin.ai' }}
+      devin-session-api-root: ${{ vars.DEVIN_SESSION_API_ROOT }}
+      install_from_local: false
+      flywheel_version: "1.3.3"
+      # Tenant identifier, held as an org variable (not a secret) per the
+      # bootstrap checklist's identifier-vs-secret rule. Unset -> ACU-only.
+      jira-cloud-id: ${{ vars.JIRA_CLOUD_ID }}
+      # Loop identity for the writeback PR: a GITHUB_TOKEN-created PR does not
+      # trigger `pull_request` workflows, so its required checks never report and
+      # auto-merge never fires. Both values unset -> GITHUB_TOKEN, as before.
+      app-id: ${{ vars.FLYWHEEL_LOOP_APP_ID }}
+    secrets:
+      DEVIN_ENTERPRISE_ACU_TOKEN: ${{ secrets.DEVIN_ENTERPRISE_ACU_TOKEN }}
+      APP_PRIVATE_KEY: ${{ secrets.FLYWHEEL_LOOP_APP_PRIVATE_KEY }}
+      # Read-only Jira status lookups that drive the done-tier story move.
+      # Optional by construction: absent values keep ACU-only behavior.
+      JIRA_OAUTH_CLIENT_ID: ${{ secrets.JIRA_OAUTH_CLIENT_ID }}
+      JIRA_OAUTH_CLIENT_SECRET: ${{ secrets.JIRA_OAUTH_CLIENT_SECRET }}

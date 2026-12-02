@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Datalayer, Inc.
 # Distributed under the terms of the Modified BSD License.
 
-# Agent: the Belgian Federal Assistant (29 November 2026). One agent for the
+# Agent: the Belgian Federal Assistant. One agent for the
 # Belgian cases of the Datalayer MCP server: a company and its VAT number,
 # an official address, Statbel's figures, data.gov.be's datasets and the
 # regional portals, transport now, and the tax files checked against FPS
@@ -100,7 +100,7 @@ goal: >-
   Answer a person's Belgian questions from the official sources, each answer
   with its source and licence, and check their tax files before they file them,
   acting for the one company they chose and filing nothing.
-protocol: vercel-ai
+transport: vercel-ai
 
 suggestions:
   - text: >-
@@ -224,7 +224,6 @@ system_prompt: >-
 
 welcome_notebook: null
 welcome_document: null
-trigger: null
 
 policy:
   shield:

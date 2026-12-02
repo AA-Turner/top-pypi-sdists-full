@@ -62,14 +62,18 @@ nitpick_ignore = [
 
 html_theme = "furo"
 html_theme_options = {
-    "source_branch": "main",
-    "source_directory": "docs/",
+    "top_of_page_buttons": [],
+    "light_css_variables": {
+        "font-stack": "MonoLisaText,sans-serif",
+        "font-stack--monospace": "MonoLisaCode,monospace",
+    },
 }
+html_css_files = ["custom.css"]
 
 # Add any paths that contain custom static files (such as style sheets) here,
 # relative to this directory. They are copied after the builtin static files,
 # so a file named "default.css" will overwrite the builtin "default.css".
-html_static_path = []
+html_static_path = ["_static"]
 
 # Output file base name for HTML help builder.
 htmlhelp_basename = "pemdoc"

@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -199,6 +200,14 @@ class OfflineRun(Run):
         except KeyboardInterrupt as exc:
             interrupted, status = exc, "canceled"
         except Exception:  # noqa: BLE001 -- lineage evidence never gates a close
+            pass
+        try:
+            # The kept config file, the config inputs' links and their launch note are queued ahead of
+            # the close; offline they are local writes, so half the close's time is theirs to take.
+            from ...fluent.config_args import settle_run_config
+
+            settle_run_config(self, time.monotonic() + 0.5 * self._resolve_finish_timeout(flush_timeout))
+        except Exception:  # noqa: BLE001 -- a close never raises over a launch note
             pass
         try:
             # Uploads queued for a credential scan become ops first (local CPU), so the
@@ -491,7 +500,7 @@ def _create_from_init(
     if not home["experiment"] and not home["project"]:
         # Offline: no daemon pick to wait for and no projects to list; the fix for this case.
         raise build_missing_home_error(is_from_env=run_home.is_from_env)
-    # After the home: a session home's experiment can hold the group (as online).
+    # After the home, as online: a session home is only a project, so a group needs the run to name its experiment.
     if create_kw.get("group_id") is not None and not home["experiment"]:
         raise errors.ValidationError("a group needs an experiment: name the experiment or drop the group")
     key = uuid.uuid4().hex

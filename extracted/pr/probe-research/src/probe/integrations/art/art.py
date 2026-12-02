@@ -57,7 +57,7 @@ def track(
 ) -> ArtTracker:
     """Record ``model``'s training on Probe. ``backend`` (else the one ``model.register`` gets) and a
     ``PipelineTrainer`` are wrapped too. ``scenario`` names the trajectory metadata keys that pose a task
-    (or is a callable ``(trajectory, group) -> dict``). ``reward_max`` is the full reward (default 1.0).
+    (or is a callable ``(trajectory, group) -> dict``). ``reward_max`` is the full reward.
     Other keywords go to `probe.init()` (``project=``, ``experiment=``, ``tags=``); a run the script
     already opened is used as it is. Refuses to start while `WANDB_API_KEY` is set."""
     from probe.sdk.settings.settings import Mode, resolve_mode
@@ -209,7 +209,7 @@ class ArtTracker:
 
     def record_rollout(self, function: Callable[..., Any] | None = None, *, task_key: TaskKeySpec) -> Any:
         """Decorate an async rollout (`async def rollout(model, scenario) -> art.Trajectory`): each call is a live
-        sample in `probe samples live` (running, slow, hung, failing) from its start to its return, and its trajectory
+        sample in `probe episodes live` (running, slow, hung, failing) from its start to its return, and its trajectory
         names it (`metadata["probe_attempt_key"]`). ``task_key`` is the task's key, or a callable reading it from the
         rollout's arguments (`lambda model, scenario: scenario.id`); use the one its trajectory's `task_id` holds."""
         if function is None:

@@ -57,6 +57,7 @@ _INNER_DROPS = frozenset(
         "archive_sources",
         "assume_universal_deps",
         "assume_consistent_metadata",
+        "cache_built_metadata",
         "base_group",
         "build_group",
         "build_requires_depth",
@@ -69,6 +70,9 @@ _INNER_DROPS = frozenset(
         "trust_unverified_sdist_deps",
         "vcs",
         "vcs_sources",
+        "workspace_version_overrides",
+        "uv_packages",
+        "workspace_root_members",
     }
 )
 
@@ -89,6 +93,7 @@ def _inputs_off_every_default(tmp_path: Path) -> ResolveInputs:
         ),
         assume_universal_deps=True,
         assume_consistent_metadata=True,
+        cache_built_metadata=True,
         base_group="project",
         build_group="build",
         build_policy=BuildPolicy.BUILD_REMOTE,
@@ -118,6 +123,9 @@ def _inputs_off_every_default(tmp_path: Path) -> ResolveInputs:
         trust_unverified_sdist_deps=True,
         uploaded_prior_to=_CUTOFF,
         vcs=VcsConfig(policy=VcsPolicy.ALLOW),
+        workspace_version_overrides=frozenset({"plugin"}),
+        uv_packages={"plugin": False},
+        workspace_root_members=("plugin",),
         vcs_sources=(VcsSource("tool", "git+https://example.invalid/tool.git@v1"),),
     )
 

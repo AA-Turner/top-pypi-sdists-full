@@ -1,0 +1,12 @@
+id: log-of-det
+language: python
+severity: warning
+message: The determinant overflows to inf or underflows to 0 before the log is taken. Write $NP.linalg.slogdet($A).logabsdet.
+rule:
+  any:
+    - pattern: $NP.log($NP.linalg.det($A))
+    - pattern: $NP.log($NP.abs($NP.linalg.det($A)))
+constraints:
+  NP: { regex: '^(np|numpy)$' }
+fix: $NP.linalg.slogdet($A).logabsdet
+metadata: { fix: unsafe, since: "2.0" }

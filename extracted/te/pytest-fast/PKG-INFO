@@ -1,0 +1,8 @@
+Metadata-Version: 2.3
+Name: pytest-fast
+Version: 0.17.0
+Summary: Resident forkserver-based pytest accelerator — collect once, fork warm workers, idempotently respawn on source/env change. POSIX only (uses forkserver).
+Author: prostomarkeloff
+Author-email: prostomarkeloff <prostomarkeloff@ohreally.me>
+Requires-Dist: pytest>=8.0
+Requires-Python: >=3.11

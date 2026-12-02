@@ -1,0 +1,310 @@
+"""The MCP tools that start, rename and archive sessions: on the hub or on a device joined to it, a new one
+or one resuming an agent's earlier conversation, with its role and project in a team."""
+
+import hashlib
+import json
+import threading
+import time
+from collections.abc import Callable
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from muxtower.errors import Conflict, Invalid, NotFound, Unavailable
+from muxtower.infra.audit import AuditLog
+from muxtower.mcp.caller import CALLER
+from muxtower.mcp.tool import Tool
+from muxtower.sessions.archiving import Archiver
+from muxtower.sessions.directory import SessionDirectory
+from muxtower.sessions.endable import where_it_runs
+from muxtower.sessions.launch import agent_may_ask
+from muxtower.sessions.launcher import Launcher
+from muxtower.sessions.models import CreateSession, Session, UpdateSession
+from muxtower.teams.service import ROLE_CHARS, TeamService, fit_role
+
+RESUME_ARGS = {"claude-code": ["--resume"], "codex": ["resume"]}  # then the agent's own id for the conversation
+SAME_START_SECONDS = 120.0  # the same start asked again within this gets the session already started
+
+
+def _untitled(schema: dict[str, Any]) -> None:
+    """Its fields without their titles (their names say as much), and an optional one as its type alone (not
+    `anyOf` it or null, default null: leaving it out says as much): fewer characters in every agent's context."""
+    for field in schema.get("properties", {}).values():
+        field.pop("title", None)
+        kinds = field.get("anyOf")
+        if kinds and len(kinds) == 2 and kinds[1] == {"type": "null"} and field.get("default", 0) is None:
+            del field["anyOf"], field["default"]
+            field.update(kinds[0])
+
+
+class StartArgs(BaseModel):
+    model_config = ConfigDict(json_schema_extra=_untitled)
+
+    cwd: str | None = Field(default=None, description="folder on that machine; default: its default folder (my_team)")
+    prompt: str | None = Field(default=None, description="its first message")
+    name: str | None = None
+    runtime: str = Field(default="claude-code", description="claude-code, codex, …")
+    machine: str | None = Field(default=None, description="a machine list_sessions shows (@name); default: yours")
+    resume: str | None = Field(
+        default=None,
+        description="a Claude Code session id, Codex thread id or archived muxtower session id to resume (keeps "
+        "its role and project)",
+    )
+    role: str | None = Field(default=None, description="free text, up to 200 chars (any more: its note)")
+    project: str | None = Field(
+        default=None,
+        description="default: yours; another: its exact name as list_sessions shows it (any other spelling: a new "
+        "project)",
+    )
+    permission_mode: str | None = Field(default=None, description="a runtime permission mode; default: the owner's")
+    idempotency_key: str | None = Field(default=None, description="same key within 2 minutes: the same session")
+    notify: Literal["all", "needs", "off"] | None = Field(
+        default=None, description="its notifications (needs: only when it needs the owner); default: the owner's"
+    )
+
+
+class RenameArgs(BaseModel):
+    session_id: str = Field(description="from list_sessions")
+    name: str = Field(min_length=1, max_length=80)
+
+
+class ArchiveArgs(BaseModel):
+    session_id: str = Field(description="from list_sessions")
+
+
+class SessionTools:
+    def __init__(
+        self, directory: SessionDirectory, launcher: Launcher, hub: str, machines: Callable[[], list[str]] = list,
+        teams: TeamService | None = None, archiver: Archiver | None = None,
+    ) -> None:  # fmt: skip
+        self.directory = directory
+        self.launcher = launcher
+        self.hub = hub
+        self.machines = machines  # the names of the nodes joined to this hub
+        self.teams = teams
+        self.archiver = archiver
+        self.may_escalate: Callable[[], bool] = lambda: False  # `launch.agents_may_escalate`, set by the app
+        self.audit: AuditLog | None = None  # set by the app: every start is recorded, however it ends
+        # An archived muxtower session started again (`RecoveryService.resume`), set by the app.
+        self.resume_archived: Callable[[str], Session] | None = None
+        self.clock: Callable[[], float] = time.monotonic
+        # Pushes of a session another session starts (`notify.agent_started`), set by the app; unset: as any.
+        self.agent_started: Callable[[], str] = lambda: "all"
+        self._lock = threading.Lock()
+        self._starting: dict[str, threading.Lock] = {}  # one start per key at a time
+        self._started: dict[str, tuple[float, str]] = {}  # key → (when, the session it started)
+
+    def tools(self) -> list[Tool]:
+        found = [
+            Tool("start_session", "Start an agent session in tmux, here or on another machine: new, or resuming "
+                 "a conversation. Returns once it runs (prompt sent, not waited for). The same start within 2 "
+                 "minutes returns the same session; after an error, check list_sessions before retrying.",
+                 StartArgs, self.start_session),
+            Tool("rename_session", "Rename a session.", RenameArgs, self.rename_session),
+        ]  # fmt: skip
+        if self.archiver is not None:
+            found.append(
+                Tool("archive_session", "Archive a session: its agent ends, and it is kept to read (Archived).",
+                     ArchiveArgs, self.archive_session)
+            )  # fmt: skip
+        return found
+
+    def _node(self, machine: str | None) -> str | None:
+        """The node a machine name means (None: the hub itself), however the caller capitalised it."""
+        wanted = (machine or "").strip().removeprefix("@").lower()
+        if not wanted or wanted == self.hub.lower():
+            return None
+        nodes = self.machines()
+        found = next((n for n in nodes if n.lower() == wanted), None)
+        if found is None:
+            known = ", ".join([self.hub, *nodes])
+            raise Invalid(f"no device named {machine}; start it on one of: {known}")
+        return found
+
+    def key_of(self, args: StartArgs) -> str:
+        """What makes two starts the same: the key given, else the caller and every argument."""
+        if args.idempotency_key:
+            return f"key:{args.idempotency_key}"
+        asked = args.model_dump(exclude={"idempotency_key"})
+        body = json.dumps([CALLER.get().session_id or CALLER.get().actor, asked], sort_keys=True, ensure_ascii=False)
+        return "args:" + hashlib.sha256(body.encode()).hexdigest()
+
+    def start_session(self, args: StartArgs) -> str:
+        """Starts it, or (the same start asked again: a caller retrying one it took for failed) returns the
+        session that start made. Once a session exists the call never fails: what could not be done after
+        (its name, role, project) is said in the answer instead."""
+        key = self.key_of(args)
+        with self._lock:
+            now = self.clock()
+            self._started = {k: v for k, v in self._started.items() if now - v[0] < SAME_START_SECONDS}
+            gate = self._starting.setdefault(key, threading.Lock())
+        started = self.clock()
+        outcome, session_id = "error", None
+        try:
+            with gate:  # the same start asked twice at once: the second waits, then finds the first's session
+                if (earlier := self._started.get(key)) is not None and (again := self._already(earlier[1])):
+                    outcome, session_id = "already started", earlier[1]
+                    return again
+                text, session_id = self._start(self._in_callers_project(args), CALLER.get().session_id)
+                self._started[key] = (self.clock(), session_id)
+                outcome = "started"
+                return text
+        finally:
+            if self.audit is not None:
+                where = args.machine or self.hub
+                took = self.clock() - started
+                detail = f"machine={where} cwd={args.cwd or '-'} outcome={outcome} took={took:.1f}s"
+                self.audit.record(CALLER.get().actor, "mcp:start_session", session_id, detail)
+
+    def _in_callers_project(self, args: StartArgs) -> StartArgs:
+        """No project given: the calling session's, kept as set. Not for one resumed (it keeps its own), nor
+        for a caller that is no session (a device), nor when the caller has none (only its folder's name)."""
+        caller = CALLER.get().session_id
+        if args.project or args.resume or caller is None or self.teams is None:
+            return args
+        try:
+            mine = self.teams.find(caller)
+        except Exception:  # noqa: BLE001 - no default then: its git or folder, as for a device
+            return args
+        if mine.project_source == "folder":
+            return args
+        return args.model_copy(update={"project": mine.project})
+
+    def start_as(self, args: StartArgs, actor: str) -> str:
+        """Starts a session for someone not calling a tool (a trigger), the same way, never resuming one and
+        never asking for another permission mode than given; its id. Audited as that actor."""
+        args = args.model_copy(update={"resume": None})
+        outcome, session_id = "error", None
+        try:
+            _, session_id = self._start(args)
+            outcome = "started"
+            return session_id
+        finally:
+            if self.audit is not None:
+                detail = f"machine={args.machine or self.hub} cwd={args.cwd or '-'} outcome={outcome}"
+                self.audit.record(actor, "start_session", session_id, detail)
+
+    def _archived(self, session_id: str) -> bool:
+        try:
+            return self.directory.get(session_id).archived_at is not None
+        except NotFound:
+            return False
+
+    def _already(self, session_id: str) -> str | None:
+        try:
+            s = self.directory.get(session_id)
+        except NotFound:
+            return None  # gone since: a start asked again is a new one
+        where = s.node or self.hub
+        return (
+            f"Already started {s.name} ({s.id}) on {where} in {s.cwd}: the same start was asked within the last "
+            "2 minutes, so no second session was started."
+        )
+
+    def _start(self, args: StartArgs, starter: str | None = None) -> tuple[str, str]:
+        """`starter`: the session asking (None: the owner, a device, a trigger)."""
+        if args.resume and self.resume_archived and self._archived(args.resume):
+            started = self.resume_archived(args.resume)  # its own machine, folder and options
+            where = started.node or self.hub
+            return f"Started {started.name} ({started.id}) again on {where} in {started.cwd}, as it was.", started.id
+        node = self._node(args.machine)
+        agent_args: list[str] = []
+        if args.resume:
+            resume = RESUME_ARGS.get(args.runtime)
+            if resume is None:
+                raise Invalid(f"{args.runtime} sessions cannot be resumed from here")
+            agent_args = [*resume, args.resume, *agent_args]
+        if args.permission_mode:  # never above what the owner set up (`sessions/launch.py`)
+            local = self.directory.local
+            runtime = local.resolve_runtime(args.runtime)
+            agent_may_ask(
+                runtime.config, args.permission_mode, local.launch_defaults(runtime.name)[0], self.may_escalate()
+            )
+        request = CreateSession(
+            runtime=args.runtime, cwd=args.cwd, name=args.name, args=agent_args, prompt=args.prompt, node=node,
+            permission_mode=args.permission_mode,
+        )  # fmt: skip
+        try:
+            created = self.launcher.create(request)
+        except (Conflict, Unavailable) as exc:
+            if node is None:
+                raise
+            raise type(exc)(f"could not start it on {node}: {exc}") from exc
+        # It runs: from here nothing fails the call (a caller told it failed starts it again: a duplicate).
+        notes: list[str] = []
+        try:
+            self._quiet(created.id, starter, args.notify)
+        except Exception as exc:  # noqa: BLE001 - said in the answer, the session stays
+            notes.append(f"its notifications were not set ({exc})")
+        if args.name:  # a name an agent chose for a teammate: kept like a rename (`sessions/naming.py`)
+            try:
+                created = self.directory.update(created.id, UpdateSession(name=args.name))
+            except Exception as exc:  # noqa: BLE001 - said in the answer, the session stays
+                notes.append(f"its name was not set ({exc}): rename_session")
+        team = ""
+        if self.teams is not None:
+            team, team_notes = self._join_team(created, args)
+            notes += team_notes
+        default = "" if args.cwd else " (the machine's default folder)"
+        note = "".join(f" NOTE: {n}." for n in notes)
+        text = f"Started {created.name} ({created.id}) on {node or self.hub} in {created.cwd}{default}.{team}{note}"
+        return text, created.id
+
+    def _quiet(self, session_id: str, starter: str | None, asked: str | None) -> None:
+        """Started by another session: kept as its starter, with the pushes the owner gives such sessions
+        (`notify.agent_started`) or those the starter asked for. Asked by no session: only what was asked."""
+        marks = getattr(self.directory, "marks", None)  # none: a directory that keeps no marks
+        if marks is None:
+            return
+        if starter is not None:
+            marks.started_by_agent(session_id, starter, asked or self.agent_started())
+        elif asked is not None:
+            marks.set_notify(session_id, asked)
+            marks.set_auto_read(session_id, asked != "all")
+
+    def _join_team(self, created: Session, args: StartArgs) -> tuple[str, list[str]]:
+        """Its role and project, each on its own: one that cannot be set costs the other nothing. A role too
+        long for one is cut: its first part the role, the rest its note (`fit_role`)."""
+        teams = self.teams
+        assert teams is not None
+        notes: list[str] = []
+        if args.resume:
+            try:
+                teams.resumed(created.id, args.resume)
+            except Exception as exc:  # noqa: BLE001 - said in the answer, the session stays
+                notes.append(f"its earlier role and project were not taken over ({exc}): set_role, set_project")
+        if args.role:
+            role, note = fit_role(args.role)
+            try:
+                teams.set_role(created.id, role, note)
+                if note:
+                    notes.append(
+                        f"its role was longer than {ROLE_CHARS} characters: its role is {role!r}, the rest its note"
+                    )
+            except Exception as exc:  # noqa: BLE001 - said in the answer, the session stays
+                notes.append(f"its role was not set ({exc}): set_role")
+        if args.project:
+            try:
+                teams.set_project(created.id, args.project)
+            except Exception as exc:  # noqa: BLE001 - said in the answer, the session stays
+                notes.append(f"its project was not set ({exc}): set_project")
+        try:
+            m = teams.member(created)
+        except Exception as exc:  # noqa: BLE001 - said in the answer, the session stays
+            notes.append(f"its team could not be read ({exc}): my_team")
+            return "", notes
+        return f" Role: {m.role or 'none yet'}; project {m.project}.", notes
+
+    def rename_session(self, args: RenameArgs) -> str:
+        session = self.directory.update(args.session_id, UpdateSession(name=args.name))
+        return f"Renamed {session.id} to {session.name}."
+
+    def archive_session(self, args: ArchiveArgs) -> str:
+        assert self.archiver is not None
+        session = self.directory.get(args.session_id)
+        if not self.archiver.archive(args.session_id):
+            return (
+                f"Hidden {session.id} in muxtower, not archived: it runs in {where_it_runs(session)}, which muxtower "
+                f"cannot end, so it goes on there. To end it, do so in {where_it_runs(session)}."
+            )
+        return f"Archived {args.session_id}: its agent has ended; it is kept to read under Archived."

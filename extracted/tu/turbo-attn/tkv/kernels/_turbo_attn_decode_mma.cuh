@@ -1,0 +1,2093 @@
+// SPDX-License-Identifier: Apache-2.0
+// Tensor-core body of the single-token split-K decode (TQ_DECODE_MMA).
+//
+// Included by _turbo_attn_decode.cu after the kernel-wide constants; the
+// kernel hands its split to tq_decode_mma_split once the prologue (codec
+// tables, ring zone) is published.
+//
+// Why a different shape from the SIMT body: there every warp owns one query
+// head and walks every staged token, so each K/V element is read from SMEM,
+// widened and reduced once per head, and the per-token warp reductions and
+// CTA barriers bind before DRAM does. Here one mma.m16n8k16 covers all eight
+// query heads of the KV head at once, so a warp owns TOKENS instead: it
+// stages its own 16-token sub-tiles through the Loader, keeps a private
+// online-softmax state for all eight heads, and the CTA's warps merge their
+// states once at the end, like splits. No CTA barrier runs inside the walk.
+//
+// Precision. K and V are staged in the loader's 16-bit tile type (the tile
+// the SIMT path reads too: fp16 for the codec, the slab's own bf16 or fp16
+// for bypass), so they enter the mma of that type exactly. A 16-bit Q is
+// one exact term; a Q the prologue computes in fp32 (fused rotation, folded
+// scale) is three (tq_mma::build_q_frags). The arithmetic is
+// _turbo_attn_mma_core.cuh's; against fp64 the score dot and the output
+// come out at or below the SIMT body's error
+// (tests/kernels/test_decode_mma_numerics.py).
+//
+// Staging. The codec loader's code rows land in a per-warp cp.async ring
+// and are decoded into one fp16 sub-tile, K then V. The bypass slab needs
+// no decode, so its rows are copied by cp.async straight into per-stage
+// K and V sub-tiles that the mma reads in place.
+#pragma once
+
+#ifndef TQ_DECODE_MMA
+#define TQ_DECODE_MMA 0
+#endif
+#ifndef TQ_DECODE_MMA_DIRECT
+#define TQ_DECODE_MMA_DIRECT 1
+#endif
+
+#include "_turbo_attn_mma_core.cuh"
+#include "_turbo_attn_decode_mma_wide.cuh"
+#include "_turbo_attn_decode_mma_exact.cuh"
+
+namespace tq_mma {
+constexpr int kStages = 2;  // cp.async ring depth per warp: 2 keeps 2 CTAs of 4 warps per SM
+// Resident warps a hinted build is held to: the most whose register share
+// still holds the body without spilling (O is D / 4 registers per lane).
+constexpr int kHintWarps = HEAD_DIM_V <= 128 ? 12 : 8;
+// Dynamic SMEM a codec CTA of the tensor-core body may take (Q lead, warps'
+// staging tiles and rings, codec tables): the build arch's opt-in
+// (TKV_SMEM_OPTIN, _turbo_attn_decode_mma_wide.cuh) less 8 KB for the
+// kernel's static SMEM. tq_decode_mma_warps keeps as many warps as fit it.
+constexpr int kCodecSmemBudget = TKV_SMEM_OPTIN - 8 * 1024;
+// A bypass CTA's rings, which carry no codec tables: the opt-in less 3 KB.
+constexpr int kBypassSmemBudget = TKV_SMEM_OPTIN - 3 * 1024;
+// The sliding-window range's split floor, in sub-tiles per warp (see the
+// kernel's split sizing): its scan is the window whatever the context.
+#ifndef TQ_MMA_WINDOW_MIN_SUBTILES
+#define TQ_MMA_WINDOW_MIN_SUBTILES 1
+#endif
+constexpr int kMinSubTilesWindow = TQ_MMA_WINDOW_MIN_SUBTILES;
+
+// The direct walk's code fields. A side's codes are one LSB-first bitstream
+// per row, dims (2p, 2p + 1) the 2 BW-bit field at bit 2 BW p: the vq2 pair
+// index, or two scalar codes, low dim first.
+
+// N words of a SMEM run whose start is A-byte aligned, through the widest
+// loads that alignment allows.
+template <int N, int A>
+__device__ __forceinline__ void lds_words(uint32_t (&w)[N], const uint8_t* p)
+{
+    if constexpr (A % 16 == 0 && N % 4 == 0) {
+        #pragma unroll
+        for (int i = 0; i < N / 4; ++i) {
+            const uint4 v = reinterpret_cast<const uint4*>(p)[i];
+            w[4 * i] = v.x; w[4 * i + 1] = v.y; w[4 * i + 2] = v.z; w[4 * i + 3] = v.w;
+        }
+    } else if constexpr (A % 8 == 0 && N % 2 == 0) {
+        #pragma unroll
+        for (int i = 0; i < N / 2; ++i) {
+            const uint2 v = reinterpret_cast<const uint2*>(p)[i];
+            w[2 * i] = v.x; w[2 * i + 1] = v.y;
+        }
+    } else {
+        #pragma unroll
+        for (int i = 0; i < N; ++i) w[i] = reinterpret_cast<const uint32_t*>(p)[i];
+    }
+}
+
+// The NB-bit field at bit o of w, o known to lie in [o_lo, o_hi] (constants
+// once the caller's loops unroll, so the word is picked by selects, never by
+// a dynamic register index).
+template <int NB, int N>
+__device__ __forceinline__ uint32_t field_at(const uint32_t (&w)[N], int o, int o_lo, int o_hi)
+{
+    const int a0 = o_lo >> 5, a1 = o_hi >> 5, a = o >> 5;
+    uint32_t lo = w[a0], hi = a0 + 1 < N ? w[a0 + 1] : 0u;
+    #pragma unroll
+    for (int k = a0 + 1; k <= a1; ++k) {
+        if (a == k) {
+            lo = w[k];
+            hi = k + 1 < N ? w[k + 1] : 0u;
+        }
+    }
+    return __funnelshift_r(lo, hi, (unsigned)o & 31u) & ((1u << NB) - 1u);
+}
+
+// Code field of pair p of a BW-bit row (any byte alignment), assembled from
+// the bytes it touches: the zone pass's rare per-pair read.
+template <int BW>
+__device__ __forceinline__ uint32_t pair_code(const uint8_t* row, int p)
+{
+    const int bit = 2 * BW * p;
+    const uint8_t* b = row + (bit >> 3);
+    uint32_t x = (uint32_t)b[0] | ((uint32_t)b[1] << 8);
+    if constexpr (2 * BW + 7 > 16) x |= (uint32_t)b[2] << 16;
+    return (x >> (bit & 7)) & ((1u << (2 * BW)) - 1u);
+}
+}  // namespace tq_mma
+
+// Whether the single-token kernel runs the tensor-core body for `Loader`:
+// the codec loader over an fp16 SMEM tile with rows it can stage
+// asynchronously (TkvDecodeLoader::async_row_ok: any width 2..8), or the bypass loader over
+// its 16-bit slab; up to 16 query heads per KV head (groups of eight, the
+// mma's N; the last pads), no score tail. The codec at head_dim 64, 128 or
+// 256 (the codec's own widths below 512), the bypass slab at any physical
+// width 32..256 (O fragments stay in registers; the chunk tree and the
+// m blocks take any multiple of 32 dims).
+template <typename Loader>
+__host__ __device__ constexpr bool tq_decode_mma_on()
+{
+    if constexpr (tq_decode_mma_wide_on<Loader>()) {
+        return true;
+    } else if constexpr (TQ_DECODE_MMA == 0) {
+        return false;
+    } else if constexpr (std::is_same_v<Loader, TkvDecodeLoader>) {
+        // An fp32 SIMT tile runs the exact arm (tq_decode_mma_exact).
+        return (std::is_same_v<typename Loader::SmemDtype, __half>
+                || std::is_same_v<typename Loader::SmemDtype, float>)
+            && Loader::template async_row_ok<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>()
+            && TQ_VEC_SIZE_R == 0
+            && BDY <= 2 * tq_mma::kHeads && (VEC_SIZE == 2 || VEC_SIZE == 4 || VEC_SIZE == 8);
+    } else if constexpr (std::is_same_v<Loader, BypassDecodeLoader>) {
+        // Any physical width up to 256 (the slab needs no vec-dequant
+        // branch); a logical head of whole 4-byte words (tq_mma_bypass_chunk).
+        return TQ_VEC_SIZE_R == 0 && LOGICAL_HEAD_DIM % 2 == 0
+            && BDY <= 2 * tq_mma::kHeads && VEC_SIZE >= 1 && VEC_SIZE <= 8;
+    } else {
+        return false;
+    }
+}
+
+template <typename Loader>
+inline constexpr bool tq_mma_bypass_v = std::is_same_v<Loader, BypassDecodeLoader>;
+
+// The cp.async chunk the bypass walk copies a head row in: 16 bytes where
+// the logical row is whole 16-byte chunks, else 8, else 4 (an even logical
+// head_dim; the host refuses an odd one). The slab's offsets and strides
+// must be multiples of it (the launcher checks).
+__host__ __device__ constexpr int tq_mma_bypass_chunk()
+{
+    return (LOGICAL_HEAD_DIM * 2) % 16 == 0 ? 16 : ((LOGICAL_HEAD_DIM * 2) % 8 == 0 ? 8 : 4);
+}
+
+// Terms of Q's fragments: one exact 16-bit term for a Q that arrives as its
+// 16-bit input, three for a Q the prologue computes in fp32.
+template <typename Loader>
+__host__ __device__ constexpr int tq_decode_mma_qterms()
+{
+    return (TQ_FUSE_Q_ROT || Loader::folds_q_scale) ? 3 : 1;
+}
+
+// Whether the codec walk builds its mma fragments straight from the cp.async
+// ring (TQ_DECODE_MMA_DIRECT): every lane reads its dim pairs' code fields
+// out of the landed rows, at any K and V width. Otherwise each sub-tile is
+// dequantised into an fp16 staging tile first and read back with ldmatrix. Reading the ring directly
+// drops that tile (per-warp SMEM, which bounds residency) and its store /
+// ldmatrix round trip; the fragments hold the same fp16 values.
+template <typename Loader>
+__host__ __device__ constexpr bool tq_decode_mma_direct()
+{
+    // The exact arm (an fp32 SIMT tile) reads its fragments straight from the
+    // codes where they are exact fp16 words: a vq2 codebook on both sides.
+    return TQ_DECODE_MMA_DIRECT != 0 && std::is_same_v<Loader, TkvDecodeLoader>
+        && VEC_SIZE < 16
+        && (!tq_decode_mma_exact<Loader>()
+            || (K_BIT_WIDTH == 4 && V_BIT_WIDTH == 4 && VQ_MODE_K != 0 && VQ_MODE_V != 0));
+}
+
+// Whether the build runs the head-dim-sliced exact walk
+// (_turbo_attn_decode_mma_sliced.cuh): the tile axis's width 2, on the exact
+// direct walk, with a 16-bit Q and one group of up to eight heads.
+template <typename Loader>
+__host__ __device__ constexpr bool tq_decode_mma_sliced()
+{
+    // Its 64-dim slices read the code rows from global memory at the lane
+    // width, so an exact head (stored rows narrower than that) walks whole.
+    return TILE_TOKENS == 2 && tq_decode_mma_exact<Loader>() && tq_decode_mma_direct<Loader>()
+        && !TQ_FUSE_Q_ROT && !Loader::folds_q_scale && !EMIT_AGING_SCORES
+        && BDY <= tq_mma::kHeads && HEAD_DIM_V % 64 == 0 && LOGICAL_HEAD_DIM == HEAD_DIM_V;
+}
+
+// Slices (warps) of the sliced walk: 64 head dims each.
+__host__ __device__ constexpr int tq_decode_mma_slices()
+{
+    return HEAD_DIM_V / 64 > 0 ? HEAD_DIM_V / 64 : 1;
+}
+
+// A slice's staged code row (its K and V code bytes, then the norm words)
+// and zone row (a ring row's K and V s8 values, then the scales), 16-byte
+// rounded, and its warp's bytes: a cp.async ring of code rows, which the
+// zone pass reuses once the walk has drained it.
+__host__ __device__ constexpr int tq_decode_mma_slice_row_bytes()
+{
+    return (64 * K_BIT_WIDTH / 8 + 64 * V_BIT_WIDTH / 8 + 8 + 15) / 16 * 16;
+}
+__host__ __device__ constexpr int tq_decode_mma_slice_zone_row_bytes()
+{
+    return (2 * 64 + 8 + 15) / 16 * 16;
+}
+__host__ __device__ constexpr int tq_decode_mma_slice_region_bytes()
+{
+    constexpr int kRing = tq_mma::kStages * tq_mma::kSub * tq_decode_mma_slice_row_bytes();
+    // A ring build's zone sub-tile holds a ring row and a code row per token
+    // (see the sliced walk's zone pass).
+    constexpr int kZone = TQ_RING
+        ? tq_mma::kSub * (tq_decode_mma_slice_zone_row_bytes() + tq_decode_mma_slice_row_bytes())
+        : 0;
+    return kRing > kZone ? kRing : kZone;
+}
+
+// One cp.async ring stage. The codec's: a sub-tile of the loader's
+// asynchronous code rows. Bypass: ONE side (K or V) of a sub-tile's rows.
+template <typename Loader>
+__host__ __device__ constexpr int tq_decode_mma_stage_bytes()
+{
+    if constexpr (tq_mma_bypass_v<Loader>)
+        return tq_mma::kSub * (HEAD_DIM_V + tq_mma::kRowPad) * 2;
+    else
+        return tq_mma::kSub
+             * TkvDecodeLoader::async_row_bytes<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>();
+}
+
+// Ring stages per warp. A bypass stage holds a side's rows themselves, so
+// SMEM, not the bytes a DRAM rate needs in flight, is what bounds resident
+// warps; it rings three half-sub-tiles (K_n, V_n and the next K landing)
+// rather than two whole sub-tiles, a quarter less SMEM per warp at the same
+// copy lead (see the bypass walk in tq_decode_mma_split).
+template <typename Loader>
+__host__ __device__ constexpr int tq_decode_mma_stages()
+{
+    return tq_mma_bypass_v<Loader> ? 3 : tq_mma::kStages;
+}
+
+// A ring-zone row as the zone pass lands it in a warp's ring region: a ring
+// row's K and V s8 values, then both scales, or a code row (never wider).
+__host__ __device__ constexpr int tq_decode_mma_zone_row_bytes()
+{
+    return (2 * HEAD_DIM_V + 8 + 15) / 16 * 16;
+}
+
+// A warp's cp.async ring region. A codec ring build lands each zone sub-tile
+// in it (the zone pass: one round of dependent reads per sub-tile, both sides
+// of a row in one copy), so it holds at least one such sub-tile. Narrow code
+// rows (K + V under 8 bits at head_dim 128, K2V2 at 256) make the copy
+// stages alone smaller than that; without the room the zone took the
+// row-serial global path, one dependent chain per row and side.
+template <typename Loader>
+__host__ __device__ constexpr int tq_decode_mma_ring_region_bytes()
+{
+    constexpr int kStagesB = tq_decode_mma_stages<Loader>() * tq_decode_mma_stage_bytes<Loader>();
+    if constexpr (!TQ_RING || tq_mma_bypass_v<Loader>) {
+        return kStagesB;
+    } else {
+        constexpr int kZone = tq_mma::kSub * tq_decode_mma_zone_row_bytes();
+        return kStagesB > kZone ? kStagesB : kZone;
+    }
+}
+
+// Bytes ahead of the warps' rings that the Q prologue writes its fp32 rows
+// into. The walk's first loads are in flight while it runs, so its rows
+// must not alias a ring: the staged codec's land in warp 0's staging
+// sub-tile and bypass's in warp 0's third ring stage, neither of which a
+// copy targets yet. A direct walk has neither, so a 3-term Q gets its own
+// lead; a direct walk with a 16-bit Q reads each lane's dims from global
+// memory and stages no rows.
+template <typename Loader>
+__host__ __device__ constexpr int tq_decode_mma_q_lead_bytes()
+{
+    return tq_decode_mma_direct<Loader>() && tq_decode_mma_qterms<Loader>() == 3
+        ? tq_mma::kHeads * (HEAD_DIM_V + 8) * 4 : 0;
+}
+
+// Warps per CTA of the tensor-core body. Its sub-tile is fixed at 16 tokens,
+// so the autotuner's tile axis selects the CTA width instead: TILE_TOKENS / 4
+// warps, each walking its own sub-tiles (the wide body: see
+// tq_decode_mma_wide_groups). A bypass ring stage holds its sub-tile's K and
+// V rows themselves, so at a wide head a CTA of that many rings outgrows the
+// SM's shared memory: it keeps as many warps as fit tq_mma::kBypassSmemBudget.
+template <typename Loader = TkvDecodeLoader>
+__host__ __device__ constexpr int tq_decode_mma_warps()
+{
+    if constexpr (VEC_SIZE >= 16) {
+        return tq_decode_mma_wide_slices() * tq_decode_mma_wide_groups<Loader>()
+             * tq_wide_head_groups();
+    } else if constexpr (tq_decode_mma_sliced<Loader>()) {
+        return tq_decode_mma_slices();
+    } else {
+        constexpr int kTile =
+            (TILE_TOKENS / 4) < 1 ? 1 : ((TILE_TOKENS / 4) > 8 ? 8 : (TILE_TOKENS / 4));
+        if constexpr (tq_mma_bypass_v<Loader>) {
+            constexpr int kFit = tq_mma::kBypassSmemBudget
+                               / (tq_decode_mma_stages<Loader>() * tq_decode_mma_stage_bytes<Loader>());
+            return kTile < kFit ? kTile : (kFit < 1 ? 1 : kFit);
+        } else {
+            // The codec walk's warps each hold a staging sub-tile (a direct
+            // walk has none) and a cp.async ring. At wide, deep codes those
+            // outgrow a block: D=256 K8V8 at 4 warps is 101376 B before the
+            // codec tables and the kernel's static SMEM, past a 99 KB opt-in,
+            // so the launch failed as a bare "invalid argument". It
+            // keeps as many warps as fit tq_mma::kCodecSmemBudget beside the
+            // tables (the rest of the opt-in is the static SMEM's).
+            constexpr int kPerWarp =
+                (tq_decode_mma_direct<Loader>() ? 0
+                    : tq_mma::kSub * (HEAD_DIM_V + tq_mma::kRowPad) * (int)sizeof(__half))
+                + tq_decode_mma_ring_region_bytes<Loader>();
+            constexpr int kFit = (tq_mma::kCodecSmemBudget - tq_decode_mma_q_lead_bytes<Loader>()
+                                  - TkvDecodeLoader::codec_smem_floats<K_BIT_WIDTH, V_BIT_WIDTH>()
+                                        * (int)sizeof(float))
+                               / kPerWarp;
+            return kTile < kFit ? kTile : (kFit < 1 ? 1 : kFit);
+        }
+    }
+}
+
+// Tokens a CTA walks per step, what the live-length split sizing counts in:
+// a sub-tile per warp, or per token group of the wide body (its slices and
+// head groups walk one sub-tile together, so counting them as warps would
+// size its splits several times too long and idle most SMs at short
+// context).
+template <typename Loader = TkvDecodeLoader>
+__host__ __device__ constexpr int tq_decode_mma_step_tokens()
+{
+    if constexpr (VEC_SIZE >= 16)
+        return tq_decode_mma_wide_groups<Loader>() * tq_mma::kSub;
+    else if constexpr (tq_decode_mma_sliced<Loader>())
+        return tq_mma::kSub;  // the sliced walk's warps share each sub-tile
+    else
+        return tq_decode_mma_warps<Loader>() * tq_mma::kSub;
+}
+
+// The end merge's O row stride, in floats (see the merge in
+// tq_decode_mma_split). A direct walk's O rows are dim pairs (pair_dim),
+// which put a store's eight row groups 16 or 32 floats apart, on one bank:
+// its row holds dim d at d + d / 32 in D + 3 D / 64 floats, so every store
+// and every read of the merge lands on 32 distinct banks.
+template <typename Loader>
+__host__ __device__ constexpr int tq_decode_mma_merge_stride()
+{
+    return tq_decode_mma_direct<Loader>() ? HEAD_DIM_V + 3 * HEAD_DIM_V / 64 : HEAD_DIM_V + 4;
+}
+
+// Dynamic SMEM ahead of the codec tables: the Q lead, then per warp the
+// cp.async ring and (staged codec) the fp16 staging sub-tile. A direct walk
+// has no staging tile, so the end merge of a multi-warp CTA can be what
+// sizes its bytes.
+template <typename Loader = TkvDecodeLoader>
+__host__ __device__ constexpr int tq_decode_mma_kv_bytes()
+{
+    if constexpr (VEC_SIZE >= 16) {
+        return tq_decode_mma_wide_kv_bytes<Loader>();
+    } else if constexpr (tq_decode_mma_sliced<Loader>()) {
+        return tq_decode_mma_slices() * tq_decode_mma_slice_region_bytes();
+    } else {
+        constexpr int kW = tq_decode_mma_warps<Loader>();
+        constexpr int kTile = tq_mma_bypass_v<Loader> || tq_decode_mma_direct<Loader>()
+            ? 0 : tq_mma::kSub * (HEAD_DIM_V + tq_mma::kRowPad) * (int)sizeof(__half);
+        constexpr int kBytes = tq_decode_mma_q_lead_bytes<Loader>()
+             + kW * (kTile + tq_decode_mma_ring_region_bytes<Loader>());
+        constexpr int kHPad = (BDY + tq_mma::kHeads - 1) / tq_mma::kHeads * tq_mma::kHeads;
+        // The end merge's buffer (a one-warp CTA stages its partial stores in
+        // it too).
+        constexpr int kMerge = kW * kHPad * tq_decode_mma_merge_stride<Loader>() * 4;
+        return (tq_decode_mma_direct<Loader>() || kW == 1) && kMerge > kBytes ? kMerge : kBytes;
+    }
+}
+
+// What the CTA's prologue hands the walk once its barrier has passed: the
+// ring's zone (TkvDecodeLoader::ring_zone; empty without the ring).
+struct TqMmaZone {
+    int win, lo, n;
+};
+
+// What the narrow body loads at the very top of the kernel, ahead of the
+// page-table chain (page_indptr -> sequence length -> page_indices -> first
+// ring copy). None of it depends on the sequence, so its round trip runs
+// under that chain, and the tables and Q fragments are built while the first
+// ring copies are in flight rather than after they land: a short split is
+// mostly this prologue.
+//   q:    this lane's Q pairs, head g, dims 8c + 2qd, +1 (a direct walk with
+//         a 16-bit Q; see tq_decode_mma_split).
+//   cent: both vq2 tables' entries of this thread.
+template <typename Loader>
+struct TqMmaEarly {
+    static constexpr bool kQ =
+        tq_decode_mma_direct<Loader>() && tq_decode_mma_qterms<Loader>() == 1;
+    static constexpr bool kCent =
+        std::is_same_v<Loader, TkvDecodeLoader> && VQ_MODE_K != 0 && VQ_MODE_V != 0;
+    static constexpr int kGroups = (BDY + tq_mma::kHeads - 1) / tq_mma::kHeads;
+    static constexpr int kNK = tq_cent_smem_floats<K_BIT_WIDTH, (VQ_MODE_K != 0)>();
+    static constexpr int kNV = tq_cent_smem_floats<V_BIT_WIDTH, (VQ_MODE_V != 0)>();
+    // Each lane's Q pairs as their raw 16-bit elements, one word per pair:
+    // widened only when the fragments are built (inside prep), so the loads
+    // stay in flight under the page-table reads instead of stalling them.
+    uint32_t q[kQ ? kGroups : 1][kQ ? HEAD_DIM_V / 8 : 1];
+    TqVqCentPair<kCent ? kNK : 1, kCent ? kNV : 1> cent;
+
+    // The pair a word holds, widened as the fragment build expects.
+    __device__ __forceinline__ static float2 widen(uint32_t word)
+    {
+        const TqIoDtype* p = reinterpret_cast<const TqIoDtype*>(&word);
+        return make_float2(tq_elem2float(p[0]), tq_elem2float(p[1]));
+    }
+};
+
+template <typename Loader>
+__device__ __forceinline__ void tq_decode_mma_early_load(
+    TqMmaEarly<Loader>& e, const TqIoDtype* __restrict__ q, int q_row_off, int q_stride_h,
+    const typename Loader::LoaderTensors& lt, int tid, int block_size)
+{
+    using E = TqMmaEarly<Loader>;
+    if constexpr (E::kCent)
+        tq_load_vq_centroid_pair_regs<E::kNK, E::kNV>(
+            e.cent, lt.k_centroids, lt.v_centroids, tid, block_size);
+    if constexpr (E::kQ) {
+        const int tx = threadIdx.x, g = tx >> 2, qd = tx & 3;
+        #pragma unroll
+        for (int gr = 0; gr < E::kGroups; ++gr) {
+            const int h = gr * tq_mma::kHeads + g;
+            const TqIoDtype* q_row = q + q_row_off + h * q_stride_h;
+            #pragma unroll
+            for (int c = 0; c < HEAD_DIM_V / 8; ++c) {
+                const int d = 8 * c + 2 * qd;
+                // A padded head, or dims past the logical head, hold +0
+                // elements (the zero bits widen to +0.0f).
+                uint32_t word = 0u;
+                if (h < BDY) {
+                    if constexpr ((LOGICAL_HEAD_DIM == HEAD_DIM_V || TQ_FUSE_OSCAR_Q)
+                                  && Q_ROW_VEC_OK) {
+                        // The pair is one aligned word (the row contract
+                        // tq_load_gmem_elem_vec reads Q under).
+                        word = __ldg(reinterpret_cast<const unsigned int*>(q_row + d));
+                    } else {
+                        TqIoDtype pr[2];
+                        const bool full = LOGICAL_HEAD_DIM == HEAD_DIM_V || TQ_FUSE_OSCAR_Q;
+                        pr[0] = (full || d < LOGICAL_HEAD_DIM) ? q_row[d] : TqIoDtype{};
+                        pr[1] = (full || d + 1 < LOGICAL_HEAD_DIM) ? q_row[d + 1] : TqIoDtype{};
+                        word = *reinterpret_cast<const uint32_t*>(pr);
+                    }
+                }
+                e.q[gr][c] = word;
+            }
+        }
+    }
+}
+
+// `prep(mid)` stages the codec tables (and, with the ring, parks its zone),
+// runs `mid`, ends in the CTA barrier that publishes both, and returns the
+// zone. The body calls it once its first ring copies are issued, with `mid`
+// building the Q fragments from the early loads, so that work runs under the
+// copies' DRAM round trip.
+template <typename Loader, typename RangePolicy, typename Prep>
+__device__ __forceinline__ void tq_decode_mma_split(
+    const TqIoDtype* __restrict__ q, int q_row_off, int q_stride_h,
+    const uint8_t* __restrict__ cache, const typename Loader::LoaderTensors& lt,
+    const int32_t* __restrict__ page_indices, int p_start, int page_size,
+    int64_t page_stride, int64_t token_stride,
+    int kv_head_idx, int num_kv_heads, int head_dim,
+    int split_start, int split_end, bool is_null, int seq_len,
+    bool has_sliding, int sliding_lo,
+    Prep&& prep, const TqMmaEarly<Loader>& early,
+    uint8_t* smem_raw, const float* codec_smem,
+    const float* __restrict__ q_prescale,
+    float* __restrict__ partial_o, int o_off, int o_stride_head,
+    float* __restrict__ partial_lse, int lse_off, int lse_stride_head,
+    float* __restrict__ aging_out, int aging_row_off, int aging_window_start, int w_track,
+    const TqScoreMod& sm)
+{
+    using namespace tq_mma;
+    // The tile's element type is the mma's (see the precision note above).
+    // The exact arm (an fp32 SIMT tile) stages fp16 codebook entries.
+    constexpr bool kExact = tq_decode_mma_exact<Loader>();
+    using MT = std::conditional_t<kExact, __half, typename Loader::SmemDtype>;
+    static_assert(std::is_same_v<MT, __half> || std::is_same_v<MT, __nv_bfloat16>,
+                  "the tensor-core body reads a 16-bit tile");
+    constexpr bool kBypass = tq_mma_bypass_v<Loader>;
+    // A Q the prologue computes in fp32 is carried as three terms.
+    constexpr int kQTerms = tq_decode_mma_qterms<Loader>();
+    // Fragments straight from the ring (tq_decode_mma_direct); a 16-bit Q is
+    // then read from global memory, so no Q rows are staged.
+    constexpr bool kDirect = tq_decode_mma_direct<Loader>();
+    constexpr bool kQGlobal = kDirect && kQTerms == 1;
+    constexpr int kWarps = tq_decode_mma_warps<Loader>();
+    constexpr int D = HEAD_DIM_V;
+    constexpr int kStride = D + kRowPad;  // elements per staged row
+    constexpr int kChunks = D / 8;        // 8-dim k chunks of S^T = K Q^T
+    constexpr int kMBlocks = D / 16;      // 16-dim m blocks of O^T = V^T P^T
+    // Query heads run in groups of eight (the mma's N) against the same
+    // staged K and V; the last group pads with zero heads.
+    constexpr int kGroups = (BDY + kHeads - 1) / kHeads;
+    constexpr int kHPad = kGroups * kHeads;
+    // The staging bytes also carry the Q prologue's rows and the end merge.
+    // (Never instantiated at VEC_SIZE 16, where the wide body runs.)
+    // The prologue runs while the first sub-tiles' copies are in flight, so
+    // its rows must stay inside warp 0's staging tile, clear of every ring.
+    // (Bypass: in warp 0's third ring stage, which no copy targets until the
+    // prologue is done; see the bypass walk. Direct: tq_decode_mma_q_lead_bytes.)
+    static_assert(VEC_SIZE >= 16 || kBypass || kDirect
+                      || kHeads * (D + 8) * 4 <= kSub * (D + kRowPad) * (int)sizeof(__half),
+                  "Q prologue rows must not reach warp 0's cp.async ring");
+    static_assert(VEC_SIZE >= 16
+                  || (kQGlobal || kHeads * (D + 8) * 4 <= tq_decode_mma_kv_bytes<Loader>())
+                  && kWarps * kHPad * tq_decode_mma_merge_stride<Loader>() * 4
+                         <= tq_decode_mma_kv_bytes<Loader>(),
+                  "Q prologue / merge must fit the staging SMEM");
+    const int tx = threadIdx.x;
+    const int w = threadIdx.y;
+    const int g = tx >> 2;   // fragment row group
+    const int qd = tx & 3;   // fragment column pair
+
+    __shared__ __align__(16) float s_s[kWarps][kHeads][kSStride];
+    __shared__ float s_m[kWarps][kHPad];
+    __shared__ float s_d[kWarps][kHPad];
+
+    if (is_null) {
+        for (int h = w * BDX + tx; h < BDY; h += kWarps * BDX) {
+            partial_lse[lse_off + h * lse_stride_head + 0] = -1e30f;
+            partial_lse[lse_off + h * lse_stride_head + 1] = 0.0f;
+        }
+        return;
+    }
+
+    // One exact 16-bit term for a Q that arrives as its 16-bit input, three
+    // for a Q the prologue computes in fp32. Built after the walk's first
+    // loads are issued (below), so their DRAM latency runs under it.
+    __shared__ uint32_t s_qf[kGroups][kQTerms * kChunks * BDX];
+    float q_unscale[kGroups];
+
+    // This warp's bytes: (codec) a staging sub-tile, a sub-tile's K and then
+    // its V once Q.K^T has read K, so one buffer serves both; then the ring.
+    constexpr int kStageBytes = tq_decode_mma_stage_bytes<Loader>();
+    // A direct walk stages only the ring zone's rows, into its own ring
+    // region once the walk has drained it.
+    constexpr int kTileBytes = (kBypass || kDirect) ? 0 : kSub * kStride * 2;
+    constexpr int kRing = tq_decode_mma_stages<Loader>();
+    constexpr int kRegionBytes = tq_decode_mma_ring_region_bytes<Loader>();
+    static_assert(!TQ_RING || kBypass || kSub * tq_decode_mma_zone_row_bytes() <= kRegionBytes,
+                  "a ring zone sub-tile must fit the warp's ring region");
+    static_assert(kRegionBytes % 16 == 0, "ring regions must stay 16-byte aligned");
+    static_assert(kTileBytes % 16 == 0 && kStageBytes % 16 == 0
+                      && tq_decode_mma_q_lead_bytes<Loader>() % 16 == 0,
+                  "cp.async ring stages must stay 16-byte aligned");
+    static_assert(!kBypass || kHeads * (D + 8) * 4 <= kStageBytes,
+                  "the Q prologue rows fit warp 0's third bypass stage");
+    uint8_t* warp_smem = smem_raw + tq_decode_mma_q_lead_bytes<Loader>()
+                       + w * (kTileBytes + kRegionBytes);
+    MT* kv_sub = reinterpret_cast<MT*>(warp_smem);
+    uint8_t* ring = warp_smem + kTileBytes;
+
+    // Online softmax state of head g (identical on the quad's four lanes;
+    // d_run is this lane's share of the denominator) and O^T for heads
+    // 2qd, 2qd + 1 over dims 16 mb + g (+ 8), scaled by kPScale.
+    float o[kGroups][kMBlocks][4];
+    float m_run[kGroups], d_run[kGroups];
+    #pragma unroll
+    for (int gr = 0; gr < kGroups; ++gr) {
+        #pragma unroll
+        for (int mb = 0; mb < kMBlocks; ++mb)
+            o[gr][mb][0] = o[gr][mb][1] = o[gr][mb][2] = o[gr][mb][3] = 0.0f;
+        m_run[gr] = -1e30f;
+        d_run[gr] = 0.0f;
+    }
+
+    // Which of the sub-tile at t0's tokens the softmax takes, warp-uniform.
+    // Warp w owns the sub-tiles whose absolute index t0 / 16 is w mod
+    // kWarps, whatever the walk's start: which warp folds a token, and so
+    // the order the end merge combines them in, is then a function of the
+    // token alone and not of where a split (or a verify launch) begins.
+    auto first_of = [&](int lo) -> int {
+        const int s0 = (lo / kSub) * kSub;
+        return s0 + ((w - (s0 / kSub) % kWarps + kWarps) % kWarps) * kSub;
+    };
+
+    // The live tokens are one run [max(lo, window start), hi) of the sub-tile,
+    // so the mask is two clamped shifts, not a test per token.
+    auto live_bits = [&](int t0, int lo, int hi) -> unsigned {
+        int a = lo;
+        if constexpr (RangePolicy::needs_window_mask) {
+            if (has_sliding) a = max(a, sliding_lo);
+        }
+        const int b0 = min(max(a - t0, 0), kSub);
+        const int b1 = min(max(hi - t0, 0), kSub);
+        return ((1u << b1) - 1u) & ~((1u << b0) - 1u);
+    };
+
+    // Q.K^T of the staged K and the online softmax update of (m, d), per
+    // head group; then O += V^T P^T over the staged V.
+    // The aging emit writes the pre-softmax scores the SIMT body writes:
+    // head gr * 8 + g's at tokens 2qd, +1, +8, +9 of the sub-tile at t0.
+    struct PFrags {
+        PFragT<MT> f[kGroups];
+    };
+    // Score modifiers of group gr's head g (a padding head of the last group
+    // is no head: its slope is never read).
+    auto mod_scores = [&](int gr, float (&sc)[4], int t0) {
+        score_mod4(sc, sm, kv_head_idx * BDY + gr * kHeads + g, gr * kHeads + g < BDY, t0);
+    };
+    auto finish_scores = [&](int gr, const float (&sc_in)[4], unsigned live, int t0) {
+            float sc[4] = {sc_in[0], sc_in[1], sc_in[2], sc_in[3]};
+            mod_scores(gr, sc, t0);
+            if constexpr (EMIT_AGING_SCORES) {
+                const int h = gr * kHeads + g;
+                #pragma unroll
+                for (int i = 0; i < 4; ++i) {
+                    const int r = 2 * qd + (i & 1) + (i >> 1) * 8;
+                    const int rel = t0 + r - aging_window_start;
+                    if (h < BDY && ((live >> r) & 1u) && rel >= 0 && rel < w_track)
+                        aging_out[aging_row_off + h * w_track + rel] = sc[i];
+                }
+            }
+            return softmax_tile<MT>(sc, live, m_run[gr], d_run[gr]);
+    };
+    auto scores_sub = [&](const MT* k_tile, unsigned live, int t0) -> PFrags {
+        PFrags pf;
+        #pragma unroll
+        for (int gr = 0; gr < kGroups; ++gr) {
+            float sc[4];
+            scores<D, kQTerms, MT>(k_tile, kStride, s_qf[gr], &s_s[w][0][0], q_unscale[gr], sc);
+            pf.f[gr] = finish_scores(gr, sc, live, t0);
+        }
+        return pf;
+    };
+    if constexpr (!EMIT_AGING_SCORES) {
+        (void)aging_out; (void)aging_row_off; (void)aging_window_start; (void)w_track;
+    }
+    // A direct walk's O rows are dim pairs: row r of m block mb is dim
+    // pair_dim(mb, r), so the rows g and g + 8 a lane feeds are the two dims
+    // of one code byte, and a lane's pairs over every m block are the
+    // contiguous bytes [g kMBlocks, (g + 1) kMBlocks) of a V code row. Each
+    // O element still sums the same products; only its place moves.
+    auto pair_dim = [](int mb, int r) { return 2 * ((r & 7) * kMBlocks + mb) + (r >> 3); };
+    auto accumulate_sub = [&](const MT* v_tile, const PFrags& pf) {
+        if constexpr (kDirect) {
+            // Staged V rows (the ring zone) in the pair layout: one half2 per
+            // token and pair, split into the two rows' halves.
+            const MT* vt = v_tile + 2 * qd * kStride;
+            #pragma unroll
+            for (int gr = 0; gr < kGroups; ++gr)
+                accumulate_pv_a<D, MT>([&](int mb, uint32_t (&r)[4]) {
+                    const int d = 2 * (g * kMBlocks + mb);
+                    const uint32_t u0 = *reinterpret_cast<const uint32_t*>(vt + d);
+                    const uint32_t u1 = *reinterpret_cast<const uint32_t*>(vt + kStride + d);
+                    const uint32_t u2 = *reinterpret_cast<const uint32_t*>(vt + 8 * kStride + d);
+                    const uint32_t u3 = *reinterpret_cast<const uint32_t*>(vt + 9 * kStride + d);
+                    r[0] = __byte_perm(u0, u1, 0x5410);
+                    r[1] = __byte_perm(u0, u1, 0x7632);
+                    r[2] = __byte_perm(u2, u3, 0x5410);
+                    r[3] = __byte_perm(u2, u3, 0x7632);
+                }, pf.f[gr], o[gr]);
+        } else {
+            #pragma unroll
+            for (int gr = 0; gr < kGroups; ++gr)
+                accumulate_pv<D, MT>(v_tile, kStride, pf.f[gr], o[gr]);
+        }
+    };
+
+    using KSide = std::integral_constant<bool, false>;
+    using VSide = std::integral_constant<bool, true>;
+    // ── Walk: this warp's sub-tiles w, w + kWarps, ... of the split. Each
+    // sub-tile's rows are copied into a kStages-deep SMEM ring with
+    // cp.async, so kStages - 1 sub-tiles of loads are in flight while one is
+    // staged and computed. How many bytes a warp keeps in flight, not the
+    // instructions it issues, is what sets the decode's DRAM rate; a
+    // register prefetch buys depth only with registers, which cost resident
+    // warps.
+    // The split's end until the prologue's barrier; then, with the ring, the
+    // zone's start. The first loads may so fetch rows of the zone; they
+    // enter the walk as masked rows, as rows past its end do.
+    int walk_hi = split_end;
+#if TQ_RING
+    // The exact arm's zone rows go through cp.async at this row stride (see
+    // the zone pass), and its zone pass takes the whole sub-tile the zone
+    // starts in, the codes rows ahead of the zone included: a split whose
+    // walk would otherwise end in that sub-tile runs it twice, one chain
+    // after the other.
+    // The zone is a function of the sequence length and the split alone
+    // (TkvDecodeLoader::ring_zone), so it is known before the first copy is
+    // issued: the walk's first copies then stop at the zone, rather than
+    // fetching code rows of zone tokens that the walk masks off, and a warp
+    // whose split is all zone starts its first zone sub-tile's dependent
+    // reads (page entry, ring map, ring tag, the rows) under the prologue.
+    constexpr int kZRowB = tq_decode_mma_zone_row_bytes();
+    constexpr bool kZoneAsync = !kBypass && kSub * kZRowB <= kRegionBytes;
+    int zone_base = split_end, zone_top = split_end, zone_win = split_end;
+    // Whether a zone-only warp issues its first zone sub-tile ahead of the
+    // prologue (below). Timed on a 4090 (1x/2x/4x1024, 1x4096, ring w=36):
+    // at head_dim 128 it takes 4-8% more off the ring build; at 256, whose
+    // ring build sits at 245 registers, the zone computed ahead of the Q
+    // prologue cost 1-5% at 4x1024..1x16384, so there the zone is read after
+    // the prologue as before.
+    constexpr bool kZoneEarly = kZoneAsync && !kBypass && VEC_SIZE <= 4;
+    (void)seq_len;
+    if constexpr (kZoneEarly) {
+        const auto rz = TkvDecodeLoader::ring_zone<kSub>(lt, seq_len, split_start, split_end);
+        zone_base = (kExact && kZoneAsync && rz.n > 0)
+            ? max(split_start, rz.lo / kSub * kSub) : rz.lo;
+        walk_hi = zone_base;
+        zone_top = rz.lo + rz.n;
+        zone_win = rz.win;
+    }
+#else
+    (void)seq_len;
+#endif
+    const int walk_lo = split_start;
+    constexpr int kStep = kWarps * kSub;
+    // The codec walk resolves a sub-tile's page entries an iteration before
+    // it issues its copies: with one warp per scheduler nothing else hides
+    // the page table read, and a copy's address waits on it. Only lanes whose
+    // token is in the walk read the table.
+    struct PageRef {
+        int pidx, entry;
+        bool ok;
+    };
+    auto resolve = [&](int t0) -> PageRef {
+        PageRef p{0, 0, false};
+        const int t = t0 + (tx & (kSub - 1));
+        if (t >= walk_lo && t < walk_hi) {
+            tq_compute_page_entry(t, p_start, page_size, page_indices, p.pidx, p.entry);
+            p.ok = true;
+        }
+        return p;
+    };
+    // A sub-tile's copies go over the warp row-major: a row's code chunks on
+    // consecutive lanes, so one copy instruction reads whole rows (at 4 bits,
+    // D=128, 8 lanes take a row's two 64-byte runs), then its rows' norm
+    // words, which sit side by side in a page tail. One chunk of 16 rows a
+    // copy (two lanes a row) made every request a single sector: twice the
+    // L2 requests for the bytes, which bound the walk's DRAM rate. Each
+    // 8-lane phase writes one row's contiguous bytes, clear of bank
+    // conflicts. Lane r < kSub resolved row r (resolve); the copying lanes
+    // take its slot by shuffle, so the whole warp calls this.
+    auto issue_ref = [&](const PageRef& p, int stage_i) {
+        if constexpr (!kBypass) {
+            constexpr int kRowB =
+                Loader::template async_row_bytes<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>();
+            constexpr int kCC =
+                Loader::template async_code_chunks<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>();
+            constexpr int kN = kSub * (kCC + 2);
+            uint8_t* st = ring + stage_i * kStageBytes;
+            // Past 9 copies a lane, a full unroll keeps every copy's row, slot
+            // and address live at once: vec 8 at K7V6 (14 copies) hit 255
+            // registers and spilled. Unrolled four at a time it holds 235-238
+            // with no spill. Up to 9 (D=128 at any width, D=256 at 4 bits)
+            // the loop is the full unroll it was, so those builds' code is
+            // unchanged. Same copies into the same SMEM bytes either way.
+            if constexpr (kN > 9 * BDX) {
+                #pragma unroll 4
+                for (int j = 0; j < kN; j += BDX) {
+                    const int c = j + tx;
+                    const bool code = c < kSub * kCC;
+                    const int row = code ? c / kCC : ((c - kSub * kCC) >> 1) & (kSub - 1);
+                    const int i = code ? c % kCC : kCC + (c & 1);
+                    const int pidx = __shfl_sync(0xffffffffu, p.pidx, row);
+                    const int entry = __shfl_sync(0xffffffffu, p.entry, row);
+                    const bool ok = __shfl_sync(0xffffffffu, p.ok, row);
+                    if (ok && c < kN)
+                        Loader::template issue_async_copy<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(
+                            st + row * kRowB,
+                            cache + tq_slot_offset(pidx, page_stride, entry, token_stride),
+                            entry, kv_head_idx, i, lt);
+                }
+            } else {
+                #pragma unroll
+                for (int j = 0; j < kN; j += BDX) {
+                    const int c = j + tx;
+                    const bool code = c < kSub * kCC;
+                    const int row = code ? c / kCC : ((c - kSub * kCC) >> 1) & (kSub - 1);
+                    const int i = code ? c % kCC : kCC + (c & 1);
+                    const int pidx = __shfl_sync(0xffffffffu, p.pidx, row);
+                    const int entry = __shfl_sync(0xffffffffu, p.entry, row);
+                    const bool ok = __shfl_sync(0xffffffffu, p.ok, row);
+                    if (ok && c < kN)
+                        Loader::template issue_async_copy<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(
+                            st + row * kRowB,
+                            cache + tq_slot_offset(pidx, page_stride, entry, token_stride),
+                            entry, kv_head_idx, i, lt);
+                }
+            }
+        } else {
+            (void)p; (void)stage_i;
+        }
+    };
+    // Bypass: one side's rows of the sub-tile at t0 into ring stage `slot`,
+    // 16 bytes per lane per copy; rows of the logical head beyond its bytes
+    // and rows outside the walk zero-filled. Lane r < kSub resolves token
+    // t0 + r's slot and the lanes copying its row read it.
+    auto issue_side = [&](int t0, bool is_v, int slot_i) {
+      if constexpr (kBypass) {
+        constexpr int kCh = tq_mma_bypass_chunk();
+        constexpr int kCpr = D * 2 / kCh;
+        constexpr int kLogicalB = LOGICAL_HEAD_DIM * 2;
+        static_assert((kSub * kCpr) % BDX == 0, "a warp copies whole sub-tiles");
+        static_assert(kLogicalB % kCh == 0, "the logical row is whole chunks");
+        const int tr = t0 + (tx & (kSub - 1));
+        long long slot = 0;
+        if (tr >= walk_lo && tr < walk_hi) {
+            int pidx, entry;
+            tq_compute_page_entry(tr, p_start, page_size, page_indices, pidx, entry);
+            slot = (long long)tq_slot_offset(pidx, page_stride, entry, token_stride);
+        }
+        const int base = is_v ? lt.v_off + kv_head_idx * lt.v_dim_bytes
+                              : lt.k_off + kv_head_idx * lt.k_dim_bytes;
+        MT* st = reinterpret_cast<MT*>(ring + slot_i * kStageBytes);
+        #pragma unroll 4
+        for (int j = 0; j < kSub * kCpr / BDX; ++j) {
+            const int idx = j * BDX + tx;
+            const int r = idx / kCpr;
+            const int ch = idx % kCpr;
+            const long long sl = __shfl_sync(kFull, slot, r);
+            const int t = t0 + r;
+            const bool in = t >= walk_lo && t < walk_hi;
+            // A chunk past the logical row (the physical tile's pad) lands
+            // as zeros: the logical row is whole chunks.
+            const int nb = ch * kCh < kLogicalB ? kCh : 0;
+            cp_async_zfill<kCh>(st + r * kStride + ch * (kCh / 2),
+                                in ? cache + sl + base + ch * kCh : cache, in ? nb : 0);
+        }
+      } else {
+        (void)t0; (void)is_v; (void)slot_i;
+      }
+    };
+    // One side of a landed sub-tile, as the tile the mma reads. Codec: the
+    // side decoded into the staging rows, rows outside [walk_lo, walk_hi)
+    // zeroed so a masked token adds 0 * finite. Bypass: the stage's own rows.
+    auto stage = [&](auto side, int t0, int stage_i) -> const MT* {
+        constexpr bool kIsV = decltype(side)::value;
+        const uint8_t* st = ring + stage_i * kStageBytes;
+        if constexpr (kBypass) {
+            (void)t0;
+            return reinterpret_cast<const MT*>(st);
+        } else {
+            constexpr int kRowB =
+                Loader::template async_row_bytes<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>();
+            #pragma unroll
+            for (int r = 0; r < kSub; ++r) {
+                const int t = t0 + r;
+                MT* row = kv_sub + r * kStride;
+                if (t >= walk_lo && t < walk_hi)
+                    Loader::template store_side_from_async_row<kIsV, K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(
+                        row, tx, st + r * kRowB, kv_head_idx, codec_smem, lt);
+                else
+                    tq_zero_smem_slice<VEC_SIZE>(row, tx);
+            }
+            return kv_sub;
+        }
+    };
+    // ── Direct walk (tq_decode_mma_direct): a landed sub-tile's fragments
+    // straight from its ring stage. Each code byte is one dim pair, decoded
+    // exactly as the staging store does (centroid pair times the token's
+    // norm in fp32, rounded to fp16). Rows outside the walk hold no landed
+    // bytes and enter as zeros, as the staging tile's zeroed rows do.
+    auto direct_sub = [&](int t0, int stage_i, unsigned live) {
+        if constexpr (kDirect) {
+            constexpr int kRowB =
+                Loader::template async_row_bytes<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>();
+            constexpr int kKB = Loader::template async_code_bytes<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(false);
+            constexpr int kVB = Loader::template async_code_bytes<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(true);
+            constexpr int kNKCent = tq_cent_smem_floats<K_BIT_WIDTH, (VQ_MODE_K != 0)>();
+            constexpr int KBW = K_BIT_WIDTH, VBW = V_BIT_WIDTH;
+            // Centroid pair of a 2 BW-bit pair field: the vq2 entry, or the
+            // scalar table's entries of its low (even dim) and high codes.
+            auto cent_pair = [&](auto side, uint32_t b) -> float2 {
+                constexpr bool kIsV = decltype(side)::value;
+                constexpr bool kVq = kIsV ? (VQ_MODE_V != 0) : (VQ_MODE_K != 0);
+                constexpr int BW = kIsV ? VBW : KBW;
+                const float* cent = kIsV ? codec_smem + kNKCent : codec_smem;
+                if constexpr (kVq)
+                    return __half22float2(reinterpret_cast<const __half2*>(cent)[b]);
+                else
+                    return make_float2(cent[b & ((1u << BW) - 1u)], cent[b >> BW]);
+            };
+            // The token's norm: its head's bf16 half of the side's word.
+            auto row_norm = [&](const uint8_t* row, int side_off) -> float {
+                const uint32_t word = *reinterpret_cast<const uint32_t*>(row + kKB + kVB + side_off);
+                const uint16_t nb = (uint16_t)(word >> ((kv_head_idx & 1) * 16));
+                return __bfloat162float(*reinterpret_cast<const __nv_bfloat16*>(&nb));
+            };
+            auto in_walk = [&](int r) { return t0 + r >= walk_lo && t0 + r < walk_hi; };
+            const uint8_t* st = ring + stage_i * kStageBytes;
+            // K: tokens g and g + 8; chunk c holds dims 8c + 2qd, +1, pair
+            // 4c + qd. Chunks 4j .. 4j + 3 are KBW words from byte 4 KBW j,
+            // and this lane's field of chunk 4j + x sits at bit
+            // 8 KBW x + 2 KBW qd of them (at 4 bits, byte qd of word x).
+            // A row outside the walk is not masked here: its bytes (stale or
+            // never landed, so possibly a NaN norm) reach only that token's
+            // own scores, which the softmax drops by select (off `live`).
+            const uint8_t* ka = st + g * kRowB;
+            const uint8_t* kb = st + (g + 8) * kRowB;
+            const float na = row_norm(ka, 0), nbm = row_norm(kb, 0);
+            // An exact head's chunks past its stored width meet a zero Q: they
+            // enter as +0 halves, never decoded (each sum they join adds +0).
+            constexpr bool kExactHead = Loader::template exact_head<VEC_SIZE>();
+            auto af = [&](int j, uint32_t (&a)[4][2]) {
+                if (kExactHead && 32 * j >= LOGICAL_HEAD_DIM) {
+                    #pragma unroll
+                    for (int x = 0; x < 4; ++x) a[x][0] = a[x][1] = 0u;
+                    return;
+                }
+                if constexpr (KBW == 4) {
+                    const unsigned ksel = 0x4440u | (unsigned)qd;  // byte qd, zero-extended
+                    const uint4 wa = *reinterpret_cast<const uint4*>(ka + 16 * j);
+                    const uint4 wb = *reinterpret_cast<const uint4*>(kb + 16 * j);
+                    const uint32_t xa[4] = {wa.x, wa.y, wa.z, wa.w};
+                    const uint32_t xb[4] = {wb.x, wb.y, wb.z, wb.w};
+                    #pragma unroll
+                    for (int x = 0; x < 4; ++x) {
+                        const float2 ca = cent_pair(KSide{}, __byte_perm(xa[x], 0u, ksel));
+                        const float2 cb = cent_pair(KSide{}, __byte_perm(xb[x], 0u, ksel));
+                        a[x][0] = h2_bits(__floats2half2_rn(ca.x * na, ca.y * na));
+                        a[x][1] = h2_bits(__floats2half2_rn(cb.x * nbm, cb.y * nbm));
+                    }
+                } else {
+                    constexpr int kAl = (4 * KBW) % 16 == 0 ? 16 : ((4 * KBW) % 8 == 0 ? 8 : 4);
+                    uint32_t xa[KBW], xb[KBW];
+                    lds_words<KBW, kAl>(xa, ka + 4 * KBW * j);
+                    lds_words<KBW, kAl>(xb, kb + 4 * KBW * j);
+                    #pragma unroll
+                    for (int x = 0; x < 4; ++x) {
+                        const int lo = 8 * KBW * x, o = lo + 2 * KBW * qd;
+                        const uint32_t fa = field_at<2 * KBW>(xa, o, lo, lo + 6 * KBW);
+                        const uint32_t fb = field_at<2 * KBW>(xb, o, lo, lo + 6 * KBW);
+                        const float2 ca = cent_pair(KSide{}, fa);
+                        const float2 cb = cent_pair(KSide{}, fb);
+                        a[x][0] = h2_bits(__floats2half2_rn(ca.x * na, ca.y * na));
+                        a[x][1] = h2_bits(__floats2half2_rn(cb.x * nbm, cb.y * nbm));
+                    }
+                }
+                if constexpr (kExactHead) {
+                    #pragma unroll
+                    for (int x = 0; x < 4; ++x)
+                        if (8 * (4 * j + x) >= LOGICAL_HEAD_DIM) a[x][0] = a[x][1] = 0u;
+                }
+            };
+            PFrags pf;
+            #pragma unroll
+            for (int gr = 0; gr < kGroups; ++gr) {
+                float sum[4], err[4], sc[4];
+                score_tree_a<D, kQTerms, MT>(
+                    af, [&](int i) { return s_qf[gr][i * 32 + tx]; }, sum, err);
+                scores_finish(sum, err, &s_s[w][0][0], q_unscale[gr], sc);
+                pf.f[gr] = finish_scores(gr, sc, live, t0);
+            }
+            // V: tokens 2qd, +1, +8, +9; this lane's pairs are the kMBlocks
+            // contiguous pairs from g kMBlocks (see pair_dim): the
+            // kMBlocks 2 VBW bits from bit g kMBlocks 2 VBW of each row.
+            constexpr int kVBits = kMBlocks * 2 * VBW;
+            // Whether every lane's run starts on a word (else on a half word
+            // or byte, and is shifted into place once per row).
+            constexpr bool kVAligned = kVBits % 32 == 0;
+            constexpr int kVW = (kVBits + 31) / 32;
+            constexpr int kVAl = (kVBits / 8) % 16 == 0 ? 16 : ((kVBits / 8) % 8 == 0 ? 8 : 4);
+            uint32_t vc[4][kVW];
+            float vn[4];
+            #pragma unroll
+            for (int k = 0; k < 4; ++k) {
+                const int r = 2 * qd + (k & 1) + (k >> 1) * 8;
+                const uint8_t* row = st + r * kRowB;
+                if constexpr (kVAligned) {
+                    lds_words<kVW, kVAl>(vc[k], row + kKB + g * (kVBits / 8));
+                } else {
+                    // One word past the run is read: the norm words follow
+                    // the V codes in every row.
+                    const int b0 = g * kVBits;
+                    const uint32_t* wp = reinterpret_cast<const uint32_t*>(row + kKB) + (b0 >> 5);
+                    uint32_t raw[kVW + 1];
+                    #pragma unroll
+                    for (int i = 0; i <= kVW; ++i) raw[i] = wp[i];
+                    #pragma unroll
+                    for (int i = 0; i < kVW; ++i)
+                        vc[k][i] = __funnelshift_r(raw[i], raw[i + 1], (unsigned)b0 & 31u);
+                }
+                vn[k] = row_norm(row, 4);
+            }
+            // A token outside the walk enters as +0 halves: its packed half is
+            // cleared after the rounding, which also drops a NaN or -0 its
+            // unlanded bytes decode to, so every word matches the zeroed tile.
+            const uint32_t m01 = (in_walk(2 * qd) ? 0x0000FFFFu : 0u)
+                               | (in_walk(2 * qd + 1) ? 0xFFFF0000u : 0u);
+            const uint32_t m23 = (in_walk(2 * qd + 8) ? 0x0000FFFFu : 0u)
+                               | (in_walk(2 * qd + 9) ? 0xFFFF0000u : 0u);
+            auto vf = [&](int mb, uint32_t (&r)[4]) {
+                float2 c[4];
+                #pragma unroll
+                for (int k = 0; k < 4; ++k) {
+                    uint32_t f;
+                    if constexpr (VBW == 4) {
+                        f = __byte_perm(vc[k][mb >> 2], 0u, 0x4440u | (unsigned)(mb & 3));
+                    } else {
+                        const int o = mb * 2 * VBW;
+                        f = field_at<2 * VBW>(vc[k], o, o, o);
+                    }
+                    const float2 e = cent_pair(VSide{}, f);
+                    c[k] = make_float2(e.x * vn[k], e.y * vn[k]);
+                }
+                r[0] = h2_bits(__floats2half2_rn(c[0].x, c[1].x)) & m01;
+                r[1] = h2_bits(__floats2half2_rn(c[0].y, c[1].y)) & m01;
+                r[2] = h2_bits(__floats2half2_rn(c[2].x, c[3].x)) & m23;
+                r[3] = h2_bits(__floats2half2_rn(c[2].y, c[3].y)) & m23;
+            };
+            #pragma unroll
+            for (int gr = 0; gr < kGroups; ++gr) accumulate_pv_a<D, MT>(vf, pf.f[gr], o[gr]);
+        } else {
+            (void)t0; (void)stage_i; (void)live;
+        }
+    };
+
+
+    // ── Exact arm (tq_decode_mma_exact, _turbo_attn_decode_mma_exact.cuh):
+    // codebook entries without the norm, the norms as per-token factors.
+    constexpr bool kVqK = VQ_MODE_K != 0, kVqV = VQ_MODE_V != 0;
+    using Term0 = std::integral_constant<int, 0>;
+    using Term1 = std::integral_constant<int, 1>;
+    using Term2 = std::integral_constant<int, 2>;
+    __half* xt = reinterpret_cast<__half*>(kv_sub);  // the exact arm's tile
+    // A scalar side's table scale, read once the prologue has staged the
+    // tables (after prep).
+    float k_tsc = 1.0f, v_tsc = 1.0f;
+    // One sub-tile through the exact arm. stage_x(side, term) stages that
+    // term of its rows into xt (Term0: hi; a scalar side then Term1: mid and
+    // Term2: lo); factor_x(is_v, live, f) gives this lane's four tokens'
+    // factors (tokens 2qd + (i & 1) + 8 (i >> 1), 0 off `live`).
+    auto exact_sub = [&](unsigned live, int t0, auto&& stage_x, auto&& factor_x) {
+        stage_x(KSide{}, Term0{});
+        __syncwarp();
+        float sum[kGroups][4], err[kGroups][4];
+        #pragma unroll
+        for (int gr = 0; gr < kGroups; ++gr)
+            score_tree<D, kQTerms>(xt, kStride, s_qf[gr], sum[gr], err[gr]);
+        if constexpr (!kVqK) {
+            // The mid and lo terms' dots join as the wide body's do: mid
+            // through one more error-free add, lo into the error term.
+            float s2[kGroups][4], e2[kGroups][4];
+            __syncwarp();
+            stage_x(KSide{}, Term1{});
+            __syncwarp();
+            #pragma unroll
+            for (int gr = 0; gr < kGroups; ++gr)
+                score_tree<D, kQTerms>(xt, kStride, s_qf[gr], s2[gr], e2[gr]);
+            __syncwarp();
+            stage_x(KSide{}, Term2{});
+            __syncwarp();
+            #pragma unroll
+            for (int gr = 0; gr < kGroups; ++gr) {
+                float s3[4], e3[4];
+                score_tree<D, kQTerms>(xt, kStride, s_qf[gr], s3, e3);
+                #pragma unroll
+                for (int i = 0; i < 4; ++i) {
+                    float e;
+                    sum[gr][i] = two_sum(sum[gr][i], s2[gr][i], e);
+                    err[gr][i] = __fadd_rn(err[gr][i],
+                                           __fadd_rn(e, __fadd_rn(e2[gr][i], __fadd_rn(s3[i], e3[i]))));
+                }
+            }
+        }
+        float fk[4], fv[4];
+        factor_x(false, live, fk);
+        factor_x(true, live, fv);
+        const float up = exact_v_normalise(fv);
+        PFrag3 pf[kGroups];
+        #pragma unroll
+        for (int gr = 0; gr < kGroups; ++gr) {
+            float sc[4];
+            scores_finish(sum[gr], err[gr], &s_s[w][0][0], q_unscale[gr], sc);
+            #pragma unroll
+            for (int i = 0; i < 4; ++i) sc[i] *= fk[i];
+            mod_scores(gr, sc, t0);
+            if constexpr (EMIT_AGING_SCORES) {
+                const int h = gr * kHeads + g;
+                #pragma unroll
+                for (int i = 0; i < 4; ++i) {
+                    const int r = 2 * qd + (i & 1) + (i >> 1) * 8;
+                    const int rel = t0 + r - aging_window_start;
+                    if (h < BDY && ((live >> r) & 1u) && rel >= 0 && rel < w_track)
+                        aging_out[aging_row_off + h * w_track + rel] = sc[i];
+                }
+            }
+            pf[gr] = softmax_tile3<__half>(sc, live, m_run[gr], d_run[gr], fv);
+        }
+        __syncwarp();
+        stage_x(VSide{}, Term0{});
+        __syncwarp();
+        #pragma unroll
+        for (int gr = 0; gr < kGroups; ++gr)
+            accumulate_pv3<D, __half, false>(xt, xt, kStride, pf[gr], up, true, o[gr]);
+        if constexpr (!kVqV) {
+            __syncwarp();
+            stage_x(VSide{}, Term1{});
+            __syncwarp();
+            #pragma unroll
+            for (int gr = 0; gr < kGroups; ++gr)
+                exact_accumulate_mid<D>(xt, kStride, pf[gr], up, o[gr]);
+            __syncwarp();
+            stage_x(VSide{}, Term2{});
+            __syncwarp();
+            #pragma unroll
+            for (int gr = 0; gr < kGroups; ++gr)
+                accumulate_pv3<D, __half, false>(xt, xt, kStride, pf[gr], up, false, o[gr]);
+        }
+    };
+    constexpr int kKCodeB = kBypass ? 0
+        : TkvDecodeLoader::async_code_bytes<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(false);
+    constexpr int kVCodeB = kBypass ? 0
+        : TkvDecodeLoader::async_code_bytes<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(true);
+    constexpr int kXRowB = kBypass ? 0
+        : TkvDecodeLoader::async_row_bytes<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>();
+    // A landed sub-tile's rows through the exact arm: entries from the codes
+    // the ring holds, factors from its norm words.
+    auto stage_exact = [&](auto side, auto term, int t0, const uint8_t* st) {
+        constexpr bool kIsV = decltype(side)::value;
+        constexpr int kTerm = decltype(term)::value;
+        constexpr int BW = kIsV ? V_BIT_WIDTH : K_BIT_WIDTH;
+        constexpr bool VQ = kIsV ? kVqV : kVqK;
+        const float* cent = codec_smem + (kIsV ? N_K_CENT : 0);
+        const float tsc = kIsV ? v_tsc : k_tsc;
+        #pragma unroll
+        for (int r = 0; r < kSub; ++r) {
+            const int t = t0 + r;
+            const bool in = t >= walk_lo && t < walk_hi;
+            exact_codec_row<BW, VQ, kTerm, VEC_SIZE>(
+                xt + r * kStride + tx * VEC_SIZE,
+                in ? st + r * kXRowB + (kIsV ? kKCodeB : 0) : nullptr, tx * VEC_SIZE, cent, tsc);
+        }
+    };
+    auto walk_factors = [&](const uint8_t* st, bool is_v, unsigned live, float (&f)[4]) {
+        const float inv = is_v ? 1.0f / v_tsc : 1.0f / k_tsc;
+        #pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            const int r = 2 * qd + (i & 1) + 8 * (i >> 1);
+            float x = 0.0f;
+            if ((live >> r) & 1u) {
+                const uint32_t word = *reinterpret_cast<const uint32_t*>(
+                    st + r * kXRowB + kKCodeB + kVCodeB + (is_v ? 4 : 0));
+                const uint16_t nb = (uint16_t)(word >> ((kv_head_idx & 1) * 16));
+                x = __bfloat162float(*reinterpret_cast<const __nv_bfloat16*>(&nb)) * inv;
+            }
+            f[i] = x;
+        }
+    };
+    // ── Exact direct walk (kExact && kDirect): the fragments straight from a
+    // sub-tile's rows, as the direct walk takes them, but exact: a code
+    // row's fragment words ARE its vq2 codebook entries (no norm), a ring
+    // row's are its s8 values; the norms and ring scales are the per-token
+    // factors of the exact arm. kind_of(r): 0 no row (zeros), 1 a ring row
+    // (K s8, V s8, then the two scales), 2 a code row (K codes, V codes,
+    // then the norm words); row_of(r): its bytes. `mixed` (a bool constant)
+    // says ring rows can occur (the zone); the walk's rows are codes or
+    // nothing, and it keeps that branch out of its fragment build.
+    auto exact_direct_sub = [&](unsigned live, int t0, auto mixed, auto&& kind_of, auto&& row_of) {
+        constexpr bool kMixed = decltype(mixed)::value;
+        if constexpr (kExact && kDirect) {
+            const __half2* ck = reinterpret_cast<const __half2*>(codec_smem);
+            const __half2* cv = reinterpret_cast<const __half2*>(codec_smem + N_K_CENT);
+            // Two s8 values (the low 16 bits of u16) as an fp16 pair, exactly:
+            // v + 128 is the mantissa of fp16 1024 + (v + 128), less 1152.
+            auto s8_word = [](uint32_t u16) -> uint32_t {
+                const uint32_t bits = __byte_perm(u16 ^ 0x8080u, 0x64646464u, 0x4140);
+                const __half2 h = __hsub2(*reinterpret_cast<const __half2*>(&bits),
+                                          __float2half2_rn(1152.0f));
+                return h2_bits(h);
+            };
+            auto s8_pair = [&](const uint8_t* at) -> uint32_t {
+                return s8_word(*reinterpret_cast<const uint16_t*>(at));
+            };
+            // K: tokens g and g + 8; chunk c's pair is 4c + qd.
+            const uint8_t* ka = row_of(g);
+            const uint8_t* kb = row_of(g + 8);
+            const int kda = kind_of(g), kdb = kind_of(g + 8);
+            const int sh = 8 * qd;
+            // Chunk group j of token row `row`: pair 16 j + 4 x + qd of each
+            // x. A code row holds it in byte 4 x + qd of its j-th 16 bytes, a
+            // ring row as the s8 halfword at 2 (4 x + qd) of its j-th 32.
+            auto k_group = [&](const uint8_t* row, int kind, int j, uint32_t (&wd)[4]) {
+                const uint4 wc = kind == 2 ? *reinterpret_cast<const uint4*>(row + 16 * j)
+                                           : make_uint4(0u, 0u, 0u, 0u);
+                const uint32_t xc[4] = {wc.x, wc.y, wc.z, wc.w};
+                #pragma unroll
+                for (int x = 0; x < 4; ++x) wd[x] = kind == 2 ? h2_bits(ck[(xc[x] >> sh) & 0xFFu]) : 0u;
+                if constexpr (kMixed) {
+                    if (kind == 1) {
+                        const uint4 r0 = *reinterpret_cast<const uint4*>(row + 32 * j);
+                        const uint4 r1 = *reinterpret_cast<const uint4*>(row + 32 * j + 16);
+                        const uint32_t xr[8] = {r0.x, r0.y, r0.z, r0.w, r1.x, r1.y, r1.z, r1.w};
+                        #pragma unroll
+                        for (int x = 0; x < 4; ++x)
+                            wd[x] = s8_word(((qd >> 1) ? xr[2 * x + 1] : xr[2 * x]) >> (16 * (qd & 1)));
+                    }
+                }
+            };
+            auto af = [&](int j, uint32_t (&a)[4][2]) {
+                uint32_t wa[4], wb[4];
+                k_group(ka, kda, j, wa);
+                k_group(kb, kdb, j, wb);
+                #pragma unroll
+                for (int x = 0; x < 4; ++x) {
+                    a[x][0] = wa[x];
+                    a[x][1] = wb[x];
+                }
+            };
+            // The chunk trees first: the factors are not live across them.
+            float sum[kGroups][4], err[kGroups][4];
+            #pragma unroll
+            for (int gr = 0; gr < kGroups; ++gr)
+                score_tree_a<D, kQTerms, __half>(
+                    af, [&](int i) { return s_qf[gr][i * 32 + tx]; }, sum[gr], err[gr]);
+            // This lane's four tokens' factors (s[]'s layout), 0 off `live`.
+            float fk[4], fv[4];
+            #pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                const int r = 2 * qd + (i & 1) + 8 * (i >> 1);
+                const int kind = ((live >> r) & 1u) ? kind_of(r) : 0;
+                const uint8_t* row = row_of(r);
+                fk[i] = fv[i] = 0.0f;
+                if (kMixed && kind == 1) {
+                    fk[i] = *reinterpret_cast<const float*>(row + 2 * D);
+                    fv[i] = *reinterpret_cast<const float*>(row + 2 * D + 4);
+                } else if (kind == 2) {
+                    const int hs = (kv_head_idx & 1) * 16;
+                    const uint32_t wk = *reinterpret_cast<const uint32_t*>(row + kKCodeB + kVCodeB);
+                    const uint32_t wv = *reinterpret_cast<const uint32_t*>(row + kKCodeB + kVCodeB + 4);
+                    const uint16_t bk = (uint16_t)(wk >> hs), bv = (uint16_t)(wv >> hs);
+                    fk[i] = __bfloat162float(*reinterpret_cast<const __nv_bfloat16*>(&bk));
+                    fv[i] = __bfloat162float(*reinterpret_cast<const __nv_bfloat16*>(&bv));
+                }
+            }
+            const float up = exact_v_normalise(fv);
+            PFrag3 pf[kGroups];
+            #pragma unroll
+            for (int gr = 0; gr < kGroups; ++gr) {
+                float sc[4];
+                scores_finish(sum[gr], err[gr], &s_s[w][0][0], q_unscale[gr], sc);
+                #pragma unroll
+                for (int i = 0; i < 4; ++i) sc[i] *= fk[i];
+                mod_scores(gr, sc, t0);
+                if constexpr (EMIT_AGING_SCORES) {
+                    const int h = gr * kHeads + g;
+                    #pragma unroll
+                    for (int i = 0; i < 4; ++i) {
+                        const int r = 2 * qd + (i & 1) + (i >> 1) * 8;
+                        const int rel = t0 + r - aging_window_start;
+                        if (h < BDY && ((live >> r) & 1u) && rel >= 0 && rel < w_track)
+                            aging_out[aging_row_off + h * w_track + rel] = sc[i];
+                    }
+                }
+                pf[gr] = softmax_tile3<__half>(sc, live, m_run[gr], d_run[gr], fv);
+            }
+            // V: tokens 2qd, +1, +8, +9 in the pair layout (pair_dim): this
+            // lane's pairs are g kMBlocks + mb over the m blocks mb.
+            // A code row's pairs for this lane are the kMBlocks contiguous V
+            // code bytes from g kMBlocks: one vector load per token, bytes
+            // picked per m block (the direct walk's gather).
+            using VWords = std::conditional_t<(kMBlocks > 8), uint4,
+                                              std::conditional_t<(kMBlocks > 4), uint2, uint32_t>>;
+            constexpr int kVW = (int)sizeof(VWords) / 4;
+            uint32_t vc[4][kVW];
+            uint32_t vk = 0u;  // the four tokens' kinds, two bits each
+            #pragma unroll
+            for (int k = 0; k < 4; ++k) {
+                const int r = 2 * qd + (k & 1) + (k >> 1) * 8;
+                const int kind = kind_of(r);
+                vk |= (uint32_t)kind << (2 * k);
+                VWords wv{};
+                if (kind == 2)
+                    wv = *reinterpret_cast<const VWords*>(row_of(r) + kKCodeB + g * kMBlocks);
+                #pragma unroll
+                for (int i = 0; i < kVW; ++i) vc[k][i] = reinterpret_cast<const uint32_t*>(&wv)[i];
+            }
+            auto vf = [&](int mb, uint32_t (&r)[4]) {
+                __half2 p[4];
+                #pragma unroll
+                for (int k = 0; k < 4; ++k) {
+                    const uint32_t kind = (vk >> (2 * k)) & 3u;
+                    uint32_t wd = kind == 2u
+                        ? h2_bits(cv[(vc[k][mb >> 2] >> (8 * (mb & 3))) & 0xFFu]) : 0u;
+                    if constexpr (kMixed) {
+                        if (kind == 1u)
+                            wd = s8_pair(row_of(2 * qd + (k & 1) + (k >> 1) * 8) + D
+                                         + 2 * (g * kMBlocks + mb));
+                    }
+                    p[k] = *reinterpret_cast<const __half2*>(&wd);
+                }
+                r[0] = h2_bits(__lows2half2(p[0], p[1]));
+                r[1] = h2_bits(__highs2half2(p[0], p[1]));
+                r[2] = h2_bits(__lows2half2(p[2], p[3]));
+                r[3] = h2_bits(__highs2half2(p[2], p[3]));
+            };
+            #pragma unroll
+            for (int gr = 0; gr < kGroups; ++gr) exact_accumulate_pv3_a<D>(vf, pf[gr], up, o[gr]);
+        } else {
+            (void)live; (void)t0; (void)mixed; (void)kind_of; (void)row_of;
+        }
+    };
+#if TQ_RING
+    // The exact arm's ring zone goes through cp.async (see the zone pass):
+    // one zone sub-tile fills the warp's ring at a row stride that fits a
+    // ring row (K and V s8, then both scales) or a code row, two lanes
+    // resolving and issuing each row.
+    // Row t's source: its ring row (>= 0), -1 with its slot's byte offset
+    // (codes), or -2 outside the zone.
+    auto zone_resolve = [&](int t, long long& slot, int& entry) -> int {
+        if (t < zone_base || t >= zone_top) return -2;
+        int pidx;
+        tq_compute_page_entry(t, p_start, page_size, page_indices, pidx, entry);
+        slot = (long long)tq_slot_offset(pidx, page_stride, entry, token_stride);
+        const int ri = t >= zone_win
+            ? (int)TkvDecodeLoader::ring_entry(lt, (int64_t)pidx * page_size + entry)
+            : -1;
+        return ri >= 0 ? ri : -1;
+    };
+    // Every codec arm stages its zone this way when a ring row fits the warp's
+    // ring: each row fetched once, for both sides, one round of dependent reads
+    // per sub-tile instead of one per row and side.
+    constexpr bool kZoneSmem = kZoneAsync && !kBypass;
+    __shared__ int s_zkind[kZoneSmem ? kWarps : 1][kSub];
+    // A warp's zone sub-tiles are resolved two at a time: lane l resolves row
+    // l % kSub of the pair's sub-tile l / kSub, so the second sub-tile's
+    // dependent reads (page entry, ring map, ring tag) run under the first's
+    // instead of after its compute. A narrow CTA walks several zone sub-tiles
+    // per warp (tile 8: up to two, tile 4: up to four), each of which paid that
+    // chain on its own. The copies and kinds are the one-at-a-time ones. The
+    // pair lives in the zone pass (zpair there), not across the walk.
+    static_assert(2 * kSub == BDX, "a zone pair is one row per lane");
+    struct ZonePair {
+        int t0, ri, entry;
+        long long slot;
+    };
+    auto zone_issue = [&](int t0, ZonePair& zp) {
+        if (t0 != zp.t0 && t0 != zp.t0 + kStep) {
+            zp.t0 = t0;
+            zp.ri = zone_resolve(t0 + (tx >= kSub ? kStep : 0) + (tx & (kSub - 1)), zp.slot,
+                                 zp.entry);
+        }
+        const int r = tx >> 1, part = tx & 1;
+        const int src = (t0 == zp.t0 ? 0 : kSub) + r;
+        const int ri = __shfl_sync(0xffffffffu, zp.ri, src);
+        const long long slot = __shfl_sync(0xffffffffu, zp.slot, src);
+        const int zentry = __shfl_sync(0xffffffffu, zp.entry, src);
+        uint8_t* dst = ring + r * kZRowB;
+        int kind = 0;  // 0: outside the zone, 1: ring row, 2: codes
+        if (ri != -2) {
+            if (ri >= 0) {
+                kind = 1;
+                const int64_t rk = (int64_t)ri * num_kv_heads + kv_head_idx;
+                const int64_t rv = ((int64_t)lt.ring_entries + ri) * num_kv_heads + kv_head_idx;
+                constexpr int kC = D / 16;
+                for (int i = part; i < 2 * kC + 2; i += 2) {
+                    if (i < kC)
+                        cp_async16(dst + i * 16, lt.ring_q + rk * head_dim + i * 16);
+                    else if (i < 2 * kC)
+                        cp_async16(dst + i * 16, lt.ring_q + rv * head_dim + (i - kC) * 16);
+                    else
+                        cp_async4(dst + 2 * D + (i - 2 * kC) * 4,
+                                  lt.ring_s + (i == 2 * kC ? rk : rv));
+                }
+            } else {
+                kind = 2;
+                Loader::template issue_async_row<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(
+                    dst, cache + slot, zentry, kv_head_idx, part, 2, lt);
+            }
+        }
+        if (part == 0) s_zkind[kZoneSmem ? w : 0][r] = kind;
+    };
+    // The direct walk's zone sub-tile from its landed rows (zone_issue): the
+    // fragments the staged zone tile would hand the mma, built in registers,
+    // since that tile would alias the rows it is staged from. A ring row's
+    // value is its s8 times its scale rounded to fp16, a code row's is the
+    // walk's decode, a row outside the zone is +0 in V (its K reaches only
+    // its own scores, which the softmax drops by select).
+    auto direct_zone_sub = [&](int t0, unsigned live) {
+        if constexpr (kDirect && kZoneSmem) {
+            constexpr int kKB = Loader::template async_code_bytes<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(false);
+            constexpr int kVB = Loader::template async_code_bytes<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(true);
+            constexpr int kNKCent = tq_cent_smem_floats<K_BIT_WIDTH, (VQ_MODE_K != 0)>();
+            auto cent_pair = [&](auto side, uint32_t b) -> float2 {
+                constexpr bool kIsV = decltype(side)::value;
+                constexpr bool kVq = kIsV ? (VQ_MODE_V != 0) : (VQ_MODE_K != 0);
+                const float* cent = kIsV ? codec_smem + kNKCent : codec_smem;
+                constexpr int BW = kIsV ? V_BIT_WIDTH : K_BIT_WIDTH;
+                if constexpr (kVq)
+                    return __half22float2(reinterpret_cast<const __half2*>(cent)[b]);
+                else
+                    return make_float2(cent[b & ((1u << BW) - 1u)], cent[b >> BW]);
+            };
+            auto row_of = [&](int r) -> const uint8_t* { return ring + r * kZRowB; };
+            auto kind_of = [&](int r) -> int { return s_zkind[w][r]; };
+            // Row r's factor for a side: its ring scale, or its code norm.
+            auto factor = [&](int r, int side_off) -> float {
+                const uint8_t* row = row_of(r);
+                if (kind_of(r) == 1)
+                    return *reinterpret_cast<const float*>(row + 2 * D + side_off);
+                const uint32_t word = *reinterpret_cast<const uint32_t*>(row + kKB + kVB + side_off);
+                const uint16_t nb = (uint16_t)(word >> ((kv_head_idx & 1) * 16));
+                return __bfloat162float(*reinterpret_cast<const __nv_bfloat16*>(&nb));
+            };
+            // Dims (2p, 2p + 1) of row r's side, as the fp32 values the staging
+            // store would round.
+            auto pair = [&](auto side, int r, int p, float f) -> float2 {
+                constexpr bool kIsV = decltype(side)::value;
+                const uint8_t* row = row_of(r);
+                if (kind_of(r) == 1) {
+                    const int8_t* q8 = reinterpret_cast<const int8_t*>(row) + (kIsV ? D : 0) + 2 * p;
+                    return make_float2((float)q8[0] * f, (float)q8[1] * f);
+                }
+                const float2 c = cent_pair(
+                    side, pair_code<kIsV ? V_BIT_WIDTH : K_BIT_WIDTH>(row + (kIsV ? kKB : 0), p));
+                return make_float2(c.x * f, c.y * f);
+            };
+            const int ra = g, rb = g + 8;
+            const float fa = factor(ra, 0), fb = factor(rb, 0);
+            // K chunk c holds dims 8c + 2qd, +1: pair 4c + qd.
+            auto af = [&](int j, uint32_t (&a)[4][2]) {
+                #pragma unroll
+                for (int x = 0; x < 4; ++x) {
+                    const int p = 4 * (4 * j + x) + qd;
+                    const float2 ca = pair(KSide{}, ra, p, fa);
+                    const float2 cb = pair(KSide{}, rb, p, fb);
+                    a[x][0] = h2_bits(__floats2half2_rn(ca.x, ca.y));
+                    a[x][1] = h2_bits(__floats2half2_rn(cb.x, cb.y));
+                }
+            };
+            PFrags pf;
+            #pragma unroll
+            for (int gr = 0; gr < kGroups; ++gr) {
+                float sum[4], err[4], sc[4];
+                score_tree_a<D, kQTerms, MT>(
+                    af, [&](int i) { return s_qf[gr][i * 32 + tx]; }, sum, err);
+                scores_finish(sum, err, &s_s[w][0][0], q_unscale[gr], sc);
+                pf.f[gr] = finish_scores(gr, sc, live, t0);
+            }
+            int rv[4];
+            float fv[4];
+            #pragma unroll
+            for (int k = 0; k < 4; ++k) {
+                rv[k] = 2 * qd + (k & 1) + (k >> 1) * 8;
+                fv[k] = factor(rv[k], 4);
+            }
+            const uint32_t m01 = (kind_of(rv[0]) ? 0x0000FFFFu : 0u) | (kind_of(rv[1]) ? 0xFFFF0000u : 0u);
+            const uint32_t m23 = (kind_of(rv[2]) ? 0x0000FFFFu : 0u) | (kind_of(rv[3]) ? 0xFFFF0000u : 0u);
+            // V rows g, g + 8 of m block mb are the dims of pair g kMBlocks + mb.
+            auto vf = [&](int mb, uint32_t (&r)[4]) {
+                float2 c[4];
+                #pragma unroll
+                for (int k = 0; k < 4; ++k) c[k] = pair(VSide{}, rv[k], g * kMBlocks + mb, fv[k]);
+                r[0] = h2_bits(__floats2half2_rn(c[0].x, c[1].x)) & m01;
+                r[1] = h2_bits(__floats2half2_rn(c[0].y, c[1].y)) & m01;
+                r[2] = h2_bits(__floats2half2_rn(c[2].x, c[3].x)) & m23;
+                r[3] = h2_bits(__floats2half2_rn(c[2].y, c[3].y)) & m23;
+            };
+            #pragma unroll
+            for (int gr = 0; gr < kGroups; ++gr) accumulate_pv_a<D, MT>(vf, pf.f[gr], o[gr]);
+        } else {
+            (void)t0; (void)live;
+        }
+    };
+#endif
+    TqMmaZone zone;
+#if TQ_RING
+    // A warp with no codec sub-tile in this split (a zone-only split, as the
+    // last split of a short context is) issues its first live zone sub-tile
+    // here, ahead of the prologue: its dependent reads and copies then run
+    // under the Q build and the codec tables' staging instead of after the
+    // prologue's barrier. The zone pass skips that sub-tile's issue (and
+    // resolves the next one afresh: the pair resolved here is not kept, as
+    // parking it would cost the ring build SMEM or registers).
+    int zone_hoisted = -(1 << 30);
+#endif
+    {
+        const int first = first_of(walk_lo);
+#if TQ_RING
+        if constexpr (kZoneEarly) {
+            if (first >= walk_hi) {
+                int tz = first_of(zone_base);
+                while (tz < zone_top && !live_bits(tz, zone_base, zone_top)) tz += kStep;
+                if (tz < zone_top) {
+                    ZonePair zp{-(1 << 30), -2, 0, 0};
+                    zone_issue(tz, zp);
+                    cp_async_commit();
+                    zone_hoisted = tz;
+                }
+            }
+        }
+#endif
+        if constexpr (kBypass) {
+            // K_0, V_0 land under the prologue; K_1 follows it, into the
+            // stage the prologue's Q rows use.
+            if (first < walk_hi) issue_side(first, false, 0);
+            cp_async_commit();
+            if (first < walk_hi) issue_side(first, true, 1);
+            cp_async_commit();
+        } else {
+            // An exact head's copies stop at its stored codes; the rest of each
+            // ring row is zeroed once and stays so (zero_async_row_tails).
+            Loader::template zero_async_row_tails<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(
+                ring, kRing * kSub, tx, BDX);
+            if constexpr (Loader::template exact_head<VEC_SIZE>()) __syncwarp();
+            #pragma unroll
+            for (int i = 0; i < kStages - 1; ++i) {
+                if (first + i * kStep < walk_hi) issue_ref(resolve(first + i * kStep), i);
+                cp_async_commit();
+            }
+        }
+        // ── Q: each head's row into SMEM, then this lane's B fragments: head
+        // g, dims 8c + 2qd, +1 of every chunk c. A direct walk with a 16-bit
+        // Q has no room for the rows (see tq_decode_mma_q_lead_bytes), so
+        // each lane reads its own dims from global memory: the same
+        // elements, widened the same way.
+        // This lane's Q pairs came in with the kernel's early loads
+        // (TqMmaEarly); the fragments are built from them inside prep, before
+        // its barrier publishes them.
+        auto build_q_global = [&]() {
+            if constexpr (kQGlobal) {
+                #pragma unroll
+                for (int gr = 0; gr < kGroups; ++gr)
+                    q_unscale[gr] = build_q_frags_from<D, 1, MT>(
+                        [&](int c) -> float2 { return TqMmaEarly<Loader>::widen(early.q[gr][c]); },
+                        [&](int i, uint32_t word) {
+                            if (w == 0) s_qf[gr][i * 32 + tx] = word;
+                        });
+            }
+        };
+        #pragma unroll 1
+        for (int gr = 0; gr < (kQGlobal ? 0 : kGroups); ++gr) {
+            constexpr int kQStride = D + 8;
+            float* s_q = reinterpret_cast<float*>(kBypass ? smem_raw + 2 * kStageBytes : smem_raw);
+            #pragma unroll 1
+            for (int hh = w; hh < kHeads; hh += kWarps) {
+                const int h = gr * kHeads + hh;
+                float qv[VEC_SIZE];
+                const TqIoDtype* q_row = q + q_row_off + h * q_stride_h;
+                if (h >= BDY) {
+                    // The last group pads the mma's N with zero heads; their
+                    // scores are 0 and their outputs are never written.
+                    #pragma unroll
+                    for (int i = 0; i < VEC_SIZE; ++i) qv[i] = 0.0f;
+                } else if constexpr (LOGICAL_HEAD_DIM == HEAD_DIM_V || TQ_FUSE_OSCAR_Q) {
+                    tq_load_gmem_elem_vec<VEC_SIZE, Q_ROW_VEC_OK>(qv, q_row + tx * VEC_SIZE);
+                } else {
+                    #pragma unroll
+                    for (int i = 0; i < VEC_SIZE; ++i) {
+                        const int d = tx * VEC_SIZE + i;
+                        qv[i] = d < LOGICAL_HEAD_DIM ? tq_elem2float(q_row[d]) : 0.0f;
+                    }
+                }
+                Loader::template apply_q_scale<VEC_SIZE>(qv, lt);
+#if TQ_FUSE_Q_ROT
+                // Every lane joins the butterfly's shuffles; a padded head
+                // stays zero.
+                #pragma unroll
+                for (int i = 0; i < VEC_SIZE; ++i) qv[i] *= q_prescale[tx * VEC_SIZE + i];
+                {
+                    constexpr int LOG_D = (VEC_SIZE == 2) ? 6 : (VEC_SIZE == 4) ? 7 : 8;
+                    tq_q_wht_butterfly<VEC_SIZE, LOG_D>(qv);
+                }
+                {
+                    const float inv_sqrt_d = rsqrtf((float)(VEC_SIZE * 32));
+                    #pragma unroll
+                    for (int i = 0; i < VEC_SIZE; ++i) qv[i] *= inv_sqrt_d;
+                }
+#else
+                (void)q_prescale;
+#endif
+                #pragma unroll
+                for (int i = 0; i < VEC_SIZE; ++i) s_q[hh * kQStride + tx * VEC_SIZE + i] = qv[i];
+            }
+            __syncthreads();
+            q_unscale[gr] = build_q_frags<D, kQTerms, MT>(s_q + g * kQStride, s_qf[gr], w == 0);
+            // The next group's rows, then the walk's staging, reuse s_q's
+            // bytes; s_qf[gr] is published.
+            __syncthreads();
+        }
+        zone = prep(build_q_global);
+        if constexpr (kExact && !kVqK) k_tsc = exact_table_scale(codec_smem, N_K_CENT);
+        if constexpr (kExact && !kVqV) v_tsc = exact_table_scale(codec_smem + N_K_CENT, N_V_CENT);
+#if TQ_RING
+        if constexpr (!kZoneEarly) {
+            zone_top = zone.lo + zone.n;
+            zone_win = zone.win;
+            zone_base = (kExact && kZoneAsync && zone.n > 0)
+                ? max(split_start, zone.lo / kSub * kSub) : zone.lo;
+            walk_hi = zone_base;
+        }
+#endif
+
+        if constexpr (kBypass) {
+            // Half-stage ring: the sides of sub-tile n are copies 2n (K) and
+            // 2n + 1 (V) into stage copy % 3. While n computes, K_{n+1} is in
+            // flight; V_{n+1} is issued into K_n's stage once Q.K^T has read
+            // it, and K_{n+2} into V_n's once P.V has.
+            if (first + kStep < walk_hi) issue_side(first + kStep, false, 2);
+            cp_async_commit();
+            int n = 0;
+            for (int t0 = first; t0 < walk_hi; t0 += kStep, ++n) {
+                cp_async_wait<1>();
+                __syncwarp();
+                const unsigned live = live_bits(t0, walk_lo, walk_hi);
+                const int sk = (2 * n) % 3, sv = (2 * n + 1) % 3;
+                PFrags pf;
+                if (live) pf = scores_sub(stage(KSide{}, t0, sk), live, t0);
+                __syncwarp();
+                if (t0 + kStep < walk_hi) issue_side(t0 + kStep, true, sk);
+                cp_async_commit();
+                if (live) accumulate_sub(stage(VSide{}, t0, sv), pf);
+                __syncwarp();
+                if (t0 + 2 * kStep < walk_hi) issue_side(t0 + 2 * kStep, false, sv);
+                cp_async_commit();
+            }
+            cp_async_wait<0>();
+        } else {
+        int n = 0;
+        PageRef next_ref = resolve(first + (kStages - 1) * kStep);
+        for (int t0 = first; t0 < walk_hi; t0 += kStep, ++n) {
+            const int ahead = t0 + (kStages - 1) * kStep;
+            if (ahead < walk_hi) issue_ref(next_ref, (n + kStages - 1) % kStages);
+            next_ref = resolve(ahead + kStep);
+            cp_async_commit();
+            cp_async_wait<kStages - 1>();
+            __syncwarp();
+            const unsigned live = live_bits(t0, walk_lo, walk_hi);
+            if constexpr (kExact && kDirect) {
+                if (live) {
+                    const uint8_t* st = ring + (n % kStages) * kStageBytes;
+                    exact_direct_sub(
+                        live, t0, std::false_type{},
+                        [&](int r) { return (t0 + r >= walk_lo && t0 + r < walk_hi) ? 2 : 0; },
+                        [&](int r) { return st + r * kXRowB; });
+                }
+            } else if constexpr (kExact) {
+                if (live) {
+                    const uint8_t* st = ring + (n % kStages) * kStageBytes;
+                    exact_sub(
+                        live, t0, [&](auto side, auto term) { stage_exact(side, term, t0, st); },
+                        [&](bool is_v, unsigned lv, float (&f)[4]) { walk_factors(st, is_v, lv, f); });
+                }
+            } else if constexpr (kDirect) {
+                if (live) direct_sub(t0, n % kStages, live);
+            } else if (live) {
+                const MT* kt = stage(KSide{}, t0, n % kStages);
+                __syncwarp();
+                const PFrags pf = scores_sub(kt, live, t0);
+                __syncwarp();
+                const MT* vt = stage(VSide{}, t0, n % kStages);
+                __syncwarp();
+                accumulate_sub(vt, pf);
+            }
+            // The ring slot this sub-tile used is refilled next iteration.
+            __syncwarp();
+        }
+        cp_async_wait<0>();
+        }
+    }
+
+#if TQ_RING
+    static_assert(!kBypass, "the s8 ring is the codec loader's");
+    // ── The ring's zone (see TkvDecodeLoader::ring_zone): each in-window
+    // position from its ring row when the row holds its slot, else its codes.
+    // Rare and short, so each side re-reads its row rather than holding
+    // both in registers.
+    {
+        const int zlo = zone_base, zhi = zone_top;
+        ZonePair zpair{-(1 << 30), -2, 0, 0};
+        (void)zpair;
+        // The sub-tile the prologue issued (zone_hoisted) has landed or is in
+        // flight: its pass waits for it and issues nothing.
+        auto zone_issue_once = [&](int t0) {
+            if (t0 != zone_hoisted) zone_issue(t0, zpair);
+        };
+        auto stage_zone = [&](auto side, int t0) {
+            constexpr bool kIsV = decltype(side)::value;
+            #pragma unroll 1
+            for (int r = 0; r < kSub; ++r) {
+                const int t = t0 + r;
+                MT* row = kv_sub + r * kStride;
+                if (t >= zlo && t < zhi) {
+                    int pidx, entry;
+                    tq_compute_page_entry(t, p_start, page_size, page_indices, pidx, entry);
+                    // In the window, the ring row the slot maps to when its
+                    // tag names the slot; otherwise the codes.
+                    const int ri = t >= zone_win
+                        ? (int)TkvDecodeLoader::ring_entry(lt, (int64_t)pidx * page_size + entry)
+                        : -1;
+                    if (ri >= 0) {
+                        typename TkvDecodeLoader::template RingRaw<VEC_SIZE> rr;
+                        TkvDecodeLoader::fetch_ring_raw<VEC_SIZE>(
+                            rr, lt, ri, kv_head_idx, num_kv_heads, head_dim, tx);
+                        TkvDecodeLoader::store_ring_side_from_raw<kIsV, VEC_SIZE>(row, tx, rr);
+                    } else {
+                        Loader::template store_side_from_cache<kIsV, K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(
+                            row, tx, cache, pidx, page_stride, entry, token_stride,
+                            kv_head_idx, codec_smem, lt);
+                    }
+                } else {
+                    tq_zero_smem_slice<VEC_SIZE>(row, tx);
+                }
+            }
+        };
+        // The staged arm's zone rows from their landed copies (zone_issue):
+        // the loader's own ring and code-row stores, so the tile holds what
+        // stage_zone would have staged from global memory.
+        auto stage_zone_smem = [&](auto side) {
+            constexpr bool kIsV = decltype(side)::value;
+            if constexpr (kZoneSmem && !kDirect) {
+                #pragma unroll 1
+                for (int r = 0; r < kSub; ++r) {
+                    const uint8_t* zr = ring + r * kZRowB;
+                    const int kind = s_zkind[w][r];
+                    MT* row = kv_sub + r * kStride;
+                    if (kind == 1) {
+                        typename TkvDecodeLoader::template RingRaw<VEC_SIZE> rr;
+                        #pragma unroll
+                        for (int j = 0; j < VEC_SIZE; ++j) {
+                            rr.k[j] = reinterpret_cast<const int8_t*>(zr)[tx * VEC_SIZE + j];
+                            rr.v[j] = reinterpret_cast<const int8_t*>(zr)[D + tx * VEC_SIZE + j];
+                        }
+                        rr.ks = *reinterpret_cast<const float*>(zr + 2 * D);
+                        rr.vs = *reinterpret_cast<const float*>(zr + 2 * D + 4);
+                        TkvDecodeLoader::store_ring_side_from_raw<kIsV, VEC_SIZE>(row, tx, rr);
+                    } else if (kind == 2) {
+                        Loader::template store_side_from_async_row<kIsV, K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(
+                            row, tx, zr, kv_head_idx, codec_smem, lt);
+                    } else {
+                        tq_zero_smem_slice<VEC_SIZE>(row, tx);
+                    }
+                }
+            } else {
+                (void)side;
+            }
+        };
+        // The exact arm's zone rows: a ring row's s8 values with its scale as
+        // the factor, a miss's codebook entries with its norm; the factors
+        // are parked per row as the K side is staged.
+        __shared__ float s_fac[kExact ? kWarps : 1][2][kSub];
+        auto stage_zone_exact = [&](auto side, auto term, int t0) {
+            constexpr bool kIsV = decltype(side)::value;
+            constexpr int kTerm = decltype(term)::value;
+            constexpr int BW = kIsV ? V_BIT_WIDTH : K_BIT_WIDTH;
+            constexpr bool VQ = kIsV ? kVqV : kVqK;
+            const float* cent = codec_smem + (kIsV ? N_K_CENT : 0);
+            const float tsc = kIsV ? v_tsc : k_tsc;
+            // Rows in batches whose gmem reads are all issued before any is
+            // used: a zone row is a dependent read (its page entry, then its
+            // ring row or codes), and one row at a time serialises those
+            // latencies over the sub-tile.
+            constexpr int kZB = 4;
+            #pragma unroll 1
+            for (int r0 = 0; r0 < kSub; r0 += kZB) {
+                typename TkvDecodeLoader::template RingRaw<VEC_SIZE> rr[kZB];
+                const uint8_t* tbase[kZB];
+                int kind[kZB];  // 0: outside the zone, 1: ring row, 2: codes
+                int pidx[kZB], entry[kZB];
+                #pragma unroll
+                for (int j = 0; j < kZB; ++j) {
+                    const int t = t0 + r0 + j;
+                    kind[j] = 0;
+                    if (t >= zlo && t < zhi)
+                        tq_compute_page_entry(t, p_start, page_size, page_indices, pidx[j], entry[j]);
+                }
+                #pragma unroll
+                for (int j = 0; j < kZB; ++j) {
+                    const int t = t0 + r0 + j;
+                    if (t >= zlo && t < zhi) {
+                        const int ri = t >= zone_win
+                            ? (int)TkvDecodeLoader::ring_entry(lt, (int64_t)pidx[j] * page_size + entry[j])
+                            : -1;
+                        if (ri >= 0) {
+                            kind[j] = 1;
+                            TkvDecodeLoader::fetch_ring_raw<VEC_SIZE>(
+                                rr[j], lt, ri, kv_head_idx, num_kv_heads, head_dim, tx);
+                        } else {
+                            kind[j] = 2;
+                            // The token's slot, read by bit offset below (any
+                            // width, as the SIMT path reads the cache).
+                            tbase[j] = cache + tq_slot_offset(pidx[j], page_stride, entry[j],
+                                                              token_stride);
+                        }
+                    }
+                }
+                #pragma unroll
+                for (int j = 0; j < kZB; ++j) {
+                    const int r = r0 + j;
+                    __half* row = xt + r * kStride + tx * VEC_SIZE;
+                    float fk = 0.0f, fv = 0.0f;
+                    if (kind[j] == 1) {
+                        exact_ring_row<kTerm, VEC_SIZE>(row, kIsV ? rr[j].v : rr[j].k);
+                        fk = rr[j].ks;
+                        fv = rr[j].vs;
+                    } else if (kind[j] == 2) {
+                        const uint8_t* tb = tbase[j];
+                        exact_codec_row<BW, VQ, kTerm, VEC_SIZE>(
+                            row,
+                            tb + (kIsV ? lt.v_packed_off + kv_head_idx * lt.v_packed_dim
+                                       : lt.k_packed_off + kv_head_idx * lt.k_packed_dim),
+                            tx * VEC_SIZE, cent, tsc);
+                        fk = __bfloat162float(*reinterpret_cast<const __nv_bfloat16*>(
+                                 tb + lt.k_norm_off - entry[j] * lt.norm_pull
+                                 + kv_head_idx * 2)) / k_tsc;
+                        fv = __bfloat162float(*reinterpret_cast<const __nv_bfloat16*>(
+                                 tb + lt.v_norm_off - entry[j] * lt.norm_pull
+                                 + kv_head_idx * 2)) / v_tsc;
+                    } else {
+                        exact_codec_row<BW, VQ, kTerm, VEC_SIZE>(row, nullptr, 0, cent, tsc);
+                    }
+                    if (!kIsV && kTerm == 0 && tx == 0) {
+                        s_fac[kExact ? w : 0][0][r] = fk;
+                        s_fac[kExact ? w : 0][1][r] = fv;
+                    }
+                }
+            }
+        };
+        auto zone_factors = [&](bool is_v, unsigned live, float (&f)[4]) {
+            #pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                const int r = 2 * qd + (i & 1) + 8 * (i >> 1);
+                f[i] = ((live >> r) & 1u) ? s_fac[kExact ? w : 0][is_v ? 1 : 0][r] : 0.0f;
+            }
+        };
+        // The exact arm's zone through cp.async: the walk is done, so the
+        // warp's cp.async ring holds one zone sub-tile at a row stride that
+        // fits a ring row (K and V s8, then both scales) or a code row (codes,
+        // then the norm words). Two lanes resolve each row (page entry, ring
+        // tag) and issue its copies, so a sub-tile costs one round of
+        // dependent reads rather than one per row. Where a ring row does not
+        // fit the ring's bytes, the batched register fetch above stands.
+        auto stage_zone_async = [&](auto side, auto term) {
+            constexpr bool kIsV = decltype(side)::value;
+            constexpr int kTerm = decltype(term)::value;
+            constexpr int BW = kIsV ? V_BIT_WIDTH : K_BIT_WIDTH;
+            constexpr bool VQ = kIsV ? kVqV : kVqK;
+            const float* cent = codec_smem + (kIsV ? N_K_CENT : 0);
+            const float tsc = kIsV ? v_tsc : k_tsc;
+            #pragma unroll
+            for (int r = 0; r < kSub; ++r) {
+                const uint8_t* zr = ring + r * kZRowB;
+                const int kind = s_zkind[kZoneSmem ? w : 0][r];
+                __half* row = xt + r * kStride + tx * VEC_SIZE;
+                                if (kind == 1)
+                    exact_ring_row<kTerm, VEC_SIZE>(
+                        row, reinterpret_cast<const int8_t*>(zr) + (kIsV ? D : 0) + tx * VEC_SIZE);
+                else
+                    exact_codec_row<BW, VQ, kTerm, VEC_SIZE>(
+                        row, kind == 2 ? zr + (kIsV ? kKCodeB : 0) : nullptr, tx * VEC_SIZE,
+                        cent, tsc);
+            }
+        };
+        auto zone_async_factors = [&](bool is_v, unsigned live, float (&f)[4]) {
+            #pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                const int r = 2 * qd + (i & 1) + 8 * (i >> 1);
+                const uint8_t* zr = ring + r * kZRowB;
+                const int kind = s_zkind[kZoneSmem ? w : 0][r];
+                float x = 0.0f;
+                if (((live >> r) & 1u) && kind == 1) {
+                    x = *reinterpret_cast<const float*>(zr + 2 * D + (is_v ? 4 : 0));
+                } else if (((live >> r) & 1u) && kind == 2) {
+                    const uint32_t word = *reinterpret_cast<const uint32_t*>(
+                        zr + kKCodeB + kVCodeB + (is_v ? 4 : 0));
+                    const uint16_t nb = (uint16_t)(word >> ((kv_head_idx & 1) * 16));
+                    x = __bfloat162float(*reinterpret_cast<const __nv_bfloat16*>(&nb))
+                      / (is_v ? v_tsc : k_tsc);
+                }
+                f[i] = x;
+            }
+        };
+        #pragma unroll 1
+        for (int t0 = first_of(zlo); t0 < zhi; t0 += kStep) {
+            const unsigned live = live_bits(t0, zlo, zhi);
+            if (!live) continue;
+            if constexpr (kExact && kDirect) {
+                zone_issue_once(t0);
+                cp_async_commit();
+                cp_async_wait<0>();
+                __syncwarp();
+                exact_direct_sub(
+                    live, t0, std::true_type{}, [&](int r) { return s_zkind[w][r]; },
+                    [&](int r) { return (const uint8_t*)(ring + r * kZRowB); });
+                __syncwarp();
+                continue;
+            } else if constexpr (kExact && kZoneAsync) {
+                zone_issue_once(t0);
+                cp_async_commit();
+                cp_async_wait<0>();
+                __syncwarp();
+                exact_sub(live, t0, [&](auto side, auto term) { stage_zone_async(side, term); },
+                          zone_async_factors);
+                __syncwarp();
+                continue;
+            } else if constexpr (kExact) {
+                exact_sub(live, t0, [&](auto side, auto term) { stage_zone_exact(side, term, t0); },
+                          zone_factors);
+                __syncwarp();
+                continue;
+            }
+            if constexpr (kDirect && kZoneSmem) {
+                zone_issue_once(t0);
+                cp_async_commit();
+                cp_async_wait<0>();
+                __syncwarp();
+                direct_zone_sub(t0, live);
+                __syncwarp();
+                continue;
+            } else if constexpr (kZoneSmem) {
+                zone_issue_once(t0);
+                cp_async_commit();
+                cp_async_wait<0>();
+                __syncwarp();
+                stage_zone_smem(KSide{});
+                __syncwarp();
+                const PFrags pf = scores_sub(kv_sub, live, t0);
+                __syncwarp();
+                stage_zone_smem(VSide{});
+                __syncwarp();
+                accumulate_sub(kv_sub, pf);
+                __syncwarp();
+                continue;
+            }
+            stage_zone(KSide{}, t0);
+            __syncwarp();
+            const PFrags pf = scores_sub(kv_sub, live, t0);
+            __syncwarp();
+            stage_zone(VSide{}, t0);
+            __syncwarp();
+            accumulate_sub(kv_sub, pf);
+            __syncwarp();
+        }
+    }
+#else
+    (void)zone; (void)num_kv_heads;
+#endif
+
+    // ── Merge the warps' states, as the split reduce merges splits.
+    #pragma unroll
+    for (int gr = 0; gr < kGroups; ++gr) d_run[gr] = quad_sum(d_run[gr]);
+    if constexpr (kWarps == 1) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1200
+        // On SM120, the Bypass fragments plus the coalesced merge-buffer
+        // staging exceed ptxas's register budget for this one-warp kernel.
+        // Keep the direct fragment stores here; other architectures retain
+        // the faster coalesced path below.
+        if constexpr (kBypass && D == 256 && VEC_SIZE == 8) {
+            #pragma unroll
+            for (int gr = 0; gr < kGroups; ++gr) {
+                #pragma unroll
+                for (int mb = 0; mb < kMBlocks; ++mb) {
+                    #pragma unroll
+                    for (int i = 0; i < 4; ++i) {
+                        const int dim = kDirect ? pair_dim(mb, g + (i >> 1) * 8)
+                                                : mb * 16 + g + (i >> 1) * 8;
+                        const int h = gr * kHeads + 2 * qd + (i & 1);
+                        if (h < BDY)
+                            partial_o[o_off + h * o_stride_head
+                                      + (dim % VEC_SIZE) * BDX + dim / VEC_SIZE] =
+                                o[gr][mb][i] * kPUnscale;
+                    }
+                }
+                const int h = gr * kHeads + g;
+                if (qd == 0 && h < BDY) {
+                    partial_lse[lse_off + h * lse_stride_head + 0] = m_run[gr];
+                    partial_lse[lse_off + h * lse_stride_head + 1] = d_run[gr];
+                }
+            }
+            return;
+        }
+#endif
+        // One warp: its state is the split's. O goes to the lane-strided row
+        // (position (dim % VEC) * 32 + dim / VEC) through the merge buffer:
+        // each value is staged once, times kPUnscale, then written in whole
+        // rows, so the stores coalesce (scattered straight from the fragments
+        // they cost a 32-way split per store; 1.9 us of a D=256 split).
+        __syncwarp();
+        constexpr int kOStride1 = tq_decode_mma_merge_stride<Loader>();
+        auto merge_pos1 = [](int d) { return kDirect ? d + (d >> 5) : d; };
+        float* s_o1 = reinterpret_cast<float*>(smem_raw);
+        #pragma unroll
+        for (int gr = 0; gr < kGroups; ++gr) {
+            if constexpr (kDirect)
+                store_o_map<D>(o[gr], 1.0f, 1.0f, s_o1 + gr * kHeads * kOStride1, kOStride1,
+                               [&](int mb, int r) { return merge_pos1(pair_dim(mb, r)); });
+            else
+                store_o<D>(o[gr], 1.0f, 1.0f, s_o1 + gr * kHeads * kOStride1, kOStride1);
+        }
+        __syncwarp();
+        for (int h = 0; h < BDY; ++h) {
+            const float* row = s_o1 + h * kOStride1 + merge_pos1(tx * VEC_SIZE);
+            #pragma unroll
+            for (int i = 0; i < VEC_SIZE; ++i)
+                partial_o[o_off + h * o_stride_head + i * BDX + tx] = row[i];
+        }
+        #pragma unroll
+        for (int gr = 0; gr < kGroups; ++gr) {
+            const int h = gr * kHeads + g;
+            if (qd == 0 && h < BDY) {
+                partial_lse[lse_off + h * lse_stride_head + 0] = m_run[gr];
+                partial_lse[lse_off + h * lse_stride_head + 1] = d_run[gr];
+            }
+        }
+        return;
+    }
+    if (qd == 0) {
+        #pragma unroll
+        for (int gr = 0; gr < kGroups; ++gr) {
+            s_m[w][gr * kHeads + g] = m_run[gr];
+            s_d[w][gr * kHeads + g] = d_run[gr];
+        }
+    }
+    // Every warp's walk is done: the staging bytes become the merge buffer.
+    __syncthreads();
+    constexpr int kOStride = tq_decode_mma_merge_stride<Loader>();
+    // Where dim d sits in a merge row (see tq_decode_mma_merge_stride).
+    auto merge_pos = [](int d) { return kDirect ? d + (d >> 5) : d; };
+    float* s_o = reinterpret_cast<float*>(smem_raw);
+    #pragma unroll
+    for (int gr = 0; gr < kGroups; ++gr) {
+        const int ha = gr * kHeads + 2 * qd, hb = ha + 1;
+        float ma = -1e30f, mbx = -1e30f;
+        #pragma unroll
+        for (int ww = 0; ww < kWarps; ++ww) {
+            ma = fmaxf(ma, s_m[ww][ha]);
+            mbx = fmaxf(mbx, s_m[ww][hb]);
+        }
+        if constexpr (kDirect)
+            store_o_map<D>(o[gr], __expf(s_m[w][ha] - ma), __expf(s_m[w][hb] - mbx),
+                           s_o + (w * kHPad + gr * kHeads) * kOStride, kOStride,
+                           [&](int mb, int r) { return merge_pos(pair_dim(mb, r)); });
+        else
+            store_o<D>(o[gr], __expf(s_m[w][ha] - ma), __expf(s_m[w][hb] - mbx),
+                       s_o + (w * kHPad + gr * kHeads) * kOStride, kOStride);
+    }
+    __syncthreads();
+    // partial_o's lane-strided row: position i * 32 + lane holds dim
+    // lane * VEC_SIZE + i (the layout the split reduce reads).
+    // Warp w writes heads w, w + kWarps, ...: lane tx's positions i * 32 + tx
+    // are its VEC_SIZE contiguous dims, read as vectors and summed over the
+    // warps in the same order as one element at a time.
+    const int tid = w * BDX + tx;
+    for (int h = w; h < BDY; h += kWarps) {
+        float sum[VEC_SIZE];
+        #pragma unroll
+        for (int i = 0; i < VEC_SIZE; ++i) sum[i] = 0.0f;
+        #pragma unroll
+        for (int ww = 0; ww < kWarps; ++ww) {
+            const float* row = s_o + (ww * kHPad + h) * kOStride + merge_pos(tx * VEC_SIZE);
+            if constexpr (kDirect) {
+                // Lane tx's dims share one d / 32, so they stay contiguous;
+                // the shift leaves them off 8-byte alignment.
+                #pragma unroll
+                for (int i = 0; i < VEC_SIZE; ++i) sum[i] += row[i];
+            } else if constexpr (VEC_SIZE % 2 != 0) {
+                // An odd lane width (a bypass slab of 32 x odd dims) leaves
+                // every other lane's dims off 8-byte alignment.
+                #pragma unroll
+                for (int i = 0; i < VEC_SIZE; ++i) sum[i] += row[i];
+            } else {
+                #pragma unroll
+                for (int i = 0; i < VEC_SIZE; i += 2) {
+                    const float2 v = *reinterpret_cast<const float2*>(row + i);
+                    sum[i] += v.x;
+                    sum[i + 1] += v.y;
+                }
+            }
+        }
+        #pragma unroll
+        for (int i = 0; i < VEC_SIZE; ++i) partial_o[o_off + h * o_stride_head + i * BDX + tx] = sum[i];
+    }
+    for (int h = tid; h < BDY; h += kWarps * BDX) {
+        float m = -1e30f;
+        #pragma unroll
+        for (int ww = 0; ww < kWarps; ++ww) m = fmaxf(m, s_m[ww][h]);
+        float d = 0.0f;
+        #pragma unroll
+        for (int ww = 0; ww < kWarps; ++ww) d = __fmaf_rn(s_d[ww][h], __expf(s_m[ww][h] - m), d);
+        partial_lse[lse_off + h * lse_stride_head + 0] = m;
+        partial_lse[lse_off + h * lse_stride_head + 1] = d;
+    }
+}
+
+#include "_turbo_attn_decode_mma_sliced.cuh"

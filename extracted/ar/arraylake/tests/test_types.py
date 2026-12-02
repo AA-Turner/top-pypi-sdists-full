@@ -11,6 +11,8 @@ from pydantic import BaseModel, SecretStr, TypeAdapter, ValidationError
 from arraylake.compute.types import ComputeConfig, DeploymentInfo, LogLevel, ServiceStatus, ServiceType
 from arraylake.repos.icechunk.types import ArrayClassification, ClassifiedArray
 from arraylake.types import (
+    BucketPlatform,
+    UnknownAuth,
     MAX_BUCKET_NAME_LENGTH,
     MAX_BUCKET_PREFIX_LENGTH,
     MAX_REPO_NAME_LENGTH,
@@ -45,6 +47,7 @@ from arraylake.types import (
     RepoSubscriptionInfo,
     RepoVisibility,
     RepoVisibilityModel,
+    S3CompatibleWebIdentityAuth,
     S3Credentials,
     SubscriptionPricingType,
     SubscriptionStatus,
@@ -873,6 +876,45 @@ def test_response_enum_publishes_only_known_values_in_json_schema(
     assert f'{{"$ref": "#/$defs/{enum_cls.__name__}"}}, {{"type": "string"}}' not in schema
 
 
+def _web_identity_bucket(platform: str, **auth: Any) -> NewBucket:
+    return NewBucket(
+        name="bucket",
+        nickname="nick",
+        platform=platform,
+        extra_config={"endpoint_url": "https://silo.example.com", "region_name": "us-east-1"},
+        auth_config={"method": "s3_compatible_web_identity", "audience": "arl-aud-123", **auth},
+    )
+
+
+def test_s3_compatible_web_identity_accepted_on_s3_compatible_platform():
+    bucket = _web_identity_bucket("s3-compatible", role_arn="arn:minio:iam:::role/abc")
+    assert isinstance(bucket.auth_config, S3CompatibleWebIdentityAuth)
+    assert bucket.auth_config.audience == "arl-aud-123"
+    assert bucket.auth_config.sts_endpoint_url is None
+
+
+@pytest.mark.parametrize("platform", ["s3", "gs", "azure"])
+def test_s3_compatible_web_identity_requires_s3_compatible_platform(platform):
+    with pytest.raises(ValidationError, match="only supported for s3-compatible"):
+        _web_identity_bucket(platform)
+
+
+def test_s3_compatible_web_identity_requires_an_audience():
+    with pytest.raises(ValidationError):
+        _web_identity_bucket("s3-compatible", audience="")
+
+
+def test_s3_compatible_web_identity_holds_no_secrets():
+    auth = S3CompatibleWebIdentityAuth(method="s3_compatible_web_identity", audience="arl-aud-123")
+    assert set(auth.model_dump()) == {"method", "audience", "role_arn", "sts_endpoint_url"}
+
+
+def test_modify_request_accepts_web_identity_as_a_full_replacement():
+    modify = BucketModifyRequest(auth_config={"method": "s3_compatible_web_identity", "audience": "new-aud"})
+    assert isinstance(modify.auth_config, S3CompatibleWebIdentityAuth)
+    assert modify.auth_config.audience == "new-aud"
+
+
 FUTURE_CREDENTIALS = Path(__file__).parents[2] / "contracts" / "bucket-credentials" / "future-credentials.json"
 
 
@@ -927,3 +969,77 @@ def test_azure_storage_account_must_be_an_account_name(storage_account: str) -> 
 def test_azure_storage_account_accepts_account_names(storage_account: str) -> None:
     auth = AzureDelegatedCredentialsAuth(method="azure_credential_delegation", tenant_id="t", storage_account=storage_account)
     assert auth.storage_account == storage_account
+
+
+def _bucket_payload(**overrides: Any) -> dict[str, Any]:
+    return {
+        "id": str(uuid.uuid4()),
+        "nickname": "test-bucket-config",
+        "platform": "s3",
+        "name": "my-bucket",
+        "extra_config": {},
+        "auth_config": {"method": "anonymous"},
+        "is_default": False,
+        "updated": "2026-01-01T00:00:00Z",
+        **overrides,
+    }
+
+
+class TestNewerServerValues:
+    """A server newer than this client can send values the client has never heard of. One unknown bucket must not
+    stop the client from parsing the rest of a listing."""
+
+    def test_an_unknown_auth_method_parses_as_unknown_auth(self):
+        bucket = BucketResponse.model_validate(_bucket_payload(auth_config={"method": "brand_new_method", "audience": "a"}))
+        assert isinstance(bucket.auth_config, UnknownAuth)
+        assert bucket.auth_config.method == "brand_new_method"
+
+    def test_an_unknown_auth_method_keeps_none_of_its_config(self):
+        bucket = BucketResponse.model_validate(_bucket_payload(auth_config={"method": "brand_new_method", "client_secret": "hunter2"}))
+        assert "hunter2" not in repr(bucket) + bucket.model_dump_json()
+
+    @pytest.mark.parametrize(
+        "auth_config",
+        [{"method": "hmac"}, {"method": "gcp_customer_managed_role"}, {"method": "r2_customer_managed_role", "external_account_id": 1}],
+    )
+    def test_a_known_method_with_a_malformed_config_still_fails(self, auth_config: dict[str, Any]):
+        with pytest.raises(ValidationError):
+            BucketResponse.model_validate(_bucket_payload(auth_config=auth_config))
+
+    @pytest.mark.parametrize(
+        "auth_config, expected",
+        [({"method": "anonymous"}, AnonymousAuth), ({"method": "hmac", "access_key_id": "a", "secret_access_key": "b"}, HmacAuth)],
+    )
+    def test_known_methods_still_parse_as_their_own_type(self, auth_config: dict[str, Any], expected: type):
+        assert isinstance(BucketResponse.model_validate(_bucket_payload(auth_config=auth_config)).auth_config, expected)
+
+    def test_an_unknown_platform_parses_and_fails_only_when_used(self):
+        bucket = BucketResponse.model_validate(_bucket_payload(platform="brand-new-cloud"))
+        assert bucket.platform == "brand-new-cloud"
+        with pytest.raises(NotImplementedError):
+            bucket.protocol
+
+    def test_a_known_platform_parses_as_the_enum_member_and_serializes_as_the_plain_string(self):
+        bucket = BucketResponse.model_validate(_bucket_payload(platform="s3-compatible"))
+        assert bucket.platform is BucketPlatform.S3_COMPATIBLE
+        assert bucket.platform == "s3-compatible"
+        assert bucket.platform in ("s3", "s3-compatible")
+        assert bucket.protocol == "s3://"
+        assert bucket.model_dump(mode="json")["platform"] == "s3-compatible"
+        assert '"platform":"s3-compatible"' in bucket.model_dump_json()
+
+    def test_requests_stay_strict(self):
+        with pytest.raises(ValidationError):
+            NewBucket.model_validate(
+                {"nickname": "n", "platform": "brand-new-cloud", "name": "b", "extra_config": {}, "auth_config": {"method": "anonymous"}}
+            )
+        with pytest.raises(ValidationError):
+            NewBucket.model_validate(
+                {
+                    "nickname": "n",
+                    "platform": "s3",
+                    "name": "b",
+                    "extra_config": {"region_name": "us-east-1"},
+                    "auth_config": {"method": "brand_new_method"},
+                }
+            )

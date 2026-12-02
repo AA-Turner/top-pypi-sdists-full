@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 import shutil
@@ -6,14 +7,15 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import cached_property
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, Any, Optional, Union
+from typing import TYPE_CHECKING, Any, Callable, Optional, Union
 
 import requests
 from pyimg4 import IM4P  # pyright: ignore[reportMissingTypeStubs]
+from rich.progress import Progress, TaskID
 
 from ipsw_parser.archive import Archive
 from ipsw_parser.component import Component, SupportsPathByEntry
-from ipsw_parser.dsc import split_dsc
+from ipsw_parser.dsc import DSC_DIRECTORIES, find_dsc, split_dsc
 from ipsw_parser.process import ProcessExecutionError, run
 
 if TYPE_CHECKING:
@@ -22,6 +24,14 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 AEA_MAGIC = b"AEA1"
+
+
+def _start(progress: Progress, name: str, phase: str) -> TaskID:
+    return progress.add_task(name, total=None, phase=phase)
+
+
+def _done(progress: Progress, task: TaskID) -> None:
+    progress.update(task, phase="done", total=1, completed=1)
 
 
 def extract_as(
@@ -33,7 +43,57 @@ def extract_as(
         shutil.copyfileobj(source, target, length=chunk_size)
 
 
-def _extract_dmg(dmg: Path, output: Path, sub_path: Optional[Path] = None, pem_db: Optional[str] = None) -> None:
+def _copy_tree(
+    src: Path, output: Path, max_reported: int = 20, copied: Optional[Callable[[int], object]] = None
+) -> None:
+    """
+    Copy ``src`` into ``output``, reporting the entries which could not be copied.
+
+    ``copied`` is called with the size on disk of each file which is copied.
+    """
+
+    def copy(source: str, target: str) -> None:
+        shutil.copy2(source, target)
+        if copied is not None:
+            # st_blocks does not exist on Windows (where no image gets mounted anyway)
+            copied(getattr(os.lstat(source), "st_blocks", 0) * 512)
+
+    try:
+        shutil.copytree(src, output, symlinks=True, dirs_exist_ok=True, copy_function=copy)
+    except shutil.Error as e:
+        # An incomplete copy would otherwise go unnoticed. When overwriting a previous extraction,
+        # its symlinks and its files without write permissions are expected here.
+        # The reason ends with the absolute paths, e.g. "[Errno 13] Permission denied: '/path'"
+        failures = [
+            os.path.relpath(source, src) + ": " + str(reason).split(": '")[0] for source, _, reason in e.args[0]
+        ]
+        if len(failures) > max_reported:
+            failures[max_reported:] = [f"... and {len(failures) - max_reported} more"]
+        logger.warning("\n  ".join([f"{len(e.args[0])} entries were not copied into {output}:", *failures]))
+
+
+def _move_tree(src: Path, dst: Path) -> None:
+    """Move the files of ``src`` into ``dst``, through the symlinks to directories ``dst`` already has."""
+    for directory, directories, files in os.walk(src):
+        target = dst / os.path.relpath(directory, src)
+        target.mkdir(parents=True, exist_ok=True)
+        # walk() does not go into a symlink to a directory: it is moved like a file
+        for name in files + [name for name in directories if os.path.islink(os.path.join(directory, name))]:
+            os.replace(os.path.join(directory, name), target / name)
+    shutil.rmtree(src)
+
+
+def _extract_dmg(
+    dmg: Path,
+    output: Path,
+    sub_path: Optional[Path] = None,
+    pem_db: Optional[str] = None,
+    progress: Optional[Progress] = None,
+    task: Optional[TaskID] = None,
+) -> None:
+    if progress is None or task is None:
+        progress = Progress(disable=True)
+        task = _start(progress, dmg.name, "")
     # darwin system statistically have problems cleaning up after detaching the mountpoint
     with TemporaryDirectory() as temp_dir_name:
         temp_dir = Path(temp_dir_name)
@@ -44,6 +104,7 @@ def _extract_dmg(dmg: Path, output: Path, sub_path: Optional[Path] = None, pem_d
             magic = f.read(len(AEA_MAGIC))
         if magic == AEA_MAGIC:
             logger.debug("Found Apple Encrypted Archive. Decrypting...")
+            progress.update(task, phase="decrypting")
             aea_dmg = str(dmg.absolute()) + ".aea"
             dmg.rename(aea_dmg)
             dmg = temp_dir / Path(aea_dmg).name.rsplit(".", 1)[0]
@@ -57,14 +118,16 @@ def _extract_dmg(dmg: Path, output: Path, sub_path: Optional[Path] = None, pem_d
                 args += ["--pem-db", pem_db_path]
             run("ipsw", *args)
 
+        progress.update(task, phase="mounting")
         run("hdiutil", "attach", "-mountpoint", mnt, dmg)
 
-        try:
-            src = mnt if sub_path is None else mnt / sub_path
-            shutil.copytree(src, output, symlinks=True, dirs_exist_ok=True)
-        except shutil.Error:
-            # when overwriting the same files, some of them don't contain write permissions
-            pass
+        # The files are counted by their size on disk, to add up to the used space of the volume
+        progress.update(task, phase="copying", total=shutil.disk_usage(mnt).used)
+        _copy_tree(
+            mnt if sub_path is None else mnt / sub_path,
+            output,
+            copied=lambda size: progress.update(task, advance=size),
+        )
 
         run("hdiutil", "detach", "-force", mnt)
 
@@ -75,6 +138,21 @@ def _decode_sandbox_profiles(kernel_output: Path, output: Path, profile_type: Op
         args += ["--type", profile_type]
 
     output.mkdir(exist_ok=True, parents=True)
+
+    # One process decoding every profile parses the kernelcache once, instead of once per profile
+    batch_args: list[Union[str, Path]] = ["sb", "dec", kernel_output, "--format", "json"]
+    if profile_type is not None:
+        batch_args += ["--type", profile_type]
+    try:
+        profiles = json.loads(run("ipsw", *batch_args))
+    except (ProcessExecutionError, ValueError) as e:
+        logger.warning(f"failed to decode the sandbox profiles at once, decoding them one by one: {e}")
+    else:
+        for profile in profiles:
+            # Not with_suffix(): see decode_worker
+            (output / f"{profile['name']}.sb").write_text(profile["sbpl"])
+        return
+
     profile_names = run("ipsw", *args).splitlines()
 
     def decode_worker(profile_name: str) -> None:
@@ -119,6 +197,19 @@ def _extract_kernelcache(build_identity: "BuildIdentity", output: Path) -> Path:
         pass
 
     return kernel_output
+
+
+def _kernel_identities(build_identity: "BuildIdentity") -> list["BuildIdentity"]:
+    """
+    Return a build identity for each kernelcache of the IPSW.
+
+    An IPSW of several devices has a kernelcache for each of them, shared by its build identities.
+    """
+    kernels: dict[str, BuildIdentity] = {}
+    for identity in build_identity.build_manifest.build_identities:
+        if identity.has_component("KernelCache"):
+            kernels.setdefault(identity.get_component_path("KernelCache"), identity)
+    return list(kernels.values())
 
 
 def _im4p_payload(data: bytes) -> bytes:
@@ -216,55 +307,81 @@ class BuildIdentity(UserDict[str, Any]):
             return Path(next(kernel_output.parent.glob(f"*.{arch}"))).read_bytes()
 
     def extract_sandbox_profiles(self, output: Path) -> None:
-        """Decode normal and protobox sandbox profiles into ``output``."""
-        output.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory() as temp_dir:
-            kernel_output = _extract_kernelcache(self, Path(temp_dir))
-            _decode_sandbox_profiles(kernel_output, output)
-            _decode_sandbox_profiles(kernel_output, output / "protobox", profile_type="protobox")
+        """Decode the normal and protobox sandbox profiles of every kernelcache into a directory of its own."""
 
-    def extract(self, output: Path, pem_db: Optional[str] = None) -> None:
-        """Extract the build identity contents into a filesystem layout."""
+        def decode(kernel_identity: "BuildIdentity") -> None:
+            profiles = output / Path(kernel_identity.get_component_path("KernelCache")).name
+            with TemporaryDirectory() as temp_dir:
+                kernel_output = _extract_kernelcache(kernel_identity, Path(temp_dir))
+                _decode_sandbox_profiles(kernel_output, profiles)
+                _decode_sandbox_profiles(kernel_output, profiles / "protobox", profile_type="protobox")
+
+        with ThreadPoolExecutor() as executor:
+            list(executor.map(decode, _kernel_identities(self)))
+
+    def extract(self, output: Path, pem_db: Optional[str] = None, progress: Optional[Progress] = None) -> None:
+        """
+        Extract the build identity contents into a filesystem layout.
+
+        ``progress`` gets a task for each part of the extraction, whose ``phase`` field names its current step.
+        """
         logger.info(f"extracting into: {output}")
+        progress = progress or Progress(disable=True)
 
         build_identity = self.build_manifest.build_identities[0]
+        archive = self.build_manifest.ipsw.archive
 
-        logger.info(f"extracting OS into: {output}")
-        with TemporaryDirectory() as temp_dir:
-            os_dmg = Path(temp_dir) / "os.dmg"
-            os_component_path = build_identity.get_component_path("OS")
-            extract_as(self.build_manifest.ipsw.archive, os_component_path, os_dmg)
-            _extract_dmg(os_dmg, output, pem_db=pem_db)
-
-        kernel_output = _extract_kernelcache(self, output / "System/Library/Caches/com.apple.kernelcaches")
-        sandbox_profiles = output / "sandbox/profiles"
-
-        try:
-            _decode_sandbox_profiles(kernel_output, sandbox_profiles)
-        except ProcessExecutionError as e:
-            logger.error("Failed to extract sandbox profiles: %s", e)
-        try:
-            _decode_sandbox_profiles(kernel_output, sandbox_profiles / "protobox", profile_type="protobox")
-        except (ProcessExecutionError, FileNotFoundError, OSError) as e:
-            logger.error("Failed to extract sandbox profiles: %s", e)
-
-        for cryptex in ("App", "OS"):
-            name = {
-                "App": "Cryptex1,AppOS",
-                "OS": "Cryptex1,SystemOS",
-            }[cryptex]
-
-            if not build_identity.has_component(name):
-                continue
-
-            cryptex_path = output / "private/preboot/Cryptexes" / cryptex
-            cryptex_path.mkdir(parents=True, exist_ok=True)
-
-            logger.info(f"extracting {name} into: {cryptex_path}")
+        def extract_image(name: str, image_output: Path, dsc_directory: Optional[str]) -> None:
+            image_output.mkdir(parents=True, exist_ok=True)
+            logger.info(f"extracting {name} into: {image_output}")
+            task = _start(progress, name, "unpacking")
             with TemporaryDirectory() as temp_dir:
-                temp_component = (Path(temp_dir) / name).with_suffix(".dmg")
-                component_path = build_identity.get_component_path(name)
-                extract_as(self.build_manifest.ipsw.archive, component_path, temp_component)
-                _extract_dmg(temp_component, cryptex_path, pem_db=pem_db)
+                dmg = Path(temp_dir) / f"{name}.dmg"
+                extract_as(archive, build_identity.get_component_path(name), dmg)
+                _extract_dmg(dmg, image_output, pem_db=pem_db, progress=progress, task=task)
+            _done(progress, task)
+            # The shared cache of an image is split as soon as it is there, whatever the other images are
+            # doing. Not into the output yet: its libraries go through symlinks of the OS image (those of
+            # WebKit lead to the cryptex, for instance), which have to be there first.
+            if dsc_directory is not None and find_dsc(output / dsc_directory):
+                task = _start(progress, f"{name} shared cache", "splitting")
+                split_dsc(output, [dsc_directory], output=split_output)
+                _done(progress, task)
 
-        split_dsc(output)
+        def extract_kernel(kernel_identity: "BuildIdentity") -> None:
+            name = Path(kernel_identity.get_component_path("KernelCache")).name
+            task = _start(progress, name, "decoding sandbox profiles")
+            # Kernelcaches have sandbox profiles of the same names, so each one keeps its own next to it
+            kernel_output = _extract_kernelcache(kernel_identity, output / "Kernels" / name)
+            sandbox_profiles = output / "Kernels" / name / "sandbox/profiles"
+            logger.info(f"decoding sandbox profiles into: {sandbox_profiles}")
+            try:
+                _decode_sandbox_profiles(kernel_output, sandbox_profiles)
+            except ProcessExecutionError as e:
+                logger.error("Failed to extract sandbox profiles: %s", e)
+            try:
+                _decode_sandbox_profiles(kernel_output, sandbox_profiles / "protobox", profile_type="protobox")
+            except (ProcessExecutionError, FileNotFoundError, OSError) as e:
+                logger.error("Failed to extract sandbox profiles: %s", e)
+            _done(progress, task)
+
+        # On the volume of the output, for its files to be moved rather than copied
+        split_output = output / ".shared-cache"
+
+        # Each image, with the directory of its shared cache (the System/Cryptexes/OS symlink of the OS
+        # image leads to the one of the cryptex)
+        system_dsc, cryptex_dsc = DSC_DIRECTORIES[:2]
+        images: dict[str, tuple[Path, Optional[str]]] = {"OS": (output, system_dsc)}
+        for cryptex, name, dsc_directory in (("App", "Cryptex1,AppOS", None), ("OS", "Cryptex1,SystemOS", cryptex_dsc)):
+            if build_identity.has_component(name):
+                images[name] = (output / "private/preboot/Cryptexes" / cryptex, dsc_directory)
+
+        # The images and the kernelcaches don't depend on each other, and each of them is mostly
+        # waiting for an external tool
+        with ThreadPoolExecutor() as executor:
+            jobs = [executor.submit(extract_kernel, identity) for identity in _kernel_identities(self)]
+            jobs += [executor.submit(extract_image, name, *image) for name, image in images.items()]
+            for job in jobs:
+                job.result()
+        if split_output.exists():
+            _move_tree(split_output, output)

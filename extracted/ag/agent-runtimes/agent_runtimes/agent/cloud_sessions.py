@@ -12,10 +12,10 @@ and their last activity come from there only. What a session *says* — its
 title, turns, lineage, whether it is archived, when it started — is the
 record's content (Solr, through ai-agents), joined by uid from one listing of
 ai-agents. An ended session is not the Operator's: it is the record's
-history, still read from ai-agents (``/apps/sessions?state=ended``).
+history, still read from ai-agents (``/agents/sessions?state=ended``).
 
 The CLI never opens a cloud session at the Operator: a session's opening
-entry, written by its runtime to ai-agents (``POST /apps/records``), is what
+entry, written by its runtime to ai-agents (``POST /agents/records``), is what
 opens its ``AgentSession`` (ai-agents calls the Operator; one writer).
 
 Nothing falls back to ai-agents for the live sessions: an Operator that does
@@ -26,6 +26,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional
+
+from agent_runtimes.agents.record import agentspec_uid_of_runtime_agent, session_kind
 
 #: Where Runtimes serves the Operator's sessions API.
 SESSIONS_PATH = "/api/runtimes/v1/sessions"
@@ -150,15 +152,17 @@ def as_listed(
     """
     content = content or {}
     runs = answer.get("runs") or {}
-    kind = "agent" if runs.get("kind") == "agent" else "application"
+    # Every session runs an agent (`runs.kind` agent): one naming its saved
+    # agent spec (`agentspecUid`) is that spec's, the others the agent's own.
     spec = str(runs.get("agentSpecId") or "")
-    app_uid = f"agent:{spec}" if kind == "agent" else str(runs.get("appUid") or "")
+    agentspec_uid = str(runs.get("agentspecUid") or "") or agentspec_uid_of_runtime_agent(spec)
+    kind = session_kind(agentspec_uid)
     last_activity = _moment(answer.get("last_activity_at"))
     return {
         "uid": str(answer.get("session_uid") or ""),
         "state": str(answer.get("state") or ""),
         "kind": kind,
-        "app_uid": app_uid,
+        "agentspec_uid": agentspec_uid,
         "deployment_uid": str(runs.get("deploymentUid") or ""),
         "agent": str(content.get("agent") or spec),
         "harness": str(runs.get("harness") or content.get("harness") or ""),
@@ -170,13 +174,13 @@ def as_listed(
         "lineage": content.get("lineage") or {},
         "archived": bool(content.get("archived")),
         "started_at": str(content.get("started_at") or last_activity),
-        "app": content.get("app") or {},
+        "agentspec": content.get("agentspec") or {},
     }
 
 
 async def _contents(token: str, person_uid: str) -> Dict[str, Dict[str, Any]]:
     """The record's content of the person's sessions, by uid: one listing of ai-agents."""
-    from agent_runtimes.apps.session_store import SessionStoreError, _list_sessions
+    from agent_runtimes.agents.session_store import SessionStoreError, _list_sessions
 
     if not person_uid:
         raise CloudSessionsRefused(

@@ -33,6 +33,13 @@ from ...artifact.anchors import Anchor  # noqa: E402
 _SCOPED_ANCHORS = frozenset({Anchor.EXPERIMENT, Anchor.PROJECT, Anchor.WORKSPACE, Anchor.SHARED})
 
 
+def _is_project_preview(anchor: Anchor, name: str) -> bool:
+    """A data step's preview sample, filed on its project: the one project upload that carries `meta`."""
+    from ...catalog.log_dataset import PREVIEW_PREFIX  # call time: the catalog loads the client
+
+    return anchor is Anchor.PROJECT and name.startswith(PREVIEW_PREFIX)
+
+
 class ArtifactsMixin:
     """Part of Client: its methods run with `self` the Client; compose() folds them into Client."""
 
@@ -179,6 +186,8 @@ class ArtifactsMixin:
             "span_id": span_id,
             "step_index": step_index,
         }
+        if _is_project_preview(anchor, name):
+            run_only.pop("meta")  # a data step's preview sample carries `meta.preview_of` (CONTRACT §6)
         if anchor in _SCOPED_ANCHORS:
             offending = sorted(k for k, v in run_only.items() if v is not None)
             if offending:
@@ -253,9 +262,10 @@ class ArtifactsMixin:
                 kind=kind,
                 meta=meta or None,
             )
-        return self._presign_anchored(
-            anchor, anchor_id, req.model_dump(mode="json", exclude_none=True), direct=direct
-        )
+        body = req.model_dump(mode="json", exclude_none=True)
+        if meta and _is_project_preview(anchor, name):
+            body["meta"] = meta
+        return self._presign_anchored(anchor, anchor_id, body, direct=direct)
 
     @freeze_upload
     def upload_fingerprinted(

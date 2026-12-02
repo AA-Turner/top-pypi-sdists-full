@@ -167,6 +167,19 @@ class DFVerifyBase(DFTestBase):
         backend = 'original' | None   (None means use engine default)
     """
 
+    def assertVerificationFrameCorrect(self, v, ref_stem):
+        # to_dataframe() follows the input engine: Polars input gives
+        # a Polars DataFrame (checked as CSV, since Polars' printed
+        # form truncates), Pandas input gives Pandas.
+        vdf = v.to_dataframe()
+        if self.engine == 'polars':
+            self.assertStringCorrect(
+                vdf.sort('field').write_csv(), f'{ref_stem}_polars.csv'
+            )
+        else:
+            vdf.sort_values('field', inplace=True)
+            self.assertStringCorrect(vdf.to_string(), f'{ref_stem}.df')
+
     def testElements92(self):
         csv_path = os.path.join(TESTDATADIR, 'elements92.csv')
         df = load_df(csv_path, engine=self.engine)
@@ -183,6 +196,17 @@ class DFVerifyBase(DFTestBase):
         self.assertEqual(v.passes, 78)
         self.assertEqual(v.failures, 0)
 
+    def testElements92rexConstraintsObject(self):
+        # As testElements92rex, but the key test is that verify accepts
+        # an in-memory DatasetConstraints object instead of a path.
+        csv_path = os.path.join(TESTDATADIR, 'elements92.csv')
+        df = load_df(csv_path, engine=self.engine)
+        constraints_path = os.path.join(TESTDATADIR, 'elements92rex.tdda')
+        constraints = DatasetConstraints(loadpath=constraints_path)
+        v = verify(df, constraints)
+        self.assertEqual(v.passes, 78)
+        self.assertEqual(v.failures, 0)
+
     def testElements118CSV(self):
         csv_path = os.path.join(TESTDATADIR, 'elements118.csv')
         df = load_df(csv_path, engine=self.engine)
@@ -190,9 +214,7 @@ class DFVerifyBase(DFTestBase):
         v = verify(df, constraints_path, report='fields')
         self.assertEqual(v.passes, 57)
         self.assertEqual(v.failures, 15)
-        vdf = v.to_dataframe()
-        vdf.sort_values('field', inplace=True)
-        self.assertStringCorrect(vdf.to_string(), 'elements118.df')
+        self.assertVerificationFrameCorrect(v, 'elements118')
 
     def testElements118Parquet(self):
         path = os.path.join(TESTDATADIR, 'elements118.parquet')
@@ -201,9 +223,7 @@ class DFVerifyBase(DFTestBase):
         v = verify(df, constraints_path, report='fields')
         self.assertEqual(v.passes, 57)
         self.assertEqual(v.failures, 15)
-        vdf = v.to_dataframe()
-        vdf.sort_values('field', inplace=True)
-        self.assertStringCorrect(vdf.to_string(), 'elements118.df')
+        self.assertVerificationFrameCorrect(v, 'elements118')
 
     def testElements118rexCSV(self):
         csv_path = os.path.join(TESTDATADIR, 'elements118.csv')
@@ -212,9 +232,7 @@ class DFVerifyBase(DFTestBase):
         v = verify(df, constraints_path, report='fields')
         self.assertEqual(v.passes, 61)
         self.assertEqual(v.failures, 17)
-        vdf = v.to_dataframe()
-        vdf.sort_values('field', inplace=True)
-        self.assertStringCorrect(vdf.to_string(), 'elements118rex.df')
+        self.assertVerificationFrameCorrect(v, 'elements118rex')
 
     def testElements118rexParquet(self):
         path = os.path.join(TESTDATADIR, 'elements118.parquet')
@@ -223,9 +241,39 @@ class DFVerifyBase(DFTestBase):
         v = verify(df, constraints_path, report='fields')
         self.assertEqual(v.passes, 61)
         self.assertEqual(v.failures, 17)
-        vdf = v.to_dataframe()
-        vdf.sort_values('field', inplace=True)
-        self.assertStringCorrect(vdf.to_string(), 'elements118rex.df')
+        self.assertVerificationFrameCorrect(v, 'elements118rex')
+
+    def testVerifyOutdata(self):
+        # The key test is that verify(..., outdata=path) writes the
+        # results in the format given by the extension. The written
+        # files are checked against the in-memory result (to_frame()
+        # itself is reference-tested in the testElements118* tests).
+        csv_path = os.path.join(TESTDATADIR, 'elements118.csv')
+        df = load_df(csv_path, engine=self.engine)
+        constraints_path = os.path.join(TESTDATADIR, 'elements92.tdda')
+        stem = os.path.join(self.tmp_dir, f'e118_verify_{self.engine}')
+        for ext in ('txt', 'csv', 'parquet'):
+            outpath = f'{stem}.{ext}'
+            v = verify(df, constraints_path, outdata=outpath, verbose=False)
+            self.assertEqual(v.failures, 15)
+            if ext == 'txt':
+                with open(outpath, encoding='utf-8') as f:
+                    written = f.read()
+                self.assertEqual(written, v.to_string(colour=False) + '\n')
+            else:
+                self.assertDataFramesEquivalent(
+                    load_df(outpath, engine=self.engine),
+                    v.to_frame(),
+                    type_matching='loose',
+                )
+
+    def testVerifyOutdataBadExtension(self):
+        csv_path = os.path.join(TESTDATADIR, 'elements92.csv')
+        df = load_df(csv_path, engine=self.engine)
+        constraints_path = os.path.join(TESTDATADIR, 'elements92.tdda')
+        outpath = os.path.join(self.tmp_dir, 'e92_verify.json')
+        with self.assertRaises(ValueError):
+            verify(df, constraints_path, outdata=outpath, verbose=False)
 
     def testVerifySignWithWrongType(self):
         df = self._make_df(
@@ -547,6 +595,20 @@ class DFDetectBase(DFTestBase, ParquetFileChecker):
             check_types=self.all_fields_except(['Index']),
         )
 
+    def testDetectElements118rexConstraintsObject(self):
+        # As testDetectElements118rexToDataFrame, but the key test is
+        # that detect accepts an in-memory DatasetConstraints object
+        # instead of a path.
+        csv_path = os.path.join(TESTDATADIR, 'elements118.csv')
+        df = load_df(csv_path, engine=self.engine)
+        constraints_path = os.path.join(TESTDATADIR, 'elements92rex.tdda')
+        constraints = DatasetConstraints(loadpath=constraints_path)
+        v = detect(
+            df, constraints, output_fields=['Z'], rowindex_is_index=False
+        )
+        self.assertEqual(v.passes, 61)
+        self.assertEqual(v.failures, 17)
+
     def testDetectElements118_csv_to_csv(self):
         self._detectElements('csv', 'csv')
 
@@ -582,6 +644,92 @@ class DFDetectBase(DFTestBase, ParquetFileChecker):
         else:
             self.assertTextFileCorrect(detectfile, detect_name)
 
+    # The next three tests check that detection statistics and reports
+    # do not depend on which columns are requested in the detection
+    # output (per_constraint, output_fields). small7x5bad.parquet has
+    # 3 failing values against small7x5.tdda.
+
+    def _detect_small7x5bad(self, name, **kwargs):
+        df = load_df(
+            os.path.join(TESTDATADIR, 'small7x5bad.parquet'),
+            engine=self.engine,
+        )
+        outpath = os.path.join(
+            self.tmp_dir, f'small7x5bad-{name}-{self.engine}.parquet'
+        )
+        v = detect(
+            df,
+            os.path.join(TESTDATADIR, 'small7x5.tdda'),
+            outpath,
+            report_formats=['txt'],
+            verbose=False,
+            **kwargs,
+        )
+        with open(swap_ext(outpath, '.txt'), encoding='utf-8') as f:
+            report = f.read()
+        return v, report
+
+    def testDetectFailingValuesDefaults(self):
+        # Key test: "Failing Values" is right with default options
+        # (it used to be 0 unless per_constraint=True).
+        full, _ = self._detect_small7x5bad(
+            'full', per_constraint=True, output_fields=True
+        )
+        dflt, _ = self._detect_small7x5bad('default')
+        self.assertEqual(full.summary_stats['values'].failures, 3)
+        self.assertEqual(dflt.summary_stats['values'].failures, 3)
+
+    def testDetectReportDefaults(self):
+        # Key test: the detection report has the same content whatever
+        # output columns are requested (with default options it used
+        # to list no failures at all).
+        _, full_report = self._detect_small7x5bad(
+            'full', per_constraint=True, output_fields=True
+        )
+        _, dflt_report = self._detect_small7x5bad('default')
+        self.assertIn('Field: id', full_report)
+        self.assertEqual(dflt_report, full_report)
+
+    def testDetectPerConstraintOnly(self):
+        # Key test: per_constraint=True without output_fields works
+        # (it used to crash) and gives the same statistics.
+        v, report = self._detect_small7x5bad('perc', per_constraint=True)
+        self.assertEqual(v.summary_stats['values'].failures, 3)
+        _, full_report = self._detect_small7x5bad(
+            'full', per_constraint=True, output_fields=True
+        )
+        self.assertEqual(report, full_report)
+
+    def testDetectOutputFields(self):
+        # Key test: which original fields the output_fields values
+        # put in the detection output.
+        df = load_df(
+            os.path.join(TESTDATADIR, 'small7x5bad.parquet'),
+            engine=self.engine,
+        )
+        fields = list(df.columns)
+        constraints_path = os.path.join(TESTDATADIR, 'small7x5.tdda')
+
+        def output_original_fields(**kwargs):
+            d = detect(df, constraints_path, verbose=False, **kwargs)
+            return [c for c in d.detected().columns if c in fields]
+
+        for spec in (True, '*', ['*']):
+            self.assertEqual(output_original_fields(output_fields=spec),
+                             fields)
+        self.assertEqual(output_original_fields(per_constraint=True), fields)
+        self.assertEqual(output_original_fields(), [])
+        for spec in (False, []):
+            self.assertEqual(
+                output_original_fields(per_constraint=True,
+                                       output_fields=spec),
+                [],
+            )
+        self.assertEqual(
+            output_original_fields(output_fields=['realField', 'id']),
+            ['realField', 'id'],
+        )
+
     def testDetectWithWrongTypes(self):
         df = self._make_df(
             {'a': [1, 2, 3], 'b': ['one', 'two', 'three']}
@@ -596,7 +744,7 @@ class DFDetectBase(DFTestBase, ParquetFileChecker):
             df,
             cdict,
             per_constraint=True,
-            output_fields=[],
+            output_fields=True,
             interleave=True,
             repair=False,
         )

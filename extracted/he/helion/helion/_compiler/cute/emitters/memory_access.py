@@ -25,6 +25,7 @@ from ...compile_environment import _symint_expr
 from ...host_function import HostFunction
 from ...indexing_strategy import TileWithOffsetInfo
 from ...indexing_strategy import _get_tile_with_offset_info
+from ...indexing_strategy import _scalar_tensor_index_ast
 from ...utils import compute_slice_size
 from ...variable_origin import BlockSizeOrigin
 from ...variable_origin import GridOrigin
@@ -267,7 +268,9 @@ def _cute_active_local_coord(
     state: CodegenState, block_id: int, *, honor_override: bool = False
 ) -> str | None:
     """The per-lane coordinate of ``block_id`` along its thread axis, or None
-    when no active loop or grid maps the block onto a thread axis.
+    when no active loop or grid maps the block onto a thread axis, or the
+    block is one of a tile flattened over several blocks (whose lanes walk
+    the flat offset, not one block's coordinate).
 
     ``honor_override`` is the mask builder's variant: an operand index
     override (``_cute_index_override``) replaces the block's index by a serial
@@ -277,17 +280,37 @@ def _cute_active_local_coord(
     apart on purpose: unifying them changes the lifted ``tile_begin`` of an
     overridden operand.
     """
+    from ...tile_strategy import PerThreadFlattenedTileStrategy
     from ..cute_reshape import _grid_local_coord_expr
 
     if honor_override and _cute_index_override(state, block_id) is not None:
         return None
     block_id = _cute_remap_block_id(state, block_id)
     loops = state.codegen.active_device_loops.get(block_id)
+    grid_state = state.codegen.current_grid_state
+    strategy = (
+        loops[-1].strategy
+        if loops
+        else grid_state.strategy
+        if grid_state is not None
+        else None
+    )
+    if (
+        isinstance(strategy, PerThreadFlattenedTileStrategy)
+        and len(strategy.block_ids) > 1
+        and block_id in strategy.block_ids
+    ):
+        # A tile flattened over several blocks walks them as one: a thread's
+        # place in it is no coordinate along one of them.  Flattened over
+        # [32, 33] in 64 threads, the coordinate along the rows would read
+        # thread_idx()[0], and ``thread_idx()[0] < 32`` would mask threads
+        # 32 to 63, whose elements are real; the callers fall back to the
+        # element's own index (``indices_0``) less the tile base.
+        return None
     if loops:
         thread_axis = loops[-1].block_thread_axes.get(block_id)
         if thread_axis is not None:
             return _grid_local_coord_expr(state.codegen, block_id, thread_axis)
-    grid_state = state.codegen.current_grid_state
     if grid_state is not None:
         thread_axis = grid_state.block_thread_axes.get(block_id)
         if thread_axis is not None:
@@ -531,6 +554,46 @@ def _cute_index_exprs(
     ).index_exprs
 
 
+_SCALAR_INDEX_DTYPE = "_helion_cute_scalar_index_dtype"
+
+
+def scalar_index_bound(
+    state: CodegenState, tensor: torch.Tensor, dim: int, expr: object
+) -> str | None:
+    """Check a captured scalar argument before narrowing its pointer coordinate."""
+    dtype = getattr(expr, _SCALAR_INDEX_DTYPE, None)
+    if dtype is None:
+        return None
+    assert isinstance(expr, ast.Name)
+    size = _cute_tensor_dim_size_expr(state, tensor, dim)
+    if dtype == torch.uint64:
+        return f"{expr.id} < cutlass.Uint64({size})"
+    return f"(0 <= {expr.id} and cutlass.Int64({expr.id}) < cutlass.Int64({size}))"
+
+
+def resolve_scalar_index_args(state: CodegenState) -> CodegenState:
+    """Read scalar tensor arguments at this operation, once for address and mask."""
+    indices, expressions = state.proxy_arg(1), state.ast_args[1]
+    assert isinstance(indices, (list, tuple)) and isinstance(expressions, (list, tuple))
+    resolved = None
+    for pos, (index, expr) in enumerate(zip(indices, expressions, strict=True)):
+        if (
+            isinstance(index, torch.Tensor)
+            and index.ndim == 0
+            and isinstance(expr, ast.AST)
+        ):
+            value = _scalar_tensor_index_ast(state, index, expr)
+            if value is not expr:
+                if resolved is None:
+                    resolved = list(expressions)
+                captured = state.codegen.lift(value, dce=True, prefix="index")
+                setattr(captured, _SCALAR_INDEX_DTYPE, index.dtype)
+                resolved[pos] = captured
+    if resolved is None:
+        return state
+    return state._replace(ast_args=[state.ast_args[0], resolved, *state.ast_args[2:]])
+
+
 def _cute_resolve_subscript(
     state: CodegenState,
     subscript: list[object] | tuple[object, ...],
@@ -573,6 +636,11 @@ def _cute_resolve_subscript(
                             )
                         return f"({begin_var}) + ({block_size_var})"
                     if isinstance(origin_info.origin, TileCountOrigin):
+                        if (
+                            loop_info is not None
+                            and (count := loop_info.root_tile_count) is not None
+                        ):
+                            return count
                         # The tiles of the whole iteration space, counted
                         # from its first index (``tile_count``'s common
                         # codegen), not from this program's own tile.
@@ -1163,9 +1231,14 @@ def _cute_combined_mask(
     *,
     include_tensor_index_masks: bool = True,
     for_store: bool = False,
+    proven_index_bounds: frozenset[int] = frozenset(),
 ) -> str | None:
     # Destination stores may need an element-owner mask for arbitration.
     # A source/reloaded tile scalar must remain uniform across those lanes.
+    # ``proven_index_bounds`` are the subscript positions of gathered
+    # coordinates the caller proved inside their dim on every lane the tile
+    # masks admit (``gathered_bounds.proven_gather_positions``): their
+    # ``index < size`` term repeats those masks and is left out.
     env = CompileEnvironment.current()
     terms: list[str] = []
 
@@ -1244,6 +1317,11 @@ def _cute_combined_mask(
             and len(ast_args[1]) == len(subscript)
             and isinstance(ast_args[1][pos], ast.AST)
         ):
+            return None
+        scalar_bound = scalar_index_bound(state, tensor, tensor_dim, ast_args[1][pos])
+        if scalar_bound is not None:
+            return scalar_bound
+        if pos in proven_index_bounds:
             return None
         index_var = state.codegen.lift(
             ast_args[1][pos],

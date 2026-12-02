@@ -1,0 +1,32 @@
+Metadata-Version: 2.4
+Name: office-oxide
+Version: 0.1.17
+Classifier: Development Status :: 4 - Beta
+Classifier: Intended Audience :: Developers
+Classifier: License :: OSI Approved :: MIT License
+Classifier: License :: OSI Approved :: Apache Software License
+Classifier: Programming Language :: Rust
+Classifier: Programming Language :: Python :: Implementation :: CPython
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Topic :: Software Development :: Libraries
+Classifier: Topic :: Text Processing
+Classifier: Topic :: Office/Business
+License-File: LICENSE-APACHE
+License-File: LICENSE-MIT
+License-File: NOTICE
+Summary: The fastest Office document processing library for Python — DOCX, XLSX, PPTX, DOC, XLS, PPT
+Keywords: docx,xlsx,pptx,doc,xls,ppt,office,text-extraction,document-parser
+Home-Page: https://oxide.fyi
+Author: Yury Fedoseev
+License: MIT OR Apache-2.0
+Requires-Python: >=3.10
+Project-URL: Bug Tracker, https://github.com/yfedoseev/office_oxide/issues
+Project-URL: Changelog, https://github.com/yfedoseev/office_oxide/blob/main/CHANGELOG.md
+Project-URL: Documentation, https://office.oxide.fyi/docs/getting-started/python
+Project-URL: Homepage, https://oxide.fyi
+Project-URL: Repository, https://github.com/yfedoseev/office_oxide

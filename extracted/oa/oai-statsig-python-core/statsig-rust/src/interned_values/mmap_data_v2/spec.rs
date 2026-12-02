@@ -9,11 +9,11 @@ use crate::{
     specs_response::spec_types::{Rule, Spec},
 };
 
-use super::spec_content_hash::spec_content_hash;
+use super::{Current, Previous, SpecLayout, spec_content_hash::spec_content_hash};
 
 #[derive(Archive, RkyvDeserialize, RkyvSerialize)]
 #[rkyv(bytecheck(bounds(__C: rkyv::validation::ArchiveContext)))]
-pub(crate) struct MmapSpec {
+pub(crate) struct MmapSpec<V: SpecLayout = Current> {
     pub(crate) content_hash: u64,
     pub(crate) checksum: Option<u64>,
     pub(crate) spec_type: u64,
@@ -27,17 +27,90 @@ pub(crate) struct MmapSpec {
     pub(crate) has_shared_params: Option<bool>,
     pub(crate) is_active: Option<bool>,
     pub(crate) version: Option<u32>,
-    pub(crate) served_version: Option<u32>,
+    // Format 2 uses () here, preserving its original field offsets and size.
+    pub(crate) served_version: V::ServedVersion,
     pub(crate) target_app_ids: Option<Vec<u64>>,
     pub(crate) forward_all_exposures: Option<bool>,
     pub(crate) fields_used: Option<Vec<u64>>,
     pub(crate) use_new_layer_eval: Option<bool>,
+    // v3 uses a former padding byte. Every bit pattern must pass bytecheck
+    // because original v3 files have no mode marker in their manifest.
+    pub(crate) session_update_mode: V::SessionUpdateMode,
+}
+
+// Keeping the live-mode flag beside the archive reference lets SpecPointer fit in two words.
+#[derive(Clone, Copy)]
+pub(crate) enum MmapSpecHandle<'a> {
+    Previous(&'a ArchivedMmapSpec<Previous>, bool),
+    Current(&'a ArchivedMmapSpec, bool),
+}
+
+impl<'a> MmapSpecHandle<'a> {
+    archived_fields! {
+        content_hash: u64,
+        checksum: Option<u64>,
+        spec_type: u64,
+        salt: u64,
+        default_value: MmapReturnable,
+        enabled: bool,
+        rules: Vec<MmapRule>,
+        id_type: u64,
+        explicit_parameters: Option<Vec<u64>>,
+        entity: u64,
+        has_shared_params: Option<bool>,
+        is_active: Option<bool>,
+        version: Option<u32>,
+        target_app_ids: Option<Vec<u64>>,
+        forward_all_exposures: Option<bool>,
+        fields_used: Option<Vec<u64>>,
+        use_new_layer_eval: Option<bool>,
+    }
+
+    pub(crate) fn is_live(self) -> bool {
+        match self {
+            Self::Previous(_, live) | Self::Current(_, live) => live,
+        }
+    }
+
+    pub(crate) fn with_live(mut self, live: bool) -> Self {
+        match &mut self {
+            Self::Previous(_, mode) | Self::Current(_, mode) => *mode = live,
+        }
+        self
+    }
+
+    pub(crate) fn address(self) -> usize {
+        match self {
+            Self::Previous(spec, _) => std::ptr::from_ref(spec).addr(),
+            Self::Current(spec, _) => std::ptr::from_ref(spec).addr(),
+        }
+    }
+
+    pub(crate) fn served_version(self) -> Option<u32> {
+        match self {
+            Self::Previous(spec, _) => Previous::served_version(spec),
+            Self::Current(spec, _) => Current::served_version(spec),
+        }
+    }
+
+    pub(crate) fn stores_served_version(self) -> bool {
+        match self {
+            Self::Previous(..) => Previous::STORES_SERVED_VERSION,
+            Self::Current(..) => Current::STORES_SERVED_VERSION,
+        }
+    }
+
+    pub(crate) fn matches(self, spec: &Spec) -> bool {
+        self.served_version() == spec.served_version
+            && self.content_hash().to_native()
+                == spec_content_hash(spec, self.stores_served_version())
+    }
 }
 
 impl MmapSpec {
     pub(crate) fn from_owned(spec: &Spec) -> Self {
         Self {
-            content_hash: spec_content_hash(spec),
+            content_hash: spec_content_hash(spec, Current::STORES_SERVED_VERSION),
             checksum: spec.checksum.as_ref().map(|value| value.hash),
             spec_type: spec._type.hash,
             salt: spec.salt.hash,
@@ -67,6 +140,7 @@ impl MmapSpec {
                 .as_ref()
                 .map(|values| values.iter().map(|value| value.hash).collect()),
             use_new_layer_eval: spec.use_new_layer_eval,
+            session_update_mode: u8::from(spec.session_update_mode.as_deref() == Some("live")),
         }
     }
 

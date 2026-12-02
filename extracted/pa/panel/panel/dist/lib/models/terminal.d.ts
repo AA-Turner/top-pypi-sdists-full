@@ -18,7 +18,7 @@ export declare class TerminalView extends HTMLBoxView {
     getNewTerminal(): any;
     getNewWebLinksAddon(): any;
     handleOnData(value: string): void;
-    write(): void;
+    write(text?: string): void;
     clear(): void;
     fit(): void;
     after_layout(): void;
@@ -27,6 +27,7 @@ export declare namespace Terminal {
     type Attrs = p.AttrsOf<Props>;
     type Props = HTMLBox.Props & {
         options: p.Property<any>;
+        history: p.Property<string>;
         output: p.Property<string>;
         ncols: p.Property<number>;
         nrows: p.Property<number>;

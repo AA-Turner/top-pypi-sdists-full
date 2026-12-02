@@ -1,0 +1,69 @@
+name: onenote-import
+version: "0.1.0"
+title: "OneNote Import"
+description: "Imports Microsoft OneNote notebooks into the vault as markdown (+ original XML preserved). Windows-only — uses the OneNote desktop app via COM, no OAuth or Azure registration required. Registers the onenote_import tool. Trigger from chat (\"import my OneNote\") or POST /api/plugins/onenote-import/run."
+author: "AgntSpace"
+license: MIT
+provides:
+  tools:
+    - onenote_import
+    - onenote_list_notebooks
+  routes:
+    - /api/plugins/onenote-import/run
+    - /api/plugins/onenote-import/status
+contract_actions:
+  - write_vault
+ui:
+  panel:
+    title: "OneNote Import"
+    description: "Import Microsoft OneNote notebooks into your vault as markdown. Windows-only — uses the OneNote desktop app via COM, no Azure or OAuth setup required."
+    status:
+      endpoint: /api/plugins/onenote-import/status
+      poll_interval_s: 30
+      display:
+        - { field: platform_supported, label: "Platform supported" }
+        - { field: page_count, label: "Tracked pages" }
+        - { field: state_path, label: "State file" }
+    actions:
+      - id: run
+        label: "Run import"
+        method: POST
+        endpoint: /api/plugins/onenote-import/run
+        fields:
+          - { name: target_folder, type: text, label: "Vault subfolder", default: "OneNote" }
+          - { name: notebooks, type: textarea, label: "Notebook names (one per line, leave empty for all)", optional: true, splits_lines_to: array }
+          - { name: incremental, type: checkbox, label: "Incremental (skip unchanged)", default: true }
+          - { name: skip_meaningless_pages, type: checkbox, label: "Skip empty / boilerplate pages", default: true }
+        returns:
+          job_id_field: job_id
+    progress:
+      endpoint: /api/plugins/onenote-import/progress/{job_id}
+      poll_interval_ms: 1000
+      progress_bar_field: progress_ratio
+      eta_field: eta_s
+      state_field: state
+      terminal_states: [completed, failed, cancelled]
+      display:
+        - { field: state, label: "Status" }
+        - { field: pages_processed, label: "Processed" }
+        - { field: pages_total, label: "Total" }
+        - { field: pages_imported, label: "Imported", emphasis: true }
+        - { field: pages_skipped, label: "Skipped" }
+        - { field: pages_filtered_meaningless, label: "Filtered (empty/boilerplate)" }
+        - { field: errors_count, label: "Errors" }
+        - { field: current_notebook, label: "Notebook" }
+        - { field: current_page, label: "Page" }
+      cancel:
+        endpoint: /api/plugins/onenote-import/jobs/{job_id}
+        method: DELETE
+        label: "Cancel"
+    history:
+      endpoint: /api/plugins/onenote-import/jobs
+      results_field: jobs
+      empty_label: "No imports yet."
+      columns:
+        - { field: state, label: "Status" }
+        - { field: started_at, label: "Started" }
+        - { field: pages_imported, label: "Imported" }
+        - { field: errors_count, label: "Errors" }
+        - { field: elapsed_s, label: "Duration (s)" }

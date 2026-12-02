@@ -1,0 +1,466 @@
+"""Spec 088 (#1473): what `shipmill status --item` says beside an item's conditions. The
+holder's step, from the item's newest trusted hand-off comment; what waits on the item,
+transitively and across repos, from chains.py show's walk (spec 017, the holds spec 086 counts)
+and this repo's triage_state.py BLOCKED notes; and the issues its open pull requests close.
+Every read here only reads (S-088-12)."""
+
+import json
+import re
+import sys
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from shipmill.errors import ReleaseError
+from shipmill.gate import StateRunner, last_line, skills_dir
+from shipmill.status import gh_read
+
+HANDOFF_MARKER = "<!-- shipmill:handoff -->"  # triage_state.py's HANDOFF_MARKER
+TRUSTED = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})  # triage_state.py's TRUSTED (D-16)
+STEP_LIMIT = 200  # a step longer than this is cut, with an ellipsis
+CLOSING_LIMIT = 50  # the closing references read per pull request
+REF = re.compile(r"(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>[1-9]\d*)")
+WAIT = re.compile(r"(?P<ref>[\w.-]+/[\w.-]+#\d+):(?P<state>\w+)")  # item_status.py's WAIT
+MENTIONS = re.compile(r"^(?:@[\w.-]+(?:/[\w.-]+)?[\s,]*)+")
+LIST_MARK = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")  # C0, DEL, and C1: a comment's escape sequence never reaches the terminal
+# triage_state.py's notes on a started project (S-106-29): its check issue waits on the head's
+# work, and once the work is done the head waits on its due check
+PROJECT_WORK = re.compile(r"project #(?P<head>[1-9]\d*): check waits on its work\b")
+PROJECT_DUE = re.compile(r"project #[1-9]\d*: check #(?P<check>[1-9]\d*) due\b")
+WAITING_STATES = frozenset({"BLOCKED", "CYCLE"})  # chains.py show's open issue held by an open item
+CHAIN_BUCKET = {"BLOCKED": "parked", "CYCLE": "to triage"}  # the picture's line for each (ISSUE_LINES)
+
+# a check's conclusion or state that failed, or that hasn't finished (item_status.py reads them too)
+FAILED = frozenset({"FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"})
+PENDING = frozenset({"PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"})
+# S-104-3: what pr: says of each mergeStateStatus, {base} the pull request's base branch
+MERGEABILITY = {
+    "CLEAN": "mergeable",
+    "HAS_HOOKS": "mergeable",
+    "UNSTABLE": "mergeable",
+    "BEHIND": "behind {base}",
+    "DIRTY": "conflicts with {base}",
+    "BLOCKED": "blocked by branch protection",
+    "DRAFT": "a draft",
+    "UNKNOWN": "mergeability not computed yet",
+}
+
+CLOSING = (
+    f"closingIssuesReferences(first: {CLOSING_LIMIT}) " + "{ nodes { number state repository { nameWithOwner } } }"
+)
+# S-104-3: an open closing pull request's state, for its pr: line (and its merge: line, #1986)
+PULL_FIELDS = """title isDraft mergeStateStatus baseRefName
+          labels(first: 100) { nodes { name } }
+          files(first: 100) { nodes { path } }
+          commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
+            __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state }
+          } } } } } }"""
+ITEM_QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issueOrPullRequest(number: $number) {
+      __typename
+      ... on Issue {
+        comments(last: 100) { nodes { body createdAt authorAssociation author { __typename login } } }
+        closedByPullRequestsReferences(first: 20, includeClosedPrs: false) {
+          nodes { number state repository { nameWithOwner } CLOSING_FIELDS PULL_FIELDS }
+        }
+      }
+      ... on PullRequest {
+        comments(last: 100) { nodes { body createdAt authorAssociation author { __typename login } } }
+        CLOSING_FIELDS
+      }
+    }
+  }
+}
+""".replace("CLOSING_FIELDS", CLOSING).replace("PULL_FIELDS", PULL_FIELDS)
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class ItemRef:
+    """An issue or pull request as owner/name#N; compared case-blind on its repo"""
+
+    repo: str
+    number: int
+
+    @classmethod
+    def parse(cls, text: str) -> ItemRef:
+        found = REF.fullmatch(text)
+        if found is None:
+            raise ReleaseError(f"{text!r} is no owner/name#N reference")
+        return cls(found["repo"], int(found["number"]))
+
+    @property
+    def key(self) -> tuple[str, int]:
+        return self.repo.casefold(), self.number
+
+    def __str__(self) -> str:
+        return f"{self.repo}#{self.number}"
+
+    def shown(self, home: ItemRef) -> str:
+        """#N in home's repo, else owner/name#N"""
+        return f"#{self.number}" if self.repo.casefold() == home.repo.casefold() else str(self)
+
+
+# each open issue held by an open item: its reference, chains.py's state, and what holds it
+Holds = dict[tuple[str, int], tuple[ItemRef, str, tuple[ItemRef, ...]]]
+
+
+@dataclass(frozen=True, slots=True)
+class Step:
+    """S-088-13: the step a trusted hand-off quotes, and the day it was posted"""
+
+    text: str
+    date: str  # YYYY-MM-DD
+
+    def record(self) -> dict[str, str]:
+        return {"text": self.text, "date": self.date}
+
+
+@dataclass(frozen=True, slots=True)
+class Closing:
+    """S-088-15: one open pull request and the open issues merging it closes"""
+
+    pull: ItemRef
+    issues: tuple[ItemRef, ...]
+
+    def record(self) -> dict[str, object]:
+        return {"pull": str(self.pull), "issues": [str(i) for i in self.issues]}
+
+
+@dataclass(frozen=True, slots=True)
+class Waiter:
+    """S-088-14: an open issue that waits on the item, its bucket, and the open items it waits on"""
+
+    ref: ItemRef
+    bucket: str
+    waits_on: tuple[ItemRef, ...]
+
+    def record(self) -> dict[str, object]:
+        return {"ref": str(self.ref), "bucket": self.bucket, "waits_on": [str(r) for r in self.waits_on]}
+
+
+@dataclass(frozen=True, slots=True)
+class OpenPull:
+    """S-104-3: an open pull request that closes the item, as the item's read gives it: checks
+    are each check's name and state, a CheckRun's conclusion once completed, else its status, or
+    a StatusContext's state"""
+
+    ref: ItemRef
+    title: str
+    draft: bool
+    merge_state: str
+    base: str
+    labels: tuple[str, ...]
+    files: tuple[str, ...]
+    checks: tuple[tuple[str, str], ...]
+
+    def checks_text(self) -> str:
+        """passing, failing: <names>, pending: <names>, or none"""
+        failing = [name for name, state in self.checks if state in FAILED]
+        pending = [name for name, state in self.checks if state in PENDING]
+        if failing:
+            return "failing: " + ", ".join(dict.fromkeys(failing))
+        if pending:
+            return "pending: " + ", ".join(dict.fromkeys(pending))
+        return "passing" if self.checks else "none"
+
+    def mergeability(self) -> str:
+        """The table's words for its mergeStateStatus; one outside GitHub's enum is said unread"""
+        said = MERGEABILITY.get(self.merge_state)
+        if said is None:
+            return f"mergeability unread: GitHub gave mergeStateStatus {self.merge_state}"
+        return said.format(base=self.base)
+
+    def line(self, home: ItemRef) -> str:
+        return f'  pr:      {self.ref.shown(home)} "{self.title}": checks {self.checks_text()}, {self.mergeability()}'
+
+
+@dataclass(frozen=True, slots=True)
+class ItemRead:
+    """The item's own GraphQL read: its newest trusted hand-off's step, its closing pull
+    requests, and the state of each open one that closes it (S-104-3, none for a pull request)"""
+
+    step: Step | None
+    closes: tuple[Closing, ...]
+    pulls: tuple[OpenPull, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Links:
+    """What --item prints after the conditions: step, each open closing pull request's pr:,
+    blocks (or why it can't be read), closes"""
+
+    item: ItemRef
+    step: Step | None
+    blocks: tuple[Waiter, ...]
+    blocks_error: str | None
+    closes: tuple[Closing, ...]
+    pulls: tuple[OpenPull, ...] = ()
+
+    def lines(self) -> list[str]:
+        found = []
+        if self.step is not None:
+            found.append(f"  step:    {self.step.text} (handoff, {self.step.date})")
+        found += [p.line(self.item) for p in self.pulls]  # S-104-3
+        if self.blocks_error is not None:
+            found.append(f"  blocks:  unread: {self.blocks_error}")
+        elif self.blocks:
+            found.append(f"  blocks:  {self._blocks()}")
+        if self.closes:
+            found.append(f"  closes:  {'; '.join(self._closing(c) for c in self.closes)}")
+        return found
+
+    def _blocks(self) -> str:
+        """Each waiter with its bucket and what it waits on, the item read as this; joined by
+        -> when each waits on the one before it alone (a single path), else by commas"""
+        entries = []
+        for w in self.blocks:
+            first = sorted(w.waits_on, key=lambda r: r.key != self.item.key)  # the item first, as this
+            held = ", ".join("this" if r.key == self.item.key else r.shown(w.ref) for r in first)
+            entries.append(f"{w.ref} ({w.bucket}: waits on {held})")
+        path = all(
+            len(w.waits_on) == 1 and w.waits_on[0].key == (self.blocks[i - 1].ref if i else self.item).key
+            for i, w in enumerate(self.blocks)
+        )
+        return (" -> " if path else ", ").join(entries)
+
+    def _closing(self, closing: Closing) -> str:
+        issues = ", ".join(i.shown(self.item) for i in closing.issues)
+        return issues if closing.pull.key == self.item.key else f"{issues} (by {closing.pull.shown(self.item)})"
+
+    def record(self) -> dict[str, object]:
+        return {
+            "step": None if self.step is None else self.step.record(),
+            "blocks": [w.record() for w in self.blocks],
+            "blocks_error": self.blocks_error,
+            "closes": [c.record() for c in self.closes],
+        }
+
+
+def _login(author: object) -> str:
+    """An author's login as --bot-login spells it: a Bot's with [bot], a deleted account's ghost"""
+    if not isinstance(author, dict) or not author.get("login"):
+        return "ghost"
+    name = str(author["login"])
+    return f"{name}[bot]" if author.get("__typename") == "Bot" and not name.endswith("[bot]") else name
+
+
+def _trusted(comment: dict[str, object], bot_login: str | None) -> bool:
+    """D-16, as triage_state.py's by_trusted: an OWNER, MEMBER, or COLLABORATOR, or the bot"""
+    if str(comment.get("authorAssociation") or "NONE") in TRUSTED:
+        return True
+    return bot_login is not None and _login(comment.get("author")).casefold() == bot_login.casefold()
+
+
+def step_of(body: str) -> str | None:
+    """S-088-13: the steps a hand-off quotes, its first block of `>` lines with their list marks
+    dropped and joined by `; `; without one, its first line after the marker, its mentions
+    dropped; whitespace collapsed and cut at STEP_LIMIT. None for a hand-off with no text"""
+    lines = body.strip().split("\n")[1:]
+    quoted: list[str] = []
+    for line in lines:
+        if line.lstrip().startswith(">"):
+            text = LIST_MARK.sub("", line.lstrip()[1:].strip())
+            if text:
+                quoted.append(text)
+        elif quoted:
+            break
+    if quoted:
+        text = "; ".join(quoted)
+    else:
+        first = next((line.strip() for line in lines if line.strip()), "")
+        text = MENTIONS.sub("", first)
+    text = " ".join(CONTROL.sub(" ", text).split())
+    if not text:
+        return None
+    return text if len(text) <= STEP_LIMIT else text[: STEP_LIMIT - 1].rstrip() + "…"
+
+
+def newest_step(comments: Sequence[dict[str, object]], bot_login: str | None) -> Step | None:
+    """S-088-13: the newest trusted hand-off comment's step; a marker by anyone else never counts"""
+    for c in reversed(comments):
+        body = str(c.get("body") or "")
+        if body.lstrip().split("\n", 1)[0].strip() != HANDOFF_MARKER or not _trusted(c, bot_login):
+            continue
+        text = step_of(body)
+        if text is not None:
+            return Step(text, str(c["createdAt"])[:10])
+    return None
+
+
+def _ref(node: dict[str, object]) -> ItemRef:
+    repo = node["repository"]
+    assert isinstance(repo, dict)
+    return ItemRef(str(repo["nameWithOwner"]), int(str(node["number"])))
+
+
+def _open_closing(node: dict[str, object]) -> tuple[ItemRef, ...]:
+    refs = node["closingIssuesReferences"]
+    assert isinstance(refs, dict)
+    nodes = refs["nodes"]
+    assert isinstance(nodes, list)
+    return tuple(sorted({_ref(n).key: _ref(n) for n in nodes if n["state"] == "OPEN"}.values()))
+
+
+def check_of(raw: dict[str, Any]) -> tuple[str, str]:
+    """A check's name and state: a StatusContext's context and state, a CheckRun's name and its
+    conclusion once completed, else its status"""
+    if raw.get("__typename") == "StatusContext":
+        return str(raw["context"]), str(raw["state"])
+    status, conclusion = str(raw.get("status") or ""), str(raw.get("conclusion") or "")
+    return str(raw["name"]), conclusion if status == "COMPLETED" else status or "PENDING"
+
+
+def _open_pull(node: dict[str, Any]) -> OpenPull:
+    """S-104-3: an open closing pull request's node; a field of another type fails the read. Its
+    title is its author's text, so its control characters never reach the terminal"""
+    title, draft, state, base = node["title"], node["isDraft"], node["mergeStateStatus"], node["baseRefName"]
+    if not (isinstance(title, str) and isinstance(draft, bool) and isinstance(state, str) and isinstance(base, str)):
+        raise ReleaseError(f"gh api graphql gave a malformed pull request {_ref(node)}")
+    commits = node["commits"]["nodes"]
+    rollup = commits[-1]["commit"]["statusCheckRollup"] if commits else None
+    contexts = () if rollup is None else rollup["contexts"]["nodes"]
+    return OpenPull(
+        _ref(node),
+        " ".join(CONTROL.sub(" ", title).split()),
+        draft,
+        state,
+        base,
+        tuple(str(label["name"]) for label in node["labels"]["nodes"]),
+        tuple(str(f["path"]) for f in node["files"]["nodes"]),
+        tuple(check_of(c) for c in contexts),
+    )
+
+
+def parse_item_read(text: str, item: ItemRef, bot_login: str | None) -> ItemRead:
+    """The item's GraphQL answer: an issue's open closing pull requests, each with the open
+    issues it closes, or a pull request's own; a malformed answer fails the read"""
+    raw = json.loads(text)
+    if raw.get("errors"):
+        raise ReleaseError(f"gh api graphql for {item}: {raw['errors'][0].get('message', raw['errors'][0])}")
+    node = raw["data"]["repository"]["issueOrPullRequest"]
+    if node is None:
+        raise ReleaseError(f"gh api graphql gave no item {item}")
+    step = newest_step(node["comments"]["nodes"], bot_login)
+    if node["__typename"] == "PullRequest":
+        own = _open_closing(node)
+        return ItemRead(step, (Closing(item, own),) if own else ())
+    pulls = sorted((p for p in node["closedByPullRequestsReferences"]["nodes"] if p["state"] == "OPEN"), key=_ref)
+    closes = tuple(Closing(_ref(p), _open_closing(p)) for p in pulls)
+    return ItemRead(step, tuple(c for c in closes if c.issues), tuple(_open_pull(p) for p in pulls))
+
+
+def read_item(item: ItemRef, bot_login: str | None, run: StateRunner) -> ItemRead:
+    """One GraphQL read of the item: its comments and the pull requests that close it"""
+    owner, name = item.repo.split("/")
+    cmd = ["gh", "api", "graphql", "-f", f"query={ITEM_QUERY}"]
+    # -f keeps a repo named 2048 or true a String; -F's typing is for the number alone
+    cmd += ["-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={item.number}"]
+    return parse_item_read(gh_read(cmd, run, f"gh api graphql for {item}"), item, bot_login)
+
+
+def chains_command(item: ItemRef, bot_login: str | None) -> list[str]:
+    """chains.py show's walk from the item, trusting what its repo trusts (D-16)"""
+    script = skills_dir() / "github-issue-triage" / "scripts" / "chains.py"
+    bot = [] if bot_login is None else ["--bot-login", bot_login]
+    return [sys.executable, str(script), "show", str(item), "--json", "--trusted-only", *bot]
+
+
+def chain_holds(text: str) -> Holds:
+    """chains.py show --json's open issues held by an open item: each with its state and holds.
+    An UNTRUSTED or UNREADABLE row, whose holds aren't read, waits on nothing here (spec 086)"""
+    found: Holds = {}
+    for row in json.loads(text)["rows"]:
+        if row["state"] in WAITING_STATES:
+            ref = ItemRef.parse(row["ref"])
+            found[ref.key] = (ref, row["state"], tuple(ItemRef.parse(h) for h in row["holds"]))
+    return found
+
+
+def local_holds(repo: str, notes: Sequence[tuple[int, str, str]]) -> Holds:
+    """This repo's BLOCKED issues from triage_state.py's notes (`owner/repo#5:open`), the
+    Depends on lines a walk from the item can't find, since GitHub records no reverse of one;
+    and a started project's (S-106-29): its check issue held on its head until the work is
+    done, then the head on its check issue, which no walk reads as the head's hold"""
+    found: Holds = {}
+    for number, state, note in notes:
+        if state != "BLOCKED":
+            continue
+        holds = tuple(
+            ItemRef.parse(w["ref"])
+            for w in WAIT.finditer(note)
+            if w["state"].lower() not in ("closed", "merged", "not_planned")
+        )
+        project = PROJECT_WORK.match(note) or PROJECT_DUE.match(note)
+        if project is not None:
+            holds += (ItemRef(repo, int(project.group(1))),)
+        if holds:
+            ref = ItemRef(repo, number)
+            found[ref.key] = (ref, state, holds)
+    return found
+
+
+def waiters(
+    item: ItemRef,
+    holds: Holds,
+    local_bucket: Callable[[int], str | None],
+) -> tuple[Waiter, ...]:
+    """S-088-14: every open issue a path of open holds leads from to the item, nearest first,
+    then by reference; the item itself never, so a cycle adds nothing of its own. An issue of
+    the item's repo reads its bucket from the picture, any other its walk state's line"""
+    held_by: dict[tuple[str, int], list[ItemRef]] = {}
+    for ref, _, on in holds.values():
+        for hold in on:
+            held_by.setdefault(hold.key, []).append(ref)
+    found: list[Waiter] = []
+    seen = {item.key}
+    level = [item]
+    while level:
+        later: dict[tuple[str, int], ItemRef] = {}
+        for ref in level:
+            for waiter in held_by.get(ref.key, ()):
+                if waiter.key not in seen:
+                    later.setdefault(waiter.key, waiter)
+        nearest = sorted(later.values(), key=lambda r: r.key)
+        for ref in nearest:
+            seen.add(ref.key)
+            _, state, on = holds[ref.key]
+            local = ref.repo.casefold() == item.repo.casefold()
+            shown = local_bucket(ref.number) if local else None
+            found.append(Waiter(ref, shown or CHAIN_BUCKET[state], on))
+        level = nearest
+    return tuple(found)
+
+
+def merged(*found: Holds) -> Holds:
+    """The holds of each waiter, a walk's and the notes' together, each hold once"""
+    out: Holds = {}
+    for holds in found:
+        for key, (ref, state, on) in holds.items():
+            if key in out:
+                before = out[key]
+                on = tuple({r.key: r for r in (*before[2], *on)}.values())
+                ref, state = before[0], before[1]
+            out[key] = (ref, state, tuple(sorted(on, key=lambda r: r.key)))
+    return out
+
+
+@dataclass(frozen=True, slots=True)
+class Reach:
+    """The reads the three lines come from: the item's own, and chains.py show's walk from it
+    (None for a pull request, which no walk starts from) or the first line of why it failed"""
+
+    read: ItemRead
+    chain: Holds | None
+    chain_error: str | None = None
+
+
+def read_chain(item: ItemRef, bot_login: str | None, run: StateRunner) -> tuple[Holds | None, str | None]:
+    """chains.py show's walk from an issue: its holds, or the first line of its failure, which
+    --item prints on the blocks line rather than ending on (spec 086's CHAIN_UNREADABLE reads so)"""
+    proc = run(chains_command(item, bot_login))
+    if proc.returncode in (0, 1) and proc.stdout.strip():
+        return chain_holds(proc.stdout), None
+    return None, (CONTROL.sub(" ", last_line(proc.stderr)).strip() or f"chains.py show exited {proc.returncode}")

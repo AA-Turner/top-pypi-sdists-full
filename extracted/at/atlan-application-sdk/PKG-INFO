@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: atlan-application-sdk
-Version: 3.60.0
+Version: 3.61.0
 Summary: Atlan Application SDK is a Python library for developing applications on the Atlan Platform
 Project-URL: Repository, https://github.com/atlanhq/application-sdk
 Project-URL: Documentation, https://github.com/atlanhq/application-sdk/README.md
@@ -19,8 +19,8 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
-Requires-Python: >=3.11
-Requires-Dist: atlan-application-sdk-api==3.60.0
+Requires-Python: <3.15,>=3.11
+Requires-Dist: atlan-application-sdk-api==3.61.0
 Requires-Dist: authlib<2,>=1.9.9
 Requires-Dist: azure-identity>=1.15.0
 Requires-Dist: boto3<2.0.0,>=1.38.6
@@ -40,7 +40,7 @@ Requires-Dist: orjson<4.0.0,>=3.11.6
 Requires-Dist: packaging>=24.0
 Requires-Dist: prometheus-client<1.0,>=0.20.0
 Requires-Dist: protobuf<8,>=6.33.5
-Requires-Dist: pyatlan<12,>=11.8.0
+Requires-Dist: pyatlan<12,>=11.9.0
 Requires-Dist: pydantic<3.0.0,>=2.10.6
 Requires-Dist: pyjwt<3,>=2.12.0
 Requires-Dist: python-dotenv<2.0.0,>=1.2.2
@@ -56,7 +56,7 @@ Provides-Extra: daft
 Requires-Dist: duckdb<1.6.0,>=1.1.3; extra == 'daft'
 Requires-Dist: pandas<4.0.0,>=2.2.3; extra == 'daft'
 Requires-Dist: pyarrow<27.0.0,>=23.0.1; extra == 'daft'
-Requires-Dist: sqlalchemy[asyncio]<3.0.0,>=2.0.36; extra == 'daft'
+Requires-Dist: sqlalchemy[asyncio]<3.0.0,>=2.0.42; extra == 'daft'
 Provides-Extra: distributed-lock
 Requires-Dist: redis[hiredis]<9.0.0,>=5.2.0; extra == 'distributed-lock'
 Provides-Extra: harness
@@ -67,10 +67,10 @@ Provides-Extra: incremental
 Requires-Dist: duckdb<1.6.0,>=1.1.3; extra == 'incremental'
 Requires-Dist: pandas<4.0.0,>=2.2.3; extra == 'incremental'
 Requires-Dist: pyarrow<27.0.0,>=23.0.1; extra == 'incremental'
-Requires-Dist: sqlalchemy[asyncio]<3.0.0,>=2.0.36; extra == 'incremental'
+Requires-Dist: sqlalchemy[asyncio]<3.0.0,>=2.0.42; extra == 'incremental'
 Provides-Extra: mcp
 Requires-Dist: dnspython>=2.9.2; extra == 'mcp'
-Requires-Dist: fastmcp<4.0.0,>=3.2.0; extra == 'mcp'
+Requires-Dist: fastmcp<5.0.0,>=4.2.3; extra == 'mcp'
 Provides-Extra: pandas
 Requires-Dist: pandas<4.0.0,>=2.2.3; extra == 'pandas'
 Requires-Dist: pyarrow<27.0.0,>=23.0.1; extra == 'pandas'
@@ -80,9 +80,9 @@ Provides-Extra: sql
 Requires-Dist: duckdb<1.6.0,>=1.1.3; extra == 'sql'
 Requires-Dist: pandas<4.0.0,>=2.2.3; extra == 'sql'
 Requires-Dist: pyarrow<27.0.0,>=23.0.1; extra == 'sql'
-Requires-Dist: sqlalchemy[asyncio]<3.0.0,>=2.0.36; extra == 'sql'
+Requires-Dist: sqlalchemy[asyncio]<3.0.0,>=2.0.42; extra == 'sql'
 Provides-Extra: sqlalchemy
-Requires-Dist: sqlalchemy[asyncio]<3.0.0,>=2.0.36; extra == 'sqlalchemy'
+Requires-Dist: sqlalchemy[asyncio]<3.0.0,>=2.0.42; extra == 'sqlalchemy'
 Provides-Extra: storage
 Requires-Dist: rocksdict<0.4.0,>=0.3.0; extra == 'storage'
 Provides-Extra: tests

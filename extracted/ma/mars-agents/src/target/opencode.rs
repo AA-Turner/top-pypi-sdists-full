@@ -1,0 +1,28 @@
+use mars_schema::mcp_server::McpTransport;
+use mars_schema::mcp_servers::{McpRender, env_map, header_map};
+
+use super::McpServerEntry;
+
+pub(super) fn render(server: &McpServerEntry) -> McpRender {
+    let interpolate = |var: &str| format!("{{env:{var}}}");
+    let entry = match &server.transport {
+        McpTransport::Stdio { command, args, env } => {
+            let mut entry = serde_json::json!({
+                "type": "local",
+                "command": std::iter::once(command).chain(args).collect::<Vec<_>>(),
+            });
+            if !env.is_empty() {
+                entry["environment"] = env_map(env, interpolate);
+            }
+            entry
+        }
+        McpTransport::Http { url, headers } => {
+            let mut entry = serde_json::json!({ "type": "remote", "url": url });
+            if !headers.is_empty() {
+                entry["headers"] = header_map(headers, interpolate);
+            }
+            entry
+        }
+    };
+    McpRender::exact(entry)
+}

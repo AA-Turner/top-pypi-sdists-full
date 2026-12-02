@@ -3,6 +3,7 @@ import os
 from abc import ABC, abstractmethod
 from collections import defaultdict
 from math import ceil
+from pathlib import Path, PurePosixPath
 from typing import Dict, List, Mapping, NamedTuple, Optional, Tuple, Type
 from urllib.parse import urlparse
 
@@ -77,13 +78,24 @@ class FileUploader(ABC):
         pass
 
 
+def get_local_file_path(file_path: str) -> str | None:
+    if os.path.splitdrive(file_path)[0]:
+        return file_path
+
+    parsed_path = urlparse(file_path)
+    if parsed_path.scheme == "file":
+        return parsed_path.path
+    if not parsed_path.scheme:
+        return file_path
+    return None
+
+
 class LocalFileUploader(FileUploader):
     def __init__(self, config: LocalSourceConfig):
         super().__init__(config)
 
     def can_handle(self, file_path: str) -> bool:
-        parsed_path = urlparse(file_path)
-        return parsed_path.scheme == "" or parsed_path.scheme == "file"
+        return get_local_file_path(file_path) is not None
 
     def upload(
         self, filename: str, file_path: str, presigned_url: str, dir_allowlist: Optional[List[str]] = None
@@ -118,19 +130,17 @@ class LocalFileUploader(FileUploader):
 
     @staticmethod
     def _validate_local_path(path: str, dir_allowlist: List[str]) -> str:
-        abs_path = os.path.abspath(path)
+        abs_path = Path(os.path.abspath(path))
 
-        if ".." in os.path.relpath(abs_path, start=os.getcwd()).split(os.sep):
-            if not any(
-                len(allowed_dir) > 0 and os.path.commonpath([abs_path, allowed_dir]) == allowed_dir
-                for allowed_dir in dir_allowlist
-            ):
-                raise ValueError(f"Unsafe file path: {path}")
+        if not abs_path.is_relative_to(os.getcwd()) and not any(
+            allowed_dir and abs_path.is_relative_to(allowed_dir) for allowed_dir in dir_allowlist
+        ):
+            raise ValueError(f"Unsafe file path: {path}")
 
         if not os.path.isfile(abs_path):
             raise FileNotFoundError(f"Local file not found: {path}")
 
-        return abs_path
+        return str(abs_path)
 
 
 class S3FileUploader(FileUploader):
@@ -347,19 +357,52 @@ class ModelFileUploader:
     def prepare_file_mapping(
         model_paths: List[str],
         additional_files: Optional[List[str]] = None,
+        source_dir: Path | None = None,
     ) -> Tuple[Dict[str, str], List[str]]:
-        """Prepare mapping of all files to be uploaded."""
+        """Map upload names to source paths and report which names are model files.
+
+        Files discovered under the resolved local source directory keep their
+        relative paths. In directory mode, every upload name must be unique
+        and represent a file in the saved directory. Symlinked subdirectories
+        are rejected.
+        """
         all_files: Dict[str, str] = defaultdict(str)
         model_file_names: List[str] = []
 
+        if source_dir is not None:
+            if not source_dir.is_dir():
+                raise ValueError(f"Checkpoint source is not a directory: {source_dir}")
+            for file in sorted(source_dir.rglob("*")):
+                if file.is_symlink() and file.is_dir():
+                    relative_path = file.relative_to(source_dir).as_posix()
+                    raise ValueError(f"Checkpoint source contains a symlinked directory: {relative_path}")
+                if file.is_file():
+                    resolved_file = file.resolve()
+                    if not resolved_file.is_relative_to(source_dir):
+                        raise ValueError(f"Checkpoint file is outside the source directory: {file}")
+                    all_files[file.relative_to(source_dir).as_posix()] = str(resolved_file)
+            if not all_files:
+                raise ValueError(f"Checkpoint directory contains no files: {source_dir}")
+
         for model_path in model_paths:
             filename = os.path.basename(model_path)
+            if source_dir is not None and filename in all_files:
+                raise ValueError(f"Duplicate checkpoint file name: {filename}")
             all_files[filename] = model_path
             model_file_names.append(filename)
 
-        if additional_files:
-            for file_path in additional_files:
-                filename = os.path.basename(file_path)
-                all_files[filename] = file_path
+        for file_path in additional_files or []:
+            filename = os.path.basename(file_path)
+            if source_dir is not None and filename in all_files:
+                raise ValueError(f"Duplicate checkpoint file name: {filename}")
+            all_files[filename] = file_path
+
+        if source_dir is not None:
+            for filename in all_files:
+                for parent in PurePosixPath(filename).parents:
+                    if parent.as_posix() in all_files:
+                        raise ValueError(
+                            f"Checkpoint path {parent} is both a file and a parent directory of {filename}"
+                        )
 
         return all_files, model_file_names

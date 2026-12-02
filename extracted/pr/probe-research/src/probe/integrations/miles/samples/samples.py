@@ -13,6 +13,7 @@ import threading
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
+from probe.integrations._live import to_pass_mark
 from probe.integrations.miles.samples.events import get_event_recorder
 from probe.integrations.miles.samples.harbor_keys import HARBOR_KEYS
 from probe.integrations.miles.samples.mapping import (
@@ -43,13 +44,32 @@ _FILTER_REASONS = {"group_has_aborted": "aborted", "group_has_missing_reward": "
 _FILTER_NAME = re.compile(r"[^A-Za-z0-9_.\-]+")
 
 
+def make_quiet_type(parse: Callable[[str], Any], expected: str) -> Callable[[str], Any]:
+    """An argparse `type` whose refusal never prints the value, as argparse's own would (a wrapper may forward a
+    mis-expanded secret): it names the flag and what it ``expected``."""
+
+    def read(text: str) -> Any:
+        try:
+            return parse(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"expected {expected} (the value is not shown)") from None
+
+    return read
+
+
+#: Built once: Miles lets the eval hook share the train hook's flags only when each `type` is the same object
+#: (`utils/args/custom_function.py:71-118`), so a per-call closure would refuse a run wiring both hooks.
+_READ_JSON_FLAG = make_quiet_type(json.loads, "JSON")
+_READ_NUMBER_FLAG = make_quiet_type(float, "a number")
+
+
 def add_hook_arguments(parser: argparse.ArgumentParser) -> None:
     """The hooks' own Miles flags: upstream turns them into the hook's `config_class` and hands the
     values back on frozen `fn_args` (`utils/args/custom_function.py:263-297`); the fork reads `args`."""
-    parser.add_argument("--probe-sample-metrics", type=json.loads, default=None,
+    parser.add_argument("--probe-sample-metrics", type=_READ_JSON_FLAG, default=None,
                         help='Extra per-sample metrics as JSON: {"metric name": "dotted Sample path"}.')
-    parser.add_argument("--probe-reward-max", type=float, default=None,
-                        help="The full reward a sample passes at (default 1.0, for 0/1 verifiers).")
+    parser.add_argument("--probe-reward-max", type=_READ_NUMBER_FLAG, default=None,
+                        help="The full reward a sample passes at.")
 
 
 class RolloutCapture:
@@ -126,9 +146,13 @@ class RolloutCapture:
             return
         self._has_planned = True
         fields = {}
-        reward_max = getattr(args, "probe_reward_max", None)
-        if isinstance(reward_max, (int, float)) and not isinstance(reward_max, bool):
-            fields["reward_max"] = float(reward_max)
+        flag = getattr(args, "probe_reward_max", None)
+        reward_max = to_pass_mark(flag)  # a NaN one would cost the whole plan
+        if reward_max is not None:
+            fields["reward_max"] = reward_max
+        elif flag is not None:
+            shown = repr(flag) if isinstance(flag, float) else f"a {type(flag).__name__}"  # text is never echoed
+            logger.warning("Probe: --probe-reward-max is %s, not a finite number; no pass mark from it", shown)
         staleness = getattr(args, "max_weight_staleness", None)
         if getattr(args, "fully_async", False) and isinstance(staleness, int) and staleness >= 0:
             fields["max_staleness"] = staleness

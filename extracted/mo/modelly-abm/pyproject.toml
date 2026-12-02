@@ -1,0 +1,346 @@
+[build-system]
+# setuptools only drives MSVC for the compiled modules on Windows (hatch_build.py).
+requires = ["hatchling", "setuptools>=70 ; sys_platform == 'win32'"]
+build-backend = "hatchling.build"
+
+[project]
+name = "modelly-abm"
+description = "Agent-based modeling (ABM) framework for Python: typed scenarios, seeded reproducible runs, numpy-backed agents, grids, networks, continuous space, discrete-event time, pandas data collection and browser visualization"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.12"
+authors = [
+  { name = "Rémi Pelloux" },
+  { name = "Modelly contributors" },
+]
+keywords = [
+  "agent-based modeling",
+  "agent-based model",
+  "agent-based simulation",
+  "ABM",
+  "simulation",
+  "multi-agent systems",
+  "complex systems",
+  "computational social science",
+  "discrete-event simulation",
+  "scientific computing",
+  "numpy",
+  "pandas",
+  "mesa",
+  "netlogo",
+]
+classifiers = [
+  "Topic :: Scientific/Engineering",
+  "Topic :: Scientific/Engineering :: Artificial Life",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Intended Audience :: Science/Research",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "License :: OSI Approved :: Apache Software License",
+  "Operating System :: OS Independent",
+  "Development Status :: 5 - Production/Stable",
+  "Natural Language :: English",
+]
+readme = "README.md"
+dependencies = [
+  "numpy",
+  "pandas",
+  "tqdm",
+  "scipy",
+  "pythran>=0.17.0 ; sys_platform == 'darwin'", # required for darwin scipy overrides in nix
+
+]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+# User collections
+rec = ["modelly-abm[network,viz]"]
+all = ["modelly-abm[network,viz,dev,examples,docs]"]
+# Core dependencies
+network = [
+  "networkx",
+]
+# Geospatial space (modelly.space.geo): wheels on Windows, macOS and Linux, no system GDAL
+geo = [
+  "geopandas",
+  "shapely",
+  "pyproj",
+  "rasterio",
+  "pyarrow",  # GeoParquet export
+]
+# Road networks downloaded from OpenStreetMap (modelly.space.geo.download_osm)
+osm = [
+  "osmnx",
+]
+# modelly bench pins its runs to one core with psutil (Linux, Windows)
+bench = [
+  "psutil",
+]
+viz = [
+  "matplotlib",
+  "solara",
+  "altair",
+  "starlette<1.0",
+]
+# Experiments: Parquet results store and SQL queries (modelly.experiments, modelly.data.io)
+experiments = [
+  "pyarrow",
+  "duckdb",
+]
+# Bayesian optimisation by an outside library (modelly.calibrate.ExternalBayesOpt)
+calibrate = [
+  "modelly-abm[experiments]",
+  "optuna",
+]
+# Experiment executors
+dask = [
+  "modelly-abm[experiments]",
+  "dask",
+  "distributed",
+]
+ray = [
+  "modelly-abm[experiments]",
+  "ray",
+]
+# Split runs over MPI (modelly.distributed, backend="mpi"); needs an MPI library
+# (Open MPI or MPICH on Linux and macOS, MS-MPI on Windows)
+distributed = [
+  "mpi4py",
+]
+# GPU arrays (modelly.gpu): CuPy on NVIDIA GPUs; the wheels bundle the CUDA runtime.
+# For JAX on a GPU instead, install "jax[cuda13]" (Linux, Windows) or jax-metal (macOS).
+gpu = [
+  "cupy-cuda13x",
+]
+# Differentiable models (modelly.diff) and the JAX backend of modelly.gpu: CPU on every OS
+diff = [
+  "jax",
+]
+# Intervention optimisation in modelly.decide (Optuna's TPE sampler)
+decide = [
+  "optuna",
+]
+# xarray datasets of collected data (DataCollector.to_xarray), gridded series included
+xarray = [
+  "xarray",
+]
+# MP4 export of space views (modelly.viz.animation); imageio-ffmpeg bundles ffmpeg.
+video = [
+  "imageio",
+  "imageio-ffmpeg",
+]
+# Live data from message brokers (modelly.stream.connectors)
+mqtt = [
+  "paho-mqtt>=2",
+]
+kafka = [
+  "confluent-kafka",
+]
+# Dev and CI stuff
+dev = [
+  "modelly-abm[rec,geo,bench]",
+  "ruff",
+  "pytest",
+  "pytest-cov",
+  "pytest-xdist",
+  "hypothesis",
+  "sphinx",
+  "pytest-mock",
+  "pytest-playwright",
+  "pytest-ipywidgets",
+  "playwright",
+  "ipython>=9.2.0",
+  "pyarrow",
+  "modelly-abm[experiments]",
+]
+examples = [
+  "modelly-abm[rec]",
+  "pytest",
+  "scipy",
+]
+docs = [
+  "modelly-abm[rec,geo]",
+  "sphinx",
+  "ipython",
+  "pydata_sphinx_theme",
+  "seaborn",
+  "myst-nb",
+  "myst-parser",  # Markdown in Sphinx
+  "sphinx-copybutton", # Add a copy option in docs
+  "sphinxcontrib-mermaid",  # diagrams in the roadmap
+]
+
+[project.scripts]
+modelly = "modelly.__main__:main"
+
+[project.urls]
+Homepage = "https://remipelloux.github.io/Modelly/"
+Documentation = "https://remipelloux.github.io/Modelly/"
+Repository = "https://github.com/RemiPelloux/Modelly"
+Changelog = "https://github.com/RemiPelloux/Modelly/blob/main/CHANGELOG.md"
+Issues = "https://github.com/RemiPelloux/Modelly/issues"
+
+[tool.codespell]
+ignore-words-list = ["ist", "hart", "nD"]
+
+[tool.coverage.run]
+source = ["."]
+source_pkgs = ["modelly"]
+relative_files = true
+branch = true
+
+[tool.coverage.paths]
+_site-packages-to-flat-layout-mapping = [
+  'modelly',
+  '*/modelly',
+  '*/lib/pypy*/site-packages/modelly',
+  '*/lib/python*/site-packages/modelly',
+  '*/Lib/site-packages/modelly',
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["modelly"]
+exclude = ["modelly/_native/*.c", "modelly/_native/*.h"]
+
+# Compiles the modelly/_native C modules into platform wheels (optional, see hatch_build.py).
+[tool.hatch.build.targets.wheel.hooks.custom]
+
+[tool.hatch.version]
+path = "modelly/__init__.py"
+
+[tool.ruff]
+# See https://github.com/charliermarsh/ruff#rules for error code definitions.
+# Hardcode to Python 3.12.
+# Reminder to update modelly-examples if the value below is changed.
+target-version = "py312"
+extend-exclude = ["build", "benchmarks/notebooks/*.ipynb", "benchmarks/mesaVSmodelly", "benchmarks/mesa_examples/*/original", "benchmarks/mesa_examples/*/migrated"]  # generated notebooks; local-only harness
+
+[tool.ruff.lint]
+# Preview only for the rules selected by code below (PLW1514), not whole groups.
+preview = true
+explicit-preview-rules = true
+select = [
+  # "ANN", # annotations TODO
+  "B",   # bugbear
+  "C4",  # comprehensions
+  "DTZ", # naive datetime
+  "E",   # style errors
+  "F",   # flakes
+  "I",   # import sorting
+  "ISC", # string concatenation
+  "N",   # naming
+  "PGH", # pygrep-hooks
+  "PIE", # miscellaneous
+  "PLC", # pylint convention
+  "PLE", # pylint error
+  # "PLR", # pylint refactor TODO
+  "PLW", # pylint warning
+  "PLW1514", # open() without encoding= (preview): Windows defaults to a legacy code page
+  "Q",   # quotes
+  "RUF", # Ruff
+  "S",   # security
+  "SIM", # simplify
+  "T10", # debugger
+  "UP",  # upgrade
+  "W",   # style warnings
+  "YTT", # sys.version
+  "D",  # docstring
+]
+# Ignore list taken from https://github.com/psf/black/blob/master/.flake8
+# E203	Whitespace before ':'
+# E266	Too many leading '#' for block comment
+# W503	Line break occurred before a binary operator
+# But we don't specify them because ruff's formatter
+# checks for it.
+# See https://github.com/charliermarsh/ruff/issues/1842#issuecomment-1381210185
+extend-ignore = [
+  "E501",
+  "S101",   # Use of `assert` detected
+  "B017",   # `assertRaises(Exception)` should be considered evil TODO
+  "PGH004", # Use specific rule codes when using `noqa` TODO
+  "B905",   # `zip()` without an explicit `strict=` parameter
+  "N802",   # Function name should be lowercase
+  "N999",   # Invalid module name. We should revisit this in the future, TODO
+  "S310",   # Audit URL open for permitted schemes. Allowing use of `file:` or custom schemes is often unexpected.
+  "S603",   # `subprocess` call: check for execution of untrusted input
+  "ISC001", # ruff format asks to disable this feature
+  "S311",   # Standard pseudo-random generators are not suitable for cryptographic purposes
+]
+# `# noqa: MDL001` comments are for `python -m modelly.lint`, not ruff.
+external = ["MDL"]
+# Ignore all docstring errors in examples and tutorials
+per-file-ignores = {"modelly/examples/*"= ["D"], "benchmarks/playbooks/*" = ["D102", "D107", "E741"], "benchmarks/migrated_mesa2/*" = ["D102", "D107"], "benchmarks/migrated_mesa3/*" = ["D102", "D107", "E741"], "example.py" = ["D"], "docs/tutorials/*" = ["D", "E", "F", "N"], "docs/conf.py"=["C", "D", "DTZ011", "E"]}
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+# Strict type checking (pelloux-guidelines.md §8, the `types` stage of scripts/ci-local.sh).
+# `files` lists the packages that pass `strict`; add a package with one line once it
+# passes. The others are imported (follow_imports = "silent": their types are used, their
+# errors are not reported) and calls into them are allowed while they are untyped.
+[tool.mypy]
+python_version = "3.12"
+strict = true
+follow_imports = "silent"
+files = [
+  "modelly/batch",
+  "modelly/bench",
+  "modelly/calibrate",
+  "modelly/dev",
+  "modelly/experiments",
+  "modelly/llm",
+  "modelly/profile",
+  "modelly/provenance",
+  "modelly/scenarios",
+  "modelly/sensitivity",
+  "modelly/timetravel",
+  "modelly/__init__.py",
+  "modelly/_deprecation.py",
+  "modelly/_optional.py",
+  "modelly/ipython.py",
+  "modelly/log.py",
+  "modelly/migrate.py",
+  "modelly/migrate_rules.py",
+  "modelly/plugins.py",
+  "modelly/__main__.py",
+  "modelly/data/io.py",
+  "modelly/data/xarray_export.py",
+  "modelly/lint",
+  "modelly/netlogo",
+  "modelly/new",
+]
+# Not typed yet, so calling them from a strict module is allowed (no-untyped-call).
+untyped_calls_exclude = [
+  "modelly.behaviour",
+  "modelly.core",
+  "modelly.data",
+  "modelly.space",
+  "modelly.studio",
+  "modelly.time",
+  "modelly.viz",
+  "modelly.zoo",
+]
+
+# Optional and third-party libraries that ship no type information: their names are Any.
+[[tool.mypy.overrides]]
+module = [
+  "altair.*",
+  "dask.*",
+  "distributed.*",
+  "geopandas.*",
+  "IPython.*",
+  "matplotlib.*",
+  "networkx.*",
+  "pandas.*",
+  "psutil.*",
+  "pyarrow.*",
+  "pyproj.*",
+  "rasterio.*",
+  "ray.*",
+  "scipy.*",
+  "shapely.*",
+  "solara.*",
+  "tqdm.*",
+]
+ignore_missing_imports = true

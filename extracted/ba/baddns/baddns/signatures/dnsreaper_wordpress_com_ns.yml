@@ -1,0 +1,16 @@
+confidence: MEDIUM
+identifiers:
+  cnames: []
+  ips: []
+  nameservers:
+  - type: word
+    value: ns1.wordpress.com
+  - type: word
+    value: ns2.wordpress.com
+  - type: word
+    value: ns3.wordpress.com
+  not_cnames: []
+matcher_rule: null
+mode: dns_nosoa
+service_name: wordpress.com
+source: dnsreaper
